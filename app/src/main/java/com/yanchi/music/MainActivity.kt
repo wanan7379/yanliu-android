@@ -12,8 +12,8 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.yanchi.music.ui.AppScaffold
 import com.yanchi.music.ui.MusicViewModel
-import com.yanchi.music.ui.screens.HomeScreen
 import com.yanchi.music.ui.theme.YanTingTheme
 
 class MainActivity : ComponentActivity() {
@@ -37,11 +37,12 @@ class MainActivity : ComponentActivity() {
             YanTingTheme {
                 val vm: MusicViewModel = viewModel()
                 val state by vm.state.collectAsStateWithLifecycle()
-                HomeScreen(
+                AppScaffold(
                     state = state,
                     onQueryChange = vm::setQuery,
                     onSearch = vm::search,
                     onPlay = vm::play,
+                    onPlayInQueue = vm::playInQueue,
                     onToggle = vm::togglePlay,
                     onSeek = vm::seekTo,
                     onExpand = { vm.expandPlayer(true) },

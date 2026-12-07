@@ -1,0 +1,171 @@
+package com.yanchi.music.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.zIndex
+import com.yanchi.music.data.local.PlayHistory
+import com.yanchi.music.data.model.Song
+import com.yanchi.music.ui.components.AppTab
+import com.yanchi.music.ui.components.BottomNav
+import com.yanchi.music.ui.components.MiniPlayer
+import com.yanchi.music.ui.screens.DiscoverScreen
+import com.yanchi.music.ui.screens.MineScreen
+import com.yanchi.music.ui.screens.MusicScreen
+import com.yanchi.music.ui.screens.PlayerScreen
+import com.yanchi.music.ui.screens.SearchScreen
+
+/**
+ * 整体页面框架：发现 / 音乐 / 我的 三个 tab + 搜索页 + 全屏播放页。
+ * 页面层级按汽水移动版来：底部导航常驻，播放条压在导航之上，播放页整屏覆盖。
+ */
+@Composable
+fun AppScaffold(
+    state: UiState,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onPlay: (Song) -> Unit,
+    onPlayInQueue: (Int) -> Unit,
+    onToggle: () -> Unit,
+    onSeek: (Float) -> Unit,
+    onExpand: () -> Unit,
+    onCollapse: () -> Unit,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
+) {
+    val context = LocalContext.current
+    var tab by rememberSaveable { mutableStateOf(AppTab.Discover) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var history by remember { mutableStateOf(PlayHistory.list(context)) }
+
+    // 每次切到新歌就落一条历史，这个列表同时供发现页横滑和我的页统计用
+    LaunchedEffect(state.current?.sourceId, state.current?.id) {
+        val song = state.current ?: return@LaunchedEffect
+        PlayHistory.add(context, song)
+        history = PlayHistory.list(context)
+    }
+
+    // 搜索页是覆盖式页面，返回键必须先退搜索页，而不是直接退 App
+    BackHandler(enabled = searchOpen) { searchOpen = false }
+
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    searchOpen -> SearchScreen(
+                        state = state,
+                        onQueryChange = onQueryChange,
+                        onSearch = onSearch,
+                        onPlay = onPlay,
+                        onBack = { searchOpen = false },
+                    )
+
+                    tab == AppTab.Discover -> DiscoverScreen(
+                        history = history,
+                        onOpenSearch = { searchOpen = true },
+                        onPickWord = { word ->
+                            onQueryChange(word)
+                            onSearch()
+                            searchOpen = true
+                        },
+                        onPlay = onPlay,
+                    )
+
+                    tab == AppTab.Music -> MusicScreen(
+                        current = state.current,
+                        queue = state.queue,
+                        queueIndex = state.queueIndex,
+                        qualityLabel = state.currentQuality?.label,
+                        isPlaying = state.isPlaying,
+                        positionMs = state.positionMs,
+                        durationMs = state.durationMs,
+                        onToggle = onToggle,
+                        onExpand = onExpand,
+                        onPlayIndex = onPlayInQueue,
+                    )
+
+                    else -> MineScreen(
+                        history = history,
+                        onPlay = onPlay,
+                        onOpenDiscover = { tab = AppTab.Discover },
+                        onClearHistory = {
+                            PlayHistory.clear(context)
+                            history = emptyList()
+                        },
+                    )
+                }
+            }
+
+            val current = state.current
+            if (current != null && !searchOpen) {
+                MiniPlayer(
+                    song = current,
+                    isPlaying = state.isPlaying,
+                    positionMs = state.positionMs,
+                    durationMs = state.durationMs,
+                    onToggle = onToggle,
+                    onExpand = onExpand,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (!searchOpen) {
+                BottomNav(
+                    current = tab,
+                    onSelect = { selected ->
+                        tab = selected
+                        // 点「音乐」时如果正在播放，直接进全屏播放页，和汽水一致
+                        if (selected == AppTab.Music && state.current != null) onExpand()
+                    },
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = state.playerExpanded && state.current != null,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier.fillMaxSize().zIndex(3f),
+        ) {
+            val song = state.current
+            if (song != null) {
+                BackHandler { onCollapse() }
+                PlayerScreen(
+                    song = song,
+                    index = state.queueIndex,
+                    total = state.queue.size,
+                    quality = state.currentQuality,
+                    isPlaying = state.isPlaying,
+                    positionMs = state.positionMs,
+                    durationMs = state.durationMs,
+                    onToggle = onToggle,
+                    onNext = onNext,
+                    onPrev = onPrev,
+                    onSeek = onSeek,
+                    onCollapse = onCollapse,
+                    lyrics = state.lyrics,
+                    lyricsLoading = state.lyricsLoading,
+                )
+            }
+        }
+    }
+}

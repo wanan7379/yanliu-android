@@ -98,11 +98,14 @@ class MiguSource : MusicSource {
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
         withContext(Dispatchers.IO) {
             val lrcUrl = arrayOfNulls<String>(1)
-            requestStream(song.id, song.extra, preferred, lrcUrl)?.also { _lrcUrl = lrcUrl[0] }
+            requestStream(song.id, song.extra, preferred, lrcUrl)?.also {
+                val url = lrcUrl[0]
+                if (!url.isNullOrBlank()) lrcUrls[song.id] = url
+            }
         }
 
-    @Volatile
-    private var _lrcUrl: String? = null
+    /** 歌词地址按曲目 id 存。用单一字段会让上一首的歌词串到下一首 */
+    private val lrcUrls = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private fun requestStream(
         contentId: String,
@@ -162,7 +165,7 @@ class MiguSource : MusicSource {
     }
 
     override suspend fun lyric(song: Song): String? = withContext(Dispatchers.IO) {
-        val lrcUrl = _lrcUrl ?: return@withContext null
+        val lrcUrl = lrcUrls[song.id] ?: return@withContext null
         runCatching {
             val req = Request.Builder().url(lrcUrl).get()
                 .header("Referer", "https://y.migu.cn/")

@@ -83,12 +83,12 @@ fun PlayerScreen(
     onSeek: (Float) -> Unit,
     onCollapse: () -> Unit,
     lyrics: List<LyricLine> = emptyList(),
+    lyricsLoading: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val swipeThreshold = with(LocalDensity.current) { 90.dp.toPx() }
     var dragAccum by remember(song.id) { mutableFloatStateOf(0f) }
     var showLyrics by remember(song.id) { mutableStateOf(false) }
-    val hasLyrics = lyrics.isNotEmpty()
 
     BoxWithConstraints(
         modifier = modifier
@@ -174,18 +174,31 @@ fun PlayerScreen(
                     .height(coverSize)
                     .clip(RoundedCornerShape(24.dp))
                     .background(Color(0xFF1A1C26))
-                    .pointerInput(song.id, hasLyrics) {
-                        detectTapGestures(onTap = { if (hasLyrics) showLyrics = !showLyrics })
+                    .pointerInput(song.id) {
+                        detectTapGestures(onTap = { if (!lyricsLoading) showLyrics = !showLyrics })
                     },
             ) {
-                if (showLyrics && hasLyrics) {
-                    LyricsPanel(
-                        lines = lyrics,
-                        positionMs = positionMs,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                    )
+                if (showLyrics) {
+                    if (lyrics.isNotEmpty()) {
+                        LyricsPanel(
+                            lines = lyrics,
+                            positionMs = positionMs,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 18.dp, vertical = 10.dp),
+                        )
+                    } else {
+                        androidx.compose.foundation.layout.Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (lyricsLoading) "歌词加载中…" else "该曲暂无歌词",
+                                style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+                                color = PlayerPalette.TextTertiary,
+                            )
+                        }
+                    }
                 } else {
                     AsyncImage(
                         model = song.coverUrl,
@@ -233,14 +246,16 @@ fun PlayerScreen(
                     )
                 }
             }
-            if (hasLyrics) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = if (showLyrics) "点封面回到封面" else "点封面看歌词",
-                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                    color = PlayerPalette.TextTertiary,
-                )
-            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = when {
+                    lyricsLoading -> "歌词加载中…"
+                    showLyrics -> "点封面回到封面"
+                    else -> "点封面看歌词"
+                },
+                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                color = PlayerPalette.TextTertiary,
+            )
 
             Spacer(Modifier.weight(1f))
 

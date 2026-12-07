@@ -43,6 +43,7 @@ data class UiState(
     val queue: List<Song> = emptyList(),
     val queueIndex: Int = -1,
     val lyrics: List<LyricLine> = emptyList(),
+    val lyricsLoading: Boolean = false,
 )
 
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
@@ -71,25 +72,38 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         if (q.isBlank()) return
         update { it.copy(loading = true, message = null) }
         viewModelScope.launch {
-            val merged = runCatching {
+            val outcomes = runCatching {
                 coroutineScope {
                     sources.map { src ->
                         async(Dispatchers.IO) {
                             runCatching {
                                 src.search(q, size = if (src.id == "netease") 20 else 12)
-                            }.getOrDefault(emptyList())
+                            }
                         }
                     }.awaitAll()
-                }.flatten()
-                    // 同名同歌手只留前一个，保持网易云优先
-                    .distinctBy { it.title.trim() + "|" + it.artist.trim() }
-            }.getOrElse { emptyList() }
+                }
+            }.getOrNull().orEmpty()
+
+            // 异常不能被吞掉：区分「请求失败」与「确实没搜到」，也把原因写进日志
+            outcomes.forEachIndexed { i, r ->
+                r.exceptionOrNull()?.let {
+                    android.util.Log.w("YanTing", "search ${sources[i].id} 失败", it)
+                }
+            }
+            val anySuccess = outcomes.any { it.isSuccess }
+            val merged = outcomes.mapNotNull { it.getOrNull() }.flatten()
+                // 同名同歌手只留前一个，保持网易云优先
+                .distinctBy { it.title.trim() + "|" + it.artist.trim() }
 
             update {
                 it.copy(
                     results = merged,
                     loading = false,
-                    message = if (merged.isEmpty()) "没有搜到结果" else null,
+                    message = when {
+                        merged.isNotEmpty() -> null
+                        !anySuccess -> "三个源请求都失败了（网络或接口异常）"
+                        else -> "没有搜到结果"
+                    },
                 )
             }
         }
@@ -105,6 +119,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun next() {
         val s = _state.value
         if (s.queueIndex + 1 < s.queue.size) load(s.queue, s.queueIndex + 1)
+    }
+
+    /** 从队列里直接点某一首（音乐页的播放列表用） */
+    fun playInQueue(index: Int) {
+        val s = _state.value
+        if (index in s.queue.indices) load(s.queue, index)
     }
 
     fun prev() {
@@ -164,13 +184,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun loadLyrics(song: Song) {
         lyricJob?.cancel()
-        update { it.copy(lyrics = emptyList()) }
+        update { it.copy(lyrics = emptyList(), lyricsLoading = true) }
         lyricJob = viewModelScope.launch {
             val raw = runCatching {
                 SourceRegistry.byId(song.sourceId)?.lyric(song)
             }.getOrNull()
             val lines = withContext(Dispatchers.Default) { LrcParser.parse(raw) }
-            if (lines.isNotEmpty()) update { it.copy(lyrics = lines) }
+            update { it.copy(lyrics = lines, lyricsLoading = false) }
         }
     }
 
@@ -201,6 +221,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePlay() {
         val c = controller ?: return
+        // 播到结尾后再点播放，必须先回开头，否则播放器停在 ENDED 上不会有任何反应
+        if (c.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+            c.seekTo(0)
+            c.play()
+            return
+        }
         if (c.isPlaying) c.pause() else c.play()
     }
 
@@ -217,6 +243,16 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         ticker = viewModelScope.launch {
             while (true) {
                 val c = controller ?: break
+                // 每首歌都是独立的 MediaItem，播放器自己不会跨曲目走，播完必须由这里推进队列
+                if (c.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                    val s = _state.value
+                    if (s.queueIndex + 1 < s.queue.size) {
+                        viewModelScope.launch { next() }
+                    } else {
+                        update { it.copy(isPlaying = false, positionMs = it.durationMs) }
+                    }
+                    break
+                }
                 val dur = c.duration
                 update {
                     it.copy(
