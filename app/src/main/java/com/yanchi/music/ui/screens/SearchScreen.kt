@@ -266,7 +266,7 @@ private fun SearchIdle(history: List<String>, onPick: (String) -> Unit) {
         }
         Spacer(Modifier.height(18.dp))
         Text(
-            text = "搜一首歌，${SourceRegistry.all().size} 个源一起找。点结果直接播，右侧「下一首」把歌插到当前后面。",
+            text = "搜一首歌，${SourceRegistry.online().size} 个源一起找。点结果直接播，右侧「下一首」把歌插到当前后面。",
             fontSize = 12.sp,
             lineHeight = 18.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),

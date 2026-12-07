@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +62,8 @@ fun MusicScreen(
     onToggle: () -> Unit,
     onExpand: () -> Unit,
     onPlayIndex: (Int) -> Unit,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
 ) {
     if (current == null) {
         Column(
@@ -172,8 +176,8 @@ fun MusicScreen(
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(118.dp)
-                            .clip(RoundedCornerShape(18.dp))
+                            .size(128.dp)
+                            .clip(RoundedCornerShape(20.dp))
                             .background(Palette.InkCard)
                             .clickable(onClick = onExpand),
                     )
@@ -181,8 +185,8 @@ fun MusicScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = current.title,
-                            fontSize = 20.sp,
-                            lineHeight = 26.sp,
+                            fontSize = 22.sp,
+                            lineHeight = 28.sp,
                             fontWeight = FontWeight.Bold,
                             color = Palette.TextMain,
                             maxLines = 2,
@@ -246,27 +250,49 @@ fun MusicScreen(
 
                 Spacer(Modifier.height(16.dp))
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onPrev, modifier = Modifier.size(46.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "上一首",
+                            tint = Palette.TextMain.copy(alpha = 0.82f),
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(18.dp))
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(60.dp)
                             .clip(CircleShape)
                             .background(Palette.Amber),
                         contentAlignment = Alignment.Center,
                     ) {
-                        IconButton(onClick = onToggle, modifier = Modifier.size(56.dp)) {
+                        IconButton(onClick = onToggle, modifier = Modifier.size(60.dp)) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = null,
                                 tint = Palette.Ink,
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(30.dp),
                             )
                         }
                     }
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(18.dp))
+                    IconButton(onClick = onNext, modifier = Modifier.size(46.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "下一首",
+                            tint = Palette.TextMain.copy(alpha = 0.82f),
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.08f))
                             .clickable(onClick = onExpand),
@@ -276,7 +302,7 @@ fun MusicScreen(
                             imageVector = Icons.Rounded.KeyboardArrowUp,
                             contentDescription = "展开播放页",
                             tint = Palette.TextMain.copy(alpha = 0.7f),
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }

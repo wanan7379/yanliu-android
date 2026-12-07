@@ -37,6 +37,9 @@ object SourceRegistry {
 
     fun all(): List<MusicSource> = sources.values.toList()
 
+    /** 在线音源，不含本地文件源（本地不参与「几个源一起搜」的统计） */
+    fun online(): List<MusicSource> = sources.values.filter { it.id != "local" }
+
     fun byId(id: String): MusicSource? = sources[id]
 
     fun default(): MusicSource = sources.values.first()

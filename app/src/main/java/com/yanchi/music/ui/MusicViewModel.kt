@@ -1,6 +1,7 @@
 package com.yanchi.music.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.session.MediaController
@@ -8,7 +9,9 @@ import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.lyrics.LrcParser
 import com.yanchi.music.core.lyrics.LyricLine
 import com.yanchi.music.data.local.Favorites
+import com.yanchi.music.data.local.LocalLibrary
 import com.yanchi.music.data.local.SearchHistory
+import com.yanchi.music.data.source.local.LocalSource
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -56,6 +59,9 @@ data class UiState(
     val lyrics: List<LyricLine> = emptyList(),
     val lyricsLoading: Boolean = false,
     val favorites: Set<String> = emptySet(),
+    val localSongs: List<Song> = emptyList(),
+    val localLoading: Boolean = false,
+    val localPermission: Boolean = false,
 )
 
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
@@ -71,7 +77,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         YinyuedaoSource(),
         BilibiliSource(),
         AudiusSource(),
-    ).also { list -> list.forEach { SourceRegistry.register(it) } }
+    ).also { list ->
+        list.forEach { SourceRegistry.register(it) }
+        // 本地源只用于解析本地曲目，不参与在线跨源搜索
+        SourceRegistry.register(LocalSource())
+    }
 
     private val _state = MutableStateFlow(UiState(favorites = Favorites.all()))
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -213,6 +223,46 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         update { it.copy(queue = newQueue) }
         PlayQueueState.update(newQueue, s.queueIndex, next = { next() }, prev = { prev() })
         YLog.i("queue", "插入下一首「${song.title}」@ $at")
+    }
+
+    /** 扫一遍本机音频库，写进 state 供本地音乐页展示 */
+    fun refreshLocal() {
+        if (_state.value.localLoading) return
+        val ctx = getApplication<Application>()
+        update { it.copy(localLoading = true) }
+        viewModelScope.launch {
+            if (!LocalLibrary.hasPermission(ctx)) {
+                YLog.w("local", "没有读取音频权限，跳过扫描")
+                update { it.copy(localLoading = false, localPermission = false) }
+                return@launch
+            }
+            val songs = runCatching { LocalLibrary.scan(ctx) }.getOrElse {
+                YLog.e("local", "本地扫描异常", it)
+                emptyList()
+            }
+            update {
+                it.copy(localSongs = songs, localLoading = false, localPermission = true)
+            }
+        }
+    }
+
+    /** 本地列表点第 index 首，队列就是整个本地列表 */
+    fun playLocalAt(index: Int) {
+        val list = _state.value.localSongs
+        if (index in list.indices) load(list, index)
+    }
+
+    /** 从系统「打开音频」进来的单个文件 */
+    fun playLocalUri(uri: Uri) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val song = LocalLibrary.songFromUri(ctx, uri) ?: run {
+                update { it.copy(message = "这个文件读不出来") }
+                return@launch
+            }
+            update { it.copy(localPermission = LocalLibrary.hasPermission(ctx)) }
+            load(listOf(song), 0)
+        }
     }
 
     fun next() {
@@ -377,7 +427,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun seekTo(fraction: Float) {
         val c = controller ?: return
         val dur = c.duration.takeIf { it > 0 } ?: _state.value.durationMs
-        if (dur > 0) c.seekTo((dur * fraction).coerceIn(0f, 1f).toLong())
+        if (dur > 0) {
+            // 这里以前写成 coerceIn(0f, 1f)：毫秒值被当成 fraction 截成 1ms，
+            // 于是任何拖动都表现成「从头开始播」—— 就是那个进度条归零的 bug
+            val target = (dur.toDouble() * fraction).toLong().coerceIn(0L, dur)
+            YLog.i("player", "seek -> ${target}ms (fraction=${"%.3f".format(fraction)}) c.dur=${c.duration} stateDur=${_state.value.durationMs} songDur=${_state.value.current?.durationMs}")
+            c.seekTo(target)
+        }
     }
 
     fun expandPlayer(expanded: Boolean) = update { it.copy(playerExpanded = expanded) }

@@ -1,6 +1,15 @@
 package com.yanchi.music
 
 import android.Manifest
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import java.io.File
+import kotlinx.coroutines.delay
+import com.yanchi.music.core.log.YLog
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -8,6 +17,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import com.yanchi.music.data.local.LocalLibrary
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -21,9 +32,20 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* 拒绝也不影响播放，仅没有通知卡片 */ }
 
+    private var vmRef: MusicViewModel? = null
+    private var pendingAudioUri: android.net.Uri? = null
+    private var shotTarget: String? = null
+
+    /** 读本机音频权限，结果回来就重新扫一次；被拒也只是本地页显示授权引导 */
+    private val localAudioPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { vmRef?.refreshLocal() }
+
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        pendingAudioUri = intent?.takeAudioUri()
+        shotTarget = intent?.getStringExtra(EXTRA_SHOT)
 
         // Android 13+ 通知需要运行时授权，否则系统播放卡片不显示
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -36,7 +58,19 @@ class MainActivity : ComponentActivity() {
         setContent {
             YanTingTheme {
                 val vm: MusicViewModel = viewModel()
+                vmRef = vm
                 val state by vm.state.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) {
+                    pendingAudioUri?.let {
+                        vm.playLocalUri(it)
+                        pendingAudioUri = null
+                    }
+                    shotTarget?.let { path ->
+                        delay(1600)
+                        saveShot(path)
+                        shotTarget = null
+                    }
+                }
                 AppScaffold(
                     state = state,
                     onQueryChange = vm::setQuery,
@@ -51,8 +85,68 @@ class MainActivity : ComponentActivity() {
                     onPrev = vm::prev,
                     onPlayNext = vm::enqueueNext,
                     onToggleFavorite = vm::toggleFavorite,
+                    onRefreshLocal = vm::refreshLocal,
+                    onPlayLocalAt = vm::playLocalAt,
+                    onRequestLocalPermission = {
+                        localAudioPermission.launch(LocalLibrary.permissionName())
+                    },
+                    onRotate = {
+                        val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                        requestedOrientation = if (land) {
+                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                        }
+                    },
                 )
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.takeAudioUri()?.let { vmRef?.playLocalUri(it) ?: run { pendingAudioUri = it } }
+        intent.getStringExtra(EXTRA_SHOT)?.let { path ->
+            // 这台上模拟器的 GPU 合成抓不到帧，只能让 App 自己用 CPU 把界面画进 Bitmap
+            window.decorView.postDelayed({ saveShot(path) }, 1200)
+        }
+    }
+
+    /** 软件渲染抓图：把 decorView 直接画到 Bitmap，绕过 GPU 合成，供测试报告取证 */
+    private fun saveShot(path: String) {
+        try {
+            val v = window.decorView
+            YLog.i("shot", "开始抓图 ${v.width}x${v.height} layerType=${v.layerType}")
+            if (v.width <= 0 || v.height <= 0) {
+                YLog.w("shot", "decorView 尺寸为 0，放弃")
+                return
+            }
+            val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            try {
+                v.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                v.invalidate()
+                v.draw(canvas)
+            } finally {
+                v.setLayerType(View.LAYER_TYPE_NONE, null)
+            }
+            // 外部存储 app 专属目录只能经 Context 拿，自己 new File 去 mkdirs 在 Android 11+ 建不出来
+            val dir = File(getExternalFilesDir(null) ?: filesDir, "shots").apply { mkdirs() }
+            val f = File(dir, File(path).name)
+            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            YLog.i("shot", "已写入 $path ${f.length()} 字节")
+            bmp.recycle()
+        } catch (t: Throwable) {
+            YLog.e("shot", "截图失败", t)
+        }
+    }
+
+    companion object {
+        const val EXTRA_SHOT = "yanting_shot_path"
+    }
+
+    private fun Intent.takeAudioUri(): android.net.Uri? =
+        takeIf { it.action == Intent.ACTION_VIEW || it.action == Intent.ACTION_SEND }?.data
 }
+

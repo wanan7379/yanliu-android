@@ -105,7 +105,7 @@ fun DiscoverScreen(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "${SourceRegistry.all().size} 个源一起搜 · 拿不到直链自动跨源找同款",
+                text = "${SourceRegistry.online().size} 个源一起搜 · 拿不到直链自动跨源找同款",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

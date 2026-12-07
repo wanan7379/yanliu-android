@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -63,6 +64,7 @@ fun MineScreen(
     onPlay: (Song) -> Unit,
     onOpenSources: () -> Unit,
     onOpenLogs: () -> Unit,
+    onOpenLocal: () -> Unit,
     onOpenDiscover: () -> Unit,
     onClearHistory: () -> Unit,
 ) {
@@ -204,22 +206,26 @@ fun MineScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                 MiniStat("${history.size}", "播放")
                 MiniStat("$favoriteCount", "收藏")
-                MiniStat("${SourceRegistry.all().size}", "音源")
+                MiniStat("${SourceRegistry.online().size}", "音源")
             }
 
             Spacer(Modifier.height(22.dp))
 
-            // 三宫格：音源 / 运行日志 / 清空历史
-            Row(
+            // 四宫格：音源 / 本地音乐 / 运行日志 / 清空历史
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
                     .background(Color.White.copy(alpha = 0.06f)),
-                horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                GridAction(Icons.Rounded.GraphicEq, "音源", onOpenSources)
-                GridAction(Icons.Rounded.Article, "运行日志", onOpenLogs)
-                GridAction(Icons.Rounded.DeleteSweep, "清历史") { confirmClear = true }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    GridAction(Icons.Rounded.GraphicEq, "音源", onOpenSources)
+                    GridAction(Icons.Rounded.LibraryMusic, "本地音乐", onOpenLocal)
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    GridAction(Icons.Rounded.Article, "运行日志", onOpenLogs)
+                    GridAction(Icons.Rounded.DeleteSweep, "清历史") { confirmClear = true }
+                }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -238,7 +244,7 @@ fun MineScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${SourceRegistry.all().size} 个源实时解析",
+                        text = "${SourceRegistry.online().size} 个源实时解析",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = Palette.Amber,
@@ -313,7 +319,7 @@ fun MineScreen(
 
             Spacer(Modifier.height(26.dp))
             Text(
-                text = "砚听 ${versionName.substringBefore('-')} · 曲库来自网易云、酷我、咪咕等 ${SourceRegistry.all().size} 个源，直链实时解析。",
+                text = "砚听 ${versionName.substringBefore('-')} · 曲库来自网易云、酷我、咪咕等 ${SourceRegistry.online().size} 个源，直链实时解析。",
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
                 color = Palette.TextMain.copy(alpha = 0.42f),

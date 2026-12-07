@@ -1,0 +1,58 @@
+package com.yanchi.music.data.source.local
+
+import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.local.LocalLibrary
+import com.yanchi.music.data.model.Quality
+import com.yanchi.music.data.model.Song
+import com.yanchi.music.data.model.StreamInfo
+import com.yanchi.music.data.source.MusicSource
+import java.io.File
+
+/**
+ * 本地文件源：曲目来自 MediaStore，播放时直接把 content:// 交给播放器（ExoPlayer 原生支持）。
+ * 不参与在线跨源兜底搜索，只用来解析本地曲目。
+ */
+class LocalSource : MusicSource {
+    override val id = LocalLibrary.ID
+    override val displayName = "本地"
+
+    override suspend fun search(keyword: String, page: Int, size: Int): List<Song> {
+        val all = LocalLibrary.cached()
+        if (keyword.isBlank()) return all.take(size)
+        val k = keyword.trim()
+        return all.filter { it.title.contains(k, true) || it.artist.contains(k, true) }.take(size)
+    }
+
+    override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? {
+        // MediaStore 的 DATA 是裸路径，ExoPlayer 需要带 scheme 才认；
+        // 统一转成 content://（分区存储下也读得到，且不需要存储权限携带）
+        val url = "content://media/external/audio/media/${song.id}"
+            .takeIf { song.id.isNotBlank() && song.id.all { ch -> ch.isDigit() } }
+            ?: song.extra.takeIf { it.isNotBlank() }?.let { raw ->
+                if (raw.startsWith("http") || raw.startsWith("content://") || raw.startsWith("file://")) raw
+                else "file://" + raw
+            } ?: return null
+        return StreamInfo(
+            url = url,
+            quality = Quality.STANDARD,
+            sizeBytes = 0L,
+            format = "本地",
+        )
+    }
+
+    /** 同目录同名 .lrc；读不到（受分区存储限制）就当没有，不编造 */
+    override suspend fun lyric(song: Song): String? {
+        val path = song.extra
+        if (!path.startsWith("/")) return null
+        return runCatching {
+            val audio = File(path)
+            val lrc = File(audio.parentFile, audio.nameWithoutExtension + ".lrc")
+            if (lrc.exists() && lrc.canRead()) {
+                YLog.i("local", "读到本地歌词 ${lrc.name}")
+                lrc.readText()
+            } else null
+        }.getOrNull()
+    }
+
+    override fun supportedQualities(): List<Quality> = listOf(Quality.STANDARD)
+}

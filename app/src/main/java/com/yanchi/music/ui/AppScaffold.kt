@@ -32,6 +32,7 @@ import com.yanchi.music.ui.components.BottomNav
 import com.yanchi.music.ui.components.MiniPlayer
 import com.yanchi.music.ui.screens.DiscoverScreen
 import com.yanchi.music.ui.screens.LogScreen
+import com.yanchi.music.ui.screens.LocalScreen
 import com.yanchi.music.ui.screens.LoginWebViewScreen
 import com.yanchi.music.ui.screens.MineScreen
 import com.yanchi.music.ui.screens.MusicScreen
@@ -58,12 +59,17 @@ fun AppScaffold(
     onPrev: () -> Unit,
     onPlayNext: (Song) -> Unit,
     onToggleFavorite: (Song) -> Boolean,
+    onRotate: () -> Unit,
+    onRefreshLocal: () -> Unit,
+    onPlayLocalAt: (Int) -> Unit,
+    onRequestLocalPermission: () -> Unit,
 ) {
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(AppTab.Discover) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
     var logsOpen by rememberSaveable { mutableStateOf(false) }
+    var localOpen by rememberSaveable { mutableStateOf(false) }
     var loginSpec by remember { mutableStateOf<LoginSpec?>(null) }
     var sourcesVersion by remember { mutableIntStateOf(0) }
     var history by remember { mutableStateOf(PlayHistory.list(context)) }
@@ -80,6 +86,7 @@ fun AppScaffold(
     BackHandler(enabled = loginSpec != null) { loginSpec = null; sourcesVersion++ }
     BackHandler(enabled = sourcesOpen && loginSpec == null) { sourcesOpen = false }
     BackHandler(enabled = logsOpen) { logsOpen = false }
+    BackHandler(enabled = localOpen) { localOpen = false }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -120,6 +127,8 @@ fun AppScaffold(
                         onExpand()
                     },
                         onPlayIndex = onPlayInQueue,
+                        onNext = onNext,
+                        onPrev = onPrev,
                     )
 
                     else -> MineScreen(
@@ -129,6 +138,10 @@ fun AppScaffold(
                         onOpenLogs = {
                             com.yanchi.music.core.log.YLog.i("ui", "点击运行日志")
                             logsOpen = true
+                        },
+                        onOpenLocal = {
+                            localOpen = true
+                            onRefreshLocal()
                         },
                         onOpenDiscover = { tab = AppTab.Discover },
                         onClearHistory = {
@@ -186,6 +199,21 @@ fun AppScaffold(
             }
         }
 
+        if (localOpen) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).zIndex(2f)) {
+                LocalScreen(
+                    songs = state.localSongs,
+                    loading = state.localLoading,
+                    permission = state.localPermission,
+                    currentId = state.current?.id,
+                    onPlayAt = onPlayLocalAt,
+                    onRefresh = onRefreshLocal,
+                    onRequestPermission = onRequestLocalPermission,
+                    onBack = { localOpen = false },
+                )
+            }
+        }
+
         if (logsOpen) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).zIndex(2f)) {
                 LogScreen(onBack = { logsOpen = false })
@@ -216,6 +244,10 @@ fun AppScaffold(
                     onCollapse = onCollapse,
                     lyrics = state.lyrics,
                     lyricsLoading = state.lyricsLoading,
+                    isFavorite = (song.sourceId + "|" + song.id) in state.favorites,
+                    onToggleFavorite = { onToggleFavorite(song) },
+                    onRotate = onRotate,
+                    onOpenQueue = onCollapse,
                 )
             }
         }

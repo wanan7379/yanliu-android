@@ -6,8 +6,12 @@ import com.yanchi.music.core.auth.TokenStore
 import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.local.Favorites
 import com.yanchi.music.data.local.SearchHistory
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.request.allowHardware
+import coil3.SingletonImageLoader
 
-class MusicApp : Application() {
+class MusicApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         CookieStore.init(this)
@@ -16,4 +20,11 @@ class MusicApp : Application() {
         Favorites.init(this)
         SearchHistory.init(this)
     }
+
+    /**
+     * 图片不允许走 hardware bitmap：软件渲染（包括 App 内 CPU 抓图、部分机型降级渲染）
+     * 画硬件位图会直接抛 IllegalArgumentException，导致整块界面画不出来。
+     */
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context).allowHardware(false).build()
 }

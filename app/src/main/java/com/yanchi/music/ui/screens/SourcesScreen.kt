@@ -121,7 +121,7 @@ fun SourcesScreen(
         )
         Spacer(Modifier.height(22.dp))
 
-        Text("已接入 · ${SourceRegistry.all().size} 个", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+        Text("已接入 · ${SourceRegistry.online().size} 个", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onBackground)
         Spacer(Modifier.height(10.dp))
         Column(

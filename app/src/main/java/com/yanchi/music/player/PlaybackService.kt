@@ -7,6 +7,7 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -27,7 +28,11 @@ class PlaybackService : MediaSessionService() {
 
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(
-                DefaultMediaSourceFactory(this).setDataSourceFactory(PlaybackHeaders.createHttpFactory())
+                // DefaultDataSource 会按 scheme 分发：http(s) 走 OkHttp（带 Referer/UA），
+                // file:// 与 content:// 走本地文件/ContentProvider —— 否则本地歌会报网络连接失败
+                DefaultMediaSourceFactory(this).setDataSourceFactory(
+                    DefaultDataSource.Factory(this, PlaybackHeaders.createHttpFactory())
+                )
             )
             .build().apply {
             setAudioAttributes(
