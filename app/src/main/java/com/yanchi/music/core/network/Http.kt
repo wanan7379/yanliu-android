@@ -18,6 +18,15 @@ object Http {
             .build()
     }
 
+    /** 不带默认 UA 的裸客户端：部分源（咪咕/酷我）要求伪装成它们自己的 App 客户端 */
+    val rawClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
     private object DefaultHeaders : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val req = chain.request().newBuilder()

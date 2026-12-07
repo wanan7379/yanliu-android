@@ -1,7 +1,19 @@
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+/** 版本号规则：小功能 x.x.x 自增；新功能 x.x.0；大版本 x.0.0。后缀拼接构建时间。 */
+val appVersionName = "0.3.0-" + SimpleDateFormat("yyyyMMddHHmm").format(Date())
+
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
 }
 
 android {
@@ -10,12 +22,23 @@ android {
     compileSdkMinor = 2
     buildToolsVersion = "37.0.0"
 
+    signingConfigs {
+        create("release") {
+            if (keystoreProps.isNotEmpty()) {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.yanchi.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2.0-202612072033"
+        versionCode = 4
+        versionName = appVersionName
     }
 
     buildTypes {
@@ -23,6 +46,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             applicationIdSuffix = ".debug"

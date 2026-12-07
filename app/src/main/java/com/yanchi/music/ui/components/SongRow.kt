@@ -34,6 +34,7 @@ fun SongRow(
     isResolving: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    sourceLabel: String? = null,
 ) {
     val shape = RoundedCornerShape(18.dp)
     Row(
@@ -84,6 +85,7 @@ fun SongRow(
                 text = buildString {
                     append(song.artist)
                     if (song.album.isNotBlank()) append(" · ").append(song.album)
+                    if (!sourceLabel.isNullOrBlank()) append(" · ").append(sourceLabel)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

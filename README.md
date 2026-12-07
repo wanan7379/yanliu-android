@@ -4,10 +4,27 @@
 
 ## 当前状态
 
-- 首个接入源：网易云（官方 `cloudsearch/pc` 搜索 + `interface3` eapi 直链）
+- 已接入三个源：**网易云**（官方 eapi）、**酷我**（波点 App 接口，匿名可拿 flac）、**咪咕**（官方接口，匿名 128k/320k）
+- 搜索三源并发合并，同名同歌手去重，结果标注来源
+- 播放先走曲目本来的源，拿不到再用「歌名 + 歌手」去其它源找同款，不静默播错歌
 - 直链带时效签名，播放前实时解析，不缓存 URL
-- 音质按 `jymaster → hires → lossless → exhigh → higher → standard` 降级尝试
-- 匿名状态下付费/版权曲目会返回 `404`，App 会明确提示「暂不可用」，不伪装成功
+- 系统播放卡片已接：MediaSession + 前台服务（mediaPlayback），通知栏 / 锁屏 / 蓝牙都能控制，点击回 App
+- 后台播放持有唤醒锁（`WAKE_MODE_NETWORK`），避免息屏断流
+
+## 版本号规则
+
+- 小功能：`x.x.x` 自增（如 0.3.1）
+- 新功能：`x.x.0` 自增（如 0.4.0）
+- 大版本：`x.0.0`（如 1.0.0）
+- 版本名末尾拼接构建时间：`yyyyMMddHHmm`
+
+只出 release 包，不再构建 debug。
+
+## 签名
+
+- 证书：`keystore/yanting-release.jks`（RSA 4096，自签，有效期 10000 天）
+- 密码与别名：`keystore.properties`（不入 git）
+- 发布包包名 `com.yanchi.music`，与旧 debug 包 `com.yanchi.music.debug` 并存互不影响
 
 ## 结构
 

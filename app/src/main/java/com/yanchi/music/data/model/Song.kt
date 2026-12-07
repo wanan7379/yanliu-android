@@ -35,9 +35,12 @@ data class Song(
     val album: String,
     val coverUrl: String?,
     val durationMs: Long,
+    /** 源内附加标识，例如咪咕的 copyrightId */
+    val extra: String = "",
 ) {
     val durationLabel: String
         get() {
+            if (durationMs <= 0L) return "--:--"
             val totalSec = durationMs / 1000
             val m = totalSec / 60
             val s = totalSec % 60

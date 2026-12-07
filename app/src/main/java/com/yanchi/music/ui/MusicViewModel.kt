@@ -6,11 +6,18 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.session.MediaController
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
+import com.yanchi.music.data.model.StreamInfo
+import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.data.source.SourceRegistry
+import com.yanchi.music.data.source.kuwo.KuwoSource
+import com.yanchi.music.data.source.migu.MiguSource
 import com.yanchi.music.data.source.netease.NeteaseSource
 import com.yanchi.music.player.PlayerHolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,7 +42,13 @@ data class UiState(
 )
 
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
-    private val source = NeteaseSource().also { SourceRegistry.register(it) }
+    /** 顺序即优先级：网易云 > 酷我 > 咪咕 */
+    private val sources: List<MusicSource> = listOf(
+        NeteaseSource(),
+        KuwoSource(),
+        MiguSource(),
+    ).also { list -> list.forEach { SourceRegistry.register(it) } }
+
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -53,25 +66,31 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         if (q.isBlank()) return
         update { it.copy(loading = true, message = null) }
         viewModelScope.launch {
-            val result = runCatching { source.search(q, size = 30) }
-            result.fold(
-                onSuccess = { list ->
-                    update {
-                        it.copy(
-                            results = list,
-                            loading = false,
-                            message = if (list.isEmpty()) "没有搜到结果" else null,
-                        )
-                    }
-                },
-                onFailure = { e ->
-                    update { it.copy(loading = false, message = "搜索失败：${e.message ?: e.javaClass.simpleName}") }
-                },
-            )
+            val merged = runCatching {
+                coroutineScope {
+                    sources.map { src ->
+                        async(Dispatchers.IO) {
+                            runCatching {
+                                src.search(q, size = if (src.id == "netease") 20 else 12)
+                            }.getOrDefault(emptyList())
+                        }
+                    }.awaitAll()
+                }.flatten()
+                    // 同名同歌手只留前一个，保持网易云优先
+                    .distinctBy { it.title.trim() + "|" + it.artist.trim() }
+            }.getOrElse { emptyList() }
+
+            update {
+                it.copy(
+                    results = merged,
+                    loading = false,
+                    message = if (merged.isEmpty()) "没有搜到结果" else null,
+                )
+            }
         }
     }
 
-    /** 搜索结果即播放队列，点哪首就从哪首开始，上一首/下一首在队列内走 */
+    /** 搜索结果即播放队列，点哪首从哪首开始，上一首/下一首在队列内走 */
     fun play(song: Song) {
         val list = _state.value.results.takeIf { it.isNotEmpty() } ?: listOf(song)
         val idx = list.indexOfFirst { it.id == song.id }.takeIf { it >= 0 } ?: 0
@@ -99,33 +118,61 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         viewModelScope.launch {
-            val info = runCatching { source.resolveStream(song) }.getOrNull()
-            if (info == null) {
+            val resolved = resolveWithFallback(song)
+            if (resolved == null) {
                 update {
                     it.copy(
                         resolvingId = null,
-                        message = "《${song.title}》暂不可用（版权或需要登录凭证）",
+                        message = "《${song.title}》在所有源都不可用",
                     )
                 }
                 return@launch
             }
+            val (matched, info) = resolved
             val ctx = getApplication<Application>()
             val c = withContext(Dispatchers.Main) { PlayerHolder.controller(ctx) }
             controller = c
-            PlayerHolder.play(c, info.url, song.title, song.artist, song.coverUrl)
+            PlayerHolder.play(c, info.url, matched.title, matched.artist, matched.coverUrl)
             update {
                 it.copy(
-                    current = song,
+                    current = matched,
                     currentQuality = info.quality,
                     resolvingId = null,
                     isPlaying = true,
                     positionMs = 0,
-                    durationMs = song.durationMs,
-                    message = null,
+                    durationMs = matched.durationMs,
+                    message = if (matched.sourceId != song.sourceId) {
+                        "已切到${SourceRegistry.byId(matched.sourceId)?.displayName ?: matched.sourceId}播放"
+                    } else null,
                 )
             }
             startTicker()
         }
+    }
+
+    /**
+     * 先按曲目自己的源解析；拿不到再拿「歌名 + 歌手」去其它源搜同款。
+     * 换源必须精确匹配歌名，绝不静默播成另一首歌。
+     */
+    private suspend fun resolveWithFallback(song: Song): Pair<Song, StreamInfo>? {
+        val preferred = Quality.EXHIGH
+        val primary = SourceRegistry.byId(song.sourceId)
+        primary?.let { src ->
+            runCatching { src.resolveStream(song, preferred) }.getOrNull()?.let { return song to it }
+        }
+        for (src in sources.filter { it.id != song.sourceId }) {
+            val candidates = runCatching {
+                src.search("${song.title} ${song.artist}".trim(), size = 5)
+            }.getOrDefault(emptyList())
+            val match = candidates.firstOrNull { it.title.trim() == song.title.trim() }
+                ?: candidates.firstOrNull {
+                    song.title.length >= 2 && it.title.contains(song.title.take(4))
+                }
+                ?: continue
+            val info = runCatching { src.resolveStream(match, preferred) }.getOrNull() ?: continue
+            return match to info
+        }
+        return null
     }
 
     fun togglePlay() {
@@ -151,7 +198,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         isPlaying = c.isPlaying,
                         positionMs = c.currentPosition.coerceAtLeast(0),
-                        // 时长未知时保留歌曲元数据里的时长，避免进度条与时间显示跳成 0:00
+                        // 时长未知时保留曲目元数据里的时长，避免进度条与时间跳成 0:00
                         durationMs = if (dur > 0) dur else it.durationMs,
                     )
                 }

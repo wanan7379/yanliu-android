@@ -126,12 +126,13 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 96.dp),
                 ) {
-                    items(state.results, key = { it.id }) { song ->
+                    items(state.results, key = { it.sourceId + ":" + it.id }) { song ->
                         SongRow(
                             song = song,
                             isCurrent = state.current?.id == song.id,
                             isResolving = state.resolvingId == song.id,
                             onClick = { onPlay(song) },
+                            sourceLabel = com.yanchi.music.data.source.SourceRegistry.byId(song.sourceId)?.displayName,
                         )
                     }
                 }

@@ -10,3 +10,9 @@
 .cxx
 
 .tmp-tool-results/
+
+keystore.properties
+keystore/
+
+keystore.properties
+keystore/
