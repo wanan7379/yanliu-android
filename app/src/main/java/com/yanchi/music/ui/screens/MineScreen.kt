@@ -56,6 +56,7 @@ import com.yanchi.music.ui.theme.Palette
 fun MineScreen(
     history: List<Song>,
     onPlay: (Song) -> Unit,
+    onOpenSources: () -> Unit,
     onOpenDiscover: () -> Unit,
     onClearHistory: () -> Unit,
 ) {
@@ -180,7 +181,7 @@ fun MineScreen(
             ) {
                 CardRow("最近播放", if (history.isEmpty()) "暂无" else "${history.size} 首", onOpenDiscover)
                 Hairline()
-                CardRow("音源", SourceRegistry.all().joinToString(" · ") { it.displayName }) { }
+                CardRow("音源", "${SourceRegistry.all().size} 个已接入", onOpenSources)
                 Hairline()
                 CardRow("清空播放历史", if (history.isEmpty()) "" else "仅本机") { confirmClear = true }
                 Hairline()

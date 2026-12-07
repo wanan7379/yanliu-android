@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,16 +24,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
+import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.data.local.PlayHistory
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.ui.components.AppTab
 import com.yanchi.music.ui.components.BottomNav
 import com.yanchi.music.ui.components.MiniPlayer
 import com.yanchi.music.ui.screens.DiscoverScreen
+import com.yanchi.music.ui.screens.LoginWebViewScreen
 import com.yanchi.music.ui.screens.MineScreen
 import com.yanchi.music.ui.screens.MusicScreen
 import com.yanchi.music.ui.screens.PlayerScreen
 import com.yanchi.music.ui.screens.SearchScreen
+import com.yanchi.music.ui.screens.SourcesScreen
 
 /**
  * 整体页面框架：发现 / 音乐 / 我的 三个 tab + 搜索页 + 全屏播放页。
@@ -55,6 +59,9 @@ fun AppScaffold(
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(AppTab.Discover) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var sourcesOpen by rememberSaveable { mutableStateOf(false) }
+    var loginSpec by remember { mutableStateOf<LoginSpec?>(null) }
+    var sourcesVersion by remember { mutableIntStateOf(0) }
     var history by remember { mutableStateOf(PlayHistory.list(context)) }
 
     // 每次切到新歌就落一条历史，这个列表同时供发现页横滑和我的页统计用
@@ -66,6 +73,8 @@ fun AppScaffold(
 
     // 搜索页是覆盖式页面，返回键必须先退搜索页，而不是直接退 App
     BackHandler(enabled = searchOpen) { searchOpen = false }
+    BackHandler(enabled = loginSpec != null) { loginSpec = null; sourcesVersion++ }
+    BackHandler(enabled = sourcesOpen && loginSpec == null) { sourcesOpen = false }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -106,6 +115,7 @@ fun AppScaffold(
                     else -> MineScreen(
                         history = history,
                         onPlay = onPlay,
+                        onOpenSources = { sourcesOpen = true },
                         onOpenDiscover = { tab = AppTab.Discover },
                         onClearHistory = {
                             PlayHistory.clear(context)
@@ -136,6 +146,25 @@ fun AppScaffold(
                         // 点「音乐」时如果正在播放，直接进全屏播放页，和汽水一致
                         if (selected == AppTab.Music && state.current != null) onExpand()
                     },
+                )
+            }
+        }
+
+        // 音源中心与内嵌登录页做成覆盖层，进来就压住主页面
+        if (loginSpec != null) {
+            Box(Modifier.fillMaxSize().zIndex(2.5f)) {
+                LoginWebViewScreen(
+                    spec = loginSpec!!,
+                    onBack = { loginSpec = null; sourcesVersion++ },
+                    onCaptured = { sourcesVersion++ },
+                )
+            }
+        } else if (sourcesOpen) {
+            Box(Modifier.fillMaxSize().zIndex(2f)) {
+                SourcesScreen(
+                    version = sourcesVersion,
+                    onBack = { sourcesOpen = false },
+                    onOpenLogin = { loginSpec = it },
                 )
             }
         }

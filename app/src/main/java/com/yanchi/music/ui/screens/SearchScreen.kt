@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.yanchi.music.data.model.Song
+import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.UiState
 import com.yanchi.music.ui.components.SearchField
 import com.yanchi.music.ui.components.SongRow
@@ -100,7 +101,7 @@ fun SearchScreen(
 
             state.results.isEmpty() -> Column(modifier = Modifier.fillMaxWidth().padding(top = 30.dp)) {
                 Text(
-                    text = "搜一首歌，四源一起找",
+                    text = "搜一首歌，${SourceRegistry.all().size} 个源一起找",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )

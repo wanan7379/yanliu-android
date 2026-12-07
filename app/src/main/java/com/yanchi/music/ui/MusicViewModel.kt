@@ -11,9 +11,13 @@ import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.data.source.SourceRegistry
+import com.yanchi.music.core.source.SourceToggle
+import com.yanchi.music.data.source.audius.AudiusSource
 import com.yanchi.music.data.source.bilibili.BilibiliSource
+import com.yanchi.music.data.source.buguyy.BuguyySource
 import com.yanchi.music.data.source.kuwo.KuwoSource
 import com.yanchi.music.data.source.migu.MiguSource
+import com.yanchi.music.data.source.mitu.MituSource
 import com.yanchi.music.data.source.netease.NeteaseSource
 import com.yanchi.music.player.PlayQueueState
 import com.yanchi.music.player.PlayerHolder
@@ -48,12 +52,15 @@ data class UiState(
 )
 
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
-    /** 顺序即优先级：网易云 > 酷我 > 咪咕 > B站 */
+    /** 顺序即优先级：网易云 > 酷我 > 咪咕 > QQMP3 > buguyy > B站 > Audius */
     private val sources: List<MusicSource> = listOf(
         NeteaseSource(),
         KuwoSource(),
         MiguSource(),
+        MituSource(),
+        BuguyySource(),
         BilibiliSource(),
+        AudiusSource(),
     ).also { list -> list.forEach { SourceRegistry.register(it) } }
 
     private val _state = MutableStateFlow(UiState())
@@ -74,9 +81,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         if (q.isBlank()) return
         update { it.copy(loading = true, message = null) }
         viewModelScope.launch {
+            // 音源中心里被关掉的源不参与搜索
+            val active = sources.filter { SourceToggle.isEnabled(it.id) }
             val outcomes = runCatching {
                 coroutineScope {
-                    sources.map { src ->
+                    active.map { src ->
                         async(Dispatchers.IO) {
                             runCatching {
                                 src.search(q, size = if (src.id == "netease") 20 else 12)
@@ -88,7 +97,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
             // 异常不能被吞掉：区分「请求失败」与「确实没搜到」，也把原因写进日志
             outcomes.forEachIndexed { i, r ->
-                val srcId = sources[i].id
+                val srcId = active[i].id
                 val err = r.exceptionOrNull()
                 if (err != null) {
                     android.util.Log.w("YanTing", "search $srcId 失败", err)
@@ -121,15 +130,19 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
      * 补到一条刷一条，列表先出来、时长随后填上，不阻塞搜索。
      */
     private fun fillMissingDurations(list: List<Song>) {
+        // 按源配额补：mitu/buguyy 要现解析才能反推时长，全量补会把搜索后的网络占满
         val missing = list.filter { it.durationMs <= 0L }
+            .groupBy { it.sourceId }
+            .flatMap { (_, songs) -> songs.take(12) }
         if (missing.isEmpty()) return
         viewModelScope.launch {
             missing.chunked(4).forEach { chunk ->
                 chunk.map { song ->
                     async(Dispatchers.IO) {
                         val source = SourceRegistry.byId(song.sourceId) ?: return@async null
-                        val ms = runCatching { source.enrichDuration(song) }.getOrNull()
-                            ?: return@async null
+                        val result = runCatching { source.enrichDuration(song) }
+                        android.util.Log.i("YanTing", "fill ${song.sourceId}/${song.extra} -> ${result.getOrNull() ?: -1} ${result.exceptionOrNull()?.let { " err=" + it } ?: ""}")
+                        val ms = result.getOrNull() ?: return@async null
                         Triple(song.sourceId, song.id, ms)
                     }
                 }.awaitAll().filterNotNull().forEach { (sourceId, id, ms) ->
@@ -300,11 +313,22 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val dur = c.duration
                 update {
+                    val cur = it.current
+                    val needPatch = dur > 0 && cur != null && cur.durationMs <= 0
+                    val patched = if (needPatch) cur!!.copy(durationMs = dur) else cur
                     it.copy(
                         isPlaying = c.isPlaying,
                         positionMs = c.currentPosition.coerceAtLeast(0),
                         // 时长未知时保留曲目元数据里的时长，避免进度条与时间跳成 0:00
                         durationMs = if (dur > 0) dur else it.durationMs,
+                        current = patched,
+                        // 播放器一拿到真实时长就回写到列表/队列，列表里的 --:-- 跟着消失
+                        results = if (needPatch) it.results.map { s ->
+                            if (s.sourceId == cur!!.sourceId && s.id == cur.id) s.copy(durationMs = dur) else s
+                        } else it.results,
+                        queue = if (needPatch) it.queue.map { s ->
+                            if (s.sourceId == cur!!.sourceId && s.id == cur.id) s.copy(durationMs = dur) else s
+                        } else it.queue,
                     )
                 }
                 delay(500)

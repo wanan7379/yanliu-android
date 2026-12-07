@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.yanchi.music.data.model.Song
+import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.theme.Palette
 
 /**
@@ -91,7 +92,7 @@ fun DiscoverScreen(
 
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "网易云 · 酷我 · 咪咕 · B站，四源一起搜",
+            text = "${SourceRegistry.all().size} 个源一起搜：网易云 · 酷我 · 咪咕 · QQMP3 · buguyy · B站 · Audius",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -135,7 +136,7 @@ fun DiscoverScreen(
                     )
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        text = "搜歌名或歌手，四源实时解析",
+                        text = "搜歌名或歌手，多源实时解析",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.62f),
                     )
