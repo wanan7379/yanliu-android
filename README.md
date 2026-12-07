@@ -31,8 +31,10 @@ ui/MusicViewModel 状态与用例
 ```bash
 export JAVA_HOME=~/toolchain/jdk-17.0.21.1+2
 export ANDROID_HOME=~/toolchain/android-sdk
-~/toolchain/gradle-8.13/bin/gradle assembleDebug
+~/toolchain/gradle-9.9.3/bin/gradle assembleDebug
 ```
+
+工具链基线：AGP 9.5.3（AGP 9 起 Kotlin 支持内置，不再挂 `kotlin-android` 插件）、Gradle 9.9.3、compileSdk 37.2、build-tools 37.0.0。
 
 产物：`app/build/outputs/apk/debug/app-debug.apk`
 
