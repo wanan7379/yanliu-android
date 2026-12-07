@@ -1,0 +1,55 @@
+package com.yanchi.music.player
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+
+object PlayerHolder {
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+
+    suspend fun controller(context: Context): MediaController {
+        controllerFuture?.let { future ->
+            if (future.isDone && !future.isCancelled) return future.get()
+        }
+        val appContext = context.applicationContext
+        val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
+        val future = MediaController.Builder(appContext, token).buildAsync()
+        controllerFuture = future
+        return suspendCancellableCoroutine { cont ->
+            future.addListener({
+                try {
+                    cont.resume(future.get())
+                } catch (t: Throwable) {
+                    cont.resumeWith(Result.failure(t))
+                }
+            }, MoreExecutors.directExecutor())
+        }
+    }
+
+    fun play(controller: MediaController, url: String, title: String, artist: String, cover: String?) {
+        val metadata = MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(artist)
+            .setArtworkUri(cover?.let { android.net.Uri.parse(it) })
+            .build()
+        val item = MediaItem.Builder()
+            .setUri(url)
+            .setMediaMetadata(metadata)
+            .build()
+        controller.setMediaItem(item)
+        controller.prepare()
+        controller.play()
+    }
+
+    fun release() {
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+    }
+}

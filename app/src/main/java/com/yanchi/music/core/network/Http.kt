@@ -1,0 +1,31 @@
+package com.yanchi.music.core.network
+
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import java.util.concurrent.TimeUnit
+
+object Http {
+    const val UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+
+    val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .addInterceptor(DefaultHeaders)
+            .build()
+    }
+
+    private object DefaultHeaders : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val req = chain.request().newBuilder()
+                .header("User-Agent", UA)
+                .header("Accept", "*/*")
+                .header("Accept-Language", "zh-CN,zh;q=0.9")
+                .build()
+            return chain.proceed(req)
+        }
+    }
+}

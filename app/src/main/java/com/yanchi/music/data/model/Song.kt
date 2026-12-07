@@ -1,0 +1,60 @@
+package com.yanchi.music.data.model
+
+/** 音质档位，order 越大越好；解析时从高到低降级尝试 */
+enum class Quality(val label: String, val rank: Int) {
+    JYMASTER("臻音", 7),
+    HIRES("Hi-Res", 6),
+    LOSSLESS("无损", 5),
+    DOLBY("杜比", 4),
+    EXHIGH("极高", 3),
+    HIGH("较高", 2),
+    STANDARD("标准", 1);
+
+    /** 网易云的 level 名 */
+    fun neteaseLevel(): String = when (this) {
+        JYMASTER -> "jymaster"
+        HIRES -> "hires"
+        LOSSLESS -> "lossless"
+        DOLBY -> "dolby"
+        EXHIGH -> "exhigh"
+        HIGH -> "higher"
+        STANDARD -> "standard"
+    }
+
+    companion object {
+        /** 从高到低的降级顺序，排除 dolby（需要 mp4 容器，播放器另作处理） */
+        val fallbackChain: List<Quality> = listOf(JYMASTER, HIRES, LOSSLESS, EXHIGH, HIGH, STANDARD)
+    }
+}
+
+data class Song(
+    val id: String,
+    val sourceId: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val coverUrl: String?,
+    val durationMs: Long,
+) {
+    val durationLabel: String
+        get() {
+            val totalSec = durationMs / 1000
+            val m = totalSec / 60
+            val s = totalSec % 60
+            return "%d:%02d".format(m, s)
+        }
+}
+
+/** 解析出来的可播放流 */
+data class StreamInfo(
+    val url: String,
+    val quality: Quality,
+    val sizeBytes: Long,
+    val format: String,
+)
+
+sealed interface SourceError {
+    data class Unavailable(val reason: String) : SourceError
+    data class Network(val cause: Throwable) : SourceError
+    data class Unknown(val cause: Throwable) : SourceError
+}
