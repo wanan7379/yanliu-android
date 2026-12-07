@@ -1,104 +1,168 @@
 package com.yanchi.music.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.ui.theme.Palette
+import com.yanchi.music.ui.theme.PlayerPalette
 
+/**
+ * 沉浸式播放页。版式对齐汽水音乐：封面做背景虚化、大封面居中、信息左对齐、控制在底部。
+ * 上下滑动切歌（上滑下一首、下滑上一首）。
+ */
 @Composable
 fun PlayerScreen(
     song: Song,
+    index: Int,
+    total: Int,
     quality: Quality?,
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
     onToggle: () -> Unit,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
     onSeek: (Float) -> Unit,
     onCollapse: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val bg = Brush.verticalGradient(
-        listOf(
-            Palette.Ink,
-            Palette.InkElevated,
-            Palette.Amber.copy(alpha = 0.10f),
-            Palette.Ink,
-        )
-    )
-    Box(
-        modifier = Modifier
+    val swipeThreshold = with(LocalDensity.current) { 90.dp.toPx() }
+    var dragAccum by remember(song.id) { mutableFloatStateOf(0f) }
+
+    BoxWithConstraints(
+        modifier = modifier
             .fillMaxSize()
-            .background(bg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(PlayerPalette.Base)
+            .pointerInput(song.id) {
+                detectVerticalDragGestures(
+                    onDragEnd = {
+                        if (dragAccum <= -swipeThreshold) onNext()
+                        else if (dragAccum >= swipeThreshold) onPrev()
+                        dragAccum = 0f
+                    },
+                    onDragCancel = { dragAccum = 0f },
+                    onVerticalDrag = { _, dy -> dragAccum += dy },
+                )
+            },
     ) {
-        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+        val coverSize = minOf(maxWidth - 56.dp, maxHeight * 0.42f)
+
+        // 背景：封面虚化 + 深色压暗，保证文字始终可读
+        AsyncImage(
+            model = song.coverUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alpha = 0.5f,
+            modifier = Modifier.fillMaxSize().blur(64.dp),
+        )
+        Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(
+                        PlayerPalette.BaseTop.copy(alpha = 0.78f),
+                        PlayerPalette.Base.copy(alpha = 0.94f),
+                        PlayerPalette.Base,
+                    )
+                )
+            )
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onCollapse) {
+                IconButton(onClick = onCollapse, modifier = Modifier.offset(-8.dp, 0.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = "收起",
-                        tint = Palette.TextMain,
+                        tint = PlayerPalette.TextPrimary,
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "正在播放",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Palette.TextSub,
-                )
-                Spacer(Modifier.weight(1f))
-                Spacer(Modifier.size(48.dp))
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "正在播放",
+                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                        color = PlayerPalette.TextSecondary,
+                    )
+                    if (total > 0) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "${index + 1} / $total",
+                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                            color = PlayerPalette.TextTertiary,
+                        )
+                    }
+                }
+                Spacer(Modifier.size(40.dp))
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.weight(1f))
 
+            // 大封面
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(300.dp)
-                    .clip(RoundedCornerShape(32.dp))
-                    .background(Palette.InkCard),
+                    .align(Alignment.CenterHorizontally)
+                    .size(coverSize)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF1A1C26)),
             ) {
                 AsyncImage(
                     model = song.coverUrl,
@@ -108,12 +172,17 @@ fun PlayerScreen(
                 )
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(26.dp))
 
+            // 信息区，左对齐（汽水是左对齐而不是居中）
             Text(
                 text = song.title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = Palette.TextMain,
+                style = androidx.compose.material3.MaterialTheme.typography.headlineMedium.copy(
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Black,
+                    lineHeight = 34.sp,
+                ),
+                color = PlayerPalette.TextPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -121,80 +190,163 @@ fun PlayerScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = song.artist,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Palette.TextSub,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+                    color = PlayerPalette.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (quality != null) {
-                    Spacer(Modifier.size(10.dp))
+                    Spacer(Modifier.size(8.dp))
                     Text(
                         text = quality.label,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
                         color = Palette.Amber,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Palette.Amber.copy(alpha = 0.14f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Palette.Amber.copy(alpha = 0.16f))
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
                     )
                 }
             }
 
             Spacer(Modifier.weight(1f))
 
+            // 进度 + 时间
+            val fraction = if (durationMs > 0) {
+                (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+            } else 0f
             var dragging by remember { mutableFloatStateOf(-1f) }
-            val fraction = when {
-                dragging >= 0f -> dragging
-                durationMs > 0 -> (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
-                else -> 0f
+            var trackWidth by remember { mutableIntStateOf(0) }
+            val shown = if (dragging >= 0f) dragging else fraction
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .onSizeChanged { trackWidth = it.width }
+                    .pointerInput(durationMs) {
+                        detectTapGestures { offset: Offset ->
+                            if (trackWidth > 0) onSeek((offset.x / trackWidth).coerceIn(0f, 1f))
+                        }
+                    }
+                    .pointerInput(durationMs) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                if (trackWidth > 0) dragging = (offset.x / trackWidth).coerceIn(0f, 1f)
+                            },
+                            onDragEnd = {
+                                if (dragging >= 0f) onSeek(dragging)
+                                dragging = -1f
+                            },
+                            onDragCancel = { dragging = -1f },
+                            onHorizontalDrag = { change, _ ->
+                                if (trackWidth > 0) {
+                                    dragging = (change.position.x / trackWidth).coerceIn(0f, 1f)
+                                }
+                            },
+                        )
+                    },
+            contentAlignment = Alignment.CenterStart,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(PlayerPalette.Hairline),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(shown)
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(Palette.Amber),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .offset(x = 5.dp)
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(Palette.Amber),
+                    )
+                }
             }
-            Slider(
-                value = fraction,
-                onValueChange = { dragging = it },
-                onValueChangeFinished = {
-                    if (dragging >= 0f) onSeek(dragging)
-                    dragging = -1f
-                },
-                colors = SliderDefaults.colors(
-                    thumbColor = Palette.Amber,
-                    activeTrackColor = Palette.Amber,
-                    inactiveTrackColor = Palette.TextSub.copy(alpha = 0.25f),
-                ),
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatMs((durationMs * fraction).toLong()), style = MaterialTheme.typography.labelSmall, color = Palette.TextSub)
-                Text(formatMs(durationMs), style = MaterialTheme.typography.labelSmall, color = Palette.TextSub)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = formatDuration((durationMs * shown).toLong()),
+                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                    color = PlayerPalette.TextTertiary,
+                )
+                Text(
+                    text = formatDuration(durationMs),
+                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                    color = PlayerPalette.TextTertiary,
+                )
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(18.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
-                    onClick = onToggle,
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(Palette.Amber),
+                    onClick = onPrev,
+                    modifier = Modifier.size(56.dp),
                 ) {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Palette.Ink,
-                        modifier = Modifier.size(34.dp),
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "上一首",
+                        tint = PlayerPalette.TextSecondary,
+                        modifier = Modifier.size(32.dp),
+                    )
+                }
+                Spacer(Modifier.size(20.dp))
+                Box(
+                    modifier = Modifier
+                        .size(68.dp)
+                        .clip(CircleShape)
+                        .background(Palette.Amber),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconButton(onClick = onToggle, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "暂停" else "播放",
+                            tint = Color(0xFF15161C),
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.size(20.dp))
+                IconButton(
+                    onClick = onNext,
+                    modifier = Modifier.size(56.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "下一首",
+                        tint = PlayerPalette.TextSecondary,
+                        modifier = Modifier.size(32.dp),
                     )
                 }
             }
-            Spacer(Modifier.height(28.dp))
         }
     }
 }
 
-private fun formatMs(ms: Long): String {
-    val total = (ms / 1000).coerceAtLeast(0)
-    return "%d:%02d".format(total / 60, total % 60)
+/** 只有真超过一小时才显示小时位，避免出现 "3:55:04" 这种误导性结果 */
+internal fun formatDuration(ms: Long): String {
+    if (ms <= 0L || ms > 24L * 60 * 60 * 1000) return "0:00"
+    val totalSec = ms / 1000
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }

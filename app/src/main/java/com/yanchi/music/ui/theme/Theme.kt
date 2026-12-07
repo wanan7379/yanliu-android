@@ -26,6 +26,16 @@ object Palette {
     val MistTextSub = Color(0xFF6B6F80)
 }
 
+/** 播放页固定走沉浸式深色，不跟随系统浅色主题（与汽水音乐一致） */
+object PlayerPalette {
+    val Base = Color(0xFF07080F)
+    val BaseTop = Color(0xFF141520)
+    val TextPrimary = Color(0xFFF6F7FB)
+    val TextSecondary = Color(0xFF9298AB)
+    val TextTertiary = Color(0xFF5D6274)
+    val Hairline = Color(0xFF2A2D3A)
+}
+
 private val DarkScheme = darkColorScheme(
     primary = Palette.Amber,
     onPrimary = Color(0xFF1A1500),

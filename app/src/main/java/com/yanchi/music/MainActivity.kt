@@ -28,6 +28,8 @@ class MainActivity : ComponentActivity() {
                     onSeek = vm::seekTo,
                     onExpand = { vm.expandPlayer(true) },
                     onCollapse = { vm.expandPlayer(false) },
+                    onNext = vm::next,
+                    onPrev = vm::prev,
                 )
             }
         }

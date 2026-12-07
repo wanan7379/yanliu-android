@@ -30,6 +30,8 @@ data class UiState(
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val playerExpanded: Boolean = false,
+    val queue: List<Song> = emptyList(),
+    val queueIndex: Int = -1,
 )
 
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
@@ -69,12 +71,42 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 搜索结果即播放队列，点哪首就从哪首开始，上一首/下一首在队列内走 */
     fun play(song: Song) {
-        update { it.copy(resolvingId = song.id, message = null) }
+        val list = _state.value.results.takeIf { it.isNotEmpty() } ?: listOf(song)
+        val idx = list.indexOfFirst { it.id == song.id }.takeIf { it >= 0 } ?: 0
+        load(list, idx)
+    }
+
+    fun next() {
+        val s = _state.value
+        if (s.queueIndex + 1 < s.queue.size) load(s.queue, s.queueIndex + 1)
+    }
+
+    fun prev() {
+        val s = _state.value
+        if (s.queueIndex - 1 >= 0) load(s.queue, s.queueIndex - 1)
+    }
+
+    private fun load(queue: List<Song>, index: Int) {
+        val song = queue.getOrNull(index) ?: return
+        update {
+            it.copy(
+                resolvingId = song.id,
+                message = null,
+                queue = queue,
+                queueIndex = index,
+            )
+        }
         viewModelScope.launch {
             val info = runCatching { source.resolveStream(song) }.getOrNull()
             if (info == null) {
-                update { it.copy(resolvingId = null, message = "该曲目暂不可用（版权或需要登录凭证）") }
+                update {
+                    it.copy(
+                        resolvingId = null,
+                        message = "《${song.title}》暂不可用（版权或需要登录凭证）",
+                    )
+                }
                 return@launch
             }
             val ctx = getApplication<Application>()
@@ -89,6 +121,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     isPlaying = true,
                     positionMs = 0,
                     durationMs = song.durationMs,
+                    message = null,
                 )
             }
             startTicker()
@@ -102,8 +135,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     fun seekTo(fraction: Float) {
         val c = controller ?: return
-        val dur = c.duration
-        if (dur > 0) c.seekTo((dur * fraction).toLong())
+        val dur = c.duration.takeIf { it > 0 } ?: _state.value.durationMs
+        if (dur > 0) c.seekTo((dur * fraction).coerceIn(0f, 1f).toLong())
     }
 
     fun expandPlayer(expanded: Boolean) = update { it.copy(playerExpanded = expanded) }
@@ -113,11 +146,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         ticker = viewModelScope.launch {
             while (true) {
                 val c = controller ?: break
+                val dur = c.duration
                 update {
                     it.copy(
                         isPlaying = c.isPlaying,
                         positionMs = c.currentPosition.coerceAtLeast(0),
-                        durationMs = c.duration.coerceAtLeast(0),
+                        // 时长未知时保留歌曲元数据里的时长，避免进度条与时间显示跳成 0:00
+                        durationMs = if (dur > 0) dur else it.durationMs,
                     )
                 }
                 delay(500)

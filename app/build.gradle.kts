@@ -14,8 +14,8 @@ android {
         applicationId = "com.yanchi.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0-20261207"
+        versionCode = 2
+        versionName = "0.2.0-202612072033"
     }
 
     buildTypes {
