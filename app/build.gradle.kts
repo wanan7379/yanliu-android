@@ -9,7 +9,7 @@ plugins {
 }
 
 /** 版本号规则：小功能 x.x.x 自增；新功能 x.x.0；大版本 x.0.0。后缀拼接构建时间。 */
-val appVersionName = "0.6.2-" + SimpleDateFormat("yyyyMMddHHmm").format(Date())
+val appVersionName = "0.6.3-" + SimpleDateFormat("yyyyMMddHHmm").format(Date())
 
 val keystoreProps = Properties().apply {
     val file = rootProject.file("keystore.properties")
@@ -37,7 +37,7 @@ android {
         applicationId = "com.yanchi.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 14
+        versionCode = 15
         versionName = appVersionName
     }
 

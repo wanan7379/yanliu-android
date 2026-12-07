@@ -49,6 +49,10 @@ import com.yanchi.music.core.auth.TokenStore
 import kotlinx.coroutines.delay
 import java.util.concurrent.ConcurrentHashMap
 
+private const val DESKTOP_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+        "Chrome/134.0.0.0 Safari/537.36"
+
 private const val MOBILE_UA =
     "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) " +
         "Chrome/120.0.0.0 Mobile Safari/537.36"
@@ -78,6 +82,7 @@ fun LoginWebViewScreen(
     // 页面自检：网页里到底是什么（标题、有没有密码框、有没有「登录」字样），
     // 用来区分「这是登录页」和「这是导流下载页」——WebView 内容不进 uiautomator，只能这样看
     var pageInfo by remember { mutableStateOf("页面加载中…") }
+    var usingDesktop by remember(spec) { mutableStateOf(spec.desktopUa) }
 
     val seenHeaders = remember { ConcurrentHashMap<String, String>() }
     val seenStorage = remember { ConcurrentHashMap<String, String>() }
@@ -199,12 +204,30 @@ fun LoginWebViewScreen(
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        pageInfo,
+                        "${if (usingDesktop) "桌面 UA" else "移动 UA"} · $pageInfo",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
                 }
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "UA",
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.clip(CircleShape).clickable {
+                            // 站点行为会变，让 UA 现场可切，切完立即重载
+                            usingDesktop = !usingDesktop
+                            webView?.settings?.userAgentString =
+                                if (usingDesktop) DESKTOP_UA else MOBILE_UA
+                            webView?.reload()
+                        }.padding(8.dp),
+                    )
+                }
+                Spacer(Modifier.size(8.dp))
                 Box(
                     Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
@@ -225,7 +248,7 @@ fun LoginWebViewScreen(
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         // 内嵌浏览器的 UA 统一走移动端：多数站点桌面 UA 会被导到「去下载 App」的落地页，
                         // 移动 UA 才会给出真正的登录表单。
-                        settings.userAgentString = MOBILE_UA
+                        settings.userAgentString = if (spec.desktopUa) DESKTOP_UA else MOBILE_UA
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true

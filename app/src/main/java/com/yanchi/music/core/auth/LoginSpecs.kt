@@ -18,6 +18,11 @@ data class LoginSpec(
     val requiredKeys: List<String>,
     /** 界面上提示用户要注意的地方 */
     val note: String = "",
+    /**
+     * true = 用桌面 UA。抖音/汽水这类「移动 UA 会被导去下载 App」的页必须用桌面，
+     * 否则 Android WebView 拿到的是空壳导流页。
+     */
+    val desktopUa: Boolean = true,
 )
 
 object LoginSpecs {
