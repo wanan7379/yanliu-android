@@ -103,7 +103,8 @@ class MituSource : MusicSource {
                 quality = if (streamUrl.contains(".flac")) Quality.LOSSLESS else Quality.EXHIGH,
                 sizeBytes = parseHumanSize(data["size"]?.jsonPrimitive?.contentOrNull),
                 format = if (streamUrl.contains(".flac")) "flac" else "mp3",
-                headers = mapOf("User-Agent" to Http.UA, "Referer" to baseReferer),
+                headers = if (url.toString().contains("kuwo.cn")) mapOf("User-Agent" to Http.UA)
+                else mapOf("User-Agent" to Http.UA, "Referer" to baseReferer),
             )
         }
 

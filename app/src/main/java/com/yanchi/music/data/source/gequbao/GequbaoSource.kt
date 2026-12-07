@@ -151,7 +151,8 @@ class GequbaoSource : MusicSource {
                 quality = Quality.STANDARD,
                 sizeBytes = 0L,
                 format = if (streamUrl.contains(".flac")) "flac" else "mp3",
-                headers = mapOf("User-Agent" to Http.UA, "Referer" to home),
+                // 酷我CDN(kw-lv.kuwo.cn)带 Referer 会直接 403，只留 UA
+                headers = mapOf("User-Agent" to Http.UA),
             )
         }
 

@@ -102,7 +102,8 @@ class BuguyySource : MusicSource {
                 quality = if (streamUrl.contains(".flac")) Quality.LOSSLESS else Quality.EXHIGH,
                 sizeBytes = 0L,
                 format = if (streamUrl.contains(".flac")) "flac" else "mp3",
-                headers = mapOf("User-Agent" to Http.UA, "Referer" to home),
+                headers = if (url.toString().contains("kuwo.cn")) mapOf("User-Agent" to Http.UA)
+                else mapOf("User-Agent" to Http.UA, "Referer" to home),
             )
         }
 
