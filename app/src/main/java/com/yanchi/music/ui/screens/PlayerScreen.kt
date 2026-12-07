@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
@@ -30,9 +33,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,6 +57,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.yanchi.music.core.lyrics.LrcParser
+import com.yanchi.music.core.lyrics.LyricLine
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.ui.theme.Palette
@@ -75,10 +82,13 @@ fun PlayerScreen(
     onPrev: () -> Unit,
     onSeek: (Float) -> Unit,
     onCollapse: () -> Unit,
+    lyrics: List<LyricLine> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val swipeThreshold = with(LocalDensity.current) { 90.dp.toPx() }
     var dragAccum by remember(song.id) { mutableFloatStateOf(0f) }
+    var showLyrics by remember(song.id) { mutableStateOf(false) }
+    val hasLyrics = lyrics.isNotEmpty()
 
     BoxWithConstraints(
         modifier = modifier
@@ -156,20 +166,34 @@ fun PlayerScreen(
 
             Spacer(Modifier.weight(1f))
 
-            // 大封面
+            // 大封面 / 歌词，点一下互相切换（有歌词才可切）
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .size(coverSize)
+                    .fillMaxWidth()
+                    .height(coverSize)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFF1A1C26)),
+                    .background(Color(0xFF1A1C26))
+                    .pointerInput(song.id, hasLyrics) {
+                        detectTapGestures(onTap = { if (hasLyrics) showLyrics = !showLyrics })
+                    },
             ) {
-                AsyncImage(
-                    model = song.coverUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                if (showLyrics && hasLyrics) {
+                    LyricsPanel(
+                        lines = lyrics,
+                        positionMs = positionMs,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                    )
+                } else {
+                    AsyncImage(
+                        model = song.coverUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
 
             Spacer(Modifier.height(26.dp))
@@ -208,6 +232,14 @@ fun PlayerScreen(
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                     )
                 }
+            }
+            if (hasLyrics) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (showLyrics) "点封面回到封面" else "点封面看歌词",
+                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                    color = PlayerPalette.TextTertiary,
+                )
             }
 
             Spacer(Modifier.weight(1f))
@@ -337,6 +369,40 @@ fun PlayerScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+/** 歌词面板：当前行琥珀色加粗，其余暗色，随播放位置自动滚动 */
+@Composable
+private fun LyricsPanel(
+    lines: List<LyricLine>,
+    positionMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    val current = LrcParser.indexAt(lines, positionMs)
+    LaunchedEffect(current) {
+        if (current >= 0) listState.animateScrollToItem((current - 2).coerceAtLeast(0))
+    }
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 40.dp),
+    ) {
+        itemsIndexed(lines) { i, line ->
+            val active = i == current
+            Text(
+                text = line.text,
+                fontSize = if (active) 17.sp else 14.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                color = if (active) Palette.Amber else PlayerPalette.TextTertiary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 7.dp),
+            )
         }
     }
 }

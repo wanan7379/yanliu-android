@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.session.MediaController
+import com.yanchi.music.core.lyrics.LrcParser
+import com.yanchi.music.core.lyrics.LyricLine
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -12,6 +14,7 @@ import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.data.source.kuwo.KuwoSource
 import com.yanchi.music.data.source.migu.MiguSource
 import com.yanchi.music.data.source.netease.NeteaseSource
+import com.yanchi.music.player.PlayQueueState
 import com.yanchi.music.player.PlayerHolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +42,7 @@ data class UiState(
     val playerExpanded: Boolean = false,
     val queue: List<Song> = emptyList(),
     val queueIndex: Int = -1,
+    val lyrics: List<LyricLine> = emptyList(),
 )
 
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
@@ -54,6 +58,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     private var controller: MediaController? = null
     private var ticker: Job? = null
+    private var lyricJob: Job? = null
 
     private fun update(block: (UiState) -> UiState) {
         _state.value = block(_state.value)
@@ -117,6 +122,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 queueIndex = index,
             )
         }
+        // 同步给 MediaSession 一侧，通知卡才会出现「下一首」，点它走这里的解析链路
+        PlayQueueState.update(queue, index, next = { next() }, prev = { prev() })
         viewModelScope.launch {
             val resolved = resolveWithFallback(song)
             if (resolved == null) {
@@ -147,6 +154,23 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             startTicker()
+            loadLyrics(matched)
+        }
+    }
+
+    /**
+     * 歌词只对当前曲目取，且跟随曲目切换重新拉。拿不到就留空，界面自动隐藏歌词入口。
+     * 目前网易云、咪咕有歌词实现，酷我返回 null。
+     */
+    private fun loadLyrics(song: Song) {
+        lyricJob?.cancel()
+        update { it.copy(lyrics = emptyList()) }
+        lyricJob = viewModelScope.launch {
+            val raw = runCatching {
+                SourceRegistry.byId(song.sourceId)?.lyric(song)
+            }.getOrNull()
+            val lines = withContext(Dispatchers.Default) { LrcParser.parse(raw) }
+            if (lines.isNotEmpty()) update { it.copy(lyrics = lines) }
         }
     }
 
@@ -209,6 +233,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         ticker?.cancel()
+        lyricJob?.cancel()
         super.onCleared()
     }
 }

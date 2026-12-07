@@ -175,6 +175,7 @@ fun HomeScreen(
                     onPrev = onPrev,
                     onSeek = onSeek,
                     onCollapse = onCollapse,
+                    lyrics = state.lyrics,
                 )
             }
         }
