@@ -9,7 +9,7 @@ plugins {
 }
 
 /** 版本号规则：小功能 x.x.x 自增；新功能 x.x.0；大版本 x.0.0。后缀拼接构建时间。 */
-val appVersionName = "0.5.0-" + SimpleDateFormat("yyyyMMddHHmm").format(Date())
+val appVersionName = "0.6.0-" + SimpleDateFormat("yyyyMMddHHmm").format(Date())
 
 val keystoreProps = Properties().apply {
     val file = rootProject.file("keystore.properties")
@@ -37,7 +37,7 @@ android {
         applicationId = "com.yanchi.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 11
+        versionCode = 12
         versionName = appVersionName
     }
 
@@ -94,6 +94,7 @@ dependencies {
     implementation("androidx.media3:media3-session:1.11.1")
 
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("org.jsoup:jsoup:1.21.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 

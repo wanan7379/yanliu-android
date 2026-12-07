@@ -15,6 +15,7 @@ import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.source.audius.AudiusSource
 import com.yanchi.music.data.source.bilibili.BilibiliSource
 import com.yanchi.music.data.source.buguyy.BuguyySource
+import com.yanchi.music.data.source.gequbao.GequbaoSource
 import com.yanchi.music.data.source.kuwo.KuwoSource
 import com.yanchi.music.data.source.migu.MiguSource
 import com.yanchi.music.data.source.mitu.MituSource
@@ -59,6 +60,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         MiguSource(),
         MituSource(),
         BuguyySource(),
+        GequbaoSource(),
         BilibiliSource(),
         AudiusSource(),
     ).also { list -> list.forEach { SourceRegistry.register(it) } }

@@ -3,6 +3,8 @@ package com.yanchi.music.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.core.auth.LoginSpecs
+import com.yanchi.music.core.source.SourceCatalog
 import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.source.SourceRegistry
 
@@ -48,6 +51,42 @@ import com.yanchi.music.data.source.SourceRegistry
  * 音源中心：已接入的源可以单独开关，需登录的源在这儿进内嵌浏览器登录，
  * 登录后 Cookie 落到 CookieStore，源发起请求时按域名取。
  */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CatalogChips() {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        SourceCatalog.all.groupBy { it.group }.forEach { (group, items) ->
+            Text("$group · ${items.size}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items.forEach { entry ->
+                    val done = entry.client in SourceCatalog.implementedClients
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (done) "✓ " else "· ",
+                            fontSize = 11.sp,
+                            color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            entry.name,
+                            fontSize = 11.sp,
+                            color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
 @Composable
 fun SourcesScreen(
     version: Int,
@@ -155,11 +194,17 @@ fun SourcesScreen(
                 }
             }
         }
-        Spacer(Modifier.height(26.dp))
+        Spacer(Modifier.height(30.dp))
+        Text("全清单对照 · ${SourceCatalog.all.size} 个", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground)
+        Spacer(Modifier.height(4.dp))
         Text(
-            "源清单对齐 musicdl 2.14.2：独立平台 28 个 + 第三方聚站 19 个 + 音频/其他 10 个，共 57 个。逐批接入，已接入的都在上面可开关。",
-            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            "对齐 musicdl 2.14.2：平台 28 + 聚站 19 + 其他 10。打勾的是已实现、能直接搜能播的。",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.height(10.dp))
+        CatalogChips()
+        Spacer(Modifier.height(26.dp))
         Spacer(Modifier.height(40.dp))
     }
 }

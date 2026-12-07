@@ -2,6 +2,8 @@ package com.yanchi.music.ui.screens
 
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -13,7 +15,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,11 +45,17 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.auth.LoginSpec
+import com.yanchi.music.core.auth.TokenStore
 import kotlinx.coroutines.delay
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 内嵌浏览器登录页：打开源的官方登录页，用户自己登录，
- * 我们只从 CookieManager 读对应域名的 Cookie，不做任何模拟登录。
+ * 内嵌浏览器登录页，三路取凭据：
+ *  1) Cookie — CookieManager.getCookie（arl / oauth_token / sessionid 这类）
+ *  2) localStorage / sessionStorage — evaluateJavascript 读（token / session 这类）
+ *  3) 请求头 — shouldInterceptRequest 看真实请求里的 Authorization / x-auth-token
+ *
+ * 只读浏览器自己发出的东西，不做模拟登录、不碰密码。
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -57,10 +64,15 @@ fun LoginWebViewScreen(
     onBack: () -> Unit,
     onCaptured: (String) -> Unit,
 ) {
-    val context = LocalContext.current
+    LocalContext.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     var hitKeys by remember { mutableStateOf<List<String>>(emptyList()) }
     var savedHint by remember { mutableStateOf<String?>(null) }
+    var storageCount by remember { mutableStateOf(0) }
+    var headerCount by remember { mutableStateOf(0) }
+
+    val seenHeaders = remember { ConcurrentHashMap<String, String>() }
+    val seenStorage = remember { ConcurrentHashMap<String, String>() }
 
     fun readCookie(): String? = runCatching {
         CookieManager.getInstance().getCookie(spec.cookieHost)
@@ -68,19 +80,41 @@ fun LoginWebViewScreen(
 
     fun refreshHit() {
         val cookie = readCookie()
-        if (cookie.isNullOrBlank()) {
-            hitKeys = emptyList()
-            return
-        }
-        val names = cookie.split(';').map { it.trim().substringBefore('=').trim() }
+        val names = cookie?.split(';')?.map { it.trim().substringBefore('=').trim() } ?: emptyList()
         hitKeys = spec.requiredKeys.filter { it in names }
     }
 
-    // 页面加载后持续看 Cookie 有没有出现关键项，出现就提示可以抓取了
+    fun scanStorage(view: WebView?) {
+        val target = view ?: return
+        target.evaluateJavascript(
+            "(function(){try{var out=[];" +
+                "for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);out.push(k+'='+localStorage.getItem(k));}" +
+                "for(var i=0;i<sessionStorage.length;i++){var k=sessionStorage.key(i);out.push('sess:'+k+'='+sessionStorage.getItem(k));}" +
+                "return out.join('\\n');}catch(e){return '';}})()"
+        ) { raw ->
+            val clean = raw
+                ?.removePrefix("\"")?.removeSuffix("\"")
+                ?.replace("\\n", "\n")?.replace("\\\"", "\"")?.replace("\\\\", "\\")
+                ?: return@evaluateJavascript
+            clean.split('\n').forEach { line ->
+                if (line.isBlank()) return@forEach
+                val idx = line.indexOf('=')
+                if (idx <= 0) return@forEach
+                val k = line.substring(0, idx)
+                val v = line.substring(idx + 1)
+                if (v.length >= 8) seenStorage[k] = v
+            }
+            storageCount = seenStorage.size
+        }
+    }
+
+    // 页面会不断跳，登录态可能在任意时刻写进存储，所以周期性扫
     LaunchedEffect(webView, spec) {
         while (webView != null) {
             refreshHit()
-            delay(1500)
+            headerCount = seenHeaders.size
+            scanStorage(webView)
+            delay(2500)
         }
     }
 
@@ -90,7 +124,6 @@ fun LoginWebViewScreen(
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            // 顶栏
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -113,9 +146,13 @@ fun LoginWebViewScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        if (hitKeys.isEmpty()) "在下方页面完成登录" else "已检测到登录态：" + hitKeys.joinToString(" · "),
+                        if (hitKeys.isEmpty() && storageCount == 0)
+                            "在下方页面完成登录"
+                        else
+                            "Cookie ${hitKeys.size} 项 · 存储 $storageCount 项 · 头 $headerCount 项",
                         fontSize = 12.sp,
-                        color = if (hitKeys.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                        color = if (hitKeys.isEmpty() && storageCount == 0) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.primary,
                     )
                 }
                 Box(
@@ -139,12 +176,27 @@ fun LoginWebViewScreen(
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
-                        settings.loadsImagesAutomatically = true
-                        settings.userAgentString = settings.userAgentString
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 refreshHit()
+                                scanStorage(view)
+                            }
+
+                            // 登录后站点会带 Bearer / x-auth-token 发请求，这里只记下头
+                            override fun shouldInterceptRequest(
+                                view: WebView?, request: WebResourceRequest?,
+                            ): WebResourceResponse? {
+                                val headers = request?.requestHeaders ?: emptyMap()
+                                headers.forEach { (k, v) ->
+                                    val lk = k.lowercase()
+                                    if (lk == "authorization" || lk == "x-auth-token" || lk == "x-csrf-token" ||
+                                        lk == "x-xsrf-token" || lk == "token" || lk == "x-access-token"
+                                    ) {
+                                        if (!v.isNullOrBlank()) seenHeaders[lk] = v
+                                    }
+                                }
+                                return null
                             }
                         }
                         loadUrl(spec.loginUrl)
@@ -153,7 +205,6 @@ fun LoginWebViewScreen(
                 },
             )
 
-            // 底部说明 + 抓取
             Column(
                 Modifier.fillMaxWidth().navigationBarsPadding()
                     .background(MaterialTheme.colorScheme.surface)
@@ -161,13 +212,11 @@ fun LoginWebViewScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (spec.note.isNotBlank()) {
-                    Text(
-                        spec.note, fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text(spec.note, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text(
-                    savedHint ?: if (hitKeys.isEmpty()) "登录成功后点右侧「抓取 Cookie」" else "关键 Cookie 已就位，可以抓取了",
+                    savedHint ?: if (hitKeys.isEmpty() && storageCount == 0)
+                        "登录成功后点下面的按钮" else "已抓到登录态，可以保存了",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -176,19 +225,23 @@ fun LoginWebViewScreen(
                         .background(MaterialTheme.colorScheme.primary)
                         .clickable {
                             val cookie = readCookie()
-                            if (cookie.isNullOrBlank()) {
-                                savedHint = "还没拿到 Cookie，请先完成登录"
+                            if (cookie.isNullOrBlank() && seenStorage.isEmpty() && seenHeaders.isEmpty()) {
+                                savedHint = "还没拿到任何登录态，请先完成登录"
                             } else {
-                                CookieStore.put(spec.cookieHost, cookie)
-                                savedHint = "已保存 ${cookie.length} 字符的登录态"
-                                onCaptured(cookie)
+                                if (!cookie.isNullOrBlank()) CookieStore.put(spec.cookieHost, cookie)
+                                seenStorage.forEach { (k, v) ->
+                                    TokenStore.put(spec.sourceId, "storage", k.removePrefix("sess:"), v)
+                                }
+                                seenHeaders.forEach { (k, v) -> TokenStore.put(spec.sourceId, "header", k, v) }
+                                savedHint = "已保存：Cookie ${cookie?.length ?: 0} 字符 · 存储 ${seenStorage.size} 项 · 头 ${seenHeaders.size} 项"
+                                onCaptured(savedHint!!)
                             }
                         }
                         .padding(vertical = 14.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        "抓取 Cookie 并保存",
+                        "抓取 Cookie / Token 并保存",
                         color = Color(0xFF1A1500), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     )
                 }
