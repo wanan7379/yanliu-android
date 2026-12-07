@@ -23,6 +23,8 @@ data class LoginSpec(
      * 否则 Android WebView 拿到的是空壳导流页。
      */
     val desktopUa: Boolean = true,
+    /** true = 这个源不登录也能用，登录只是解锁更高音质/更全曲库 */
+    val optional: Boolean = false,
 )
 
 object LoginSpecs {
@@ -109,5 +111,49 @@ object LoginSpecs {
         ),
     )
 
+    /** 已接入源里「有账号体系、登录能解锁更多」的，属于可选登录 */
+    val optionalSpecs: List<LoginSpec> = listOf(
+        LoginSpec(
+            sourceId = "netease",
+            displayName = "网易云音乐",
+            loginUrl = "https://music.163.com/#/login",
+            cookieHost = "https://music.163.com",
+            requiredKeys = listOf("MUSIC_U"),
+            note = "网页版扫码/手机号登录，取 MUSIC_U；登录后黑胶/VIP 曲目和更高码率才拿得到",
+            optional = true,
+        ),
+        LoginSpec(
+            sourceId = "kuwo",
+            displayName = "酷我音乐",
+            loginUrl = "https://www.kuwo.cn/",
+            cookieHost = "https://www.kuwo.cn",
+            requiredKeys = listOf("kw_token", "Hm_lvt_cdb524f42f0ce19b169a8071123a4797"),
+            note = "网页版登录取 kw_token；登录后 320k/flac 才有机会",
+            optional = true,
+        ),
+        LoginSpec(
+            sourceId = "migu",
+            displayName = "咪咕音乐",
+            loginUrl = "https://music.migu.cn/v3",
+            cookieHost = "https://music.migu.cn",
+            requiredKeys = listOf("migu_music_sid", "sid", "UID"),
+            note = "网页版登录，取咪咕会话 Cookie；登录后无损/高码率可用",
+            optional = true,
+        ),
+        LoginSpec(
+            sourceId = "bilibili",
+            displayName = "B站",
+            loginUrl = "https://passport.bilibili.com/login",
+            cookieHost = "https://www.bilibili.com",
+            requiredKeys = listOf("SESSDATA"),
+            note = "扫码登录取 SESSDATA；登录后 1080P 音轨/大会员音频才拿得到",
+            optional = true,
+        ),
+    )
+
     fun byId(id: String): LoginSpec? = all.firstOrNull { it.sourceId == id }
+        ?: optionalSpecs.firstOrNull { it.sourceId == id }
+
+    /** 全部（必登 + 可选） */
+    val every: List<LoginSpec> get() = all + optionalSpecs
 }

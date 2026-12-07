@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.auth.LoginSpec
+import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.auth.TokenStore
 import kotlinx.coroutines.delay
 import java.util.concurrent.ConcurrentHashMap
@@ -305,8 +306,10 @@ fun LoginWebViewScreen(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.primary)
                         .clickable {
+                            YLog.i("login", "点击抓取 ${spec.sourceId}")
                             val cookie = readCookie()
                             if (!signedIn()) {
+                                YLog.w("login", "${spec.sourceId} 未检出登录态，Cookie=${cookie?.length ?: 0} 存储=${seenStorage.size} 头=${seenHeaders.size}")
                                 savedHint = "还没拿到登录凭据（要 ${spec.requiredKeys.joinToString(" / ")}），先完成登录"
                             } else {
                                 if (!cookie.isNullOrBlank()) CookieStore.put(spec.cookieHost, cookie)
@@ -315,6 +318,7 @@ fun LoginWebViewScreen(
                                 }
                                 seenHeaders.forEach { (k, v) -> TokenStore.put(spec.sourceId, "header", k, v) }
                                 savedHint = "已保存：Cookie ${cookie?.length ?: 0} 字符 · 存储 ${seenStorage.size} 项 · 头 ${seenHeaders.size} 项"
+                                YLog.i("login", "${spec.sourceId} 保存成功: cookie=${cookie?.length ?: 0} storage=${seenStorage.size} headers=${seenHeaders.size} host=${spec.cookieHost}")
                                 onCaptured(savedHint!!)
                             }
                         }

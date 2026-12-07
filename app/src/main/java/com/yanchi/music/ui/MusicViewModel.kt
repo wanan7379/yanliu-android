@@ -4,8 +4,11 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.session.MediaController
+import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.lyrics.LrcParser
 import com.yanchi.music.core.lyrics.LyricLine
+import com.yanchi.music.data.local.Favorites
+import com.yanchi.music.data.local.SearchHistory
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -15,7 +18,9 @@ import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.source.audius.AudiusSource
 import com.yanchi.music.data.source.bilibili.BilibiliSource
 import com.yanchi.music.data.source.buguyy.BuguyySource
+import com.yanchi.music.data.source.fangpi.FangpiSource
 import com.yanchi.music.data.source.gequbao.GequbaoSource
+import com.yanchi.music.data.source.yinyuedao.YinyuedaoSource
 import com.yanchi.music.data.source.kuwo.KuwoSource
 import com.yanchi.music.data.source.migu.MiguSource
 import com.yanchi.music.data.source.mitu.MituSource
@@ -50,6 +55,7 @@ data class UiState(
     val queueIndex: Int = -1,
     val lyrics: List<LyricLine> = emptyList(),
     val lyricsLoading: Boolean = false,
+    val favorites: Set<String> = emptySet(),
 )
 
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
@@ -61,11 +67,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         MituSource(),
         BuguyySource(),
         GequbaoSource(),
+        FangpiSource(),
+        YinyuedaoSource(),
         BilibiliSource(),
         AudiusSource(),
     ).also { list -> list.forEach { SourceRegistry.register(it) } }
 
-    private val _state = MutableStateFlow(UiState())
+    private val _state = MutableStateFlow(UiState(favorites = Favorites.all()))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var controller: MediaController? = null
@@ -78,9 +86,18 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setQuery(q: String) = update { it.copy(query = q) }
 
+    /** 心形按钮：本机收藏，立即反映到列表 */
+    fun toggleFavorite(song: Song): Boolean {
+        val now = Favorites.toggle(song)
+        update { it.copy(favorites = Favorites.all()) }
+        YLog.i("favorite", "${if (now) "收藏" else "取消收藏"} ${song.title} (${song.sourceId}/${song.id})")
+        return now
+    }
+
     fun search() {
         val q = _state.value.query.trim()
         if (q.isBlank()) return
+        SearchHistory.add(q)
         update { it.copy(loading = true, message = null) }
         viewModelScope.launch {
             // 音源中心里被关掉的源不参与搜索
@@ -101,10 +118,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             outcomes.forEachIndexed { i, r ->
                 val srcId = active[i].id
                 val err = r.exceptionOrNull()
+                val n = r.getOrNull()?.size ?: 0
                 if (err != null) {
-                    android.util.Log.w("YanTing", "search $srcId 失败", err)
+                    YLog.w("search", "$srcId 请求失败: $q", err)
+                } else if (n == 0) {
+                    YLog.w("search", "$srcId 无结果: $q")
                 } else {
-                    android.util.Log.i("YanTing", "search $srcId -> ${r.getOrNull()?.size ?: 0} 条")
+                    YLog.i("search", "$srcId -> $n 条: $q")
                 }
             }
             val anySuccess = outcomes.any { it.isSuccess }
@@ -143,7 +163,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     async(Dispatchers.IO) {
                         val source = SourceRegistry.byId(song.sourceId) ?: return@async null
                         val result = runCatching { source.enrichDuration(song) }
-                        android.util.Log.i("YanTing", "fill ${song.sourceId}/${song.extra} -> ${result.getOrNull() ?: -1} ${result.exceptionOrNull()?.let { " err=" + it } ?: ""}")
+                        val dur = result.getOrNull()
+                        if (result.isFailure) {
+                            YLog.w("duration", "${song.sourceId}/${song.extra} 补时长失败", result.exceptionOrNull())
+                        } else {
+                            YLog.i("duration", "${song.sourceId}/${song.extra} -> $dur")
+                        }
                         val ms = result.getOrNull() ?: return@async null
                         Triple(song.sourceId, song.id, ms)
                     }
@@ -174,6 +199,20 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val list = _state.value.results.takeIf { it.isNotEmpty() } ?: listOf(song)
         val idx = list.indexOfFirst { it.id == song.id }.takeIf { it >= 0 } ?: 0
         load(list, idx)
+    }
+
+    /** 「下一首」按钮：插到当前曲目后面，不打断正在放的这首 */
+    fun enqueueNext(song: Song) {
+        val s = _state.value
+        if (s.queue.isEmpty()) {
+            load(listOf(song), 0)
+            return
+        }
+        val at = (s.queueIndex + 1).coerceIn(0, s.queue.size)
+        val newQueue = s.queue.toMutableList().also { it.add(at, song) }
+        update { it.copy(queue = newQueue) }
+        PlayQueueState.update(newQueue, s.queueIndex, next = { next() }, prev = { prev() })
+        YLog.i("queue", "插入下一首「${song.title}」@ $at")
     }
 
     fun next() {
@@ -246,12 +285,46 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         lyricJob?.cancel()
         update { it.copy(lyrics = emptyList(), lyricsLoading = true) }
         lyricJob = viewModelScope.launch {
-            val raw = runCatching {
-                SourceRegistry.byId(song.sourceId)?.lyric(song)
-            }.getOrNull()
+            val raw = fetchLyricWithFallback(song)
             val lines = withContext(Dispatchers.Default) { LrcParser.parse(raw) }
+            if (raw.isNullOrBlank()) {
+                YLog.w("lyric", "${song.sourceId}/${song.id} 没有拿到歌词")
+            } else if (lines.isEmpty()) {
+                YLog.w("lyric", "${song.sourceId}/${song.id} 拿到 ${raw.length} 字符但解析不出时间戳")
+            } else {
+                YLog.i("lyric", "${song.sourceId}/${song.id} -> ${raw.length} 字符, ${lines.size} 行")
+            }
             update { it.copy(lyrics = lines, lyricsLoading = false) }
         }
+    }
+
+    /**
+     * 歌词：先问曲目自己的源；它没有（酷我、B站、Audius 都不给）就拿「歌名 + 歌手」
+     * 去别的源找同名曲借歌词——这才是「酷我播的歌也有歌词」的关键。
+     */
+    private suspend fun fetchLyricWithFallback(song: Song): String? {
+        SourceRegistry.byId(song.sourceId)?.let { src ->
+            val own = runCatching { src.lyric(song) }.getOrNull()
+            if (!own.isNullOrBlank() && own.contains("[0")) {
+                YLog.i("lyric", "${src.id} 本源歌词命中: ${song.title}")
+                return own
+            }
+        }
+        for (src in sources.filter { it.id != song.sourceId }) {
+            val candidates = runCatching {
+                src.search("${song.title} ${song.artist}".trim(), size = 3)
+            }.getOrDefault(emptyList())
+            val match = candidates.firstOrNull {
+                val t = it.title.trim()
+                t == song.title.trim() || t.startsWith(song.title.trim())
+            } ?: continue
+            val lrc = runCatching { src.lyric(match) }.getOrNull()
+            if (!lrc.isNullOrBlank() && lrc.contains("[0")) {
+                YLog.i("lyric", "跨源借歌词 ${src.id}: ${match.title} / ${match.artist}")
+                return lrc
+            }
+        }
+        return null
     }
 
     /**
@@ -262,7 +335,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val preferred = Quality.EXHIGH
         val primary = SourceRegistry.byId(song.sourceId)
         primary?.let { src ->
-            runCatching { src.resolveStream(song, preferred) }.getOrNull()?.let { return song to it }
+            val r = runCatching { src.resolveStream(song, preferred) }
+            r.getOrNull()?.let {
+                YLog.i("stream", "${src.id} 本源直链 OK: ${it.url.take(80)}")
+                return song to it
+            }
+            YLog.w("stream", "${src.id} 本源取流失败，转跨源: ${song.title}", r.exceptionOrNull())
         }
         for (src in sources.filter { it.id != song.sourceId }) {
             val candidates = runCatching {
@@ -273,7 +351,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     song.title.length >= 2 && it.title.contains(song.title.take(4))
                 }
                 ?: continue
-            val info = runCatching { src.resolveStream(match, preferred) }.getOrNull() ?: continue
+            val r = runCatching { src.resolveStream(match, preferred) }
+            val info = r.getOrNull()
+            if (info == null) {
+                YLog.w("stream", "跨源 ${src.id} 也取不到: ${match.title}", r.exceptionOrNull())
+                continue
+            }
+            YLog.i("stream", "跨源命中 ${src.id}: ${match.title} / ${match.artist}")
             return match to info
         }
         return null

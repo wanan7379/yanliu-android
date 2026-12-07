@@ -31,6 +31,7 @@ import com.yanchi.music.ui.components.AppTab
 import com.yanchi.music.ui.components.BottomNav
 import com.yanchi.music.ui.components.MiniPlayer
 import com.yanchi.music.ui.screens.DiscoverScreen
+import com.yanchi.music.ui.screens.LogScreen
 import com.yanchi.music.ui.screens.LoginWebViewScreen
 import com.yanchi.music.ui.screens.MineScreen
 import com.yanchi.music.ui.screens.MusicScreen
@@ -55,11 +56,14 @@ fun AppScaffold(
     onCollapse: () -> Unit,
     onNext: () -> Unit,
     onPrev: () -> Unit,
+    onPlayNext: (Song) -> Unit,
+    onToggleFavorite: (Song) -> Boolean,
 ) {
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(AppTab.Discover) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
+    var logsOpen by rememberSaveable { mutableStateOf(false) }
     var loginSpec by remember { mutableStateOf<LoginSpec?>(null) }
     var sourcesVersion by remember { mutableIntStateOf(0) }
     var history by remember { mutableStateOf(PlayHistory.list(context)) }
@@ -75,6 +79,7 @@ fun AppScaffold(
     BackHandler(enabled = searchOpen) { searchOpen = false }
     BackHandler(enabled = loginSpec != null) { loginSpec = null; sourcesVersion++ }
     BackHandler(enabled = sourcesOpen && loginSpec == null) { sourcesOpen = false }
+    BackHandler(enabled = logsOpen) { logsOpen = false }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -86,6 +91,8 @@ fun AppScaffold(
                         onSearch = onSearch,
                         onPlay = onPlay,
                         onBack = { searchOpen = false },
+                        onPlayNext = onPlayNext,
+                        onToggleFavorite = { onToggleFavorite(it) },
                     )
 
                     tab == AppTab.Discover -> DiscoverScreen(
@@ -108,7 +115,10 @@ fun AppScaffold(
                         positionMs = state.positionMs,
                         durationMs = state.durationMs,
                         onToggle = onToggle,
-                        onExpand = onExpand,
+                        onExpand = {
+                        com.yanchi.music.core.log.YLog.i("ui", "MusicScreen 封面 -> 展开播放页")
+                        onExpand()
+                    },
                         onPlayIndex = onPlayInQueue,
                     )
 
@@ -116,6 +126,10 @@ fun AppScaffold(
                         history = history,
                         onPlay = onPlay,
                         onOpenSources = { sourcesOpen = true },
+                        onOpenLogs = {
+                            com.yanchi.music.core.log.YLog.i("ui", "点击运行日志")
+                            logsOpen = true
+                        },
                         onOpenDiscover = { tab = AppTab.Discover },
                         onClearHistory = {
                             PlayHistory.clear(context)
@@ -133,7 +147,10 @@ fun AppScaffold(
                     positionMs = state.positionMs,
                     durationMs = state.durationMs,
                     onToggle = onToggle,
-                    onExpand = onExpand,
+                    onExpand = {
+                        com.yanchi.music.core.log.YLog.i("ui", "MusicScreen 封面 -> 展开播放页")
+                        onExpand()
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -156,7 +173,7 @@ fun AppScaffold(
                 LoginWebViewScreen(
                     spec = loginSpec!!,
                     onBack = { loginSpec = null; sourcesVersion++ },
-                    onCaptured = { sourcesVersion++ },
+                    onCaptured = { loginSpec = null; sourcesVersion++ },
                 )
             }
         } else if (sourcesOpen) {
@@ -166,6 +183,12 @@ fun AppScaffold(
                     onBack = { sourcesOpen = false },
                     onOpenLogin = { loginSpec = it },
                 )
+            }
+        }
+
+        if (logsOpen) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).zIndex(2f)) {
+                LogScreen(onBack = { logsOpen = false })
             }
         }
 

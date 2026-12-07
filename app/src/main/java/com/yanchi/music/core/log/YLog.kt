@@ -1,0 +1,56 @@
+package com.yanchi.music.core.log
+
+import android.util.Log
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** 一条日志：时间、级别、模块、正文 */
+data class LogEntry(
+    val time: String,
+    val level: Char,
+    val module: String,
+    val message: String,
+)
+
+/**
+ * 统一日志：tag 固定 YanTing，info / warn / error 三级。
+ * 除了写 logcat，还留一份在内存环形缓冲里（最近 500 条），
+ * 「我的 - 运行日志」页直接读，真机上不用连 adb 也能看请求失败在哪。
+ */
+object YLog {
+    const val TAG = "YanTing"
+    private const val CAPACITY = 500
+
+    /** 关掉只影响输出，不影响内存缓冲（用户查问题时需要历史） */
+    @Volatile
+    var logcatEnabled: Boolean = true
+
+    private val buffer = CopyOnWriteArrayList<LogEntry>()
+    private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+
+    fun entries(): List<LogEntry> = buffer.toList()
+
+    fun clear() = buffer.clear()
+
+    fun i(module: String, message: String) = write('I', module, message, null)
+
+    fun w(module: String, message: String, tr: Throwable? = null) = write('W', module, message, tr)
+
+    fun e(module: String, message: String, tr: Throwable? = null) = write('E', module, message, tr)
+
+    private fun write(level: Char, module: String, message: String, tr: Throwable?) {
+        val text = if (tr == null) message else "$message | ${tr.javaClass.simpleName}: ${tr.message}"
+        val line = "[$module] $text"
+        if (logcatEnabled) {
+            when (level) {
+                'E' -> if (tr != null) Log.e(TAG, line, tr) else Log.e(TAG, line)
+                'W' -> if (tr != null) Log.w(TAG, line, tr) else Log.w(TAG, line)
+                else -> Log.i(TAG, line)
+            }
+        }
+        buffer.add(LogEntry(fmt.format(Date()), level, module, text))
+        while (buffer.size > CAPACITY) buffer.removeAt(0)
+    }
+}

@@ -4,6 +4,8 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -11,6 +13,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.yanchi.music.MainActivity
 import com.yanchi.music.R
+import com.yanchi.music.core.log.YLog
 
 /**
  * 播放服务：除了 ExoPlayer 与 MediaSession，还负责系统播放卡片（通知栏 / 锁屏 / 蓝牙 AVRCP）。
@@ -39,6 +42,26 @@ class PlaybackService : MediaSessionService() {
             // 关键：后台/息屏时保持 CPU 与网络唤醒，否则会因休眠断流
             setWakeMode(C.WAKE_MODE_NETWORK)
         }
+
+        // 播放侧日志：错误按 error 记（真机黑屏无声、403、证书过期都能在这里读到原因）
+        player.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                YLog.e("player", "ExoPlayer 错误 ${error.errorCodeName}: ${error.message}", error)
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                val name = when (playbackState) {
+                    Player.STATE_IDLE -> "IDLE"
+                    Player.STATE_BUFFERING -> "BUFFERING"
+                    Player.STATE_READY -> "READY"
+                    Player.STATE_ENDED -> "ENDED"
+                    else -> "$playbackState"
+                }
+                YLog.i("player", "state=$name")
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                YLog.i("player", "isPlaying=$isPlaying")
+            }
+        })
 
         val sessionActivity = PendingIntent.getActivity(
             this,

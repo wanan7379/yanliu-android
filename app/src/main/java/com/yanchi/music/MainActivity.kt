@@ -49,6 +49,8 @@ class MainActivity : ComponentActivity() {
                     onCollapse = { vm.expandPlayer(false) },
                     onNext = vm::next,
                     onPrev = vm::prev,
+                    onPlayNext = vm::enqueueNext,
+                    onToggleFavorite = vm::toggleFavorite,
                 )
             }
         }

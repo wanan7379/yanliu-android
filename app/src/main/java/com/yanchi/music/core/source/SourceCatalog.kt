@@ -75,5 +75,6 @@ object SourceCatalog {
     val implementedClients: Set<String> = setOf(
         "NeteaseMusicClient", "KuwoMusicClient", "MiguMusicClient", "BilibiliMusicClient",
         "MituMusicClient", "BuguyyMusicClient", "AudiusMusicClient", "GequbaoMusicClient",
+        "FangpiMusicClient", "YinyuedaoMusicClient",
     )
 }

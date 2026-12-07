@@ -1,6 +1,7 @@
 package com.yanchi.music.data.source.netease
 
 import com.yanchi.music.core.crypto.EapiCrypto
+import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
@@ -46,8 +47,17 @@ class NeteaseSource : MusicSource {
                 .build()
 
             Http.client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val root = json.parseToJsonElement(resp.body.string()).jsonObject
+                val body = resp.body.string()
+                if (!resp.isSuccessful) {
+                    YLog.w("netease", "search HTTP ${resp.code}: ${body.take(80)}")
+                    return@withContext emptyList()
+                }
+                val root = json.parseToJsonElement(body).jsonObject
+                val code = root["code"]?.jsonPrimitive?.intOrNull
+                if (code != null && code != 200) {
+                    // -462 是风控验证页，不是没搜到，必须分开记
+                    YLog.w("netease", "search code=$code: ${body.take(120)}")
+                }
                 val songs = root["result"]?.jsonObject?.get("songs")?.jsonArray
                     ?: return@withContext emptyList()
                 songs.mapNotNull { el ->
@@ -94,12 +104,23 @@ class NeteaseSource : MusicSource {
             .build()
 
         return Http.client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val root = json.parseToJsonElement(resp.body.string()).jsonObject
-            val first = root["data"]?.jsonArray?.firstOrNull()?.jsonObject ?: return null
-            val code = first["code"]?.jsonPrimitive?.intOrNull ?: return null
-            val url = first["url"]?.jsonPrimitive?.contentOrNull ?: return null
-            if (code != 200 || url.isBlank()) return null
+            val body = resp.body.string()
+            if (!resp.isSuccessful) {
+                YLog.w("netease", "stream HTTP ${resp.code} id=$songId ${quality.name}")
+                return null
+            }
+            val root = json.parseToJsonElement(body).jsonObject
+            val first = root["data"]?.jsonArray?.firstOrNull()?.jsonObject
+            if (first == null) {
+                YLog.w("netease", "stream 无 data id=$songId ${quality.name}: ${body.take(100)}")
+                return null
+            }
+            val code = first["code"]?.jsonPrimitive?.intOrNull ?: -1
+            val url = first["url"]?.jsonPrimitive?.contentOrNull
+            if (code != 200 || url.isNullOrBlank()) {
+                YLog.w("netease", "stream 失败 id=$songId ${quality.name} code=$code url=${url?.take(50)}")
+                return null
+            }
             StreamInfo(
                 url = url,
                 quality = quality,
@@ -121,8 +142,14 @@ class NeteaseSource : MusicSource {
             .post(form)
             .build()
         Http.client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@withContext null
-            val root = json.parseToJsonElement(resp.body.string()).jsonObject
+            val body = resp.body.string()
+            if (!resp.isSuccessful) {
+                YLog.w("netease", "lyric HTTP ${resp.code} id=${song.id}")
+                return@withContext null
+            }
+            val root = json.parseToJsonElement(body).jsonObject
+            val code = root["code"]?.jsonPrimitive?.intOrNull
+            if (code != null && code != 200) YLog.w("netease", "lyric code=$code id=${song.id}")
             root["lrc"]?.jsonObject?.get("lyric")?.jsonPrimitive?.contentOrNull
                 ?.takeIf { it.isNotBlank() }
         }

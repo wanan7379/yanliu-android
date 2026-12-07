@@ -20,7 +20,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Article
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,19 +47,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.yanchi.music.data.local.Favorites
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.theme.Palette
 
 /**
- * 我的页：上半部分是封面铺底的深色沉浸头，下半部分是浅色卡片。
- * 层级照汽水「我的」来：头像、统计、功能列表、最近听过。
+ * 我的页，对齐汽水「我的」：封面拼贴头图 + 圆形头像 + 昵称与统计
+ * + 三宫格快捷区 + 一张「源」卡 + 歌单列表。
+ * 统计全部来自本机真实数据（播放历史、收藏、已接入源），不编数字。
  */
 @Composable
 fun MineScreen(
     history: List<Song>,
     onPlay: (Song) -> Unit,
     onOpenSources: () -> Unit,
+    onOpenLogs: () -> Unit,
     onOpenDiscover: () -> Unit,
     onClearHistory: () -> Unit,
 ) {
@@ -67,35 +73,56 @@ fun MineScreen(
         }.getOrNull() ?: "-"
     }
     var confirmClear by remember { mutableStateOf(false) }
-    val hero = history.firstOrNull()
+    val favoriteCount = remember(history.size) { Favorites.count() }
+    // 只要元数据里有定长的曲目就能估出累计时长，估不出来就不显示，不硬凑
+    val totalMinutes = remember(history) {
+        history.sumOf { it.durationMs }.takeIf { it > 0 }?.let { (it / 60_000).toInt() }
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(Palette.Ink)) {
-        // 头图：最近听的那首封面铺满并压暗，文字才压得住
-        if (!hero?.coverUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = hero?.coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = 0.9f,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(420.dp)
-                    .blur(38.dp),
-            )
+        // 头图：播放过的封面拼成 3 列铺满，再压一层暗渐变
+        Column(modifier = Modifier.fillMaxWidth()) {
+            val cells = history.mapNotNull { it.coverUrl }.take(9)
+            for (row in 0 until 3) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    for (col in 0 until 3) {
+                        val url = cells.getOrNull(row * 3 + col)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(94.dp)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF23202C), Color(0xFF33293A))
+                                    )
+                                ),
+                        ) {
+                            if (!url.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = url,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(470.dp)
+                .height(430.dp)
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.Black.copy(alpha = 0.45f),
-                            Color.Black.copy(alpha = 0.75f),
+                            Color.Black.copy(alpha = 0.55f),
+                            Color.Black.copy(alpha = 0.80f),
                             Palette.Ink,
                         )
                     )
-                )
+                ),
         )
 
         Column(
@@ -104,31 +131,31 @@ fun MineScreen(
                 .verticalScroll(rememberScrollState())
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 18.dp),
         ) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (totalMinutes != null) "听歌总时长" else "本地播放",
+                fontSize = 13.sp,
+                color = Palette.TextMain.copy(alpha = 0.7f),
+            )
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    text = "我的",
-                    style = MaterialTheme.typography.displaySmall,
+                    text = if (totalMinutes != null) "${totalMinutes / 60}" else "${history.size}",
+                    fontSize = 40.sp,
+                    fontWeight = FontWeight.Black,
                     color = Palette.TextMain,
                 )
-                Spacer(Modifier.weight(1f))
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "设置（未实现）",
-                        tint = Palette.TextMain.copy(alpha = 0.8f),
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (totalMinutes != null) "小时 ${totalMinutes % 60} 分钟" else "首播放过",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Palette.TextMain.copy(alpha = 0.8f),
+                    modifier = Modifier.padding(bottom = 7.dp),
+                )
             }
 
             Spacer(Modifier.height(18.dp))
@@ -136,109 +163,160 @@ fun MineScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(58.dp)
+                        .size(52.dp)
                         .clip(CircleShape)
                         .background(Palette.Amber),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("砚", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Palette.Ink)
+                    Text("砚", fontSize = 22.sp, fontWeight = FontWeight.Black, color = Palette.Ink)
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
                 Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "本地模式",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Palette.TextMain,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "未登录",
+                            fontSize = 10.sp,
+                            color = Palette.TextMain.copy(alpha = 0.75f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "本地模式",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Palette.TextMain,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "未登录 · 播放记录只存在这台设备",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Palette.TextMain.copy(alpha = 0.62f),
+                        text = "播放记录与收藏只存在这台设备",
+                        fontSize = 11.sp,
+                        color = Palette.TextMain.copy(alpha = 0.55f),
                     )
                 }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                MiniStat("${history.size}", "播放")
+                MiniStat("$favoriteCount", "收藏")
+                MiniStat("${SourceRegistry.all().size}", "音源")
             }
 
             Spacer(Modifier.height(22.dp))
 
+            // 三宫格：音源 / 运行日志 / 清空历史
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                HeroStat("${history.size}", "最近播放")
-                HeroStat("${SourceRegistry.all().size}", "已接入源")
-                HeroStat(versionName.substringBefore('-'), "版本")
-            }
-
-            Spacer(Modifier.height(26.dp))
-
-            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(vertical = 6.dp),
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color.White.copy(alpha = 0.06f)),
+                horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                CardRow("最近播放", if (history.isEmpty()) "暂无" else "${history.size} 首", onOpenDiscover)
-                Hairline()
-                CardRow("音源", "${SourceRegistry.all().size} 个已接入", onOpenSources)
-                Hairline()
-                CardRow("清空播放历史", if (history.isEmpty()) "" else "仅本机") { confirmClear = true }
-                Hairline()
-                CardRow("版本", versionName) { }
+                GridAction(Icons.Rounded.GraphicEq, "音源", onOpenSources)
+                GridAction(Icons.Rounded.Article, "运行日志", onOpenLogs)
+                GridAction(Icons.Rounded.DeleteSweep, "清历史") { confirmClear = true }
             }
+
+            Spacer(Modifier.height(14.dp))
+
+            // 「源」卡：汽水这里是免费听卡，我们换成真实可用的音源入口
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(
+                        Brush.linearGradient(listOf(Color(0xFF26301F), Color(0xFF1A2018)))
+                    )
+                    .clickable(onClick = onOpenSources)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${SourceRegistry.all().size} 个源实时解析",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Palette.Amber,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "拿不到直链会自动去别的源找同款，登录后更稳",
+                        fontSize = 11.sp,
+                        color = Palette.TextMain.copy(alpha = 0.6f),
+                    )
+                }
+                Text(
+                    text = "去设置",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Palette.Amber,
+                )
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            Text(
+                text = "歌单",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = Palette.TextMain,
+            )
+            Spacer(Modifier.height(12.dp))
+
+            PlaylistCard(
+                title = "我喜欢的音乐",
+                count = "${favoriteCount} 首",
+                colors = listOf(Color(0xFF4A2E46), Color(0xFF2A1E33)),
+                onClick = onOpenDiscover,
+            )
+            Spacer(Modifier.height(10.dp))
+            PlaylistCard(
+                title = "最近播放",
+                count = "${history.size} 首",
+                colors = listOf(Color(0xFF2A3140), Color(0xFF1C2029)),
+                onClick = onOpenDiscoveryOrPlay(history.firstOrNull(), onPlay, onOpenDiscover),
+            )
 
             Spacer(Modifier.height(20.dp))
 
             Text(
                 text = "最近听过",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
                 color = Palette.TextMain,
             )
-            Spacer(Modifier.height(10.dp))
-
+            Spacer(Modifier.height(8.dp))
             if (history.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .clickable(onClick = onOpenDiscover)
-                        .padding(horizontal = 18.dp, vertical = 22.dp),
-                ) {
-                    Column {
-                        Text(
-                            text = "还没有听过歌",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "去发现页搜一首，这里会留下痕迹",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                Text(
+                    text = "还没有听过歌，去发现页搜一首。",
+                    fontSize = 12.sp,
+                    color = Palette.TextMain.copy(alpha = 0.5f),
+                )
             } else {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.surface),
                 ) {
-                    history.take(5).forEachIndexed { index, song ->
+                    history.take(4).forEachIndexed { index, song ->
                         if (index > 0) Hairline()
                         HistorySongRow(song = song) { onPlay(song) }
                     }
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(26.dp))
             Text(
-                text = "曲库来自网易云、酷我与咪咕，直链实时解析，不做缓存兜底；拿不到就明说不可用。",
-                style = MaterialTheme.typography.bodySmall,
-                color = Palette.TextMain.copy(alpha = 0.5f),
+                text = "砚听 ${versionName.substringBefore('-')} · 曲库来自网易云、酷我、咪咕等 ${SourceRegistry.all().size} 个源，直链实时解析。",
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = Palette.TextMain.copy(alpha = 0.42f),
             )
             Spacer(Modifier.height(90.dp))
         }
@@ -248,7 +326,7 @@ fun MineScreen(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("清空播放历史？") },
-            text = { Text("只清掉本机的播放记录，不影响搜索和队列。") },
+            text = { Text("只清掉本机的播放记录，不影响搜索和收藏。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
@@ -262,22 +340,103 @@ fun MineScreen(
     }
 }
 
+private fun onOpenDiscoveryOrPlay(song: Song?, onPlay: (Song) -> Unit, onOpenDiscover: () -> Unit): () -> Unit =
+    if (song != null) ({ onPlay(song) }) else onOpenDiscover
+
 @Composable
-private fun HeroStat(value: String, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun MiniStat(value: String, label: String) {
+    Row(verticalAlignment = Alignment.Bottom) {
         Text(
             text = value,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Black,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
             color = Palette.TextMain,
-            maxLines = 1,
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.width(4.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            fontSize = 11.sp,
             color = Palette.TextMain.copy(alpha = 0.55f),
+            modifier = Modifier.padding(bottom = 1.dp),
         )
+    }
+}
+
+@Composable
+private fun GridAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 14.dp, horizontal = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Palette.TextMain.copy(alpha = 0.85f),
+            modifier = Modifier.size(21.dp),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            color = Palette.TextMain.copy(alpha = 0.72f),
+        )
+    }
+}
+
+@Composable
+private fun PlaylistCard(
+    title: String,
+    count: String,
+    colors: List<Color>,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(58.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Brush.linearGradient(colors)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(26.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = count,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -286,35 +445,10 @@ private fun Hairline() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp)
+            .padding(horizontal = 14.dp)
             .height(1.dp)
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
     )
-}
-
-@Composable
-private fun CardRow(label: String, trailing: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = trailing,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
 }
 
 @Composable
@@ -323,7 +457,7 @@ private fun HistorySongRow(song: Song, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
@@ -331,23 +465,24 @@ private fun HistorySongRow(song: Song, onClick: () -> Unit) {
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(52.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .size(46.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(11.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = song.title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = song.artist,
-                style = MaterialTheme.typography.bodySmall,
+                fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -355,8 +490,8 @@ private fun HistorySongRow(song: Song, onClick: () -> Unit) {
         }
         Text(
             text = song.durationLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
         )
     }
 }

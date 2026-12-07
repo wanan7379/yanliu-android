@@ -155,45 +155,21 @@ fun SourcesScreen(
         }
 
         Spacer(Modifier.height(26.dp))
-        Text("登录后接入 · ${LoginSpecs.all.size} 个", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "这些源 musicdl 里是硬要账号的（arl / oauth_token / session 之类），登录成功才拿得到流。",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        LoginGroup(
+            title = "已接入源的账号 · ${LoginSpecs.optionalSpecs.size} 个（可选）",
+            hint = "这几个源不登录也能搜能播；登录只是解锁 VIP / 无损 / 更高码率。",
+            specs = LoginSpecs.optionalSpecs,
+            version = version,
+            onOpenLogin = onOpenLogin,
         )
-        Spacer(Modifier.height(10.dp))
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                .background(MaterialTheme.colorScheme.surface),
-        ) {
-            LoginSpecs.all.forEachIndexed { index, spec ->
-                val logged = remember(version, spec.sourceId) {
-                    spec.requiredKeys.any { CookieStore.hasKey(spec.cookieHost, it) }
-                }
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clickable { onOpenLogin(spec) }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(spec.displayName, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface)
-                        Text(
-                            if (logged) "已登录 · 点击可重新登录" else "未登录 · 点击登录",
-                            fontSize = 11.sp,
-                            color = if (logged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (index != LoginSpecs.all.lastIndex) {
-                    Box(Modifier.padding(start = 16.dp).height(1.dp).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant))
-                }
-            }
-        }
+        Spacer(Modifier.height(22.dp))
+        LoginGroup(
+            title = "需要账号的源 · ${LoginSpecs.all.size} 个（必登）",
+            hint = "这些源 musicdl 里是硬要账号的（arl / oauth_token / session 之类），登录成功才拿得到流。",
+            specs = LoginSpecs.all,
+            version = version,
+            onOpenLogin = onOpenLogin,
+        )
         Spacer(Modifier.height(30.dp))
         Text("全清单对照 · ${SourceCatalog.all.size} 个", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onBackground)
@@ -206,5 +182,53 @@ fun SourcesScreen(
         CatalogChips()
         Spacer(Modifier.height(26.dp))
         Spacer(Modifier.height(40.dp))
+    }
+}
+
+@Composable
+private fun LoginGroup(
+    title: String,
+    hint: String,
+    specs: List<LoginSpec>,
+    version: Int,
+    onOpenLogin: (LoginSpec) -> Unit,
+) {
+    Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onBackground)
+    Spacer(Modifier.height(4.dp))
+    Text(hint, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(10.dp))
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surface),
+    ) {
+        specs.forEachIndexed { index, spec ->
+            val logged = remember(version, spec.sourceId) {
+                spec.requiredKeys.any { CookieStore.hasKey(spec.cookieHost, it) }
+            }
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable { onOpenLogin(spec) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(spec.displayName, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        if (logged) "已登录 · 点击可重新登录" else "未登录 · 点击登录",
+                        fontSize = 11.sp,
+                        color = if (logged) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (index != specs.lastIndex) {
+                Box(Modifier.padding(start = 16.dp).height(1.dp).fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant))
+            }
+        }
     }
 }
