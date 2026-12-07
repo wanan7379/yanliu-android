@@ -5,11 +5,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -19,6 +21,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
@@ -28,7 +31,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,7 +45,8 @@ import com.yanchi.music.data.model.Song
 import com.yanchi.music.ui.theme.Palette
 
 /**
- * 音乐页：当前曲目 + 播放队列。对应汽水「音乐」tab 与播放列表面板。
+ * 音乐页：整块按「正在播放的这张专辑」立起来——封面铺底、压暗、大封面卡、
+ * 控制行，再接浅色队列卡。
  */
 @Composable
 fun MusicScreen(
@@ -54,141 +61,278 @@ fun MusicScreen(
     onExpand: () -> Unit,
     onPlayIndex: (Int) -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp),
-    ) {
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "音乐",
-            style = MaterialTheme.typography.displaySmall,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = if (queue.isEmpty()) "还没有播放队列" else "正在播放 · 队列 ${queue.size} 首",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(18.dp))
-
-        if (current == null) {
+    if (current == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(horizontal = 20.dp),
+        ) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "音乐",
+                style = MaterialTheme.typography.displaySmall,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "还没有播放队列",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(18.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                    .padding(horizontal = 16.dp, vertical = 26.dp),
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Palette.Ink, Color(0xFF2B2436))
+                        )
+                    )
+                    .clickable(onClick = onExpand)
+                    .padding(horizontal = 20.dp, vertical = 26.dp),
             ) {
-                Text(
-                    text = "去发现页搜一首，这里会变成你的播放台",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Column {
+                    Text(
+                        text = "播放台是空的",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "去发现页搜一首，这里会变成正在播的那一张",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.6f),
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+
+    Column(modifier = Modifier.fillMaxSize().background(Palette.Ink)) {
+        Box {
+            // 背景层：封面虚化
+            if (!current.coverUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = current.coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.9f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(430.dp)
+                        .blur(46.dp),
                 )
             }
-            return
-        }
-
-        // 当前曲目卡
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .clickable(onClick = onExpand)
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AsyncImage(
-                model = current.coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
+            Box(
                 modifier = Modifier
-                    .size(72.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Palette.InkCard),
+                    .fillMaxWidth()
+                    .height(430.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.35f),
+                                Color.Black.copy(alpha = 0.72f),
+                                Palette.Ink,
+                            )
+                        )
+                    )
             )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = current.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = buildString {
-                        append(current.artist)
-                        if (!qualityLabel.isNullOrBlank()) append(" · ").append(qualityLabel)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(8.dp))
-                val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 20.dp),
+            ) {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "音乐",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = Palette.TextMain,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "队列 ${queue.size} 首",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Palette.TextMain.copy(alpha = 0.5f),
+                    )
+                }
+
+                Spacer(Modifier.height(26.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AsyncImage(
+                        model = current.coverUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(118.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Palette.InkCard)
+                            .clickable(onClick = onExpand),
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = current.title,
+                            fontSize = 20.sp,
+                            lineHeight = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Palette.TextMain,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = current.artist,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Palette.TextMain.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!qualityLabel.isNullOrBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = qualityLabel,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Palette.Amber,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Palette.Amber.copy(alpha = 0.14f))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(22.dp))
+
+                // 进度
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(2.dp)
-                        .clip(RoundedCornerShape(1.dp))
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)),
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.14f)),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(fraction)
-                            .height(2.dp)
+                            .height(3.dp)
                             .background(Palette.Amber),
                     )
                 }
+                Spacer(Modifier.height(7.dp))
+                Row {
+                    Text(
+                        text = formatClock(positionMs),
+                        fontSize = 11.sp,
+                        color = Palette.TextMain.copy(alpha = 0.55f),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = formatClock(durationMs),
+                        fontSize = 11.sp,
+                        color = Palette.TextMain.copy(alpha = 0.55f),
+                    )
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(Palette.Amber),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        IconButton(onClick = onToggle, modifier = Modifier.size(56.dp)) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = Palette.Ink,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable(onClick = onExpand),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "展开播放页",
+                            tint = Palette.TextMain.copy(alpha = 0.7f),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(22.dp))
             }
-            Spacer(Modifier.width(10.dp))
-            Box(
+        }
+
+        // 队列卡：浅色，圆角顶，接在深色头下面
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .navigationBarsPadding(),
+        ) {
+            Row(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Palette.Amber),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onToggle, modifier = Modifier.size(44.dp)) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Palette.Ink,
-                        modifier = Modifier.size(24.dp),
+                Text(
+                    text = "播放列表",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "${queue.size} 首 · 顺序播放",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                contentPadding = PaddingValues(bottom = 90.dp),
+            ) {
+                itemsIndexed(queue, key = { _, s -> s.sourceId + ":" + s.id }) { index, song ->
+                    QueueRow(
+                        index = index,
+                        song = song,
+                        isCurrent = index == queueIndex,
+                        onClick = { onPlayIndex(index) },
                     )
                 }
             }
         }
-
-        Spacer(Modifier.height(22.dp))
-        Text(
-            text = "播放列表",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        Spacer(Modifier.height(10.dp))
-
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
-        ) {
-            itemsIndexed(queue, key = { _, s -> s.sourceId + ":" + s.id }) { index, song ->
-                QueueRow(
-                    index = index,
-                    song = song,
-                    isCurrent = index == queueIndex,
-                    onClick = { onPlayIndex(index) },
-                )
-            }
-        }
     }
+}
+
+private fun formatClock(ms: Long): String {
+    if (ms <= 0) return "0:00"
+    val total = ms / 1000
+    return "%d:%02d".format(total / 60, total % 60)
 }
 
 @Composable
@@ -196,38 +340,56 @@ private fun QueueRow(index: Int, song: Song, isCurrent: Boolean, onClick: () -> 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            .padding(horizontal = 18.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = "${index + 1}",
-            style = MaterialTheme.typography.labelSmall,
-            color = if (isCurrent) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-            modifier = Modifier.width(22.dp),
+        if (isCurrent) {
+            Text(
+                text = "▍",
+                fontSize = 12.sp,
+                color = Palette.Amber,
+                modifier = Modifier.width(16.dp),
+            )
+        } else {
+            Text(
+                text = "${index + 1}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.width(16.dp),
+            )
+        }
+        AsyncImage(
+            model = song.coverUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
         )
-        Text(
-            text = song.title,
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                fontSize = 14.sp,
-            ),
-            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                ),
+                color = if (isCurrent) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = song.artist,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Spacer(Modifier.width(8.dp))
-        Text(
-            text = song.artist,
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(72.dp),
-        )
         Text(
             text = song.durationLabel,
             style = MaterialTheme.typography.labelSmall,

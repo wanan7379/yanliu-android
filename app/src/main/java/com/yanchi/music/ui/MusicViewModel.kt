@@ -11,6 +11,7 @@ import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.data.source.SourceRegistry
+import com.yanchi.music.data.source.bilibili.BilibiliSource
 import com.yanchi.music.data.source.kuwo.KuwoSource
 import com.yanchi.music.data.source.migu.MiguSource
 import com.yanchi.music.data.source.netease.NeteaseSource
@@ -47,11 +48,12 @@ data class UiState(
 )
 
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
-    /** 顺序即优先级：网易云 > 酷我 > 咪咕 */
+    /** 顺序即优先级：网易云 > 酷我 > 咪咕 > B站 */
     private val sources: List<MusicSource> = listOf(
         NeteaseSource(),
         KuwoSource(),
         MiguSource(),
+        BilibiliSource(),
     ).also { list -> list.forEach { SourceRegistry.register(it) } }
 
     private val _state = MutableStateFlow(UiState())
@@ -86,8 +88,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
             // 异常不能被吞掉：区分「请求失败」与「确实没搜到」，也把原因写进日志
             outcomes.forEachIndexed { i, r ->
-                r.exceptionOrNull()?.let {
-                    android.util.Log.w("YanTing", "search ${sources[i].id} 失败", it)
+                val srcId = sources[i].id
+                val err = r.exceptionOrNull()
+                if (err != null) {
+                    android.util.Log.w("YanTing", "search $srcId 失败", err)
+                } else {
+                    android.util.Log.i("YanTing", "search $srcId -> ${r.getOrNull()?.size ?: 0} 条")
                 }
             }
             val anySuccess = outcomes.any { it.isSuccess }
@@ -101,10 +107,49 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     loading = false,
                     message = when {
                         merged.isNotEmpty() -> null
-                        !anySuccess -> "三个源请求都失败了（网络或接口异常）"
+                        !anySuccess -> "所有源都请求失败了（网络或接口异常）"
                         else -> "没有搜到结果"
                     },
                 )
+            }
+            fillMissingDurations(merged)
+        }
+    }
+
+    /**
+     * 咪咕的列表接口不带时长，只能一首一首查详情。这里丢到后台按 4 条并发补，
+     * 补到一条刷一条，列表先出来、时长随后填上，不阻塞搜索。
+     */
+    private fun fillMissingDurations(list: List<Song>) {
+        val missing = list.filter { it.durationMs <= 0L }
+        if (missing.isEmpty()) return
+        viewModelScope.launch {
+            missing.chunked(4).forEach { chunk ->
+                chunk.map { song ->
+                    async(Dispatchers.IO) {
+                        val source = SourceRegistry.byId(song.sourceId) ?: return@async null
+                        val ms = runCatching { source.enrichDuration(song) }.getOrNull()
+                            ?: return@async null
+                        Triple(song.sourceId, song.id, ms)
+                    }
+                }.awaitAll().filterNotNull().forEach { (sourceId, id, ms) ->
+                    update { st ->
+                        st.copy(
+                            results = st.results.map {
+                                if (it.sourceId == sourceId && it.id == id && it.durationMs <= 0L)
+                                    it.copy(durationMs = ms) else it
+                            },
+                            queue = st.queue.map {
+                                if (it.sourceId == sourceId && it.id == id && it.durationMs <= 0L)
+                                    it.copy(durationMs = ms) else it
+                            },
+                            current = st.current?.let {
+                                if (it.sourceId == sourceId && it.id == id && it.durationMs <= 0L)
+                                    it.copy(durationMs = ms) else it
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -159,7 +204,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             val ctx = getApplication<Application>()
             val c = withContext(Dispatchers.Main) { PlayerHolder.controller(ctx) }
             controller = c
-            PlayerHolder.play(c, info.url, matched.title, matched.artist, matched.coverUrl)
+            PlayerHolder.play(c, info.url, matched.title, matched.artist, matched.coverUrl, info.headers)
             update {
                 it.copy(
                     current = matched,

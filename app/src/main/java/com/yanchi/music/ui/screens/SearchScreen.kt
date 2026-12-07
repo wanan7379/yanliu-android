@@ -37,7 +37,7 @@ import com.yanchi.music.ui.UiState
 import com.yanchi.music.ui.components.SearchField
 import com.yanchi.music.ui.components.SongRow
 
-/** 搜索页：三源并发搜，结果直接点播 */
+/** 搜索页：四源并发搜，结果直接点播 */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
@@ -100,7 +100,7 @@ fun SearchScreen(
 
             state.results.isEmpty() -> Column(modifier = Modifier.fillMaxWidth().padding(top = 30.dp)) {
                 Text(
-                    text = "搜一首歌，三源一起找",
+                    text = "搜一首歌，四源一起找",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )

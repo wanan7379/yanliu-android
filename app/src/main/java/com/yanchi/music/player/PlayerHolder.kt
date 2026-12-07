@@ -33,7 +33,16 @@ object PlayerHolder {
         }
     }
 
-    fun play(controller: MediaController, url: String, title: String, artist: String, cover: String?) {
+    fun play(
+        controller: MediaController,
+        url: String,
+        title: String,
+        artist: String,
+        cover: String?,
+        headers: Map<String, String> = emptyMap(),
+    ) {
+        // 直链可能来自 B 站这类要校验 UA/Referer 的 CDN，头必须跟着这首歌走
+        PlaybackHeaders.apply(headers)
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)

@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.yanchi.music.data.model.Song
+import com.yanchi.music.ui.theme.Palette
 
 /**
  * 发现页。对应汽水移动版的「发现」：顶部搜索入口、最近播放横滑、快捷词。
@@ -87,7 +91,7 @@ fun DiscoverScreen(
 
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "网易云 · 酷我 · 咪咕，三源一起搜",
+            text = "网易云 · 酷我 · 咪咕 · B站，四源一起搜",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -99,25 +103,41 @@ fun DiscoverScreen(
         Spacer(Modifier.height(12.dp))
 
         if (history.isEmpty()) {
+            // 空态不做白灰块，直接用一张深色起手卡，视觉上先把这一区立住
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                    .clickable(onClick = onOpenSearch)
-                    .padding(horizontal = 16.dp, vertical = 22.dp),
-            ) {
-                Column {
-                    Text(
-                        text = "还没有播放记录",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                    .height(152.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Palette.Ink, Color(0xFF2B2436), Color(0xFF3A2C1E))
+                        )
                     )
-                    Spacer(Modifier.height(4.dp))
+                    .clickable(onClick = onOpenSearch),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.10f),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 24.dp)
+                        .size(64.dp),
+                )
+                Column(
+                    modifier = Modifier.align(Alignment.CenterStart).padding(horizontal = 20.dp),
+                ) {
                     Text(
-                        text = "搜一首歌，从这里开始你的播放历史",
+                        text = "开始听一首",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        text = "搜歌名或歌手，四源实时解析",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = Color.White.copy(alpha = 0.62f),
                     )
                 }
             }
@@ -157,37 +177,57 @@ fun DiscoverScreen(
 
 @Composable
 private fun HistoryCard(song: Song, onClick: () -> Unit) {
-    Column(
+    Box(
         modifier = Modifier
-            .width(132.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .width(152.dp)
+            .height(196.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Palette.InkCard)
             .clickable(onClick = onClick),
     ) {
         AsyncImage(
             model = song.coverUrl,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        // 底部压暗，标题才不会糊在封面上
+        Box(
             modifier = Modifier
-                .size(132.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.18f),
+                            Color.Black.copy(alpha = 0.88f),
+                        )
+                    )
+                )
         )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = song.title,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.sp),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = song.artist,
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+        ) {
+            Text(
+                text = song.title,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = song.artist,
+                fontSize = 11.sp,
+                color = Color.White.copy(alpha = 0.68f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

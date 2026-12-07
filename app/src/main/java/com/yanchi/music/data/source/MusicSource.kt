@@ -21,6 +21,9 @@ interface MusicSource {
 
     suspend fun lyric(song: Song): String?
 
+    /** 搜索结果缺时长时补一次（咪咕列表不带时长，得单独查详情）。不支持就返回 null */
+    suspend fun enrichDuration(song: Song): Long? = null
+
     /** 可尝试的音质档位，用于 UI 展示「能拿到什么」 */
     fun supportedQualities(): List<Quality>
 }

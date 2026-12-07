@@ -54,6 +54,8 @@ data class StreamInfo(
     val quality: Quality,
     val sizeBytes: Long,
     val format: String,
+    /** 播放时必须带的请求头（B 站 CDN 校验 UA/Referer，缺了直接 403） */
+    val headers: Map<String, String> = emptyMap(),
 )
 
 sealed interface SourceError {

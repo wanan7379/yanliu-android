@@ -81,6 +81,10 @@ class MiguSource : MusicSource {
                     val album = o["albums"]?.jsonArray?.firstOrNull()
                         ?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
 
+                    // 搜索结果里直接给 lyricUrl，先存下来；直链接口偶尔不给它
+                    o["lyricUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?.let { lrcUrls[contentId] = it }
+
                     Song(
                         id = contentId,
                         sourceId = id,
@@ -162,6 +166,44 @@ class MiguSource : MusicSource {
         url.contains("MP3_128") -> Quality.STANDARD
         requestedFlag == "SQ" || requestedFlag == "HQ" -> Quality.EXHIGH
         else -> Quality.STANDARD
+    }
+
+    /**
+     * 列表接口不带时长，详情接口 resourceinfo.do 里才有 `length: "00:04:30"`。
+     * 只在缺时长时按需调用，不是每首歌都请求。
+     */
+    override suspend fun enrichDuration(song: Song): Long? = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "https://c.musicapp.migu.cn/MIGUM2.0/v1.0/content/resourceinfo.do"
+                .toHttpUrl().newBuilder()
+                .addQueryParameter("resourceType", "2")
+                .addQueryParameter("resourceId", song.id)
+                .build()
+            val req = Request.Builder().url(url).get().apply {
+                headers().forEach { (k, v) -> header(k, v) }
+            }.build()
+            Http.rawClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = MiguCrypto.decode(resp.body.bytes(), resp.header("signature"))
+                val root = json.parseToJsonElement(String(body, Charsets.UTF_8)).jsonObject
+                val first = root["resource"]?.jsonArray?.firstOrNull()?.jsonObject ?: return@use null
+                first["lrcUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?.let { lrcUrls[song.id] = it }
+                parseClock(first["length"]?.jsonPrimitive?.contentOrNull)
+            }
+        }.getOrNull()
+    }
+
+    /** "00:04:30" / "04:30" → 毫秒 */
+    private fun parseClock(value: String?): Long? {
+        if (value.isNullOrBlank()) return null
+        val parts = value.split(":")
+        if (parts.size !in 2..3) return null
+        val nums = parts.mapNotNull { it.trim().toLongOrNull() }
+        if (nums.size != parts.size) return null
+        val seconds = if (nums.size == 3) nums[0] * 3600 + nums[1] * 60 + nums[2]
+        else nums[0] * 60 + nums[1]
+        return seconds.takeIf { it > 0 }?.times(1000)
     }
 
     override suspend fun lyric(song: Song): String? = withContext(Dispatchers.IO) {
