@@ -25,10 +25,10 @@ object LoginSpecs {
         LoginSpec(
             sourceId = "soda",
             displayName = "汽水音乐",
-            loginUrl = "https://www.douyin.com/qishui/",
+            loginUrl = "https://www.douyin.com/",
             cookieHost = "https://www.douyin.com",
             requiredKeys = listOf("sessionid", "sessionid_ss", "sid_tt"),
-            note = "抖音账号登录，取 sessionid；登录后回音源中心点抓取",
+            note = "进抖音网页端点右上角登录（扫码/短信）；取 sessionid。qishui 官网那个是宣传页，没有登录口",
         ),
         LoginSpec(
             sourceId = "deezer",
@@ -89,10 +89,10 @@ object LoginSpecs {
         LoginSpec(
             sourceId = "qianqian",
             displayName = "千千音乐",
-            loginUrl = "https://music.91q.com/login",
+            loginUrl = "https://music.91q.com/",
             cookieHost = "https://music.91q.com",
             requiredKeys = listOf("access_token"),
-            note = "源码读 access_token 拼成 authorization 头",
+            note = "原 /login 路径已 404，从首页进登录；源码读 access_token 拼 authorization 头",
         ),
         LoginSpec(
             sourceId = "moov",

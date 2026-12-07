@@ -49,6 +49,10 @@ import com.yanchi.music.core.auth.TokenStore
 import kotlinx.coroutines.delay
 import java.util.concurrent.ConcurrentHashMap
 
+private const val MOBILE_UA =
+    "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) " +
+        "Chrome/120.0.0.0 Mobile Safari/537.36"
+
 /**
  * 内嵌浏览器登录页，三路取凭据：
  *  1) Cookie — CookieManager.getCookie（arl / oauth_token / sessionid 这类）
@@ -70,6 +74,10 @@ fun LoginWebViewScreen(
     var savedHint by remember { mutableStateOf<String?>(null) }
     var storageCount by remember { mutableStateOf(0) }
     var headerCount by remember { mutableStateOf(0) }
+    var storageHits by remember { mutableStateOf<List<String>>(emptyList()) }
+    // 页面自检：网页里到底是什么（标题、有没有密码框、有没有「登录」字样），
+    // 用来区分「这是登录页」和「这是导流下载页」——WebView 内容不进 uiautomator，只能这样看
+    var pageInfo by remember { mutableStateOf("页面加载中…") }
 
     val seenHeaders = remember { ConcurrentHashMap<String, String>() }
     val seenStorage = remember { ConcurrentHashMap<String, String>() }
@@ -82,6 +90,41 @@ fun LoginWebViewScreen(
         val cookie = readCookie()
         val names = cookie?.split(';')?.map { it.trim().substringBefore('=').trim() } ?: emptyList()
         hitKeys = spec.requiredKeys.filter { it in names }
+        // 存储里命中关键键名才算数（qobuz 这类 token 不放 Cookie，只放 localStorage）
+        storageHits = spec.requiredKeys.filter { key ->
+            seenStorage.keys.any { it.removePrefix("sess:").contains(key, ignoreCase = true) }
+        }
+    }
+
+    /** 三路里任意一路真的拿到关键凭据，才算登录成功；游客也有 storage，不能算 */
+    fun signedIn(): Boolean =
+        hitKeys.isNotEmpty() || storageHits.isNotEmpty() || seenHeaders.isNotEmpty()
+
+    fun probePage(view: WebView?) {
+        val target = view ?: return
+        target.evaluateJavascript(
+            "(function(){try{var t=(document.title||'').slice(0,40);" +
+                "var pwd=document.querySelectorAll('input[type=password]').length;" +
+                "var txt=(document.body&&document.body.innerText||'').slice(0,400);" +
+                "var hasLogin=/登录|登陆|sign in|log in|scan|扫码/i.test(txt);" +
+                "return t+'|'+pwd+'|'+(hasLogin?1:0)+'|'+txt.replace(/\\s+/g,' ').slice(0,60);" +
+                "}catch(e){return 'ERR '+e;}})()"
+        ) { raw ->
+            val clean = raw?.removeSurrounding("\"")
+                ?.replace("\\n", " ")?.replace("\\\"", "\"")?.replace("\\\\", "\\")
+                ?: return@evaluateJavascript
+            val parts = clean.split('|')
+            if (parts.size >= 3) {
+                val pwd = parts[1].toIntOrNull() ?: 0
+                val hasLogin = parts[2] == "1"
+                pageInfo = buildString {
+                    append(parts[0].ifBlank { "（无标题）" })
+                    if (pwd > 0) append(" · 有密码框")
+                    if (hasLogin) append(" · 看到登录字样")
+                    if (pwd == 0 && !hasLogin) append(" · 没看到登录入口")
+                }
+            }
+        }
     }
 
     fun scanStorage(view: WebView?) {
@@ -114,6 +157,7 @@ fun LoginWebViewScreen(
             refreshHit()
             headerCount = seenHeaders.size
             scanStorage(webView)
+            probePage(webView)
             delay(2500)
         }
     }
@@ -146,13 +190,19 @@ fun LoginWebViewScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        if (hitKeys.isEmpty() && storageCount == 0)
-                            "在下方页面完成登录"
+                        if (signedIn())
+                            "Cookie ${hitKeys.size} 项 · 存储 $storageCount 项 · 头 $headerCount 项"
                         else
-                            "Cookie ${hitKeys.size} 项 · 存储 $storageCount 项 · 头 $headerCount 项",
+                            "还是游客态 · 看到 $storageCount 项站点标识",
                         fontSize = 12.sp,
-                        color = if (hitKeys.isEmpty() && storageCount == 0) MaterialTheme.colorScheme.onSurfaceVariant
-                        else MaterialTheme.colorScheme.primary,
+                        color = if (signedIn()) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        pageInfo,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
                 Box(
@@ -173,14 +223,20 @@ fun LoginWebViewScreen(
                     WebView(ctx).apply {
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        // 内嵌浏览器的 UA 统一走移动端：多数站点桌面 UA 会被导到「去下载 App」的落地页，
+                        // 移动 UA 才会给出真正的登录表单。
+                        settings.userAgentString = MOBILE_UA
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 refreshHit()
                                 scanStorage(view)
+                                probePage(view)
                             }
 
                             // 登录后站点会带 Bearer / x-auth-token 发请求，这里只记下头
@@ -215,8 +271,10 @@ fun LoginWebViewScreen(
                     Text(spec.note, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text(
-                    savedHint ?: if (hitKeys.isEmpty() && storageCount == 0)
-                        "登录成功后点下面的按钮" else "已抓到登录态，可以保存了",
+                    savedHint ?: if (signedIn())
+                        "已抓到登录态，可以保存了"
+                    else
+                        "还没拿到 ${spec.requiredKeys.joinToString(" / ")}，先在页面里完成登录",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -225,8 +283,8 @@ fun LoginWebViewScreen(
                         .background(MaterialTheme.colorScheme.primary)
                         .clickable {
                             val cookie = readCookie()
-                            if (cookie.isNullOrBlank() && seenStorage.isEmpty() && seenHeaders.isEmpty()) {
-                                savedHint = "还没拿到任何登录态，请先完成登录"
+                            if (!signedIn()) {
+                                savedHint = "还没拿到登录凭据（要 ${spec.requiredKeys.joinToString(" / ")}），先完成登录"
                             } else {
                                 if (!cookie.isNullOrBlank()) CookieStore.put(spec.cookieHost, cookie)
                                 seenStorage.forEach { (k, v) ->
