@@ -69,7 +69,7 @@ fun QueueSheet(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(if (dark) Color.Black.copy(alpha = 0.55f) else Color(0xFF17130A).copy(alpha = 0.30f))
+                .background(if (dark) Color.Black.copy(alpha = 0.55f) else Color(0xFF08080A).copy(alpha = 0.30f))
                 .clickable { onClose() },
         )
 
@@ -119,7 +119,7 @@ fun QueueSheet(
                     ) {
                         Box(
                             Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
-                                .background(Brush.linearGradient(listOf(Color(0xFF23202C), Color(0xFF33293A)))),
+                                .background(Brush.linearGradient(listOf(Color(0xFF231414), Color(0xFF33201A)))),
                         ) {
                             val cover = song.coverUrl
                             if (!cover.isNullOrBlank()) {

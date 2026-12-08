@@ -139,7 +139,7 @@ fun CacheScreen(onBack: () -> Unit) {
                 if (total > 0) "清空缓存" else "没有可清的缓存",
                 fontSize = 15.sp,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                color = androidx.compose.ui.graphics.Color(0xFF15161C),
+                color = androidx.compose.ui.graphics.Color(0xFF1A0D00),
             )
         }
         Spacer(Modifier.height(70.dp))

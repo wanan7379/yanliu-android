@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SentimentSatisfied
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import com.yanchi.music.ui.theme.Palette
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -169,43 +170,43 @@ private data class RecommendItem(
 private val RECOMMEND = listOf(
     RecommendItem(
         "陈奕迅", "用旋律玩转情绪魔方", "陈奕迅",
-        listOf(Color(0xFF2B2436), Color(0xFF46364A)), Icons.Rounded.Mic, artist = true,
+        listOf(Color(0xFF141013), Color(0xFF201A1C)), Icons.Rounded.Mic, artist = true,
     ),
     RecommendItem(
         "薛之谦", "幽默与深情奇妙碰撞", "薛之谦",
-        listOf(Color(0xFF3A2430), Color(0xFF5A3448)), Icons.Rounded.Mic, artist = true,
+        listOf(Color(0xFF17120F), Color(0xFF241C17)), Icons.Rounded.Mic, artist = true,
     ),
     RecommendItem(
         "热门DJ", "DJ 加伤感，开车巨带感", "热门DJ",
-        listOf(Color(0xFF1E2A46), Color(0xFF2E4370)), Icons.Rounded.GraphicEq,
+        listOf(Color(0xFF121216), Color(0xFF1C1C22)), Icons.Rounded.GraphicEq,
     ),
     RecommendItem(
         "民谣", "一把吉他，一个远方", "民谣",
-        listOf(Color(0xFF2C3A26), Color(0xFF465A34)), Icons.Rounded.MusicNote,
+        listOf(Color(0xFF15151A), Color(0xFF1D1D22)), Icons.Rounded.MusicNote,
     ),
     RecommendItem(
         "伤感EMO", "爱人的眼睛，是第八大洋", "伤感",
-        listOf(Color(0xFF33283E), Color(0xFF4A3960)), Icons.Rounded.SentimentSatisfied,
+        listOf(Color(0xFF171310), Color(0xFF231C18)), Icons.Rounded.SentimentSatisfied,
     ),
     RecommendItem(
         "抖音爆火emo曲", "emo 天花板歌曲", "emo",
-        listOf(Color(0xFF4A3420), Color(0xFF6B4A24)), Icons.Rounded.MusicNote,
+        listOf(Color(0xFF18120E), Color(0xFF241B14)), Icons.Rounded.MusicNote,
     ),
     RecommendItem(
         "伤感流行", "听完这些歌，就应该放下你", "伤感流行",
-        listOf(Color(0xFF4A2A22), Color(0xFF6B3A2A)), Icons.Rounded.MusicNote,
+        listOf(Color(0xFF1A110F), Color(0xFF261A17)), Icons.Rounded.MusicNote,
     ),
     RecommendItem(
         "夜晚", "深夜独享的音乐静谧时光", "夜晚",
-        listOf(Color(0xFF1F2C3E), Color(0xFF2F4560)), Icons.Rounded.Nightlight,
+        listOf(Color(0xFF121216), Color(0xFF1A1A1E)), Icons.Rounded.Nightlight,
     ),
     RecommendItem(
         "KTV必点", "麦霸练歌房", "KTV",
-        listOf(Color(0xFF441E2E), Color(0xFF682838)), Icons.Rounded.Mic,
+        listOf(Color(0xFF191010), Color(0xFF251818)), Icons.Rounded.Mic,
     ),
     RecommendItem(
         "粤语经典", "旧日的歌，仍然动听", "粤语",
-        listOf(Color(0xFF2A2F3A), Color(0xFF3E4656)), Icons.Rounded.MusicNote,
+        listOf(Color(0xFF1A1A1E), Color(0xFF1E1E22)), Icons.Rounded.MusicNote,
     ),
 )
 
@@ -222,7 +223,7 @@ private fun RecommendCard(card: RecommendItem, onClick: () -> Unit, modifier: Mo
         Icon(
             imageVector = card.icon,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.16f),
+            tint = Palette.Amber.copy(alpha = 0.40f),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 10.dp, bottom = 6.dp)

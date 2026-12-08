@@ -334,7 +334,7 @@ fun LoginWebViewScreen(
                 ) {
                     Text(
                         "抓取 Cookie / Token 并保存",
-                        color = Color(0xFF1A1500), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF1A0D00), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     )
                 }
             }

@@ -323,7 +323,7 @@ private fun LyricsPlayer(
                 modifier = Modifier
                     .size(58.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF1A1C26)),
+                    .background(Color(0xFF1B1B1E)),
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -487,7 +487,7 @@ private fun CoverPlayer(
                     .align(Alignment.CenterHorizontally)
                     .size(coverSize)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFF1A1C26))
+                    .background(Color(0xFF1B1B1E))
                     .clickable(onClick = onShowLyrics),
             ) {
                 AsyncImage(
@@ -675,7 +675,7 @@ private fun LandscapePlayer(
                     modifier = Modifier
                         .size(148.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF1A1C26)),
+                        .background(Color(0xFF1B1B1E)),
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -1058,7 +1058,7 @@ private fun ProgressBar(
                         )
                     }
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF0D0F16).copy(alpha = 0.92f))
+                    .background(Color(0xFF121214).copy(alpha = 0.92f))
                     .padding(horizontal = 13.dp, vertical = 8.dp),
             ) {
                 // 一行装完：左边是松手后会落到的时刻，右边是那一刻正在唱的那句
@@ -1074,7 +1074,7 @@ private fun ProgressBar(
                         hint,
                         fontSize = 11.sp,
                         lineHeight = 14.sp,
-                        color = Color(0xFFF7F4EE).copy(alpha = 0.72f),
+                        color = Color(0xFFFFFFFF).copy(alpha = 0.72f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 200.dp),
@@ -1117,7 +1117,7 @@ private fun Controls(
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (isPlaying) "暂停" else "播放",
-                    tint = Color(0xFF15161C),
+                    tint = Color(0xFF1A0D00),
                     modifier = Modifier.size(if (shrink) 29.dp else 34.dp),
                 )
             }

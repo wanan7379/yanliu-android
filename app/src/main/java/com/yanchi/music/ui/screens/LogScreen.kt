@@ -137,7 +137,7 @@ fun LogScreen(onBack: () -> Unit) {
 private fun LogLine(e: LogEntry) {
     val levelColor = when (e.level) {
         'E' -> Color(0xFFFF6B6B)
-        'W' -> Color(0xFFFFB454)
+        'W' -> Color(0xFFFF8A3D)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Row {

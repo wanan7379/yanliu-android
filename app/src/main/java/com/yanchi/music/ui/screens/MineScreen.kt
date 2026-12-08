@@ -101,7 +101,7 @@ fun MineScreen(
                                 .height(94.dp)
                                 .background(
                                     Brush.linearGradient(
-                                        listOf(Color(0xFF23202C), Color(0xFF33293A))
+                                        listOf(Color(0xFF231414), Color(0xFF33201A))
                                     )
                                 ),
                         ) {
@@ -125,9 +125,9 @@ fun MineScreen(
                 .height(455.dp)
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color(0xFF0B0A10).copy(alpha = 0.70f),
-                        0.45f to Color(0xFF0B0A10).copy(alpha = 0.86f),
-                        0.78f to Color(0xFF0B0A10).copy(alpha = 0.93f),
+                        0.0f to Color(0xFF050506).copy(alpha = 0.84f),
+                        0.45f to Color(0xFF050506).copy(alpha = 0.93f),
+                        0.78f to Color(0xFF050506).copy(alpha = 0.97f),
                         1.0f to MaterialTheme.colorScheme.background,
                     )
                 ),
@@ -146,7 +146,7 @@ fun MineScreen(
             Text(
                 text = if (totalMinutes != null) "听歌总时长" else "本地播放",
                 fontSize = 13.sp,
-                color = Color(0xFFF7F4EE).copy(alpha = 0.78f),
+                color = Color(0xFFFFFFFF).copy(alpha = 0.78f),
             )
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.Bottom) {
@@ -161,7 +161,7 @@ fun MineScreen(
                     text = if (totalMinutes != null) "小时 ${totalMinutes % 60} 分钟" else "首播放过",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFF7F4EE).copy(alpha = 0.85f),
+                    color = Color(0xFFFFFFFF).copy(alpha = 0.85f),
                     modifier = Modifier.padding(bottom = 7.dp),
                 )
             }
@@ -191,7 +191,7 @@ fun MineScreen(
                         Text(
                             text = "未登录",
                             fontSize = 10.sp,
-                            color = Color(0xFFF7F4EE).copy(alpha = 0.9f),
+                            color = Color(0xFFFFFFFF).copy(alpha = 0.9f),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(Color.White.copy(alpha = 0.14f))
@@ -202,7 +202,7 @@ fun MineScreen(
                     Text(
                         text = "播放记录与收藏只存在这台设备",
                         fontSize = 11.sp,
-                        color = Color(0xFFF7F4EE).copy(alpha = 0.62f),
+                        color = Color(0xFFFFFFFF).copy(alpha = 0.62f),
                     )
                 }
             }
@@ -210,9 +210,9 @@ fun MineScreen(
             Spacer(Modifier.height(14.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                MiniStat("${history.size}", "播放", Color.White, Color(0xFFF7F4EE).copy(alpha = 0.62f))
-                MiniStat("$favoriteCount", "收藏", Color.White, Color(0xFFF7F4EE).copy(alpha = 0.62f))
-                MiniStat("${SourceRegistry.online().size}", "音源", Color.White, Color(0xFFF7F4EE).copy(alpha = 0.62f))
+                MiniStat("${history.size}", "播放", Color.White, Color(0xFFFFFFFF).copy(alpha = 0.62f))
+                MiniStat("$favoriteCount", "收藏", Color.White, Color(0xFFFFFFFF).copy(alpha = 0.62f))
+                MiniStat("${SourceRegistry.online().size}", "音源", Color.White, Color(0xFFFFFFFF).copy(alpha = 0.62f))
             }
 
             Spacer(Modifier.height(22.dp))
@@ -246,8 +246,8 @@ fun MineScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
                     .background(
-                        // 浅色页里用「浅琥珀底 + 深棕字」，深棕渐变压在米白页上像块补丁
-                        Brush.linearGradient(listOf(Color(0xFFFBEBBD), Color(0xFFF6E1A6)))
+                        // 暗黑页里这张就做汽水那种亮橙卡：橙渐变 + 近黑字，是整页唯一的暖色块
+                        Brush.linearGradient(listOf(Color(0xFFFF7A22), Color(0xFFE8580C)))
                     )
                     .clickable(onClick = onOpenSources)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -258,20 +258,20 @@ fun MineScreen(
                         text = "${SourceRegistry.online().size} 个源实时解析",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF17130A),
+                        color = Color(0xFF1A0D00),
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = "拿不到直链会自动去别的源找同款，登录后更稳",
                         fontSize = 11.sp,
-                        color = Color(0xFF5C4F2E),
+                        color = Color(0xFF1A0D00).copy(alpha = 0.68f),
                     )
                 }
                 Text(
                     text = "去设置",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF7A5A0C),
+                    color = Color(0xFF1A0D00),
                 )
             }
 
@@ -288,14 +288,14 @@ fun MineScreen(
             PlaylistCard(
                 title = "我喜欢的音乐",
                 count = "${favoriteCount} 首",
-                colors = listOf(Color(0xFF4A2E46), Color(0xFF2A1E33)),
+                colors = listOf(Color(0xFF3A1B10), Color(0xFF22140E)),
                 onClick = onOpenFavorites,
             )
             Spacer(Modifier.height(10.dp))
             PlaylistCard(
                 title = "最近播放",
                 count = "${history.size} 首",
-                colors = listOf(Color(0xFF2A3140), Color(0xFF1C2029)),
+                colors = listOf(Color(0xFF1E1E22), Color(0xFF161618)),
                 onClick = onOpenRecent,
             )
 
