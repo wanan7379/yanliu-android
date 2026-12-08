@@ -82,14 +82,32 @@ class MituSource : MusicSource {
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
         withContext(Dispatchers.IO) {
             val rid = song.extra
-            val url = "https://api.qqmp3.vip/api/kw.php".toHttpUrl().newBuilder()
-                .addQueryParameter("rid", rid)
-                .addQueryParameter("type", "json")
-                .addQueryParameter("level", "exhigh")
-                .addQueryParameter("lrc", "true")
-                .build()
-            val root = json.parseToJsonElement(get(url.toString())).jsonObject
-            val data = root["data"]?.jsonObject ?: return@withContext null
+            // level 按用户选的档位走；拿不到就往下降，别固定写死 exhigh
+            val levels = when (preferred) {
+                Quality.JYMASTER, Quality.HIRES -> listOf("lossless", "exhigh", "hq", "standard")
+                Quality.LOSSLESS -> listOf("lossless", "exhigh", "hq", "standard")
+                Quality.DOLBY, Quality.EXHIGH -> listOf("exhigh", "hq", "standard")
+                Quality.HIGH -> listOf("hq", "standard")
+                Quality.STANDARD -> listOf("standard")
+            }
+            var data: kotlinx.serialization.json.JsonObject? = null
+            var hitLevel = "standard"
+            for (lv in levels) {
+                val url = "https://api.qqmp3.vip/api/kw.php".toHttpUrl().newBuilder()
+                    .addQueryParameter("rid", rid)
+                    .addQueryParameter("type", "json")
+                    .addQueryParameter("level", lv)
+                    .addQueryParameter("lrc", "true")
+                    .build()
+                val root = runCatching {
+                    json.parseToJsonElement(get(url.toString())).jsonObject
+                }.getOrNull() ?: continue
+                val d = root["data"]?.jsonObject ?: continue
+                if (d["url"]?.jsonPrimitive?.contentOrNull?.startsWith("http") == true) {
+                    data = d; hitLevel = lv; break
+                }
+            }
+            data ?: return@withContext null
             val streamUrl = data["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
                 ?: return@withContext null
             data["lrc"]?.jsonPrimitive?.contentOrNull?.let { lrc ->
@@ -100,10 +118,17 @@ class MituSource : MusicSource {
             }
             StreamInfo(
                 url = streamUrl,
-                quality = if (streamUrl.contains(".flac")) Quality.LOSSLESS else Quality.EXHIGH,
+                // 报实际命中的档位，别一律写 exhigh：否则面板永远显示 exhigh，
+                // 用户切到「标准」也看不出变化
+                quality = when {
+                    streamUrl.contains(".flac") || hitLevel == "lossless" -> Quality.LOSSLESS
+                    hitLevel == "exhigh" -> Quality.EXHIGH
+                    hitLevel == "hq" -> Quality.HIGH
+                    else -> Quality.STANDARD
+                },
                 sizeBytes = parseHumanSize(data["size"]?.jsonPrimitive?.contentOrNull),
                 format = if (streamUrl.contains(".flac")) "flac" else "mp3",
-                headers = if (url.toString().contains("kuwo.cn")) mapOf("User-Agent" to Http.UA)
+                headers = if (streamUrl.contains("kuwo.cn")) mapOf("User-Agent" to Http.UA)
                 else mapOf("User-Agent" to Http.UA, "Referer" to baseReferer),
             )
         }

@@ -107,6 +107,8 @@ fun PlayerScreen(
     index: Int,
     total: Int,
     quality: Quality?,
+    /** 用户选定的档位；上面的 quality 是实际拿到的档位，两者可能不同 */
+    selectedQuality: Quality? = null,
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
@@ -122,6 +124,8 @@ fun PlayerScreen(
     onRotate: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
     onSelectQuality: (Quality) -> Unit = {},
+    /** 一次性提示，比如「没有无损档，已用标准播放」 */
+    hint: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -168,6 +172,21 @@ fun PlayerScreen(
             )
         }
 
+        if (hint != null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Text(
+                    text = hint,
+                    fontSize = 12.sp,
+                    color = Palette.Amber,
+                    modifier = Modifier
+                        .padding(top = 88.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(PlayerPalette.Card.copy(alpha = 0.92f))
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+            }
+        }
+
         if (qualityPicker) {
             Box(
                 modifier = Modifier
@@ -185,8 +204,12 @@ fun PlayerScreen(
                         .padding(vertical = 10.dp),
                 ) {
                     Text(
-                        "音质",
-                        fontSize = 13.sp,
+                        text = if (selectedQuality != null && quality != null && selectedQuality != quality) {
+                            "音质 · 已选${selectedQuality.label}，实际${quality.label}"
+                        } else {
+                            "音质 · 实际${quality?.label ?: "未知"}"
+                        },
+                        fontSize = 12.sp,
                         color = PlayerPalette.TextTertiary,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     )
@@ -204,11 +227,11 @@ fun PlayerScreen(
                             Text(
                                 q.label,
                                 fontSize = 15.sp,
-                                fontWeight = if (q == quality) FontWeight.Bold else FontWeight.Normal,
-                                color = if (q == quality) Palette.Amber else PlayerPalette.TextPrimary,
+                                fontWeight = if (q == (selectedQuality ?: quality)) FontWeight.Bold else FontWeight.Normal,
+                                color = if (q == (selectedQuality ?: quality)) Palette.Amber else PlayerPalette.TextPrimary,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (q == quality) {
+                            if (q == (selectedQuality ?: quality)) {
                                 Icon(
                                     Icons.Rounded.Check,
                                     "当前音质",

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -34,6 +35,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +73,7 @@ fun SearchScreen(
     onBack: () -> Unit,
     onPlayNext: (Song) -> Unit,
     onToggleFavorite: (Song) -> Unit,
+    onLoadMore: () -> Unit = {},
 ) {
     var tab by remember { mutableStateOf("综合") }
     // 每次出现新结果就重读一次历史，chips 才会是最新的
@@ -138,40 +142,68 @@ fun SearchScreen(
                 onPick = { word -> onQueryChange(word); onSearch() },
             )
 
-            else -> LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 92.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                item {
-                    Spacer(Modifier.height(4.dp))
-                    if (tab == "综合") {
+            else -> {
+                val listState = rememberLazyListState()
+                LaunchedEffect(listState, state.results.size, state.hasMore, state.loadingMore) {
+                    snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                        .collect { last ->
+                            if (last >= state.results.size - 3 && state.hasMore && !state.loadingMore && !state.loading) {
+                                onLoadMore()
+                            }
+                        }
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 92.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    item {
+                        Spacer(Modifier.height(4.dp))
+                        if (tab == "综合") {
+                            Text(
+                                text = "共 ${state.results.size} 首 · 来自 ${state.results.map { it.sourceId }.distinct().size} 个源",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
+                            )
+                        }
                         Text(
-                            text = "共 ${state.results.size} 首 · 来自 ${state.results.map { it.sourceId }.distinct().size} 个源",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
+                            text = "歌曲",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(start = 6.dp, bottom = 8.dp),
                         )
                     }
-                    Text(
-                        text = "歌曲",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(start = 6.dp, bottom = 8.dp),
-                    )
-                }
-                items(state.results, key = { it.sourceId + ":" + it.id }) { song ->
-                    SongRow(
-                        song = song,
-                        isCurrent = state.current?.id == song.id,
-                        isResolving = state.resolvingId == song.id,
-                        onClick = { onPlay(song) },
-                        sourceLabel = SourceRegistry.byId(song.sourceId)?.displayName,
-                        isFavorite = (song.sourceId + "|" + song.id) in state.favorites,
-                        onToggleFavorite = { onToggleFavorite(song) },
-                        onPlayNext = { onPlayNext(song) },
-                    )
+                    items(state.results, key = { it.sourceId + ":" + it.id }) { song ->
+                        SongRow(
+                            song = song,
+                            isCurrent = state.current?.id == song.id,
+                            isResolving = state.resolvingId == song.id,
+                            onClick = { onPlay(song) },
+                            sourceLabel = SourceRegistry.byId(song.sourceId)?.displayName,
+                            isFavorite = (song.sourceId + "|" + song.id) in state.favorites,
+                            onToggleFavorite = { onToggleFavorite(song) },
+                            onPlayNext = { onPlayNext(song) },
+                        )
+                    }
+                    item(key = "__footer") {
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = when {
+                                    state.loadingMore -> "正在加载下一页…"
+                                    !state.hasMore -> "到底了 · 共 ${state.results.size} 首"
+                                    else -> "上滑加载更多"
+                                },
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            )
+                        }
+                    }
                 }
             }
         }

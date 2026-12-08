@@ -87,6 +87,7 @@ fun AppScaffold(
     onRefreshLocal: () -> Unit,
     onPlayLocalAt: (Int) -> Unit,
     onRequestLocalPermission: () -> Unit,
+    onLoadMore: () -> Unit = {},
     darkTheme: Boolean = true,
     onToggleTheme: (Boolean) -> Unit = {},
 ) {
@@ -135,6 +136,7 @@ fun AppScaffold(
                         onBack = { searchOpen = false },
                         onPlayNext = onPlayNext,
                         onToggleFavorite = { onToggleFavorite(it) },
+                        onLoadMore = onLoadMore,
                     )
 
                     tab == AppTab.Discover -> DiscoverScreen(
@@ -350,6 +352,7 @@ fun AppScaffold(
                     index = state.queueIndex,
                     total = state.queue.size,
                     quality = state.currentQuality,
+                    selectedQuality = state.quality,
                     isPlaying = state.isPlaying,
                     positionMs = state.positionMs,
                     durationMs = state.durationMs,
@@ -365,6 +368,7 @@ fun AppScaffold(
                     onRotate = onRotate,
                     onOpenQueue = { queueOpen = true },
                     onSelectQuality = onSelectQuality,
+                    hint = state.message,
                 )
             }
         }

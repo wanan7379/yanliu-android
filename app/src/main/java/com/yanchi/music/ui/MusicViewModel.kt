@@ -46,6 +46,10 @@ data class UiState(
     val query: String = "",
     val results: List<Song> = emptyList(),
     val loading: Boolean = false,
+    /** 懒加载：当前已加载到第几页（0 基），以及是否还有下一页 */
+    val page: Int = 0,
+    val loadingMore: Boolean = false,
+    val hasMore: Boolean = true,
     val resolvingId: String? = null,
     val message: String? = null,
     val current: Song? = null,
@@ -115,7 +119,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val q = _state.value.query.trim()
         if (q.isBlank()) return
         SearchHistory.add(q)
-        update { it.copy(loading = true, message = null) }
+        update { it.copy(loading = true, message = null, page = 0, hasMore = true, loadingMore = false) }
         viewModelScope.launch {
             // 音源中心里被关掉的源不参与搜索
             val active = sources.filter { SourceToggle.isEnabled(it.id) }
@@ -161,6 +165,45 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             fillMissingDurations(merged)
+        }
+    }
+
+    /** 搜索结果翻页：各源同一关键词的下一页，去重后追加到列表尾部 */
+    fun loadMore() {
+        val st = _state.value
+        if (st.loading || st.loadingMore || !st.hasMore) return
+        val q = st.query.trim()
+        if (q.isBlank()) return
+        val next = st.page + 1
+        update { it.copy(loadingMore = true) }
+        viewModelScope.launch {
+            val active = sources.filter { SourceToggle.isEnabled(it.id) }
+            val outcomes = runCatching {
+                coroutineScope {
+                    active.map { src ->
+                        async(Dispatchers.IO) {
+                            runCatching { src.search(q, page = next, size = 12) }
+                        }
+                    }.awaitAll()
+                }
+            }.getOrNull().orEmpty()
+
+            val got = outcomes.mapNotNull { it.getOrNull() }.flatten()
+            val seen = _state.value.results.map { it.title.trim() + "|" + it.artist.trim() }.toSet()
+            val fresh = got
+                .distinctBy { it.title.trim() + "|" + it.artist.trim() }
+                .filter { (it.title.trim() + "|" + it.artist.trim()) !in seen }
+            val exhausted = got.isEmpty() || fresh.isEmpty()
+            YLog.i("search", "翻到第 ${next + 1} 页: 取回 ${got.size} 条, 新增 ${fresh.size} 条${if (exhausted) "（没有更多了）" else ""}")
+            update {
+                it.copy(
+                    results = it.results + fresh,
+                    loadingMore = false,
+                    page = next,
+                    hasMore = !exhausted,
+                )
+            }
+            if (fresh.isNotEmpty()) fillMissingDurations(fresh)
         }
     }
 
@@ -373,6 +416,10 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 val realDur = c.duration.takeIf { it > 0 } ?: matched.durationMs
                 val safe = if (realDur > 0) resumeAt.coerceIn(0L, realDur) else resumeAt
                 c.seekTo(safe)
+                // ticker 每 500ms 用播放器真实位置覆盖界面，刚换流时真实位置还是 0，
+                // 光 seek 会被它立刻盖回 0:00，看起来就是「切个音质歌从头开始了」
+                pendingSeek = safe
+                pendingSeekAt = System.currentTimeMillis()
                 seekAfterReload = -1L
                 resumedPosition = safe
             }
@@ -384,9 +431,15 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     isPlaying = true,
                     positionMs = resumedPosition,
                     durationMs = if (c.duration > 0) c.duration else matched.durationMs,
-                    message = if (matched.sourceId != song.sourceId) {
-                        "已切到${SourceRegistry.byId(matched.sourceId)?.displayName ?: matched.sourceId}播放"
-                    } else null,
+                    message = when {
+                        matched.sourceId != song.sourceId ->
+                            "已切到${SourceRegistry.byId(matched.sourceId)?.displayName ?: matched.sourceId}播放"
+                        // 请求的档位拿不到时必须说话：否则用户点了「无损」、
+                        // 界面还显示「标准」，看起来就是切换没反应
+                        info.quality != _state.value.quality ->
+                            "《${song.title}》没有${_state.value.quality.label}档，已用${info.quality.label}播放"
+                        else -> null
+                    },
                 )
             }
             startTicker()

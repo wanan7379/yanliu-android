@@ -54,6 +54,7 @@ class AudiusSource : MusicSource {
                 .addQueryParameter("query", keyword)
                 .addQueryParameter("app_name", appName)
                 .addQueryParameter("limit", size.toString())
+                .addQueryParameter("offset", (page * size).toString())
                 .build()
             val root = json.parseToJsonElement(get(url.toString())).jsonObject
             val items = root["data"]?.jsonArray ?: return@withContext emptyList()

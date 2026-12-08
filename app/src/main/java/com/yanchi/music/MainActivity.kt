@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity() {
                     onNext = vm::next,
                     onPrev = vm::prev,
                     onPlayNext = vm::enqueueNext,
+                    onLoadMore = vm::loadMore,
                     onToggleFavorite = vm::toggleFavorite,
                     onRefreshLocal = vm::refreshLocal,
                     onPlayLocalAt = vm::playLocalAt,

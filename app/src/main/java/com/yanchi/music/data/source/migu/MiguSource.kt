@@ -117,7 +117,16 @@ class MiguSource : MusicSource {
         preferred: Quality,
         lrcUrlHolder: Array<String?>,
     ): StreamInfo? {
-        for ((flag, resourceType) in FORMATS) {
+        // 按用户选的档位决定先试哪一级，不能永远从最高档开始试：
+        // 否则选了「标准」也照样拿回无损流，切换音质看起来完全没反应
+        val order = when (preferred) {
+            Quality.JYMASTER, Quality.HIRES -> listOf("ZQ", "SQ", "HQ", "PQ", "LQ")
+            Quality.LOSSLESS -> listOf("SQ", "HQ", "PQ", "LQ")
+            Quality.DOLBY, Quality.EXHIGH -> listOf("HQ", "PQ", "LQ")
+            Quality.HIGH -> listOf("PQ", "LQ")
+            Quality.STANDARD -> listOf("LQ")
+        }
+        for ((flag, resourceType) in FORMATS.filter { it.first in order }.sortedBy { order.indexOf(it.first) }) {
             val url = "https://c.musicapp.migu.cn/strategy/listen-url/h5/v2.4".toHttpUrl().newBuilder()
                 .addQueryParameter("contentId", contentId)
                 .addQueryParameter("copyrightId", copyrightId)
