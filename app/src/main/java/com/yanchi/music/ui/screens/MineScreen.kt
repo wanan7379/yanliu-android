@@ -20,25 +20,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Article
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -50,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.yanchi.music.data.local.Favorites
@@ -66,16 +56,11 @@ import com.yanchi.music.ui.theme.Palette
 fun MineScreen(
     history: List<Song>,
     onPlay: (Song) -> Unit,
-    onOpenSources: () -> Unit,
-    onOpenLogs: () -> Unit,
-    onOpenLocal: () -> Unit,
-    onOpenCache: () -> Unit = {},
     onOpenFavorites: () -> Unit,
     onOpenRecent: () -> Unit,
     onOpenDiscover: () -> Unit,
-    onClearHistory: () -> Unit,
+    onOpenSettings: () -> Unit,
     darkTheme: Boolean = true,
-    onToggleTheme: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val versionName = remember {
@@ -83,8 +68,6 @@ fun MineScreen(
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull() ?: "-"
     }
-    var confirmClear by remember { mutableStateOf(false) }
-    var showAbout by remember { mutableStateOf(false) }
     val favoriteCount = remember(history.size) { Favorites.count() }
     // 只要元数据里有定长的曲目就能估出累计时长，估不出来就不显示，不硬凑
     val totalMinutes = remember(history) {
@@ -92,6 +75,32 @@ fun MineScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        // 设置固定在右上角：头图是拼贴图，白字压着，所以按钮用半透明白底而不是实体卡
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                // 头图与滚动内容都画在它之后，不抬一层这颗齿轮会被盖住
+                .zIndex(1f),
+            contentAlignment = Alignment.TopEnd,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .clickable(onClick = onOpenSettings),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "设置",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
         // 头图：播放过的封面拼成 3 列铺满，再压一层暗渐变
         Column(modifier = Modifier.fillMaxWidth()) {
             val cells = history.mapNotNull { it.coverUrl }.take(9)
@@ -230,103 +239,6 @@ fun MineScreen(
 
             Spacer(Modifier.height(22.dp))
 
-            // 六宫格：音源 / 本地音乐 / 缓存管理 / 运行日志 / 清历史 / 关于
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surface),
-            ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    GridAction(Icons.Rounded.GraphicEq, "音源", onOpenSources)
-                    GridAction(Icons.Rounded.LibraryMusic, "本地音乐", onOpenLocal)
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    GridAction(Icons.Rounded.CleaningServices, "缓存管理", onOpenCache)
-                    GridAction(Icons.Rounded.Article, "运行日志", onOpenLogs)
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    GridAction(Icons.Rounded.DeleteSweep, "清历史") { confirmClear = true }
-                    GridAction(Icons.Rounded.Info, "关于") { showAbout = true }
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // 外观：只有深/浅两档，切了立刻重生配色，并记住上次的选择
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "外观",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = if (darkTheme) "深色 · 暗黑 + 橙" else "浅色 · 暖白 + 橙",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = darkTheme,
-                    onCheckedChange = onToggleTheme,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = Palette.Amber,
-                        uncheckedThumbColor = Color(0xFF8A8A92),
-                        // 关闭态只会出现在浅色下，轨道用浅灰，别拿深色值糊在白卡上
-                        uncheckedTrackColor = Color(0xFFD8D5CE),
-                        uncheckedBorderColor = Color.Transparent,
-                    ),
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // 「源」卡：汽水这里是免费听卡，我们换成真实可用的音源入口
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        // 暗黑页里这张就做汽水那种亮橙卡：橙渐变 + 近黑字，是整页唯一的暖色块
-                        Brush.linearGradient(listOf(Color(0xFFFF7A22), Color(0xFFE8580C)))
-                    )
-                    .clickable(onClick = onOpenSources)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${SourceRegistry.online().size} 个源实时解析",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1A0D00),
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = "拿不到直链会自动去别的源找同款，登录后更稳",
-                        fontSize = 11.sp,
-                        color = Color(0xFF1A0D00).copy(alpha = 0.68f),
-                    )
-                }
-                Text(
-                    text = "去设置",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF1A0D00),
-                )
-            }
-
             Spacer(Modifier.height(24.dp))
 
             Text(
@@ -391,39 +303,6 @@ fun MineScreen(
         }
     }
 
-    if (showAbout) {
-        AlertDialog(
-            onDismissRequest = { showAbout = false },
-            title = { Text("砚听") },
-            text = {
-                Text(
-                    "版本 ${versionName}\n" +
-                        "曲库来自 ${SourceRegistry.online().size} 个已接入源，直链实时解析，拿不到就换源找同款。\n" +
-                        "源清单对齐开源项目 musicdl 2.14.2（57 个），没接上的在音源中心能看见，不是悄悄吞掉。",
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                )
-            },
-            confirmButton = { TextButton(onClick = { showAbout = false }) { Text("知道了") } },
-        )
-    }
-
-    if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text("清空播放历史？") },
-            text = { Text("只清掉本机的播放记录，不影响搜索和收藏。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmClear = false
-                    onClearHistory()
-                }) { Text("清空") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("取消") }
-            },
-        )
-    }
 }
 
 private fun onOpenDiscoveryOrPlay(song: Song?, onPlay: (Song) -> Unit, onOpenDiscover: () -> Unit): () -> Unit =
@@ -444,34 +323,6 @@ private fun MiniStat(value: String, label: String, valueColor: Color, labelColor
             fontSize = 11.sp,
             color = labelColor,
             modifier = Modifier.padding(bottom = 1.dp),
-        )
-    }
-}
-
-@Composable
-private fun GridAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 14.dp, horizontal = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
-            modifier = Modifier.size(21.dp),
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f),
         )
     }
 }

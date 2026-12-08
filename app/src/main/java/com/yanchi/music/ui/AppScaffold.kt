@@ -21,10 +21,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.data.local.Favorites
@@ -33,21 +32,38 @@ import com.yanchi.music.data.model.Song
 import com.yanchi.music.ui.components.AppTab
 import com.yanchi.music.ui.components.BottomNav
 import com.yanchi.music.ui.components.MiniPlayer
+import com.yanchi.music.ui.screens.CacheScreen
 import com.yanchi.music.ui.screens.DiscoverScreen
-import com.yanchi.music.ui.screens.LogScreen
 import com.yanchi.music.ui.screens.LocalScreen
+import com.yanchi.music.ui.screens.LogScreen
 import com.yanchi.music.ui.screens.LoginWebViewScreen
 import com.yanchi.music.ui.screens.MineScreen
 import com.yanchi.music.ui.screens.MusicScreen
 import com.yanchi.music.ui.screens.PlayerScreen
 import com.yanchi.music.ui.screens.PlaylistScreen
-import com.yanchi.music.ui.screens.CacheScreen
 import com.yanchi.music.ui.screens.QueueSheet
 import com.yanchi.music.ui.screens.SearchScreen
+import com.yanchi.music.ui.screens.SettingsScreen
 import com.yanchi.music.ui.screens.SourcesScreen
 
 /**
- * 整体页面框架：发现 / 音乐 / 我的 三个 tab + 搜索页 + 全屏播放页。
+ * 覆盖层页面。页面之间的关系只有一条：越靠后进入的越在上面。
+ * 以前这里是六个互不相干的布尔值（sourcesOpen / logsOpen / cacheOpen / localOpen ...），
+ * 谁压谁全靠 if 先后顺序，登录页套在音源页上还要写 `sourcesOpen && loginSpec == null` 这种补丁。
+ * 收成一个栈之后，叠层顺序、返回键该退哪一层，都只由栈决定。
+ */
+sealed interface Overlay {
+    data object Settings : Overlay
+    data object Sources : Overlay
+    data object Logs : Overlay
+    data object Cache : Overlay
+    data object Local : Overlay
+    data class Playlist(val kind: String) : Overlay
+    data class Login(val spec: LoginSpec) : Overlay
+}
+
+/**
+ * 整体页面框架：发现 / 音乐 / 我的 三个 tab + 搜索页 + 全屏播放页 + 覆盖层栈。
  * 页面层级按汽水移动版来：底部导航常驻，播放条压在导航之上，播放页整屏覆盖。
  */
 @Composable
@@ -76,17 +92,24 @@ fun AppScaffold(
 ) {
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(AppTab.Discover) }
+    // 搜索页是「替换内容区」而不是覆盖层：它没有底部导航，但要保留迷你播放条
     var searchOpen by rememberSaveable { mutableStateOf(false) }
-    var sourcesOpen by rememberSaveable { mutableStateOf(false) }
-    var logsOpen by rememberSaveable { mutableStateOf(false) }
-    var cacheOpen by rememberSaveable { mutableStateOf(false) }
-    var localOpen by rememberSaveable { mutableStateOf(false) }
-    var loginSpec by remember { mutableStateOf<LoginSpec?>(null) }
+    var overlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
     var sourcesVersion by remember { mutableIntStateOf(0) }
-    var playlistOpen by remember { mutableStateOf<String?>(null) }
     var playlistVersion by remember { mutableIntStateOf(0) }
     var queueOpen by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(PlayHistory.list(context)) }
+
+    fun push(overlay: Overlay) {
+        overlays = overlays + overlay
+    }
+
+    fun pop() {
+        val top = overlays.lastOrNull() ?: return
+        overlays = overlays.dropLast(1)
+        // 从登录页退出来，音源页要重读一次 cookie/开关状态
+        if (top is Overlay.Login) sourcesVersion++
+    }
 
     // 每次切到新歌就落一条历史，这个列表同时供发现页横滑和我的页统计用
     LaunchedEffect(state.current?.sourceId, state.current?.id) {
@@ -95,13 +118,10 @@ fun AppScaffold(
         history = PlayHistory.list(context)
     }
 
-    // 搜索页是覆盖式页面，返回键必须先退搜索页，而不是直接退 App
-    BackHandler(enabled = searchOpen) { searchOpen = false }
-    BackHandler(enabled = loginSpec != null) { loginSpec = null; sourcesVersion++ }
-    BackHandler(enabled = sourcesOpen && loginSpec == null) { sourcesOpen = false }
-    BackHandler(enabled = logsOpen) { logsOpen = false }
-    BackHandler(enabled = cacheOpen) { cacheOpen = false }
-    BackHandler(enabled = localOpen) { localOpen = false }
+    // 返回键只认两件事：覆盖层有没有东西，搜索页开没开。播放页与队列自己截住返回。
+    BackHandler(enabled = overlays.isNotEmpty() || searchOpen) {
+        if (overlays.isNotEmpty()) pop() else searchOpen = false
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -138,9 +158,9 @@ fun AppScaffold(
                         durationMs = state.durationMs,
                         onToggle = onToggle,
                         onExpand = {
-                        com.yanchi.music.core.log.YLog.i("ui", "MusicScreen 封面 -> 展开播放页")
-                        onExpand()
-                    },
+                            com.yanchi.music.core.log.YLog.i("ui", "MusicScreen 封面 -> 展开播放页")
+                            onExpand()
+                        },
                         onPlayIndex = onPlayInQueue,
                         repeatMode = state.repeatMode,
                         onCycleRepeatMode = onCycleRepeatMode,
@@ -151,31 +171,20 @@ fun AppScaffold(
                     else -> MineScreen(
                         history = history,
                         onPlay = onPlay,
-                        onOpenSources = { sourcesOpen = true },
-                        onOpenLogs = {
-                            com.yanchi.music.core.log.YLog.i("ui", "点击运行日志")
-                            logsOpen = true
-                        },
-                        onOpenCache = { cacheOpen = true },
-                        onOpenLocal = {
-                            localOpen = true
-                            onRefreshLocal()
-                        },
                         onOpenFavorites = {
                             com.yanchi.music.core.log.YLog.i("ui", "点击我喜欢的音乐")
-                            playlistOpen = "favorites"
+                            push(Overlay.Playlist("favorites"))
                         },
                         onOpenRecent = {
                             com.yanchi.music.core.log.YLog.i("ui", "点击最近播放")
-                            playlistOpen = "recent"
+                            push(Overlay.Playlist("recent"))
                         },
                         onOpenDiscover = { tab = AppTab.Discover },
-                        onClearHistory = {
-                            PlayHistory.clear(context)
-                            history = emptyList()
+                        onOpenSettings = {
+                            com.yanchi.music.core.log.YLog.i("ui", "点击设置")
+                            push(Overlay.Settings)
                         },
                         darkTheme = darkTheme,
-                        onToggleTheme = onToggleTheme,
                     )
                 }
             }
@@ -190,7 +199,7 @@ fun AppScaffold(
                     durationMs = state.durationMs,
                     onToggle = onToggle,
                     onExpand = {
-                        com.yanchi.music.core.log.YLog.i("ui", "MusicScreen 封面 -> 展开播放页")
+                        com.yanchi.music.core.log.YLog.i("ui", "MiniPlayer 展开播放页")
                         onExpand()
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -209,49 +218,78 @@ fun AppScaffold(
             }
         }
 
-        // 音源中心与内嵌登录页做成覆盖层，进来就压住主页面
-        if (loginSpec != null) {
-            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.zIndex(2.5f)) {
+        // 覆盖层按栈顶渲染；同一时刻只画最上面那一层，底下的不参与命中测试
+        val topOverlay = overlays.lastOrNull()
+        when (topOverlay) {
+            is Overlay.Login -> OverlaySurface(zIndex = 2.5f) {
                 LoginWebViewScreen(
-                    spec = loginSpec!!,
-                    onBack = { loginSpec = null; sourcesVersion++ },
-                    onCaptured = { loginSpec = null; sourcesVersion++ },
+                    spec = topOverlay.spec,
+                    onBack = { pop() },
+                    onCaptured = { pop() },
                 )
             }
-        } else if (sourcesOpen) {
-            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.zIndex(2f)) {
+
+            is Overlay.Sources -> OverlaySurface(zIndex = 2f) {
                 SourcesScreen(
                     version = sourcesVersion,
-                    onBack = { sourcesOpen = false },
-                    onOpenLogin = { loginSpec = it },
+                    onBack = { pop() },
+                    onOpenLogin = { push(Overlay.Login(it)) },
                 )
             }
-        }
 
-        if (playlistOpen != null) {
-            val kind = playlistOpen!!
-            val list = remember(kind, playlistVersion) {
-                if (kind == "favorites") Favorites.songs() else history
-            }
-            BackHandler { playlistOpen = null }
-            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.background(MaterialTheme.colorScheme.background).zIndex(2f)) {
-                PlaylistScreen(
-                    title = if (kind == "favorites") "我喜欢的音乐" else "最近播放",
-                    songs = list,
-                    currentKey = state.current?.let { it.sourceId + "|" + it.id },
-                    isFavorite = { (it.sourceId + "|" + it.id) in state.favorites },
-                    onPlay = { song ->
-                        playlistOpen = null
-                        onPlay(song)
+            is Overlay.Settings -> OverlaySurface(
+                zIndex = 2f,
+                background = MaterialTheme.colorScheme.background,
+            ) {
+                SettingsScreen(
+                    darkTheme = darkTheme,
+                    onToggleTheme = onToggleTheme,
+                    onBack = { pop() },
+                    onOpenSources = { push(Overlay.Sources) },
+                    onOpenLocal = {
+                        onRefreshLocal()
+                        push(Overlay.Local)
                     },
-                    onToggleFavorite = { onToggleFavorite(it); playlistVersion++ },
-                    onBack = { playlistOpen = null },
+                    onOpenCache = { push(Overlay.Cache) },
+                    onOpenLogs = {
+                        com.yanchi.music.core.log.YLog.i("ui", "点击运行日志")
+                        push(Overlay.Logs)
+                    },
+                    onClearHistory = {
+                        PlayHistory.clear(context)
+                        history = emptyList()
+                    },
                 )
             }
-        }
 
-        if (localOpen) {
-            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.background(MaterialTheme.colorScheme.background).zIndex(2f)) {
+            is Overlay.Playlist -> {
+                val kind = topOverlay.kind
+                val list = remember(kind, playlistVersion) {
+                    if (kind == "favorites") Favorites.songs() else history
+                }
+                OverlaySurface(
+                    zIndex = 2f,
+                    background = MaterialTheme.colorScheme.background,
+                ) {
+                    PlaylistScreen(
+                        title = if (kind == "favorites") "我喜欢的音乐" else "最近播放",
+                        songs = list,
+                        currentKey = state.current?.let { it.sourceId + "|" + it.id },
+                        isFavorite = { (it.sourceId + "|" + it.id) in state.favorites },
+                        onPlay = { song ->
+                            overlays = emptyList()
+                            onPlay(song)
+                        },
+                        onToggleFavorite = { onToggleFavorite(it); playlistVersion++ },
+                        onBack = { pop() },
+                    )
+                }
+            }
+
+            is Overlay.Local -> OverlaySurface(
+                zIndex = 2f,
+                background = MaterialTheme.colorScheme.background,
+            ) {
                 LocalScreen(
                     songs = state.localSongs,
                     loading = state.localLoading,
@@ -260,26 +298,30 @@ fun AppScaffold(
                     onPlayAt = onPlayLocalAt,
                     onRefresh = onRefreshLocal,
                     onRequestPermission = onRequestLocalPermission,
-                    onBack = { localOpen = false },
+                    onBack = { pop() },
                 )
             }
-        }
 
-        if (logsOpen) {
-            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.background(MaterialTheme.colorScheme.background).zIndex(2f)) {
-                LogScreen(onBack = { logsOpen = false })
+            is Overlay.Logs -> OverlaySurface(
+                zIndex = 2f,
+                background = MaterialTheme.colorScheme.background,
+            ) {
+                LogScreen(onBack = { pop() })
             }
-        }
 
-        if (cacheOpen) {
-            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.background(MaterialTheme.colorScheme.background).zIndex(2f)) {
-                CacheScreen(onBack = { cacheOpen = false })
+            is Overlay.Cache -> OverlaySurface(
+                zIndex = 2f,
+                background = MaterialTheme.colorScheme.background,
+            ) {
+                CacheScreen(onBack = { pop() })
             }
+
+            null -> Unit
         }
 
         if (queueOpen) {
             BackHandler { queueOpen = false }
-            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.zIndex(3.5f)) {
+            OverlaySurface(zIndex = 3.5f) {
                 QueueSheet(
                     queue = state.queue,
                     index = state.queueIndex,
@@ -326,5 +368,25 @@ fun AppScaffold(
                 )
             }
         }
+    }
+}
+
+/**
+ * 覆盖层外壳：铺满、压住下层、把空白处的点击吃掉（否则点边角会透到下面的页面）。
+ */
+@Composable
+private fun OverlaySurface(
+    zIndex: Float,
+    background: androidx.compose.ui.graphics.Color? = null,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) { detectTapGestures { } }
+            .then(if (background != null) Modifier.background(background) else Modifier)
+            .zIndex(zIndex),
+    ) {
+        content()
     }
 }

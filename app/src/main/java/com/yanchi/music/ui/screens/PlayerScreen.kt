@@ -417,6 +417,7 @@ private fun LyricsPlayer(
             onSeek = onSeek,
             onPreview = onPreview,
             previewHintOf = previewHintOf,
+            snapMsOf = { t -> snapToLineStart(lyrics, t) },
             modifier = Modifier.padding(horizontal = 20.dp),
         )
         Controls(
@@ -596,6 +597,7 @@ private fun CoverPlayer(
                 onSeek = onSeek,
                 onPreview = onPreview,
                 previewHintOf = previewHintOf,
+                snapMsOf = { t -> snapToLineStart(lyrics, t) },
             )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
@@ -748,6 +750,7 @@ private fun LandscapePlayer(
             onSeek = onSeek,
             onPreview = onPreview,
             previewHintOf = previewHintOf,
+            snapMsOf = { t -> snapToLineStart(lyrics, t) },
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
         )
     }
@@ -972,6 +975,21 @@ private fun KaraokeLine(
     }
 }
 
+/**
+ * 把时间吸到它所属那一句的开头。超过 5 秒的偏差就不吸（说明落点在句外/没歌词），
+ * 否则拖到后半段会被 A 到第一句去，比不吸更烦人。
+ */
+private fun snapToLineStart(lines: List<LyricLine>, t: Long): Long? {
+    if (lines.isEmpty()) return null
+    val idx = lines.indexOfLast { it.timeMs <= t }
+    if (idx < 0) return null
+    val start = lines[idx].timeMs
+    // 按「这一句在屏幕上停留的时间段」判断，而不是固定秒数阈值：
+    // 长句可以停七八秒，用 5 秒硬阈值会把长句里的大半段排除在外，那是假吸附
+    val end = lines.getOrNull(idx + 1)?.timeMs ?: (start + 6_000L)
+    return if (t < end) start else null
+}
+
 @Composable
 private fun ProgressBar(
     positionMs: Long,
@@ -979,6 +997,8 @@ private fun ProgressBar(
     onSeek: (Float) -> Unit,
     onPreview: (Long?) -> Unit = {},
     previewHintOf: (Long) -> String? = { null },
+    /** 抬手时把落点吸到某一句的开头；返回 null 表示这一下不吸附 */
+    snapMsOf: (Long) -> Long? = { null },
     modifier: Modifier = Modifier,
 ) {
     val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -1017,8 +1037,26 @@ private fun ProgressBar(
                         }
                         ch.consume()
                     }
-                    if (moved) onSeek((lastX / trackWidth).coerceIn(0f, 1f))
-                    else onSeek((down.position.x / trackWidth).coerceIn(0f, 1f))
+                    val raw = (if (moved) lastX else down.position.x) / trackWidth.coerceAtLeast(1)
+                    val rawFraction = raw.coerceIn(0f, 1f)
+                    // 汽水那种句首吸附：落点先落到原始位置，再看这个位置归哪一句，
+                    // 归得上就把时间对齐到那句开头，一句歌词一指宽，手指精度不够也能落准
+                    val rawMs = (rawFraction * durationMs).toLong()
+                    val snappedMs = if (durationMs > 0) snapMsOf(rawMs) else null
+                    // 留一条日志：拖动落点与吸附结果，线上出问题能直接看出是谁把时间改歪了
+                    com.yanchi.music.core.log.YLog.i(
+                        "seek",
+                        "raw=${rawMs}ms snapped=${snappedMs ?: -1L}ms ${
+                            if (snappedMs != null) "吸附到句首 -${rawMs - snappedMs}ms" else "不吸附"
+                        }",
+                    )
+                    onSeek(
+                        if (snappedMs != null && durationMs > 0) {
+                            (snappedMs.toFloat() / durationMs).coerceIn(0f, 1f)
+                        } else {
+                            rawFraction
+                        }
+                    )
                     dragging = -1f
                     onPreview(null)
                 }
