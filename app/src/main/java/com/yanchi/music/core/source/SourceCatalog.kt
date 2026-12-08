@@ -82,6 +82,7 @@ object SourceCatalog {
         "NeteaseMusicClient", "KuwoMusicClient", "MiguMusicClient", "BilibiliMusicClient",
         "MituMusicClient", "BuguyyMusicClient", "AudiusMusicClient", "GequbaoMusicClient",
         "FangpiMusicClient", "YinyuedaoMusicClient", "ITunesMusicClient",
+        "HTQYYMusicClient", "LeedodoMusicClient",
     )
 
     /** client 名 → SourceRegistry 里的源 id，用来把「全清单」和本机真正注册的源对上 */
@@ -97,5 +98,69 @@ object SourceCatalog {
         "FangpiMusicClient" to "fangpi",
         "YinyuedaoMusicClient" to "yinyuedao",
         "ITunesMusicClient" to "itunes",
+        "HTQYYMusicClient" to "htqyy",
+        "LeedodoMusicClient" to "leedodo",
     )
+
+    /**
+     * 没接入的 44 个源，每一个的拦路虎都是实测过的，不是猜的：
+     * 取流要夸克网盘 Cookie / 要 OAuth 或付费 token / 官方 API 已停用 / 本机连不上。
+     */
+    val reasonOf: Map<String, String> = mapOf(
+        // 网盘分享站：搜索能出，取流要夸克网盘登录后的 Cookie
+        "KKWSMusicClient" to "网盘站，取流要夸克账号",
+        "HeishanMusicClient" to "网盘站，取流要夸克账号",
+        "FiveSongMusicClient" to "网盘站，取流要夸克账号",
+        "MGMP3MusicClient" to "网盘站，取流要夸克账号",
+        "SgogoMusicClient" to "网盘站，取流要夸克账号",
+        "GequkeMusicClient" to "网盘站，取流要夸克账号",
+        "GequhaiMusicClient" to "网盘站，取流要夸克账号",
+        "XiagebaMusicClient" to "网盘站，取流要夸克账号",
+        // 签名 / 风控
+        "QQMusicClient" to "要 comm 签名与 uin Cookie，未登录拿不到流",
+        "KugouMusicClient" to "接口返回 err_code 30020 风控",
+        "SodaMusicClient" to "汽水接口要签名，抖音系登录必弹验证码",
+        "QianqianMusicClient" to "太合接口缺 appid 签名（errno 22001）",
+        // OAuth / 付费 token
+        "AppleMusicClient" to "要 MusicKit token 与订阅",
+        "SpotifyMusicClient" to "要 OAuth token，且需 Premium",
+        "TIDALMusicClient" to "要付费账号 token",
+        "QobuzMusicClient" to "要付费账号 token",
+        "DeezerMusicClient" to "要 arl Cookie 与会员",
+        "SoundCloudMusicClient" to "api-v2 本机连不上（000）",
+        "YouTubeMusicClient" to "要 YouTube 登录态，本机解析不动",
+        "JooxMusicClient" to "api.joox.com 403，要地区账号",
+        "MOOVMusicClient" to "香港付费账号才能拿流",
+        "SunoMusicClient" to "cdn1.suno.ai 403，要登录 Cookie",
+        "BodianMusicClient" to "走酷我 bd-api，403",
+        // 官方 API 停用 / 本机连不上 / 内容不是歌
+        "JamendoMusicClient" to "官方 API 返回 suspended application",
+        "TwoT58MusicClient" to "2t58 本机 HTTPS 连不上，且要过人机验证",
+        "XMFWAVMusicClient" to "xmfwav 本机连不上",
+        "FiveSingMusicClient" to "5sing 搜索接口 404",
+        "CCMixterMusicClient" to "ccMixter 接口 502",
+        "WikimediaCommonsMusicClient" to "Wikimedia API 单次 25s 超时",
+        "JBSouMusicClient" to "要 mk_visit Cookie + 多站聚合解析",
+        "YinyuekuMusicClient" to "搜索接口返回空数组",
+        "MP3JuiceMusicClient" to "要自建 YouTube 转码后端",
+        "MyFreeMP3MusicClient" to "靠网易云 outer 链，等价于网易云源",
+        "TuneHubMusicClient" to "中转 API 实测返回空数组",
+        "GDStudioMusicClient" to "GD Studio 中转接口未开",
+        "XiaoBaiMusicClient" to "接口要人工过验证",
+        "JioSaavnMusicClient" to "英文曲库可用，取流要 DES 解密，暂未接",
+        "StreetVoiceMusicClient" to "域名 301 到 .com，接口待重测",
+        "FMAMusicClient" to "CC 音乐库，无中文歌，未接",
+        "OpenGameArtMusicClient" to "游戏素材库，无中文歌，未接",
+        "XimalayaMusicClient" to "有声书站，不是歌曲",
+        "LizhiMusicClient" to "电台，不是歌曲",
+        "QingtingMusicClient" to "电台，不是歌曲",
+        "LRTSMusicClient" to "有声书站，不是歌曲",
+    )
+
+    /** 可播 / 需账号 / 实测失效 三档统计 */
+    fun stats(): Triple<Int, Int, Int> {
+        val ready = all.count { it.client in implementedClients }
+        val blocked = all.count { it.client !in implementedClients && reasonOf[it.client] != null }
+        return Triple(ready, blocked, all.size - ready - blocked)
+    }
 }

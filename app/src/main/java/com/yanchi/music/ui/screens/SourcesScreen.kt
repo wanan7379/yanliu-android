@@ -118,7 +118,8 @@ private fun CatalogChips(
                                         com.yanchi.music.data.local.ProbeCache.put(entry.client, r)
                                         lastDetail = "${entry.name}：$r"
                                     }
-                                    else -> lastDetail = "${entry.name}：未接入，也没有可探测的地址"
+                                    else -> lastDetail = "${entry.name}：" +
+                                        (SourceCatalog.reasonOf[entry.client] ?: "未接入，也没有可探测的地址")
                                 }
                             }
                             .padding(horizontal = 10.dp),
@@ -143,7 +144,7 @@ private fun CatalogChips(
 
         Spacer(Modifier.height(2.dp))
         Text(
-            "点已接入的名字，在这台手机上真搜一次；点没接入的，在这台手机上只探域名通不通（✓ 通 / △ 被挡要账号签名 / ✗ 连不上）。" +
+            "点已接入的名字，在这台手机上真搜一次；点没接入的，先看它卡在哪（网盘账号 / 签名 / OAuth / 连不上），再顺手探一次域名。" +
                 "所有结论都是这台手机自己测出来的，不由服务器替它下定论。",
             fontSize = 10.sp,
             lineHeight = 14.sp,
@@ -289,7 +290,7 @@ fun SourcesScreen(
             SourceRegistry.all().forEachIndexed { index, src ->
                 val on = toggles[src.id] ?: SourceToggle.isEnabled(src.id)
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -297,7 +298,7 @@ fun SourcesScreen(
                             color = MaterialTheme.colorScheme.onSurface)
                         Text(
                             buildString {
-                                append(src.id)
+                                append(if (src.id == "local") "本地文件" else "在线 · 直链实时解析")
                                 probeResult[src.id]?.let { append("  ·  "); append(it) }
                             },
                             fontSize = 11.sp,
@@ -343,12 +344,14 @@ fun SourcesScreen(
             onOpenLogin = onOpenLogin,
         )
         Spacer(Modifier.height(30.dp))
+        val (ready, blocked, rest) = SourceCatalog.stats()
         Text("全清单对照 · ${SourceCatalog.all.size} 个", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onBackground)
         Spacer(Modifier.height(4.dp))
         Text(
-            "对齐 musicdl 2.14.2：平台 28 + 聚站 19 + 其他 10。打勾的是已实现、能直接搜能播的。",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            "对齐 musicdl 2.14.2：平台 28 + 聚站 19 + 其他 10。能直接搜能播 $ready 个，" +
+                "另外 $blocked 个每一条都写明了卡在哪：$rest 个待重测。",
+            fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(10.dp))
         CatalogChips(implementedProbe = probeResult, onProbeImplemented = onProbeOne)

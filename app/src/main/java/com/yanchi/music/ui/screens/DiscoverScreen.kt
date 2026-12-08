@@ -71,7 +71,7 @@ fun DiscoverScreen(
         contentPadding = PaddingValues(bottom = 92.dp),
     ) {
         item {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             // 只作为入口，不在这里输入；点一下进搜索页
             Row(
                 modifier = Modifier
@@ -99,7 +99,7 @@ fun DiscoverScreen(
         }
 
         item {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = "为你推荐，每天来点新模式",
                 fontSize = 22.sp,
@@ -131,7 +131,7 @@ fun DiscoverScreen(
 
         if (history.isNotEmpty()) {
             item {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "最近播放",
@@ -156,7 +156,6 @@ fun DiscoverScreen(
             }
         }
 
-        item { Spacer(Modifier.height(90.dp)) }
     }
 }
 
@@ -217,7 +216,7 @@ private val RECOMMEND = listOf(
 private fun RecommendCard(card: RecommendItem, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
-            .height(132.dp)
+            .height(124.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(Brush.linearGradient(card.colors))
             .clickable(onClick = onClick),

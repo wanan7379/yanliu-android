@@ -82,6 +82,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         BilibiliSource(),
         AudiusSource(),
         com.yanchi.music.data.source.itunes.ITunesSource(),
+        com.yanchi.music.data.source.htqyy.HtqyySource(),
+        com.yanchi.music.data.source.leedodo.LeedodoSource(),
     ).also { list ->
         list.forEach { SourceRegistry.register(it) }
         // 本地源只用于解析本地曲目，不参与在线跨源搜索

@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -123,7 +124,7 @@ fun LogScreen(onBack: () -> Unit) {
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             contentPadding = PaddingValues(bottom = 20.dp),
         ) {
             items(entries) { e ->
@@ -156,21 +157,16 @@ private fun LogLine(e: LogEntry) {
             color = levelColor,
         )
         Spacer(Modifier.size(6.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = e.module,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-            )
-            Text(
-                text = e.message,
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-                fontFamily = FontFamily.Monospace,
-                color = if (e.level == 'I') MaterialTheme.colorScheme.onSurface
-                else levelColor,
-            )
-        }
+        Text(
+            text = "[${e.module}] ${e.message}",
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            color = if (e.level == 'I') MaterialTheme.colorScheme.onSurface
+            else levelColor,
+            modifier = Modifier.weight(1f),
+        )
     }
 }

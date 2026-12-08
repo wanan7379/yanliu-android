@@ -135,7 +135,7 @@ fun MineScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(455.dp)
+                .height(400.dp)
                 .background(
                     // 遮罩要跟着主题走：深色靠死黑压住拼贴图；浅色若还用死黑，
                     // 就会在暖白页身上方切出一道硬边，所以浅色是「暗 → 暖白」长过渡
@@ -163,7 +163,7 @@ fun MineScreen(
                 .padding(bottom = 92.dp)
                 .padding(horizontal = 20.dp),
         ) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
             Text(
                 text = if (totalMinutes != null) "听歌总时长" else "本地播放",
@@ -188,7 +188,7 @@ fun MineScreen(
                 )
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -229,7 +229,7 @@ fun MineScreen(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                 MiniStat("${history.size}", "播放", Color.White, Color(0xFFFFFFFF).copy(alpha = 0.62f))
@@ -237,9 +237,9 @@ fun MineScreen(
                 MiniStat("${SourceRegistry.online().size}", "音源", Color.White, Color(0xFFFFFFFF).copy(alpha = 0.62f))
             }
 
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(16.dp))
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(18.dp))
 
             Text(
                 text = "歌单",
@@ -263,7 +263,7 @@ fun MineScreen(
                 onClick = onOpenRecent,
             )
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
 
             Text(
                 text = "最近听过",
@@ -292,14 +292,14 @@ fun MineScreen(
                 }
             }
 
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(20.dp))
             Text(
                 text = "砚听 ${versionName.substringBefore('-')} · 曲库来自网易云、酷我、咪咕等 ${SourceRegistry.online().size} 个源，直链实时解析。",
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.42f),
             )
-            Spacer(Modifier.height(90.dp))
+
         }
     }
 

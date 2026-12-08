@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
@@ -144,6 +145,14 @@ fun SearchScreen(
             ) {
                 item {
                     Spacer(Modifier.height(4.dp))
+                    if (tab == "综合") {
+                        Text(
+                            text = "共 ${state.results.size} 首 · 来自 ${state.results.map { it.sourceId }.distinct().size} 个源",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
+                        )
+                    }
                     Text(
                         text = "歌曲",
                         fontSize = 17.sp,
@@ -176,11 +185,14 @@ private fun androidx.compose.foundation.layout.ColumnScope.GroupList(
     results: List<Song>,
     onPick: (String) -> Unit,
 ) {
+    val isArtist = label == "音乐人"
     val groups = remember(results, label) {
-        val field: (Song) -> String = if (label == "音乐人") { s -> s.artist } else { s -> s.album }
-        results.groupBy(field).filterKeys { it.isNotBlank() }.map { (name, songs) ->
-            Triple(name, songs.size, songs.first().coverUrl)
-        }
+        val field: (Song) -> String = if (isArtist) { s -> s.artist } else { s -> s.album }
+        results
+            .filter { field(it).isNotBlank() }
+            .groupBy(field)
+            .map { (name, songs) -> Triple(name, songs.size, songs.mapNotNull { it.coverUrl }.firstOrNull()) }
+            .sortedWith(compareByDescending<Triple<String, Int, String?>> { it.second }.thenBy { it.first })
     }
     if (groups.isEmpty()) {
         Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
@@ -188,40 +200,70 @@ private fun androidx.compose.foundation.layout.ColumnScope.GroupList(
         }
         return
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(bottom = 92.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        items(groups, key = { it.first }) { (name, count, cover) ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .clickable { onPick(name) }
-                    .padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            text = if (isArtist)
+                "当前 ${results.size} 首结果里出现的歌手，按曲目数排序"
+            else
+                "当前 ${results.size} 首结果所属的专辑，按曲目数排序",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
+        )
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 92.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            items(groups, key = { it.first }) { (name, count, cover) ->
+                Row(
                     modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .clickable { onPick(name) }
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (cover != null) {
-                        AsyncImage(
-                            model = cover,
-                            contentDescription = name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(if (isArtist) CircleShape else RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (cover != null) {
+                            AsyncImage(
+                                model = cover,
+                                contentDescription = name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text(
+                                text = name.take(1),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            name,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (isArtist) "$count 首 · 歌手" else "$count 首 · 专辑",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                    Text("$count 首", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
