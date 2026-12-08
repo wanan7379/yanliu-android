@@ -88,6 +88,7 @@ fun AppScaffold(
     onPlayLocalAt: (Int) -> Unit,
     onRequestLocalPermission: () -> Unit,
     onLoadMore: () -> Unit = {},
+    onBookMode: (Boolean) -> Unit = {},
     darkTheme: Boolean = true,
     onToggleTheme: (Boolean) -> Unit = {},
 ) {
@@ -137,6 +138,7 @@ fun AppScaffold(
                         onPlayNext = onPlayNext,
                         onToggleFavorite = { onToggleFavorite(it) },
                         onLoadMore = onLoadMore,
+                        onBookMode = onBookMode,
                     )
 
                     tab == AppTab.Discover -> DiscoverScreen(

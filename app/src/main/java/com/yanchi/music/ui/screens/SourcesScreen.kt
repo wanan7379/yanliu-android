@@ -328,20 +328,23 @@ fun SourcesScreen(
         }
 
         Spacer(Modifier.height(26.dp))
+        var logoutTick by remember { mutableStateOf(0) }
         LoginGroup(
             title = "已接入源的账号 · ${LoginSpecs.optionalSpecs.size} 个（可选）",
             hint = "这几个源不登录也能搜能播；登录只是解锁 VIP / 无损 / 更高码率。",
             specs = LoginSpecs.optionalSpecs,
-            version = version,
+            version = version + logoutTick,
             onOpenLogin = onOpenLogin,
+            onLogoutTick = { logoutTick++ },
         )
         Spacer(Modifier.height(22.dp))
         LoginGroup(
-            title = "需要账号的源 · ${LoginSpecs.all.size} 个（必登）",
-            hint = "这些源 musicdl 里是硬要账号的（arl / oauth_token / session 之类），登录成功才拿得到流。",
+            title = "账号与网盘 · ${LoginSpecs.all.size} 个",
+            hint = "夸克网盘登录后 Cookie 立即落地，解析器接上就能取流；汽水要抖音登录，千千要 91q 的 access_token。",
             specs = LoginSpecs.all,
-            version = version,
+            version = version + logoutTick,
             onOpenLogin = onOpenLogin,
+            onLogoutTick = { logoutTick++ },
         )
         Spacer(Modifier.height(30.dp))
         val (ready, blocked, rest) = SourceCatalog.stats()
@@ -367,6 +370,7 @@ private fun LoginGroup(
     specs: List<LoginSpec>,
     version: Int,
     onOpenLogin: (LoginSpec) -> Unit,
+    onLogoutTick: () -> Unit,
 ) {
     Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onBackground)
@@ -378,8 +382,9 @@ private fun LoginGroup(
             .background(MaterialTheme.colorScheme.surface),
     ) {
         specs.forEachIndexed { index, spec ->
-            // 没实现的源不能给个能点的登录页糊弄人：登进去也放不出声，等于空按钮
-            val impl = SourceRegistry.byId(spec.sourceId) != null
+            // 没实现的源不能给个能点的登录页糊弄人：登进去也放不出声，等于空按钮。
+            // 例外是 standalone（夸克网盘）：账号先落地，解析器接上就能直接用
+            val impl = SourceRegistry.byId(spec.sourceId) != null || spec.standalone
             val logged = remember(version, spec.sourceId) {
                 spec.requiredKeys.any { CookieStore.hasKey(spec.cookieHost, it) }
             }
@@ -400,6 +405,8 @@ private fun LoginGroup(
                     Text(
                         when {
                             !impl -> "未接入 · 登录了也播不了，先别点"
+                            spec.standalone && logged -> "已登录 · 账号已落地，解析器接上即可取流"
+                            spec.standalone -> "未登录 · 点击登录（解析器接上后直接用这份 Cookie）"
                             logged -> "已登录 · 点击可重新登录"
                             else -> "未登录 · 点击登录"
                         },
@@ -409,6 +416,21 @@ private fun LoginGroup(
                             logged -> MaterialTheme.colorScheme.primary
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                    )
+                }
+                if (impl && logged) {
+                    Text(
+                        "退出",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                CookieStore.clear(spec.cookieHost)
+                                CookieStore.clear(spec.loginUrl)
+                                onLogoutTick()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
                 if (impl) {

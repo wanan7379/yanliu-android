@@ -15,6 +15,10 @@ import com.yanchi.music.data.source.local.LocalSource
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
+import com.yanchi.music.data.model.ResolveFailure
+import com.yanchi.music.data.model.ResolveFailReason
+import com.yanchi.music.core.auth.AuthHeaders
+import com.yanchi.music.core.auth.LoginSpecs
 import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.core.source.SourceToggle
@@ -70,6 +74,8 @@ data class UiState(
     val localSongs: List<Song> = emptyList(),
     val localLoading: Boolean = false,
     val localPermission: Boolean = false,
+    /** 搜索页选「听书」时只走音频站，不再全源混搜 */
+    val bookMode: Boolean = false,
 )
 
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
@@ -78,6 +84,10 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         NeteaseSource(),
         KuwoSource(),
         MiguSource(),
+        com.yanchi.music.data.source.qianqian.QianqianSource(),
+        com.yanchi.music.data.source.bodian.BodianSource(),
+        com.yanchi.music.data.source.fivesing.FiveSingSource(),
+        com.yanchi.music.data.source.ximalaya.XimalayaSource(),
         MituSource(),
         BuguyySource(),
         GequbaoSource(),
@@ -115,14 +125,26 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         return now
     }
 
+    /** 听书 tab：只切搜索范围，不换页面 */
+    fun setBookMode(on: Boolean) {
+        if (_state.value.bookMode == on) return
+        update { it.copy(bookMode = on) }
+        if (_state.value.query.isNotBlank()) search()
+    }
+
     fun search() {
         val q = _state.value.query.trim()
         if (q.isBlank()) return
         SearchHistory.add(q)
         update { it.copy(loading = true, message = null, page = 0, hasMore = true, loadingMore = false) }
         viewModelScope.launch {
-            // 音源中心里被关掉的源不参与搜索
-            val active = sources.filter { SourceToggle.isEnabled(it.id) }
+            // 音源中心里被关掉的源不参与搜索。听书模式只让音频站出手，
+            // 否则「鬼吹灯」这种词会把一堆同名歌搜出来，结果里全是歌不是书
+            val active = if (_state.value.bookMode) {
+                sources.filter { it.id == "ximalaya" }
+            } else {
+                sources.filter { SourceToggle.isEnabled(it.id) }
+            }
             val outcomes = runCatching {
                 coroutineScope {
                     active.map { src ->
@@ -177,7 +199,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val next = st.page + 1
         update { it.copy(loadingMore = true) }
         viewModelScope.launch {
-            val active = sources.filter { SourceToggle.isEnabled(it.id) }
+            val active = if (st.bookMode) {
+                sources.filter { it.id == "ximalaya" }
+            } else {
+                sources.filter { SourceToggle.isEnabled(it.id) }
+            }
             val outcomes = runCatching {
                 coroutineScope {
                     active.map { src ->
@@ -389,12 +415,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         // 同步给 MediaSession 一侧，通知卡才会出现「下一首」，点它走这里的解析链路
         PlayQueueState.update(queue, index, next = { next() }, prev = { prev() })
         viewModelScope.launch {
-            val resolved = resolveWithFallback(song)
+            val (resolved, failures) = resolveWithFallback(song)
             if (resolved == null) {
                 update {
                     it.copy(
                         resolvingId = null,
-                        message = "《${song.title}》在所有源都不可用",
+                        message = failureMessage(song, failures),
                     )
                 }
                 // ticker 在 ENDED 分支退出过，这里要重新拉起来，否则界面时间会冻住
@@ -501,16 +527,24 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
      * 先按曲目自己的源解析；拿不到再拿「歌名 + 歌手」去其它源搜同款。
      * 换源必须精确匹配歌名，绝不静默播成另一首歌。
      */
-    private suspend fun resolveWithFallback(song: Song): Pair<Song, StreamInfo>? {
+    /**
+     * 一条曲子的取流：先本源，再跨源。
+     *
+     * 返回值后半段是**每个源为什么没成**——这决定了失败时界面该说「需要登录」还是「网络不通」。
+     * 没有这段信息，用户只能看到「在所有源都不可用」，然后不知道下一步该干什么。
+     */
+    private suspend fun resolveWithFallback(song: Song): Pair<Pair<Song, StreamInfo>?, List<ResolveFailure>> {
         val preferred = _state.value.quality
+        val failures = mutableListOf<ResolveFailure>()
         val primary = SourceRegistry.byId(song.sourceId)
         primary?.let { src ->
             val r = runCatching { src.resolveStream(song, preferred) }
             r.getOrNull()?.let {
                 YLog.i("stream", "${src.id} 本源直链 OK: ${it.url.take(80)}")
-                return song to it
+                return (song to it) to failures
             }
             YLog.w("stream", "${src.id} 本源取流失败，转跨源: ${song.title}", r.exceptionOrNull())
+            failures += ResolveFailure(src.id, src.displayName, classifyFailure(src.id, r.exceptionOrNull()))
         }
         for (src in sources.filter { it.id != song.sourceId }) {
             val candidates = runCatching {
@@ -525,12 +559,60 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             val info = r.getOrNull()
             if (info == null) {
                 YLog.w("stream", "跨源 ${src.id} 也取不到: ${match.title}", r.exceptionOrNull())
+                failures += ResolveFailure(src.id, src.displayName, classifyFailure(src.id, r.exceptionOrNull()))
                 continue
             }
             YLog.i("stream", "跨源命中 ${src.id}: ${match.title} / ${match.artist}")
-            return match to info
+            return (match to info) to failures
         }
-        return null
+        return null to failures
+    }
+
+    /**
+     * 判断一个源为什么没取到流。
+     *
+     * 顺序很重要：先看异常类型（能确定是网络问题就别怪账号），再判断登录态，
+     * 最后才落到「登录了还给不出 = 需要会员」。全部是近似判断，所以只在提示文案里用，
+     * 不参与「这首歌到底能不能播」的结论——那个结论只认真正拿到的直链。
+     */
+    private fun classifyFailure(sourceId: String, err: Throwable?): ResolveFailReason {
+        val rootCause = generateSequence(err) { it.cause }.lastOrNull() ?: err
+        if (rootCause is java.net.SocketTimeoutException) return ResolveFailReason.TIMEOUT
+        if (rootCause is java.net.UnknownHostException) return ResolveFailReason.NETWORK
+        if (rootCause is java.net.ConnectException) return ResolveFailReason.NETWORK
+        val message = (rootCause?.message ?: err?.message ?: "").lowercase()
+        // 源自己明确的「要账号」信号，比猜登录态准
+        if (message.contains("need-login")) return ResolveFailReason.NEED_LOGIN
+        if (message.contains("502") || message.contains("503") || message.contains("connection reset") ||
+            message.contains("failed to connect") || message.contains("timeout")
+        ) return if (message.contains("timeout")) ResolveFailReason.TIMEOUT else ResolveFailReason.NETWORK
+
+        val spec = LoginSpecs.byId(sourceId)
+        if (spec != null) {
+            val logged = spec.requiredKeys.any { AuthHeaders.contains(spec.cookieHost, it) }
+            if (!logged) return ResolveFailReason.NEED_LOGIN
+            return ResolveFailReason.NEED_VIP
+        }
+        return if (err == null) ResolveFailReason.EMPTY else ResolveFailReason.UNKNOWN
+    }
+
+    /** 失败时给一句人话：说清是登录、会员还是网络，别只丢「不可用」 */
+    private fun failureMessage(song: Song, failures: List<ResolveFailure>): String {
+        if (failures.isEmpty()) return "《${song.title}》没有源能取到流"
+        val login = failures.filter { it.reason == ResolveFailReason.NEED_LOGIN }
+        val vip = failures.filter { it.reason == ResolveFailReason.NEED_VIP }
+        val net = failures.filter { it.reason == ResolveFailReason.TIMEOUT || it.reason == ResolveFailReason.NETWORK }
+        val names = { list: List<ResolveFailure> -> list.map { it.sourceName }.distinct().take(3).joinToString("、") }
+        return when {
+            login.size == failures.size ->
+                "《${song.title}》需要登录：${names(login)}。去音源中心登录后可解锁"
+            net.size == failures.size ->
+                "《${song.title}》没取到流：${names(net)} 超时或网络不通"
+            vip.isNotEmpty() && (login.isEmpty() && net.isEmpty()) ->
+                "《${song.title}》需要会员：${names(vip)} 已登录但没有该曲授权"
+            else -> "《${song.title}》在所有源都不可用（" +
+                failures.map { "${it.sourceName}:${it.reason.label}" }.distinct().take(4).joinToString("，") + "）"
+        }
     }
 
     fun togglePlay() {

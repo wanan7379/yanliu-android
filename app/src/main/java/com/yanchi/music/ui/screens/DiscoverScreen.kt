@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Nightlight
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SentimentSatisfied
 import androidx.compose.material3.Icon
@@ -33,6 +34,11 @@ import androidx.compose.material3.MaterialTheme
 import com.yanchi.music.ui.theme.Palette
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +66,25 @@ fun DiscoverScreen(
     onPickWord: (String) -> Unit,
     onPlay: (Song) -> Unit,
 ) {
+    var cards by remember { mutableStateOf(RECOMMEND) }
+    LaunchedEffect(Unit) {
+        val live = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.yanchi.music.data.discover.HotRecommend.load()
+        }
+        if (!live.isNullOrEmpty()) {
+            cards = live.mapIndexed { i, c ->
+                RecommendItem(
+                    title = c.title,
+                    subtitle = c.subtitle,
+                    keyword = c.keyword,
+                    colors = CARD_COLORS[i % CARD_COLORS.size],
+                    icon = CARD_ICONS[i % CARD_ICONS.size],
+                    artist = false,
+                    coverUrl = c.coverUrl,
+                )
+            }
+        }
+    }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -115,8 +140,10 @@ fun DiscoverScreen(
             )
         }
 
-        // 双列卡片：奇数行左侧多一张，用两两成行的 Row 摆
-        items(RECOMMEND.chunked(2)) { pair ->
+        // 双列卡片：奇数行左侧多一张，用两两成行的 Row 摆。
+        // 分类来自网易云 hottags 的真实热门标签 + 各标签下最热歌单，不写死；
+        // 拉不到才退回内置这套。
+        items(cards.chunked(2)) { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { card ->
                     RecommendCard(
@@ -159,6 +186,24 @@ fun DiscoverScreen(
     }
 }
 
+private val CARD_COLORS = listOf(
+    listOf(Color(0xFF141013), Color(0xFF201A1C)),
+    listOf(Color(0xFF17120F), Color(0xFF241C17)),
+    listOf(Color(0xFF101418), Color(0xFF181F24)),
+    listOf(Color(0xFF121612), Color(0xFF1B211A)),
+    listOf(Color(0xFF15121A), Color(0xFF1D1824)),
+    listOf(Color(0xFF191010), Color(0xFF251818)),
+)
+
+private val CARD_ICONS = listOf(
+    Icons.Rounded.MusicNote,
+    Icons.Rounded.GraphicEq,
+    Icons.Rounded.Nightlight,
+    Icons.Rounded.Mic,
+    Icons.Rounded.SentimentSatisfied,
+    Icons.Rounded.QueueMusic,
+)
+
 private data class RecommendItem(
     val title: String,
     val subtitle: String,
@@ -167,6 +212,8 @@ private data class RecommendItem(
     val icon: ImageVector,
     /** 艺人卡顶部顶一个圆形头像位 */
     val artist: Boolean = false,
+    /** 真实歌单封面；有就铺底，没有就用纯渐变 */
+    val coverUrl: String? = null,
 )
 
 private val RECOMMEND = listOf(
@@ -221,6 +268,16 @@ private fun RecommendCard(card: RecommendItem, onClick: () -> Unit, modifier: Mo
             .background(Brush.linearGradient(card.colors))
             .clickable(onClick = onClick),
     ) {
+        // 有真实封面就铺一层压暗底图，比纯色渐变有信息量；压到 0.42 保证白字可读
+        if (!card.coverUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = card.coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.42f,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         // 右下角大水印图标，压出层次，不用网图也不显空
         Icon(
             imageVector = card.icon,

@@ -45,9 +45,18 @@ object CookieStore {
         if (exact != null) return exact
         // 退一步按主域名匹配（例如 h5.nf.migu.cn 落在 music.migu.cn 的登录态上）
         val root = host.substringAfter('.', "")
-        return prefs?.all?.entries
-            ?.firstOrNull { (k, _) -> k.isNotBlank() && (host.endsWith(".$k") || (root.isNotBlank() && k.startsWith(root))) }
-            ?.value as? String
+        val candidates = prefs?.all?.entries ?: return null
+        candidates.firstOrNull { (k, _) -> k.isNotBlank() && (host.endsWith(".$k") || (root.isNotBlank() && k.startsWith(root))) }
+            ?.let { return it.value as? String }
+        // 再退一步：同一二级域共享。夸克登录页在 pan.quark.cn，解析接口在 drive-pc.quark.cn，
+        // 两个子域不是包含关系，只共享 "quark.cn"，得靠这条兜住
+        val tail2 = host.split('.').takeLast(2).joinToString(".")
+        if (tail2.contains('.')) {
+            candidates.firstOrNull { (k, _) ->
+                k.isNotBlank() && k.split('.').takeLast(2).joinToString(".") == tail2
+            }?.let { return it.value as? String }
+        }
+        return null
     }
 
     fun hasKey(urlOrHost: String, key: String): Boolean =

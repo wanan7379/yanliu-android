@@ -56,7 +56,7 @@ import com.yanchi.music.ui.components.SearchField
 import com.yanchi.music.ui.components.SongRow
 
 /** 搜索分类，对齐汽水那一行；只有「歌曲」真的接了，其它不摆假结果 */
-private val SEARCH_TABS = listOf("综合", "歌曲", "音乐人", "专辑")
+private val SEARCH_TABS = listOf("综合", "歌曲", "音乐人", "专辑", "听书")
 
 /** 热门搜索，两列编号，点了直接搜 */
 private val HOT_WORDS = listOf(
@@ -74,6 +74,7 @@ fun SearchScreen(
     onPlayNext: (Song) -> Unit,
     onToggleFavorite: (Song) -> Unit,
     onLoadMore: () -> Unit = {},
+    onBookMode: (Boolean) -> Unit = {},
 ) {
     var tab by remember { mutableStateOf("综合") }
     // 每次出现新结果就重读一次历史，chips 才会是最新的
@@ -99,13 +100,17 @@ fun SearchScreen(
             SearchField(
                 value = state.query,
                 onValueChange = onQueryChange,
-                onSubmit = { onSearch(); tab = "综合" },
+                onSubmit = { onSearch(); tab = "综合"; onBookMode(false) },
                 modifier = Modifier.weight(1f),
             )
         }
 
         Spacer(Modifier.height(12.dp))
-        SearchTabs(current = tab, onSelect = { tab = it })
+        SearchTabs(current = tab, onSelect = {
+            tab = it
+            onBookMode(it == "听书")
+            if (it == "听书" && state.query.isNotBlank()) onSearch()
+        })
 
         if (state.message != null) {
             Spacer(Modifier.height(10.dp))
@@ -169,7 +174,7 @@ fun SearchScreen(
                             )
                         }
                         Text(
-                            text = "歌曲",
+                            text = if (state.bookMode) "听书" else "歌曲",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground,

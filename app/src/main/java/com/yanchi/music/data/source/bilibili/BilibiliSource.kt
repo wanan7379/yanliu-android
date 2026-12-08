@@ -1,5 +1,6 @@
 package com.yanchi.music.data.source.bilibili
 
+import com.yanchi.music.core.auth.AuthHeaders
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
@@ -38,7 +39,7 @@ class BilibiliSource : MusicSource {
     private fun searchHeaders() = mapOf(
         "User-Agent" to UA,
         "Referer" to "https://www.bilibili.com/",
-        "Cookie" to "buvid3=$buvid",
+        "Cookie" to AuthHeaders.cookie("https://www.bilibili.com", "buvid3=$buvid"),
     )
 
     /** 播放头：CDN 认这一套，和 searchHeaders 保持一致 */
@@ -46,7 +47,7 @@ class BilibiliSource : MusicSource {
         "User-Agent" to UA,
         "Referer" to "https://www.bilibili.com/",
         "Origin" to "https://www.bilibili.com",
-        "Cookie" to "buvid3=$buvid",
+        "Cookie" to AuthHeaders.cookie("https://www.bilibili.com", "buvid3=$buvid"),
     )
 
     override fun supportedQualities(): List<Quality> =

@@ -1,5 +1,6 @@
 package com.yanchi.music.data.source.netease
 
+import com.yanchi.music.core.auth.AuthHeaders
 import com.yanchi.music.core.crypto.EapiCrypto
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
@@ -98,7 +99,7 @@ class NeteaseSource : MusicSource {
         val form = FormBody.Builder().add("params", params).build()
         val req = Request.Builder()
             .url(PLAYER_URL)
-            .header("Cookie", "os=pc; appver=; osver=; deviceId=pyncm!;")
+            .header("Cookie", AuthHeaders.cookie(NETEASE_HOST, "os=pc; appver=; osver=; deviceId=pyncm!;"))
             .header("Referer", "https://music.163.com/")
             .post(form)
             .build()
@@ -157,6 +158,7 @@ class NeteaseSource : MusicSource {
 
     companion object {
         private const val SEARCH_URL = "https://music.163.com/api/cloudsearch/pc"
+        private const val NETEASE_HOST = "https://music.163.com"
         private const val PLAYER_URL = "https://interface3.music.163.com/eapi/song/enhance/player/url/v1"
         private const val PLAYER_URL_PATH = "/eapi/song/enhance/player/url/v1"
         private const val LYRIC_URL = "https://interface3.music.163.com/api/song/lyric"
