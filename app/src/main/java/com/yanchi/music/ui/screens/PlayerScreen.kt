@@ -8,6 +8,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -62,8 +64,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.ContentScale
@@ -114,35 +125,46 @@ fun PlayerScreen(
     modifier: Modifier = Modifier,
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    var showCover by remember(song.id) { mutableStateOf(false) }
+    var showCover by remember(song.id) { mutableStateOf(true) }
     var qualityPicker by remember { mutableStateOf(false) }
+    // 拖进度条时，歌词和时钟要跟着手指走；只在抬手才真 seek，
+    // 否则进度条在 3:00、歌词还停在 1:20，看起来就是「打架」
+    var dragPreview by remember { mutableStateOf<Long?>(null) }
+    val shownMs = dragPreview ?: positionMs
 
     Box(modifier = modifier.fillMaxSize().background(PlayerPalette.Base)) {
         PlayerBackdrop(song)
 
         when {
             landscape -> LandscapePlayer(
-                song = song, isPlaying = isPlaying, positionMs = positionMs, durationMs = durationMs,
+                song = song, isPlaying = isPlaying, positionMs = shownMs, durationMs = durationMs,
                 lyrics = lyrics, lyricsLoading = lyricsLoading, isFavorite = isFavorite,
                 onToggle = onToggle, onNext = onNext, onPrev = onPrev, onSeek = onSeek,
+                onPreview = { dragPreview = it },
+                previewHintOf = { ms -> lyrics.getOrNull(LrcParser.indexAt(lyrics, ms))?.text },
                 onToggleFavorite = onToggleFavorite, onRotate = onRotate,
             )
             showCover -> CoverPlayer(
                 song = song, index = index, total = total, quality = quality,
-                isPlaying = isPlaying, positionMs = positionMs, durationMs = durationMs,
+                isPlaying = isPlaying, positionMs = shownMs, durationMs = durationMs,
                 lyrics = lyrics, isFavorite = isFavorite,
                 onToggle = onToggle, onNext = onNext, onPrev = onPrev, onSeek = onSeek,
+                onPreview = { dragPreview = it },
+                previewHintOf = { ms -> lyrics.getOrNull(LrcParser.indexAt(lyrics, ms))?.text },
                 onToggleFavorite = onToggleFavorite, onCollapse = onCollapse,
                 onShowLyrics = { showCover = false }, onOpenQueue = onOpenQueue,
                 onOpenQuality = { qualityPicker = true },
             )
             else -> LyricsPlayer(
                 song = song, index = index, total = total,
-                isPlaying = isPlaying, positionMs = positionMs, durationMs = durationMs,
+                isPlaying = isPlaying, positionMs = shownMs, durationMs = durationMs,
                 lyrics = lyrics, lyricsLoading = lyricsLoading, isFavorite = isFavorite,
                 onToggle = onToggle, onNext = onNext, onPrev = onPrev, onSeek = onSeek,
+                onPreview = { dragPreview = it },
+                previewHintOf = { ms -> lyrics.getOrNull(LrcParser.indexAt(lyrics, ms))?.text },
                 onToggleFavorite = onToggleFavorite, onCollapse = onCollapse,
                 onShowCover = { showCover = true }, onRotate = onRotate,
+                dragging = dragPreview != null,
             )
         }
 
@@ -208,15 +230,16 @@ private fun PlayerBackdrop(song: Song) {
         model = song.coverUrl,
         contentDescription = null,
         contentScale = ContentScale.Crop,
-        alpha = 0.45f,
+        alpha = 0.38f,
         modifier = Modifier.fillMaxSize().blur(80.dp),
     )
     Box(
         modifier = Modifier.fillMaxSize().background(
             Brush.verticalGradient(
                 listOf(
-                    PlayerPalette.BaseTop.copy(alpha = 0.86f),
-                    PlayerPalette.Base.copy(alpha = 0.94f),
+                    // 顶部不再比下面亮一截，整页是同一块渐暗的底，内容和背景才不生硬分块
+                    PlayerPalette.BaseTop.copy(alpha = 0.62f),
+                    PlayerPalette.Base.copy(alpha = 0.90f),
                     PlayerPalette.Base,
                 )
             )
@@ -241,10 +264,13 @@ private fun LyricsPlayer(
     onNext: () -> Unit,
     onPrev: () -> Unit,
     onSeek: (Float) -> Unit,
+    onPreview: (Long?) -> Unit = {},
+    previewHintOf: (Long) -> String? = { null },
     onToggleFavorite: () -> Unit,
     onCollapse: () -> Unit,
     onShowCover: () -> Unit,
     onRotate: () -> Unit,
+    dragging: Boolean = false,
 ) {
     Column(
         modifier = Modifier
@@ -256,7 +282,7 @@ private fun LyricsPlayer(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onCollapse, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = onCollapse, modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Rounded.KeyboardArrowDown, "收起", tint = PlayerPalette.TextPrimary, modifier = Modifier.size(26.dp))
             }
             Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -265,7 +291,7 @@ private fun LyricsPlayer(
                     Text("${index + 1} / $total", fontSize = 11.sp, color = PlayerPalette.TextTertiary)
                 }
             }
-            IconButton(onClick = onToggle, modifier = Modifier.size(38.dp)) {
+            IconButton(onClick = onToggle, modifier = Modifier.size(44.dp)) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (isPlaying) "暂停" else "播放",
@@ -273,14 +299,21 @@ private fun LyricsPlayer(
                     modifier = Modifier.size(24.dp),
                 )
             }
-            IconButton(onClick = onShowCover, modifier = Modifier.size(38.dp)) {
+            IconButton(onClick = onShowCover, modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Rounded.Image, "封面", tint = PlayerPalette.TextPrimary.copy(alpha = 0.85f), modifier = Modifier.size(21.dp))
             }
         }
 
         // 小封面行
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onShowCover,
+                )
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AsyncImage(
@@ -312,7 +345,7 @@ private fun LyricsPlayer(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(38.dp)) {
+            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(44.dp)) {
                 Icon(
                     imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = "收藏",
@@ -322,7 +355,17 @@ private fun LyricsPlayer(
             }
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                // 点歌词区空白就滑回大封面；不给水波纹，免得像「点了张卡片」
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onShowCover,
+                ),
+        ) {
             if (lyrics.isNotEmpty()) {
                 LyricView(
                     lines = lyrics,
@@ -341,7 +384,9 @@ private fun LyricsPlayer(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                // 拖进度时这一行整块退场：气泡要占轨道正上方，留着它就会把气泡压住
+                .graphicsLayer { alpha = if (dragging) 0f else 1f },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -370,6 +415,8 @@ private fun LyricsPlayer(
             positionMs = positionMs,
             durationMs = durationMs,
             onSeek = onSeek,
+            onPreview = onPreview,
+            previewHintOf = previewHintOf,
             modifier = Modifier.padding(horizontal = 20.dp),
         )
         Controls(
@@ -400,6 +447,8 @@ private fun CoverPlayer(
     onNext: () -> Unit,
     onPrev: () -> Unit,
     onSeek: (Float) -> Unit,
+    onPreview: (Long?) -> Unit = {},
+    previewHintOf: (Long) -> String? = { null },
     onToggleFavorite: () -> Unit,
     onCollapse: () -> Unit,
     onShowLyrics: () -> Unit,
@@ -415,7 +464,7 @@ private fun CoverPlayer(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onCollapse, modifier = Modifier.offset(x = (-8).dp).size(40.dp)) {
+                IconButton(onClick = onCollapse, modifier = Modifier.offset(x = (-8).dp).size(44.dp)) {
                     Icon(Icons.Rounded.KeyboardArrowDown, "收起", tint = PlayerPalette.TextPrimary, modifier = Modifier.size(26.dp))
                 }
                 Text(
@@ -426,7 +475,7 @@ private fun CoverPlayer(
                     fontWeight = FontWeight.Medium,
                     color = PlayerPalette.TextPrimary,
                 )
-                IconButton(onClick = onShowLyrics, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onShowLyrics, modifier = Modifier.size(44.dp)) {
                     Icon(Icons.Rounded.FormatAlignLeft, "歌词", tint = PlayerPalette.TextPrimary.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
                 }
             }
@@ -523,7 +572,7 @@ private fun CoverPlayer(
 
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = "收藏",
@@ -534,14 +583,20 @@ private fun CoverPlayer(
                 Spacer(Modifier.weight(1f))
                 Text("${index + 1} / $total", fontSize = 12.sp, color = PlayerPalette.TextTertiary)
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onOpenQueue, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onOpenQueue, modifier = Modifier.size(44.dp)) {
                     Icon(Icons.Rounded.PlaylistPlay, "播放列表", tint = PlayerPalette.TextSecondary, modifier = Modifier.size(23.dp))
                 }
             }
 
             Spacer(Modifier.weight(1f))
 
-            ProgressBar(positionMs = positionMs, durationMs = durationMs, onSeek = onSeek)
+            ProgressBar(
+                positionMs = positionMs,
+                durationMs = durationMs,
+                onSeek = onSeek,
+                onPreview = onPreview,
+                previewHintOf = previewHintOf,
+            )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -576,6 +631,8 @@ private fun LandscapePlayer(
     onNext: () -> Unit,
     onPrev: () -> Unit,
     onSeek: (Float) -> Unit,
+    onPreview: (Long?) -> Unit = {},
+    previewHintOf: (Long) -> String? = { null },
     onToggleFavorite: () -> Unit,
     onRotate: () -> Unit,
 ) {
@@ -639,7 +696,7 @@ private fun LandscapePlayer(
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onToggleFavorite, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onToggleFavorite, modifier = Modifier.size(44.dp)) {
                         Icon(
                             imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = "收藏",
@@ -648,7 +705,7 @@ private fun LandscapePlayer(
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    IconButton(onClick = onToggle, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onToggle, modifier = Modifier.size(44.dp)) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = null,
@@ -657,10 +714,10 @@ private fun LandscapePlayer(
                         )
                     }
                     Spacer(Modifier.width(2.dp))
-                    IconButton(onClick = onPrev, modifier = Modifier.size(30.dp)) {
+                    IconButton(onClick = onPrev, modifier = Modifier.size(44.dp)) {
                         Icon(Icons.Rounded.SkipPrevious, "上一首", tint = PlayerPalette.TextSecondary, modifier = Modifier.size(19.dp))
                     }
-                    IconButton(onClick = onNext, modifier = Modifier.size(30.dp)) {
+                    IconButton(onClick = onNext, modifier = Modifier.size(44.dp)) {
                         Icon(Icons.Rounded.SkipNext, "下一首", tint = PlayerPalette.TextSecondary, modifier = Modifier.size(19.dp))
                     }
                 }
@@ -689,6 +746,8 @@ private fun LandscapePlayer(
             positionMs = positionMs,
             durationMs = durationMs,
             onSeek = onSeek,
+            onPreview = onPreview,
+            previewHintOf = previewHintOf,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
         )
     }
@@ -731,6 +790,10 @@ private fun LyricView(
     var baseNanos by remember { mutableFloatStateOf(System.nanoTime().toFloat()) }
     var smoothMs by remember { mutableFloatStateOf(positionMs.toFloat()) }
     LaunchedEffect(positionMs) {
+        val jump = kotlin.math.abs(positionMs - smoothMs)
+        // 拖动进度条时 position 是真跳变，平滑时钟必须当帧吸附过去；
+        // 否则会拿旧位置先画一帧逐字进度，看起来就是「染色和歌词打架、来回闪」
+        if (jump > 600f) smoothMs = positionMs.toFloat()
         baseMs = positionMs.toFloat()
         baseNanos = System.nanoTime().toFloat()
     }
@@ -743,11 +806,20 @@ private fun LyricView(
         }
     }
 
+    // 拖远距离时用无动画的 scrollToItem：跨十几行做平滑滚动会追着跑，观感就是歌词在打架。
+    // 只有一行一行地唱过去才用 animateScrollToItem
+    var lastCurrent by remember { mutableIntStateOf(-1) }
     LaunchedEffect(current) {
-        if (current >= 0) listState.animateScrollToItem(current)
+        if (current < 0) return@LaunchedEffect
+        if (lastCurrent >= 0 && kotlin.math.abs(current - lastCurrent) > 2) {
+            listState.scrollToItem(current)
+        } else {
+            listState.animateScrollToItem(current)
+        }
+        lastCurrent = current
     }
 
-    BoxWithConstraints(modifier = modifier) {
+    BoxWithConstraints(modifier = modifier.edgeFade()) {
         val half = maxHeight * 0.4f
         LazyColumn(
             state = listState,
@@ -797,22 +869,31 @@ private fun LyricView(
                 )
             }
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(90.dp)
-                .background(Brush.verticalGradient(listOf(PlayerPalette.Base.copy(alpha = 0.92f), Color.Transparent))),
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(90.dp)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, PlayerPalette.Base.copy(alpha = 0.92f)))),
-        )
     }
 }
+
+
+/**
+ * 边缘渐隐：把这一层自己画的内容在上下两侧擦淡，削的是透明度，不是盖一层颜色，
+ * 所以底下的封面/渐变怎么变都不会露出一块矩形暗块。
+ */
+private fun Modifier.edgeFade(top: Dp = 96.dp, bottom: Dp = 96.dp): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        if (size.height <= 0f) return@drawWithContent
+        val t = (top.toPx() / size.height).coerceIn(0f, 0.5f)
+        val b = 1f - (bottom.toPx() / size.height).coerceIn(0f, 0.5f)
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.Transparent,
+                t to Color.Black,
+                b to Color.Black,
+                1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
 
 /**
  * 一行歌词画两遍：底下是「还没唱到」的暗色，上面按进度裁一刀亮色。
@@ -843,6 +924,9 @@ private fun KaraokeLine(
             textAlign = align,
             modifier = Modifier.fillMaxWidth(),
         )
+        // 逐字推进必须按「视觉行」算：一行歌词被折成两行时，拿整个 Box 宽度裁一刀，
+        // 第二行会从它自己的左边界再裁一次，看起来就是染色断在中间、和第一行对不上。
+        var laid by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
         Text(
             text = text,
             fontSize = fontSize,
@@ -850,12 +934,39 @@ private fun KaraokeLine(
             fontWeight = weight,
             color = color.copy(alpha = (dimAlpha + 0.35f).coerceAtMost(1f)),
             textAlign = align,
+            onTextLayout = { laid = it },
             modifier = Modifier
                 .fillMaxWidth()
                 .drawWithContent {
-                    clipRect(right = size.width * progress.coerceIn(0f, 1f)) {
-                        this@drawWithContent.drawContent()
+                    val p = progress.coerceIn(0f, 1f)
+                    val lr = laid
+                    if (p >= 1f || lr == null) { drawContent(); return@drawWithContent }
+                    if (p <= 0f) return@drawWithContent
+                    // 一行一算：先累出整段像素总宽，再按视觉行切，折行后的第二行才不会画歪
+                    val widths = (0 until lr.lineCount).map { lr.getLineRight(it) - lr.getLineLeft(it) }
+                    val total = widths.sum()
+                    if (total <= 0f) return@drawWithContent
+                    val target = total * p
+                    val clip = android.graphics.Path()
+                    var acc = 0f
+                    for (i in 0 until lr.lineCount) {
+                        val rem = target - acc
+                        if (rem <= 0f) break
+                        val take = minOf(widths[i], rem)
+                        val left = lr.getLineLeft(i)
+                        clip.addRect(
+                            left, lr.getLineTop(i),
+                            left + take, lr.getLineBottom(i),
+                            android.graphics.Path.Direction.CW
+                        )
+                        acc += widths[i]
                     }
+                    val canvas = drawContext.canvas
+                    val native = canvas.nativeCanvas
+                    val sc = native.save()
+                    native.clipPath(clip)
+                    drawContent()
+                    native.restoreToCount(sc)
                 },
         )
     }
@@ -866,12 +977,16 @@ private fun ProgressBar(
     positionMs: Long,
     durationMs: Long,
     onSeek: (Float) -> Unit,
+    onPreview: (Long?) -> Unit = {},
+    previewHintOf: (Long) -> String? = { null },
     modifier: Modifier = Modifier,
 ) {
     val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     var dragging by remember { mutableFloatStateOf(-1f) }
     var trackWidth by remember { mutableIntStateOf(0) }
+    var bubbleW by remember { mutableIntStateOf(0) }
     val shown = if (dragging >= 0f) dragging else fraction
+    val draggingMs = if (dragging >= 0f && durationMs > 0) (dragging * durationMs).toLong() else null
 
     Box(
         modifier = modifier
@@ -887,6 +1002,7 @@ private fun ProgressBar(
                     // 以前 tap 与 drag 两个手势识别器并存，抬手时会用「按下的位置」再 seek 一次，
                     // 从左侧起拖就会被打回 0 —— 这就是进度条归零的来由
                     dragging = (down.position.x / trackWidth).coerceIn(0f, 1f)
+                    onPreview((dragging * durationMs).toLong())
                     var moved = false
                     var lastX = down.position.x
                     while (true) {
@@ -897,12 +1013,14 @@ private fun ProgressBar(
                         if (kotlin.math.abs(ch.position.x - down.position.x) > viewConfiguration.touchSlop) {
                             moved = true
                             dragging = (ch.position.x / trackWidth).coerceIn(0f, 1f)
+                            onPreview((dragging * durationMs).toLong())
                         }
                         ch.consume()
                     }
                     if (moved) onSeek((lastX / trackWidth).coerceIn(0f, 1f))
                     else onSeek((down.position.x / trackWidth).coerceIn(0f, 1f))
                     dragging = -1f
+                    onPreview(null)
                 }
             },
         contentAlignment = Alignment.CenterStart,
@@ -921,6 +1039,49 @@ private fun ProgressBar(
                 .clip(RoundedCornerShape(1.dp))
                 .background(Palette.Amber),
         )
+
+        // 拖的时候手指上方浮一小块：上面是目标时间，下面是那一句歌词。
+        // 松手才 seek，所以这里看到什么，松手就从哪儿开始 —— 不用凭感觉
+        if (draggingMs != null) {
+            val hint = previewHintOf(draggingMs)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .onSizeChanged { bubbleW = it.width }
+                    .offset {
+                        val half = bubbleW / 2f
+                        val raw = dragging * trackWidth - half
+                        val maxX = (trackWidth - bubbleW).coerceAtLeast(0).toFloat()
+                        IntOffset(
+                            raw.coerceIn(0f, maxX).roundToInt(),
+                            -46.dp.roundToPx(),
+                        )
+                    }
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF0D0F16).copy(alpha = 0.92f))
+                    .padding(horizontal = 13.dp, vertical = 8.dp),
+            ) {
+                // 一行装完：左边是松手后会落到的时刻，右边是那一刻正在唱的那句
+                Text(
+                    formatDuration(draggingMs),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                if (!hint.isNullOrBlank()) {
+                    Text(" · ", fontSize = 11.sp, color = Color.White.copy(alpha = 0.35f))
+                    Text(
+                        hint,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = Color(0xFFF7F4EE).copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 200.dp),
+                    )
+                }
+            }
+        }
     }
 }
 

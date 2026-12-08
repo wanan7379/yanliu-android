@@ -9,6 +9,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.common.util.UnstableApi
@@ -89,9 +90,10 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(sessionActivity)
             .build()
 
-        // 默认 Provider 只有标题和三个按钮，没有进度条；换成自己的，才有
-        // 「封面 + 进度线 + 上一首/播放/下一首/关闭」这套汽水式卡片
-        setMediaNotificationProvider(YanTingNotificationProvider(this))
+        // 通知交给 Media3 的标准实现：Android 13 起媒体通知由 SystemUI 接管渲染，
+        // 自绘的 RemoteViews 会被丢成「普通通知」（结果就是没进度条、也进不了系统媒体卡）。
+        // 用默认 Provider 才会带上 MediaStyle + session token，系统卡片才有 seekbar 和封面。
+        setMediaNotificationProvider(DefaultMediaNotificationProvider(this))
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

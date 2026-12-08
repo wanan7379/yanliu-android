@@ -49,6 +49,7 @@ fun BottomNav(
     onSelect: (AppTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -77,24 +78,34 @@ fun BottomNav(
                     animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
                     label = "navSize",
                 )
+                // 视觉上还是 38/42 的圆点，热区按人类大拇指给到 48dp
                 Box(
                     modifier = Modifier
-                        .size(size)
-                        .clip(CircleShape)
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                            else Color.Transparent
-                        )
-                        .clickable { onSelect(tab) },
+                        .size(48.dp)
+                        .clickable {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            onSelect(tab)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(if (selected) 23.dp else 21.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(size)
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                else Color.Transparent
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = if (selected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.size(if (selected) 23.dp else 21.dp),
+                        )
+                    }
                 }
             }
         }

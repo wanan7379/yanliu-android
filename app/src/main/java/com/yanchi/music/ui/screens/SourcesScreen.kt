@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,11 +41,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.core.auth.LoginSpecs
 import com.yanchi.music.core.source.SourceCatalog
 import com.yanchi.music.core.source.SourceToggle
+import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.data.source.SourceRegistry
 
 /**
@@ -53,7 +59,14 @@ import com.yanchi.music.data.source.SourceRegistry
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CatalogChips() {
+private fun CatalogChips(
+    implementedProbe: Map<String, String>,
+    onProbeImplemented: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val netProbe = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+    var lastDetail by remember { mutableStateOf<String?>(null) }
+
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surface)
@@ -68,23 +81,124 @@ private fun CatalogChips() {
             ) {
                 items.forEach { entry ->
                     val done = entry.client in SourceCatalog.implementedClients
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (done) "✓ " else "· ",
-                            fontSize = 11.sp,
-                            color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            entry.name,
-                            fontSize = 11.sp,
-                            color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    val rid = SourceCatalog.registryIdOf[entry.client]
+                    val state = if (done) rid?.let { implementedProbe[it] } else netProbe[entry.client]
+                    val mark = when {
+                        state == null -> if (done) "✓ " else "· "
+                        state.startsWith("✓") -> "✓ "
+                        state.startsWith("△") -> "△ "
+                        else -> "✗ "
+                    }
+                    val color = when {
+                        state == null && !done -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        state == null -> MaterialTheme.colorScheme.primary
+                        state.startsWith("✓") -> MaterialTheme.colorScheme.primary
+                        state.startsWith("△") -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> MaterialTheme.colorScheme.error
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        // 光靠文字那 10px 高的框是点不中的：大拇指接触面 44dp 起步，
+                        // 所以视觉上还是小字，热区撑到 44dp 高
+                        modifier = Modifier
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                when {
+                                    done && rid != null -> onProbeImplemented(rid)
+                                    entry.probeUrl != null -> scope.launch {
+                                        lastDetail = "${entry.name}：探测中…"
+                                        val r = probeHost(entry.probeUrl)
+                                        netProbe[entry.client] = r
+                                        lastDetail = "${entry.name}：$r"
+                                    }
+                                    else -> lastDetail = "${entry.name}：未接入，也没有可探测的地址"
+                                }
+                            }
+                            .padding(horizontal = 10.dp),
+                    ) {
+                        Text(mark, fontSize = 11.sp, color = color)
+                        Text(entry.name, fontSize = 12.sp, color = color)
                     }
                 }
             }
             Spacer(Modifier.height(4.dp))
         }
+
+        if (lastDetail != null) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                lastDetail!!,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+
+        Spacer(Modifier.height(2.dp))
+        Text(
+            "点已接入的名字，在这台手机上真搜一次；点没接入的，在这台手机上只探域名通不通（✓ 通 / △ 被挡要账号签名 / ✗ 连不上）。" +
+                "所有结论都是这台手机自己测出来的，不由服务器替它下定论。",
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+        )
     }
+}
+
+/** 在手机本机对单个源真搜一次，返回给人看的结论 */
+private suspend fun probeSource(src: com.yanchi.music.data.source.MusicSource): String {
+    val t0 = System.currentTimeMillis()
+    return try {
+        val list = kotlinx.coroutines.withTimeoutOrNull(9000) { src.search("周杰伦 晴天", 0, 10) }
+            ?: return "✗ 超时"
+        val ms = System.currentTimeMillis() - t0
+        if (list.isEmpty()) "✓ 通但 0 条 · ${ms}ms" else "✓ ${list.size} 条 · ${ms}ms"
+    } catch (e: Throwable) {
+        "✗ " + (e.message ?: e.javaClass.simpleName).take(40)
+    }
+}
+
+/**
+ * 只在手机本机测「这个站能不能连上」：先解析域名，再按 IPv4 优先逐个地址试 TCP，
+ * 通了才发一次 HTTP HEAD 看状态码。不做接口调用，也不让服务器替手机下结论。
+ */
+private suspend fun probeHost(url: String): String = withContext(Dispatchers.IO) {
+    val u = runCatching { java.net.URL(url) }.getOrNull()
+        ?: return@withContext "✗ 地址不合法"
+    val host = u.host
+    val port = if (u.protocol == "https") 443 else 80
+    val addrs = runCatching { java.net.InetAddress.getAllByName(host) }.getOrNull()
+    if (addrs.isNullOrEmpty()) return@withContext "✗ 域名解析不了"
+    val v4: List<java.net.InetAddress> = addrs.filter { it is java.net.Inet4Address }
+    val ordered: List<java.net.InetAddress> = (if (v4.isEmpty()) addrs.toList() else v4).take(2)
+    var tcpOk = false
+    for (a in ordered) {
+        val ok = runCatching {
+            java.net.Socket().use { sock ->
+                sock.connect(java.net.InetSocketAddress(a, port), 6000)
+                true
+            }
+        }.getOrDefault(false)
+        if (ok) { tcpOk = true; break }
+    }
+    if (!tcpOk) return@withContext "✗ 连不上（${addrs.size} 个地址都拒绝了，TCP 上不去）"
+    runCatching {
+        val conn = (u.openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 6000
+            readTimeout = 6000
+            instanceFollowRedirects = false
+            requestMethod = "HEAD"
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
+        }
+        val code = conn.responseCode
+        conn.disconnect()
+        when {
+            code in 200..399 -> "✓ 网络通 · HTTP $code"
+            code == 401 || code == 403 -> "△ 可达但要账号/签名 · HTTP $code"
+            else -> "△ 网络通但被挡 · HTTP $code"
+        }
+    }.getOrElse { "✓ TCP 通（HTTP 那次没跑成）" }
 }
 
 @Composable
@@ -94,6 +208,9 @@ fun SourcesScreen(
     onOpenLogin: (LoginSpec) -> Unit,
 ) {
     val toggles = remember { mutableStateMapOf<String, Boolean>() }
+    val scope = rememberCoroutineScope()
+    var probing by remember { mutableStateOf(false) }
+    var probeResult by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     Column(
         Modifier.fillMaxSize()
@@ -116,14 +233,49 @@ fun SourcesScreen(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "关掉的源不参与搜索；登录类源用内嵌浏览器登录，只取 Cookie，不做模拟登录。",
+            "关掉的源不参与搜索；登录类源用内嵌浏览器登录，只取 Cookie，不做模拟登录。" +
+                "能不能用一律以这台手机的实测为准，服务端替它下结论没有意义。",
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(22.dp))
 
-        Text("已接入 · ${SourceRegistry.online().size} 个", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("已接入 · ${SourceRegistry.online().size} 个", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
+            Text(
+                if (probing) "正在本机实测…" else "在本机实测一遍",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = !probing) {
+                        probing = true
+                        probeResult = emptyMap()
+                        scope.launch {
+                            val out = mutableMapOf<String, String>()
+                            withContext(Dispatchers.IO) {
+                                SourceRegistry.online().forEach { src ->
+                                    out[src.id] = probeSource(src)
+                                }
+                            }
+                            probeResult = out
+                            probing = false
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
         Spacer(Modifier.height(10.dp))
+        val onProbeOne: (String) -> Unit = { rid ->
+            val src = SourceRegistry.byId(rid)
+            if (src != null && !probing) {
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) { probeSource(src) }
+                    probeResult = probeResult + (rid to res)
+                }
+            }
+        }
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
                 .background(MaterialTheme.colorScheme.surface),
@@ -137,7 +289,16 @@ fun SourcesScreen(
                     Column(Modifier.weight(1f)) {
                         Text(src.displayName, fontSize = 15.sp, fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface)
-                        Text(src.id, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            buildString {
+                                append(src.id)
+                                probeResult[src.id]?.let { append("  ·  "); append(it) }
+                            },
+                            fontSize = 11.sp,
+                            color = probeResult[src.id]?.startsWith("✓")?.let {
+                                if (it) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            } ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     Switch(
                         checked = on,
@@ -179,7 +340,7 @@ fun SourcesScreen(
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(10.dp))
-        CatalogChips()
+        CatalogChips(implementedProbe = probeResult, onProbeImplemented = onProbeOne)
         Spacer(Modifier.height(26.dp))
         Spacer(Modifier.height(40.dp))
     }
@@ -203,27 +364,43 @@ private fun LoginGroup(
             .background(MaterialTheme.colorScheme.surface),
     ) {
         specs.forEachIndexed { index, spec ->
+            // 没实现的源不能给个能点的登录页糊弄人：登进去也放不出声，等于空按钮
+            val impl = SourceRegistry.byId(spec.sourceId) != null
             val logged = remember(version, spec.sourceId) {
                 spec.requiredKeys.any { CookieStore.hasKey(spec.cookieHost, it) }
             }
             Row(
                 Modifier.fillMaxWidth()
-                    .clickable { onOpenLogin(spec) }
+                    .clickable(enabled = impl) { onOpenLogin(spec) }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(spec.displayName, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface)
                     Text(
-                        if (logged) "已登录 · 点击可重新登录" else "未登录 · 点击登录",
+                        spec.displayName,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (impl) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    )
+                    Text(
+                        when {
+                            !impl -> "未接入 · 登录了也播不了，先别点"
+                            logged -> "已登录 · 点击可重新登录"
+                            else -> "未登录 · 点击登录"
+                        },
                         fontSize = 11.sp,
-                        color = if (logged) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when {
+                            !impl -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            logged -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
-                Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (impl) {
+                    Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (index != specs.lastIndex) {
                 Box(Modifier.padding(start = 16.dp).height(1.dp).fillMaxWidth()

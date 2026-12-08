@@ -120,7 +120,7 @@ fun SongRow(
         } else {
             // 「下一首」= 插到当前曲目后面，不打断正在播的这首
             if (onPlayNext != null) {
-                IconButton(onClick = onPlayNext, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onPlayNext, modifier = Modifier.size(44.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.PlaylistAdd,
                         contentDescription = "下一首播放",
@@ -129,7 +129,7 @@ fun SongRow(
                     )
                 }
             }
-            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(44.dp)) {
                 Icon(
                     imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = if (isFavorite) "取消收藏" else "收藏",
@@ -142,7 +142,7 @@ fun SongRow(
             Text(
                 text = song.durationLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = Palette.TextSub,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

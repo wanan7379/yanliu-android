@@ -93,7 +93,10 @@ fun MusicScreen(
                     .clip(RoundedCornerShape(22.dp))
                     .background(
                         Brush.linearGradient(
-                            listOf(Palette.Ink, Color(0xFF2B2436))
+                            listOf(
+                                MaterialTheme.colorScheme.surfaceVariant,
+                                MaterialTheme.colorScheme.surfaceVariant,
+                            )
                         )
                     )
                     .clickable(onClick = onExpand)
@@ -103,13 +106,13 @@ fun MusicScreen(
                     Text(
                         text = "播放台是空的",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = "去发现页搜一首，这里会变成正在播的那一张",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.6f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -119,7 +122,8 @@ fun MusicScreen(
 
     val fraction = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
 
-    Column(modifier = Modifier.fillMaxSize().background(Palette.Ink)) {
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val bg = MaterialTheme.colorScheme.background
         Box {
             // 背景层：封面虚化
             if (!current.coverUrl.isNullOrBlank()) {
@@ -127,7 +131,7 @@ fun MusicScreen(
                     model = current.coverUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    alpha = 0.9f,
+                    alpha = 0.75f,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(430.dp)
@@ -139,11 +143,12 @@ fun MusicScreen(
                     .fillMaxWidth()
                     .height(430.dp)
                     .background(
+                        // 封面只留一层气氛，往下收进页面底色（浅色收米白、深色收黑），不再半页黑半页白
                         Brush.verticalGradient(
                             listOf(
-                                Color.Black.copy(alpha = 0.35f),
-                                Color.Black.copy(alpha = 0.72f),
-                                Palette.Ink,
+                                bg.copy(alpha = 0.55f),
+                                bg.copy(alpha = 0.86f),
+                                bg,
                             )
                         )
                     )
@@ -160,13 +165,13 @@ fun MusicScreen(
                     Text(
                         text = "音乐",
                         style = MaterialTheme.typography.displaySmall,
-                        color = Palette.TextMain,
+                        color = MaterialTheme.colorScheme.onBackground,
                     )
                     Spacer(Modifier.weight(1f))
                     Text(
                         text = "队列 ${queue.size} 首",
                         style = MaterialTheme.typography.labelMedium,
-                        color = Palette.TextMain.copy(alpha = 0.5f),
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
                     )
                 }
 
@@ -180,7 +185,7 @@ fun MusicScreen(
                         modifier = Modifier
                             .size(128.dp)
                             .clip(RoundedCornerShape(20.dp))
-                            .background(Palette.InkCard)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
                             .clickable(onClick = onExpand),
                     )
                     Spacer(Modifier.width(16.dp))
@@ -190,7 +195,7 @@ fun MusicScreen(
                             fontSize = 22.sp,
                             lineHeight = 28.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Palette.TextMain,
+                            color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -198,7 +203,7 @@ fun MusicScreen(
                         Text(
                             text = current.artist,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Palette.TextMain.copy(alpha = 0.7f),
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -226,7 +231,7 @@ fun MusicScreen(
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(Color.White.copy(alpha = 0.14f)),
+                        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f)),
                 ) {
                     Box(
                         modifier = Modifier
@@ -240,13 +245,13 @@ fun MusicScreen(
                     Text(
                         text = formatClock(positionMs),
                         fontSize = 11.sp,
-                        color = Palette.TextMain.copy(alpha = 0.55f),
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
                     )
                     Spacer(Modifier.weight(1f))
                     Text(
                         text = formatClock(durationMs),
                         fontSize = 11.sp,
-                        color = Palette.TextMain.copy(alpha = 0.55f),
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
                     )
                 }
 
@@ -261,7 +266,7 @@ fun MusicScreen(
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
                             contentDescription = "上一首",
-                            tint = Palette.TextMain.copy(alpha = 0.82f),
+                            tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.82f),
                             modifier = Modifier.size(26.dp),
                         )
                     }
@@ -277,7 +282,7 @@ fun MusicScreen(
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = null,
-                                tint = Palette.Ink,
+                                tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(30.dp),
                             )
                         }
@@ -287,7 +292,7 @@ fun MusicScreen(
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = "下一首",
-                            tint = Palette.TextMain.copy(alpha = 0.82f),
+                            tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.82f),
                             modifier = Modifier.size(26.dp),
                         )
                     }
@@ -296,14 +301,14 @@ fun MusicScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
+                            .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.06f))
                             .clickable(onClick = onExpand),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowUp,
                             contentDescription = "展开播放页",
-                            tint = Palette.TextMain.copy(alpha = 0.7f),
+                            tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
                             modifier = Modifier.size(22.dp),
                         )
                     }

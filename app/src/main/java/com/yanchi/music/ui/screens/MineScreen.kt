@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Article
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -65,6 +67,7 @@ fun MineScreen(
     onOpenSources: () -> Unit,
     onOpenLogs: () -> Unit,
     onOpenLocal: () -> Unit,
+    onOpenCache: () -> Unit = {},
     onOpenFavorites: () -> Unit,
     onOpenRecent: () -> Unit,
     onOpenDiscover: () -> Unit,
@@ -77,13 +80,14 @@ fun MineScreen(
         }.getOrNull() ?: "-"
     }
     var confirmClear by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
     val favoriteCount = remember(history.size) { Favorites.count() }
     // 只要元数据里有定长的曲目就能估出累计时长，估不出来就不显示，不硬凑
     val totalMinutes = remember(history) {
         history.sumOf { it.durationMs }.takeIf { it > 0 }?.let { (it / 60_000).toInt() }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Palette.Ink)) {
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // 头图：播放过的封面拼成 3 列铺满，再压一层暗渐变
         Column(modifier = Modifier.fillMaxWidth()) {
             val cells = history.mapNotNull { it.coverUrl }.take(9)
@@ -106,7 +110,8 @@ fun MineScreen(
                                     model = url,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
+                                    // 拼贴只当隐约色块用，糊掉才不会把上面的文字吃掉
+                                    modifier = Modifier.fillMaxSize().blur(18.dp),
                                 )
                             }
                         }
@@ -117,15 +122,13 @@ fun MineScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(430.dp)
+                .height(455.dp)
                 .background(
                     Brush.verticalGradient(
-                        listOf(
-                            // 拼贴墙压到几乎全暗，上面的统计数字才读得清（不然字糊在明星脸上）
-                            Color.Black.copy(alpha = 0.78f),
-                            Color.Black.copy(alpha = 0.92f),
-                            Palette.Ink,
-                        )
+                        0.0f to Color(0xFF0B0A10).copy(alpha = 0.70f),
+                        0.45f to Color(0xFF0B0A10).copy(alpha = 0.86f),
+                        0.78f to Color(0xFF0B0A10).copy(alpha = 0.93f),
+                        1.0f to MaterialTheme.colorScheme.background,
                     )
                 ),
         )
@@ -143,7 +146,7 @@ fun MineScreen(
             Text(
                 text = if (totalMinutes != null) "听歌总时长" else "本地播放",
                 fontSize = 13.sp,
-                color = Palette.TextMain.copy(alpha = 0.7f),
+                color = Color(0xFFF7F4EE).copy(alpha = 0.78f),
             )
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.Bottom) {
@@ -151,14 +154,14 @@ fun MineScreen(
                     text = if (totalMinutes != null) "${totalMinutes / 60}" else "${history.size}",
                     fontSize = 40.sp,
                     fontWeight = FontWeight.Black,
-                    color = Palette.TextMain,
+                    color = Color.White,
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
                     text = if (totalMinutes != null) "小时 ${totalMinutes % 60} 分钟" else "首播放过",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Palette.TextMain.copy(alpha = 0.8f),
+                    color = Color(0xFFF7F4EE).copy(alpha = 0.85f),
                     modifier = Modifier.padding(bottom = 7.dp),
                 )
             }
@@ -182,13 +185,13 @@ fun MineScreen(
                             text = "本地模式",
                             fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Palette.TextMain,
+                            color = Color.White,
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = "未登录",
                             fontSize = 10.sp,
-                            color = Palette.TextMain.copy(alpha = 0.75f),
+                            color = Color(0xFFF7F4EE).copy(alpha = 0.9f),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(Color.White.copy(alpha = 0.14f))
@@ -199,7 +202,7 @@ fun MineScreen(
                     Text(
                         text = "播放记录与收藏只存在这台设备",
                         fontSize = 11.sp,
-                        color = Palette.TextMain.copy(alpha = 0.55f),
+                        color = Color(0xFFF7F4EE).copy(alpha = 0.62f),
                     )
                 }
             }
@@ -207,27 +210,31 @@ fun MineScreen(
             Spacer(Modifier.height(14.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                MiniStat("${history.size}", "播放")
-                MiniStat("$favoriteCount", "收藏")
-                MiniStat("${SourceRegistry.online().size}", "音源")
+                MiniStat("${history.size}", "播放", Color.White, Color(0xFFF7F4EE).copy(alpha = 0.62f))
+                MiniStat("$favoriteCount", "收藏", Color.White, Color(0xFFF7F4EE).copy(alpha = 0.62f))
+                MiniStat("${SourceRegistry.online().size}", "音源", Color.White, Color(0xFFF7F4EE).copy(alpha = 0.62f))
             }
 
             Spacer(Modifier.height(22.dp))
 
-            // 四宫格：音源 / 本地音乐 / 运行日志 / 清空历史
+            // 六宫格：音源 / 本地音乐 / 缓存管理 / 运行日志 / 清历史 / 关于
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Palette.InkCard.copy(alpha = 0.94f)),
+                    .background(MaterialTheme.colorScheme.surface),
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     GridAction(Icons.Rounded.GraphicEq, "音源", onOpenSources)
                     GridAction(Icons.Rounded.LibraryMusic, "本地音乐", onOpenLocal)
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    GridAction(Icons.Rounded.CleaningServices, "缓存管理", onOpenCache)
                     GridAction(Icons.Rounded.Article, "运行日志", onOpenLogs)
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     GridAction(Icons.Rounded.DeleteSweep, "清历史") { confirmClear = true }
+                    GridAction(Icons.Rounded.Info, "关于") { showAbout = true }
                 }
             }
 
@@ -239,8 +246,8 @@ fun MineScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
                     .background(
-                        // 汽水那里是绿色卡，这里必须换回砚听的橙，不然整页配色打架
-                        Brush.linearGradient(listOf(Color(0xFF3A2E12), Color(0xFF241C0C)))
+                        // 浅色页里用「浅琥珀底 + 深棕字」，深棕渐变压在米白页上像块补丁
+                        Brush.linearGradient(listOf(Color(0xFFFBEBBD), Color(0xFFF6E1A6)))
                     )
                     .clickable(onClick = onOpenSources)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -251,20 +258,20 @@ fun MineScreen(
                         text = "${SourceRegistry.online().size} 个源实时解析",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Palette.Amber,
+                        color = Color(0xFF17130A),
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = "拿不到直链会自动去别的源找同款，登录后更稳",
                         fontSize = 11.sp,
-                        color = Palette.TextMain.copy(alpha = 0.6f),
+                        color = Color(0xFF5C4F2E),
                     )
                 }
                 Text(
                     text = "去设置",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Palette.Amber,
+                    color = Color(0xFF7A5A0C),
                 )
             }
 
@@ -274,7 +281,7 @@ fun MineScreen(
                 text = "歌单",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = Palette.TextMain,
+                color = MaterialTheme.colorScheme.onBackground,
             )
             Spacer(Modifier.height(12.dp))
 
@@ -298,14 +305,14 @@ fun MineScreen(
                 text = "最近听过",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
-                color = Palette.TextMain,
+                color = MaterialTheme.colorScheme.onBackground,
             )
             Spacer(Modifier.height(8.dp))
             if (history.isEmpty()) {
                 Text(
                     text = "还没有听过歌，去发现页搜一首。",
                     fontSize = 12.sp,
-                    color = Palette.TextMain.copy(alpha = 0.5f),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
                 )
             } else {
                 Column(
@@ -326,10 +333,27 @@ fun MineScreen(
                 text = "砚听 ${versionName.substringBefore('-')} · 曲库来自网易云、酷我、咪咕等 ${SourceRegistry.online().size} 个源，直链实时解析。",
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
-                color = Palette.TextMain.copy(alpha = 0.42f),
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.42f),
             )
             Spacer(Modifier.height(90.dp))
         }
+    }
+
+    if (showAbout) {
+        AlertDialog(
+            onDismissRequest = { showAbout = false },
+            title = { Text("砚听") },
+            text = {
+                Text(
+                    "版本 ${versionName}\n" +
+                        "曲库来自 ${SourceRegistry.online().size} 个已接入源，直链实时解析，拿不到就换源找同款。\n" +
+                        "源清单对齐开源项目 musicdl 2.14.2（57 个），没接上的在音源中心能看见，不是悄悄吞掉。",
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                )
+            },
+            confirmButton = { TextButton(onClick = { showAbout = false }) { Text("知道了") } },
+        )
     }
 
     if (confirmClear) {
@@ -354,19 +378,19 @@ private fun onOpenDiscoveryOrPlay(song: Song?, onPlay: (Song) -> Unit, onOpenDis
     if (song != null) ({ onPlay(song) }) else onOpenDiscover
 
 @Composable
-private fun MiniStat(value: String, label: String) {
+private fun MiniStat(value: String, label: String, valueColor: Color, labelColor: Color) {
     Row(verticalAlignment = Alignment.Bottom) {
         Text(
             text = value,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
-            color = Palette.TextMain,
+            color = valueColor,
         )
         Spacer(Modifier.width(4.dp))
         Text(
             text = label,
             fontSize = 11.sp,
-            color = Palette.TextMain.copy(alpha = 0.55f),
+            color = labelColor,
             modifier = Modifier.padding(bottom = 1.dp),
         )
     }
@@ -388,14 +412,14 @@ private fun GridAction(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = Palette.TextMain.copy(alpha = 0.85f),
+            tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
             modifier = Modifier.size(21.dp),
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = label,
             fontSize = 11.sp,
-            color = Palette.TextMain.copy(alpha = 0.72f),
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f),
         )
     }
 }

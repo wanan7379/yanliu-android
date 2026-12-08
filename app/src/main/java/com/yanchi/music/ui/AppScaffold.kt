@@ -39,6 +39,8 @@ import com.yanchi.music.ui.screens.MineScreen
 import com.yanchi.music.ui.screens.MusicScreen
 import com.yanchi.music.ui.screens.PlayerScreen
 import com.yanchi.music.ui.screens.PlaylistScreen
+import com.yanchi.music.ui.screens.CacheScreen
+import com.yanchi.music.ui.screens.QueueSheet
 import com.yanchi.music.ui.screens.SearchScreen
 import com.yanchi.music.ui.screens.SourcesScreen
 
@@ -73,11 +75,13 @@ fun AppScaffold(
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
     var logsOpen by rememberSaveable { mutableStateOf(false) }
+    var cacheOpen by rememberSaveable { mutableStateOf(false) }
     var localOpen by rememberSaveable { mutableStateOf(false) }
     var loginSpec by remember { mutableStateOf<LoginSpec?>(null) }
     var sourcesVersion by remember { mutableIntStateOf(0) }
     var playlistOpen by remember { mutableStateOf<String?>(null) }
     var playlistVersion by remember { mutableIntStateOf(0) }
+    var queueOpen by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(PlayHistory.list(context)) }
 
     // 每次切到新歌就落一条历史，这个列表同时供发现页横滑和我的页统计用
@@ -92,6 +96,7 @@ fun AppScaffold(
     BackHandler(enabled = loginSpec != null) { loginSpec = null; sourcesVersion++ }
     BackHandler(enabled = sourcesOpen && loginSpec == null) { sourcesOpen = false }
     BackHandler(enabled = logsOpen) { logsOpen = false }
+    BackHandler(enabled = cacheOpen) { cacheOpen = false }
     BackHandler(enabled = localOpen) { localOpen = false }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -147,6 +152,7 @@ fun AppScaffold(
                             com.yanchi.music.core.log.YLog.i("ui", "点击运行日志")
                             logsOpen = true
                         },
+                        onOpenCache = { cacheOpen = true },
                         onOpenLocal = {
                             localOpen = true
                             onRefreshLocal()
@@ -258,6 +264,29 @@ fun AppScaffold(
             }
         }
 
+        if (cacheOpen) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).zIndex(2f)) {
+                CacheScreen(onBack = { cacheOpen = false })
+            }
+        }
+
+        if (queueOpen) {
+            BackHandler { queueOpen = false }
+            Box(Modifier.fillMaxSize().zIndex(3.5f)) {
+                QueueSheet(
+                    queue = state.queue,
+                    index = state.queueIndex,
+                    isPlaying = state.isPlaying,
+                    onPlayIndex = { i ->
+                        queueOpen = false
+                        onPlayInQueue(i)
+                    },
+                    onClose = { queueOpen = false },
+                    dark = state.playerExpanded,
+                )
+            }
+        }
+
         AnimatedVisibility(
             visible = state.playerExpanded && state.current != null,
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
@@ -285,7 +314,7 @@ fun AppScaffold(
                     isFavorite = (song.sourceId + "|" + song.id) in state.favorites,
                     onToggleFavorite = { onToggleFavorite(song) },
                     onRotate = onRotate,
-                    onOpenQueue = onCollapse,
+                    onOpenQueue = { queueOpen = true },
                     onSelectQuality = onSelectQuality,
                 )
             }
