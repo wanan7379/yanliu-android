@@ -34,6 +34,7 @@ object PlayerPalette {
     val TextSecondary = Color(0xFF9298AB)
     val TextTertiary = Color(0xFF5D6274)
     val Hairline = Color(0xFF2A2D3A)
+    val Card = Color(0xFF11131C)
 }
 
 private val DarkScheme = darkColorScheme(

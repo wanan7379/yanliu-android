@@ -50,12 +50,16 @@ data class UiState(
     val message: String? = null,
     val current: Song? = null,
     val currentQuality: Quality? = null,
+    /** 用户选定的音质档位，取流按它往下降级 */
+    val quality: Quality = com.yanchi.music.data.local.PlaybackPrefs.quality(),
     val isPlaying: Boolean = false,
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val playerExpanded: Boolean = false,
     val queue: List<Song> = emptyList(),
     val queueIndex: Int = -1,
+    /** 0=顺序播放 1=单曲循环 2=随机播放 */
+    val repeatMode: Int = 0,
     val lyrics: List<LyricLine> = emptyList(),
     val lyricsLoading: Boolean = false,
     val favorites: Set<String> = emptySet(),
@@ -77,6 +81,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         YinyuedaoSource(),
         BilibiliSource(),
         AudiusSource(),
+        com.yanchi.music.data.source.itunes.ITunesSource(),
     ).also { list ->
         list.forEach { SourceRegistry.register(it) }
         // 本地源只用于解析本地曲目，不参与在线跨源搜索
@@ -267,7 +272,38 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     fun next() {
         val s = _state.value
-        if (s.queueIndex + 1 < s.queue.size) load(s.queue, s.queueIndex + 1)
+        if (s.queue.isEmpty()) return
+        val target = if (s.repeatMode == 2) randomOtherIndex(s.queue.size, s.queueIndex)
+        else s.queueIndex + 1
+        if (target in s.queue.indices) load(s.queue, target)
+    }
+
+    /** 随机模式下「下一首」要真的换一首，不能原地重复 */
+    private fun randomOtherIndex(size: Int, current: Int): Int {
+        if (size <= 1) return current
+        var i = current
+        while (i == current) i = kotlin.random.Random.nextInt(size)
+        return i
+    }
+
+    fun setQuality(q: Quality) {
+        if (q == _state.value.quality) return
+        com.yanchi.music.data.local.PlaybackPrefs.setQuality(q)
+        update { it.copy(quality = q) }
+        YLog.i("player", "切换音质 -> ${q.label}")
+        val s = _state.value
+        val cur = s.current ?: return
+        // 本地文件没有音质档位，只改设置、不重载
+        if (cur.sourceId == "local") return
+        val durNow = s.durationMs.takeIf { it > 0 } ?: cur.durationMs
+        seekAfterReload = if (durNow > 0) s.positionMs.coerceIn(0L, durNow) else s.positionMs
+        load(s.queue.ifEmpty { listOf(cur) }, s.queueIndex.coerceAtLeast(0))
+    }
+
+    fun cycleRepeatMode() {
+        val next = (_state.value.repeatMode + 1) % 3
+        update { it.copy(repeatMode = next) }
+        YLog.i("player", "播放模式 -> $next（0顺序/1单曲/2随机）")
     }
 
     /** 从队列里直接点某一首（音乐页的播放列表用） */
@@ -278,11 +314,25 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     fun prev() {
         val s = _state.value
-        if (s.queueIndex - 1 >= 0) load(s.queue, s.queueIndex - 1)
+        if (s.queue.isEmpty()) return
+        val target = if (s.repeatMode == 2) randomOtherIndex(s.queue.size, s.queueIndex)
+        else s.queueIndex - 1
+        if (target in s.queue.indices) load(s.queue, target)
     }
+
+    private var seekAfterReload: Long = -1L
+    private var seekGraceUntil: Long = 0L
+    /** 刚发出的 seek 目标；播放器还没真的挪过去之前，别用旧位置把 UI 打回去 */
+    private var pendingSeek: Long = -1L
+    private var pendingSeekAt: Long = 0L
 
     private fun load(queue: List<Song>, index: Int) {
         val song = queue.getOrNull(index) ?: return
+        // 换曲/重载时把上一首的 seek 记录全部作废：否则 ticker 会拿旧位置压到新曲上，
+        // 表现成「4:43 / 3:57」这种时长越界、进度条直接拉满的怪状态
+        pendingSeek = -1L
+        pendingSeekAt = 0L
+        seekGraceUntil = 0L
         update {
             it.copy(
                 resolvingId = song.id,
@@ -302,6 +352,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                         message = "《${song.title}》在所有源都不可用",
                     )
                 }
+                // ticker 在 ENDED 分支退出过，这里要重新拉起来，否则界面时间会冻住
+                startTicker()
                 return@launch
             }
             val (matched, info) = resolved
@@ -309,14 +361,27 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             val c = withContext(Dispatchers.Main) { PlayerHolder.controller(ctx) }
             controller = c
             PlayerHolder.play(c, info.url, matched.title, matched.artist, matched.coverUrl, info.headers)
+            // 切音质时保持播放位置，不让用户从头再听。
+            // 这里不再比较 id：跨源命中时 matched 的 id 和原曲不同，一比就把续播吞了
+            val resumeAt = seekAfterReload
+            var resumedPosition = 0L
+            if (resumeAt > 0) {
+                // 新流的时长可能比旧档短（各档时长不完全一致），必须夹在真实时长里，
+                // 否则 seekTo 会越过结尾，界面出现「位置 > 时长」的错乱
+                val realDur = c.duration.takeIf { it > 0 } ?: matched.durationMs
+                val safe = if (realDur > 0) resumeAt.coerceIn(0L, realDur) else resumeAt
+                c.seekTo(safe)
+                seekAfterReload = -1L
+                resumedPosition = safe
+            }
             update {
                 it.copy(
                     current = matched,
                     currentQuality = info.quality,
                     resolvingId = null,
                     isPlaying = true,
-                    positionMs = 0,
-                    durationMs = matched.durationMs,
+                    positionMs = resumedPosition,
+                    durationMs = if (c.duration > 0) c.duration else matched.durationMs,
                     message = if (matched.sourceId != song.sourceId) {
                         "已切到${SourceRegistry.byId(matched.sourceId)?.displayName ?: matched.sourceId}播放"
                     } else null,
@@ -382,7 +447,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
      * 换源必须精确匹配歌名，绝不静默播成另一首歌。
      */
     private suspend fun resolveWithFallback(song: Song): Pair<Song, StreamInfo>? {
-        val preferred = Quality.EXHIGH
+        val preferred = _state.value.quality
         val primary = SourceRegistry.byId(song.sourceId)
         primary?.let { src ->
             val r = runCatching { src.resolveStream(song, preferred) }
@@ -429,9 +494,17 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val dur = c.duration.takeIf { it > 0 } ?: _state.value.durationMs
         if (dur > 0) {
             // 这里以前写成 coerceIn(0f, 1f)：毫秒值被当成 fraction 截成 1ms，
-            // 于是任何拖动都表现成「从头开始播」—— 就是那个进度条归零的 bug
-            val target = (dur.toDouble() * fraction).toLong().coerceIn(0L, dur)
+            // 于是任何拖动都表现成「从头开始播」—— 就是那个进度条归零的 bug。
+            // 另外不能拖到最尾：贴住 duration 会让播放器立刻 ENDED，顺带把队列推进到下一首
+            val upper = (dur - 2000L).coerceAtLeast(0L)
+            val target = (dur.toDouble() * fraction).toLong().coerceIn(0L, upper)
+            seekGraceUntil = System.currentTimeMillis() + 2000L
             YLog.i("player", "seek -> ${target}ms (fraction=${"%.3f".format(fraction)}) c.dur=${c.duration} stateDur=${_state.value.durationMs} songDur=${_state.value.current?.durationMs}")
+            // 先把 UI 的时间与进度条挪到目标点，再去驱动播放器：
+            // 否则要等下一次 500ms ticker 采样，松手瞬间会看到进度条「弹回原位」再跳过去
+            update { it.copy(positionMs = target) }
+            pendingSeek = target
+            pendingSeekAt = System.currentTimeMillis()
             c.seekTo(target)
         }
     }
@@ -446,21 +519,49 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 // 每首歌都是独立的 MediaItem，播放器自己不会跨曲目走，播完必须由这里推进队列
                 if (c.playbackState == androidx.media3.common.Player.STATE_ENDED) {
                     val s = _state.value
-                    if (s.queueIndex + 1 < s.queue.size) {
-                        viewModelScope.launch { next() }
-                    } else {
-                        update { it.copy(isPlaying = false, positionMs = it.durationMs) }
+                    // 刚拖过进度条时不要立刻当成「播完」：拖到尾部会瞬间 ENDED，
+                    // 以前这里每 500ms 触发一次 next()，于是拖一下能连跳好几首
+                    if (System.currentTimeMillis() < seekGraceUntil) {
+                        delay(500)
+                        continue
                     }
-                    break
+                    when (s.repeatMode) {
+                        1 -> { // 单曲循环：回到开头原地重播
+                            c.seekTo(0)
+                            c.play()
+                            update { it.copy(positionMs = 0L) }
+                            delay(200)
+                            continue
+                        }
+                        // 顺序/随机都交给 next()，然后退出本循环：
+                        // 新曲的 load() 会重建 ticker，不会在旧曲的 ENDED 上重复推进
+                        else -> if (s.repeatMode == 2 || s.queueIndex + 1 < s.queue.size) {
+                            viewModelScope.launch { next() }
+                            break
+                        } else {
+                            update { it.copy(isPlaying = false, positionMs = it.durationMs) }
+                            break
+                        }
+                    }
                 }
                 val dur = c.duration
                 update {
                     val cur = it.current
                     val needPatch = dur > 0 && cur != null && cur.durationMs <= 0
                     val patched = if (needPatch) cur!!.copy(durationMs = dur) else cur
+                    val real = c.currentPosition.coerceAtLeast(0)
+                    val seekPending = pendingSeek >= 0 &&
+                        System.currentTimeMillis() - pendingSeekAt < 3000 &&
+                        kotlin.math.abs(real - pendingSeek) > 1500
+                    // 位置必须夹在时长内：seek 目标跨曲残留、流时长变化都会让界面显示越界时间
+                    val durForClamp = if (dur > 0) dur else it.durationMs
+                    val pos = (if (seekPending) pendingSeek else real)
+                        .coerceAtLeast(0L)
+                        .let { p -> if (durForClamp > 0) p.coerceAtMost(durForClamp) else p }
                     it.copy(
                         isPlaying = c.isPlaying,
-                        positionMs = c.currentPosition.coerceAtLeast(0),
+                        // seek 还没落地（缓冲中）时先按住目标位置，否则进度条会弹回旧点再跳过去
+                        positionMs = pos,
                         // 时长未知时保留曲目元数据里的时长，避免进度条与时间跳成 0:00
                         durationMs = if (dur > 0) dur else it.durationMs,
                         current = patched,
@@ -473,6 +574,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                         } else it.queue,
                     )
                 }
+                if (pendingSeek >= 0 && System.currentTimeMillis() - pendingSeekAt >= 3000) pendingSeek = -1L
                 delay(500)
             }
         }

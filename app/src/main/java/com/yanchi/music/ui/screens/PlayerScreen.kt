@@ -1,6 +1,12 @@
 package com.yanchi.music.ui.screens
 
 import android.content.res.Configuration
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -28,7 +34,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FormatAlignLeft
 import androidx.compose.material.icons.rounded.Image
@@ -102,10 +110,12 @@ fun PlayerScreen(
     onToggleFavorite: () -> Unit = {},
     onRotate: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
+    onSelectQuality: (Quality) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var showCover by remember(song.id) { mutableStateOf(false) }
+    var qualityPicker by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize().background(PlayerPalette.Base)) {
         PlayerBackdrop(song)
@@ -124,6 +134,7 @@ fun PlayerScreen(
                 onToggle = onToggle, onNext = onNext, onPrev = onPrev, onSeek = onSeek,
                 onToggleFavorite = onToggleFavorite, onCollapse = onCollapse,
                 onShowLyrics = { showCover = false }, onOpenQueue = onOpenQueue,
+                onOpenQuality = { qualityPicker = true },
             )
             else -> LyricsPlayer(
                 song = song, index = index, total = total,
@@ -133,6 +144,60 @@ fun PlayerScreen(
                 onToggleFavorite = onToggleFavorite, onCollapse = onCollapse,
                 onShowCover = { showCover = true }, onRotate = onRotate,
             )
+        }
+
+        if (qualityPicker) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable { qualityPicker = false },
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(260.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(PlayerPalette.Card)
+                        .clickable(enabled = false) {}
+                        .padding(vertical = 10.dp),
+                ) {
+                    Text(
+                        "音质",
+                        fontSize = 13.sp,
+                        color = PlayerPalette.TextTertiary,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    )
+                    Quality.fallbackChain.forEach { q ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    qualityPicker = false
+                                    onSelectQuality(q)
+                                }
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                q.label,
+                                fontSize = 15.sp,
+                                fontWeight = if (q == quality) FontWeight.Bold else FontWeight.Normal,
+                                color = if (q == quality) Palette.Amber else PlayerPalette.TextPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (q == quality) {
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    "当前音质",
+                                    tint = Palette.Amber,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -262,6 +327,7 @@ private fun LyricsPlayer(
                 LyricView(
                     lines = lyrics,
                     positionMs = positionMs,
+                    isPlaying = isPlaying,
                     align = TextAlign.Center,
                     activeSize = 26.sp,
                     neighborSize = 17.sp,
@@ -338,6 +404,7 @@ private fun CoverPlayer(
     onCollapse: () -> Unit,
     onShowLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
+    onOpenQuality: () -> Unit = {},
 ) {
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
@@ -440,7 +507,8 @@ private fun CoverPlayer(
                         modifier = Modifier
                             .clip(RoundedCornerShape(5.dp))
                             .background(Palette.Amber.copy(alpha = 0.14f))
-                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                            .clickable(enabled = song.sourceId != "local", onClick = onOpenQuality)
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
                     )
                 }
             }
@@ -603,6 +671,7 @@ private fun LandscapePlayer(
                     LyricView(
                         lines = lyrics,
                         positionMs = positionMs,
+                        isPlaying = isPlaying,
                         align = TextAlign.Start,
                         activeSize = 38.sp,
                         neighborSize = 24.sp,
@@ -645,6 +714,7 @@ private fun LyricPlaceholder(loading: Boolean) {
 private fun LyricView(
     lines: List<LyricLine>,
     positionMs: Long,
+    isPlaying: Boolean,
     align: TextAlign,
     activeSize: TextUnit,
     neighborSize: TextUnit,
@@ -654,6 +724,24 @@ private fun LyricView(
 ) {
     val listState = rememberLazyListState()
     val current = LrcParser.indexAt(lines, positionMs)
+
+    // 500ms 的轮询粒度对「逐字填充」来说太粗，这里在两次采样之间按帧自己推进时钟，
+    // 行切换仍以真实 position 为准，所以不会漂
+    var baseMs by remember { mutableFloatStateOf(positionMs.toFloat()) }
+    var baseNanos by remember { mutableFloatStateOf(System.nanoTime().toFloat()) }
+    var smoothMs by remember { mutableFloatStateOf(positionMs.toFloat()) }
+    LaunchedEffect(positionMs) {
+        baseMs = positionMs.toFloat()
+        baseNanos = System.nanoTime().toFloat()
+    }
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) return@LaunchedEffect
+        while (true) {
+            withFrameNanos { now ->
+                smoothMs = baseMs + (now - baseNanos.toLong()) / 1_000_000f
+            }
+        }
+    }
 
     LaunchedEffect(current) {
         if (current >= 0) listState.animateScrollToItem(current)
@@ -669,20 +757,43 @@ private fun LyricView(
             itemsIndexed(lines) { i, line ->
                 val active = i == current
                 val near = kotlin.math.abs(i - current) == 1
-                Text(
-                    text = line.text,
-                    fontSize = if (active) activeSize else if (near) neighborSize else farSize,
-                    lineHeight = if (active) activeSize * 1.45f else farSize * 1.5f,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                    color = when {
-                        active -> activeColor
-                        near -> activeColor.copy(alpha = 0.55f)
-                        else -> activeColor.copy(alpha = 0.26f)
+                // 硬切是上一版最大的观感问题：字号和透明度都做插值，行切换才是「推上去」而不是「跳上去」
+                val appear by animateFloatAsState(
+                    targetValue = when {
+                        active -> 1f
+                        near -> 0.55f
+                        else -> 0.26f
                     },
-                    textAlign = align,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = if (active) 12.dp else 8.dp),
+                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                    label = "lyricAlpha$i",
+                )
+                val sizeSp by animateFloatAsState(
+                    targetValue = when {
+                        active -> activeSize.value
+                        near -> neighborSize.value
+                        else -> farSize.value
+                    },
+                    animationSpec = tween(320, easing = FastOutSlowInEasing),
+                    label = "lyricSize$i",
+                )
+                val weight = if (active) FontWeight.Bold else FontWeight.Normal
+
+                val start = line.timeMs
+                val end = lines.getOrNull(i + 1)?.timeMs?.takeIf { it > start } ?: (start + 4000L)
+                // 严格按该行时长推进：走到 1 正好是下一行的时间点，不会「没唱完就跳」
+                val progress = if (active) {
+                    ((smoothMs - start) / (end - start).toFloat()).coerceIn(0f, 1f)
+                } else if (i < current) 1f else 0f
+
+                KaraokeLine(
+                    text = line.text,
+                    progress = progress,
+                    fontSize = sizeSp.sp,
+                    color = activeColor,
+                    dimAlpha = appear,
+                    weight = weight,
+                    align = align,
+                    verticalPad = if (active) 12.dp else 8.dp,
                 )
             }
         }
@@ -703,6 +814,53 @@ private fun LyricView(
     }
 }
 
+/**
+ * 一行歌词画两遍：底下是「还没唱到」的暗色，上面按进度裁一刀亮色。
+ * 亮色从第一个字往右长，到 progress=1 正好铺满整行 —— 就是汽水那种从字头亮到句尾的手感。
+ */
+@Composable
+private fun KaraokeLine(
+    text: String,
+    progress: Float,
+    fontSize: TextUnit,
+    color: Color,
+    dimAlpha: Float,
+    weight: FontWeight,
+    align: TextAlign,
+    verticalPad: Dp,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = verticalPad),
+    ) {
+        Text(
+            text = text,
+            fontSize = fontSize,
+            lineHeight = fontSize * 1.45f,
+            fontWeight = weight,
+            color = color.copy(alpha = dimAlpha * 0.5f),
+            textAlign = align,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = text,
+            fontSize = fontSize,
+            lineHeight = fontSize * 1.45f,
+            fontWeight = weight,
+            color = color.copy(alpha = (dimAlpha + 0.35f).coerceAtMost(1f)),
+            textAlign = align,
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawWithContent {
+                    clipRect(right = size.width * progress.coerceIn(0f, 1f)) {
+                        this@drawWithContent.drawContent()
+                    }
+                },
+        )
+    }
+}
+
 @Composable
 private fun ProgressBar(
     positionMs: Long,
@@ -718,7 +876,8 @@ private fun ProgressBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(22.dp)
+            // 22dp 太窄，手指稍微偏一点就打空；给到 36dp，轨道本身还是 2dp
+            .height(36.dp)
             .onSizeChanged { trackWidth = it.width }
             .pointerInput(durationMs) {
                 awaitEachGesture {

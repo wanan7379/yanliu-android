@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -50,7 +52,7 @@ import com.yanchi.music.ui.components.SearchField
 import com.yanchi.music.ui.components.SongRow
 
 /** 搜索分类，对齐汽水那一行；只有「歌曲」真的接了，其它不摆假结果 */
-private val SEARCH_TABS = listOf("综合", "歌曲", "视频", "音乐人", "专辑", "歌单")
+private val SEARCH_TABS = listOf("综合", "歌曲", "音乐人", "专辑")
 
 /** 热门搜索，两列编号，点了直接搜 */
 private val HOT_WORDS = listOf(
@@ -119,16 +121,16 @@ fun SearchScreen(
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
             }
 
-            tab !in listOf("综合", "歌曲") -> Box(
-                Modifier.fillMaxWidth().padding(top = 60.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "「$tab」分类暂未接入",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            // 音乐人 / 专辑：不做假页面，直接用当前结果按字段分组，点进去就是按这个名字再搜一次
+            tab == "音乐人" || tab == "专辑" -> GroupList(
+                label = tab,
+                results = state.results,
+                onPick = { name ->
+                    onQueryChange(name)
+                    onSearch()
+                    tab = "综合"
+                },
+            )
 
             state.results.isEmpty() -> SearchIdle(
                 history = history,
@@ -165,6 +167,64 @@ fun SearchScreen(
             }
         }
         if (state.results.isEmpty() && !state.loading) Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.GroupList(
+    label: String,
+    results: List<Song>,
+    onPick: (String) -> Unit,
+) {
+    val groups = remember(results, label) {
+        val field: (Song) -> String = if (label == "音乐人") { s -> s.artist } else { s -> s.album }
+        results.groupBy(field).filterKeys { it.isNotBlank() }.map { (name, songs) ->
+            Triple(name, songs.size, songs.first().coverUrl)
+        }
+    }
+    if (groups.isEmpty()) {
+        Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
+            Text("这类还没有结果", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(groups, key = { it.first }) { (name, count, cover) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clickable { onPick(name) }
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    if (cover != null) {
+                        AsyncImage(
+                            model = cover,
+                            contentDescription = name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Text("$count 首", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
     }
 }
 

@@ -65,6 +65,8 @@ fun MineScreen(
     onOpenSources: () -> Unit,
     onOpenLogs: () -> Unit,
     onOpenLocal: () -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenRecent: () -> Unit,
     onOpenDiscover: () -> Unit,
     onClearHistory: () -> Unit,
 ) {
@@ -119,8 +121,9 @@ fun MineScreen(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.Black.copy(alpha = 0.55f),
-                            Color.Black.copy(alpha = 0.80f),
+                            // 拼贴墙压到几乎全暗，上面的统计数字才读得清（不然字糊在明星脸上）
+                            Color.Black.copy(alpha = 0.78f),
+                            Color.Black.copy(alpha = 0.92f),
                             Palette.Ink,
                         )
                     )
@@ -216,7 +219,7 @@ fun MineScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Color.White.copy(alpha = 0.06f)),
+                    .background(Palette.InkCard.copy(alpha = 0.94f)),
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     GridAction(Icons.Rounded.GraphicEq, "音源", onOpenSources)
@@ -236,7 +239,8 @@ fun MineScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
                     .background(
-                        Brush.linearGradient(listOf(Color(0xFF26301F), Color(0xFF1A2018)))
+                        // 汽水那里是绿色卡，这里必须换回砚听的橙，不然整页配色打架
+                        Brush.linearGradient(listOf(Color(0xFF3A2E12), Color(0xFF241C0C)))
                     )
                     .clickable(onClick = onOpenSources)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -278,14 +282,14 @@ fun MineScreen(
                 title = "我喜欢的音乐",
                 count = "${favoriteCount} 首",
                 colors = listOf(Color(0xFF4A2E46), Color(0xFF2A1E33)),
-                onClick = onOpenDiscover,
+                onClick = onOpenFavorites,
             )
             Spacer(Modifier.height(10.dp))
             PlaylistCard(
                 title = "最近播放",
                 count = "${history.size} 首",
                 colors = listOf(Color(0xFF2A3140), Color(0xFF1C2029)),
-                onClick = onOpenDiscoveryOrPlay(history.firstOrNull(), onPlay, onOpenDiscover),
+                onClick = onOpenRecent,
             )
 
             Spacer(Modifier.height(20.dp))

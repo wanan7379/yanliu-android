@@ -62,6 +62,8 @@ fun MusicScreen(
     onToggle: () -> Unit,
     onExpand: () -> Unit,
     onPlayIndex: (Int) -> Unit,
+    repeatMode: Int = 0,
+    onCycleRepeatMode: () -> Unit = {},
     onNext: () -> Unit,
     onPrev: () -> Unit,
 ) {
@@ -332,9 +334,17 @@ fun MusicScreen(
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = "${queue.size} 首 · 顺序播放",
+                    text = "${queue.size} 首 · " + when (repeatMode) {
+                        1 -> "单曲循环"
+                        2 -> "随机播放"
+                        else -> "顺序播放"
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = Palette.Amber,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onCycleRepeatMode)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
             LazyColumn(

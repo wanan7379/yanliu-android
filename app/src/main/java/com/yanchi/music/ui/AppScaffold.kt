@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
 import com.yanchi.music.core.auth.LoginSpec
+import com.yanchi.music.data.local.Favorites
 import com.yanchi.music.data.local.PlayHistory
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.ui.components.AppTab
@@ -37,6 +38,7 @@ import com.yanchi.music.ui.screens.LoginWebViewScreen
 import com.yanchi.music.ui.screens.MineScreen
 import com.yanchi.music.ui.screens.MusicScreen
 import com.yanchi.music.ui.screens.PlayerScreen
+import com.yanchi.music.ui.screens.PlaylistScreen
 import com.yanchi.music.ui.screens.SearchScreen
 import com.yanchi.music.ui.screens.SourcesScreen
 
@@ -51,6 +53,8 @@ fun AppScaffold(
     onSearch: () -> Unit,
     onPlay: (Song) -> Unit,
     onPlayInQueue: (Int) -> Unit,
+    onCycleRepeatMode: () -> Unit,
+    onSelectQuality: (com.yanchi.music.data.model.Quality) -> Unit,
     onToggle: () -> Unit,
     onSeek: (Float) -> Unit,
     onExpand: () -> Unit,
@@ -72,6 +76,8 @@ fun AppScaffold(
     var localOpen by rememberSaveable { mutableStateOf(false) }
     var loginSpec by remember { mutableStateOf<LoginSpec?>(null) }
     var sourcesVersion by remember { mutableIntStateOf(0) }
+    var playlistOpen by remember { mutableStateOf<String?>(null) }
+    var playlistVersion by remember { mutableIntStateOf(0) }
     var history by remember { mutableStateOf(PlayHistory.list(context)) }
 
     // 每次切到新歌就落一条历史，这个列表同时供发现页横滑和我的页统计用
@@ -127,6 +133,8 @@ fun AppScaffold(
                         onExpand()
                     },
                         onPlayIndex = onPlayInQueue,
+                        repeatMode = state.repeatMode,
+                        onCycleRepeatMode = onCycleRepeatMode,
                         onNext = onNext,
                         onPrev = onPrev,
                     )
@@ -142,6 +150,14 @@ fun AppScaffold(
                         onOpenLocal = {
                             localOpen = true
                             onRefreshLocal()
+                        },
+                        onOpenFavorites = {
+                            com.yanchi.music.core.log.YLog.i("ui", "点击我喜欢的音乐")
+                            playlistOpen = "favorites"
+                        },
+                        onOpenRecent = {
+                            com.yanchi.music.core.log.YLog.i("ui", "点击最近播放")
+                            playlistOpen = "recent"
                         },
                         onOpenDiscover = { tab = AppTab.Discover },
                         onClearHistory = {
@@ -199,6 +215,28 @@ fun AppScaffold(
             }
         }
 
+        if (playlistOpen != null) {
+            val kind = playlistOpen!!
+            val list = remember(kind, playlistVersion) {
+                if (kind == "favorites") Favorites.songs() else history
+            }
+            BackHandler { playlistOpen = null }
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).zIndex(2f)) {
+                PlaylistScreen(
+                    title = if (kind == "favorites") "我喜欢的音乐" else "最近播放",
+                    songs = list,
+                    currentKey = state.current?.let { it.sourceId + "|" + it.id },
+                    isFavorite = { (it.sourceId + "|" + it.id) in state.favorites },
+                    onPlay = { song ->
+                        playlistOpen = null
+                        onPlay(song)
+                    },
+                    onToggleFavorite = { onToggleFavorite(it); playlistVersion++ },
+                    onBack = { playlistOpen = null },
+                )
+            }
+        }
+
         if (localOpen) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).zIndex(2f)) {
                 LocalScreen(
@@ -248,6 +286,7 @@ fun AppScaffold(
                     onToggleFavorite = { onToggleFavorite(song) },
                     onRotate = onRotate,
                     onOpenQueue = onCollapse,
+                    onSelectQuality = onSelectQuality,
                 )
             }
         }

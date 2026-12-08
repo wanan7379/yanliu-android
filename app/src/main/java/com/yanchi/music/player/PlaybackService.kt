@@ -9,9 +9,9 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.common.util.UnstableApi
 import com.yanchi.music.MainActivity
 import com.yanchi.music.R
 import com.yanchi.music.core.log.YLog
@@ -20,6 +20,7 @@ import com.yanchi.music.core.log.YLog
  * 播放服务：除了 ExoPlayer 与 MediaSession，还负责系统播放卡片（通知栏 / 锁屏 / 蓝牙 AVRCP）。
  * 通知内容与按钮由 Media3 的 MediaSession 自动同步，点击通知回到 App。
  */
+@UnstableApi
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
 
@@ -88,13 +89,9 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(sessionActivity)
             .build()
 
-        setMediaNotificationProvider(
-            DefaultMediaNotificationProvider.Builder(this)
-                .setChannelName(R.string.playback_channel_name)
-                .setChannelId(NOTIFICATION_CHANNEL_ID)
-                .setNotificationId(NOTIFICATION_ID)
-                .build(),
-        )
+        // 默认 Provider 只有标题和三个按钮，没有进度条；换成自己的，才有
+        // 「封面 + 进度线 + 上一首/播放/下一首/关闭」这套汽水式卡片
+        setMediaNotificationProvider(YanTingNotificationProvider(this))
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session

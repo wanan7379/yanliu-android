@@ -42,7 +42,18 @@ class MainActivity : ComponentActivity() {
 
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // 系统栏跟着页面：深浅色都由系统栏自己判断图标颜色，不再写死白字，
+        // 否则切到浅色主题时状态栏图标会消失
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+            navigationBarStyle = androidx.activity.SystemBarStyle.auto(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+        )
         super.onCreate(savedInstanceState)
         pendingAudioUri = intent?.takeAudioUri()
         shotTarget = intent?.getStringExtra(EXTRA_SHOT)
@@ -77,6 +88,8 @@ class MainActivity : ComponentActivity() {
                     onSearch = vm::search,
                     onPlay = vm::play,
                     onPlayInQueue = vm::playInQueue,
+                    onCycleRepeatMode = vm::cycleRepeatMode,
+                    onSelectQuality = vm::setQuality,
                     onToggle = vm::togglePlay,
                     onSeek = vm::seekTo,
                     onExpand = { vm.expandPlayer(true) },
