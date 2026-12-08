@@ -4,6 +4,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -66,20 +67,20 @@ private val DarkScheme = darkColorScheme(
     error = Color(0xFFFF6B6B),
 )
 
-// 浅色主题同样落在暗黑底上：App 统一暗黑 + 橙，系统切浅色也不会翻白
-private val LightScheme = darkColorScheme(
+// 浅色：暖白纸感 + 同一个橙，切换入口在「我的」页
+private val LightScheme = lightColorScheme(
     primary = Palette.Amber,
-    onPrimary = Color(0xFF1A0D00),
-    primaryContainer = Color(0xFF3A1B05),
-    onPrimaryContainer = Color(0xFFFFB37A),
-    background = Palette.Ink,
-    onBackground = Palette.TextMain,
-    surface = Palette.MistCard,
-    onSurface = Palette.TextMain,
-    surfaceVariant = Color(0xFF1E1E22),
-    onSurfaceVariant = Palette.TextSub,
-    outline = Color(0xFF2C2C31),
-    error = Color(0xFFFF6B6B),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFE3D0),
+    onPrimaryContainer = Color(0xFF7A2E00),
+    background = Color(0xFFFAF7F1),
+    onBackground = Color(0xFF17171A),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF17171A),
+    surfaceVariant = Color(0xFFF2EEE5),
+    onSurfaceVariant = Color(0xFF6A6A72),
+    outline = Color(0xFFDEDAD0),
+    error = Color(0xFFD1433C),
 )
 
 private val AppTypography = Typography(
@@ -95,7 +96,6 @@ private val AppTypography = Typography(
 @Composable
 fun YanTingTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     MaterialTheme(
-        // darkTheme 参数保留只为兼容调用点；两套 scheme 现在都是暗黑 + 橙
         colorScheme = if (darkTheme) DarkScheme else LightScheme,
         typography = AppTypography,
         content = content,

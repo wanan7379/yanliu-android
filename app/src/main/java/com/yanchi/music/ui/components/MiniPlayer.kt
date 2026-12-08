@@ -53,7 +53,8 @@ fun MiniPlayer(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
+        // tonalElevation 会把「表面色」按 primary 调色，浅色下就染成一片脏粉；改用零高度 + 细线分隔
+        tonalElevation = 0.dp,
     ) {
         Column(modifier = Modifier.navigationBarsPadding()) {
             LinearProgressIndicator(

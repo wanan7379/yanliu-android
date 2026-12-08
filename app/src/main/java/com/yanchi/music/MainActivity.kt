@@ -18,6 +18,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.yanchi.music.data.local.ThemePrefs
 import com.yanchi.music.data.local.LocalLibrary
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
@@ -67,7 +71,9 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            YanTingTheme {
+            // 外观：只有两档，默认深色；切换立刻重组成新配色并写本地
+            var darkTheme by remember { mutableStateOf(ThemePrefs.isDark()) }
+            YanTingTheme(darkTheme = darkTheme) {
                 val vm: MusicViewModel = viewModel()
                 vmRef = vm
                 val state by vm.state.collectAsStateWithLifecycle()
@@ -102,6 +108,11 @@ class MainActivity : ComponentActivity() {
                     onPlayLocalAt = vm::playLocalAt,
                     onRequestLocalPermission = {
                         localAudioPermission.launch(LocalLibrary.permissionName())
+                    },
+                    darkTheme = darkTheme,
+                    onToggleTheme = { dark ->
+                        ThemePrefs.setDark(dark)
+                        darkTheme = dark
                     },
                     onRotate = {
                         val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE

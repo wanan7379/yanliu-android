@@ -139,7 +139,7 @@ fun SearchScreen(
 
             else -> LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 16.dp),
+                contentPadding = PaddingValues(bottom = 92.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 item {
@@ -190,7 +190,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.GroupList(
     }
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(bottom = 16.dp),
+        contentPadding = PaddingValues(bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         items(groups, key = { it.first }) { (name, count, cover) ->

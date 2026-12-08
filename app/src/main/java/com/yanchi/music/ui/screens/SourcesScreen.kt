@@ -64,13 +64,18 @@ private fun CatalogChips(
     onProbeImplemented: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val netProbe = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+    // 上次的探测结论先从本地读回来，重启不再是白板
+    val netProbe = remember {
+        androidx.compose.runtime.mutableStateMapOf<String, String>().apply {
+            putAll(com.yanchi.music.data.local.ProbeCache.all())
+        }
+    }
     var lastDetail by remember { mutableStateOf<String?>(null) }
 
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .padding(14.dp),
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         SourceCatalog.all.groupBy { it.group }.forEach { (group, items) ->
@@ -110,6 +115,7 @@ private fun CatalogChips(
                                         lastDetail = "${entry.name}：探测中…"
                                         val r = probeHost(entry.probeUrl)
                                         netProbe[entry.client] = r
+                                        com.yanchi.music.data.local.ProbeCache.put(entry.client, r)
                                         lastDetail = "${entry.name}：$r"
                                     }
                                     else -> lastDetail = "${entry.name}：未接入，也没有可探测的地址"
@@ -306,7 +312,12 @@ fun SourcesScreen(
                             toggles[src.id] = checked
                             SourceToggle.setEnabled(src.id, checked)
                         },
-                        colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = androidx.compose.ui.graphics.Color.White,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        ),
                     )
                 }
                 if (index != SourceRegistry.all().lastIndex) {

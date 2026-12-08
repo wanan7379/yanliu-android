@@ -262,6 +262,9 @@ fun LoginWebViewScreen(
                         // 部分登录页会混用 http 资源，混用就白屏/停摆
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         settings.mediaPlaybackRequiresUserGesture = false
+                        // 页面没绘制出来之前 WebView 是透空的，深色底会显成一块黑；
+                        // 给个近黑但不透明的底，切页时不会闪黑
+                        setBackgroundColor(android.graphics.Color.parseColor("#0A0A0B"))
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)

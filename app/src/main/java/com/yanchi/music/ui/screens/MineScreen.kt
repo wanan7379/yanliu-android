@@ -30,6 +30,8 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,6 +74,8 @@ fun MineScreen(
     onOpenRecent: () -> Unit,
     onOpenDiscover: () -> Unit,
     onClearHistory: () -> Unit,
+    darkTheme: Boolean = true,
+    onToggleTheme: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val versionName = remember {
@@ -124,10 +128,18 @@ fun MineScreen(
                 .fillMaxWidth()
                 .height(455.dp)
                 .background(
-                    Brush.verticalGradient(
+                    // 遮罩要跟着主题走：深色靠死黑压住拼贴图；浅色若还用死黑，
+                    // 就会在暖白页身上方切出一道硬边，所以浅色是「暗 → 暖白」长过渡
+                    if (darkTheme) Brush.verticalGradient(
                         0.0f to Color(0xFF050506).copy(alpha = 0.84f),
                         0.45f to Color(0xFF050506).copy(alpha = 0.93f),
                         0.78f to Color(0xFF050506).copy(alpha = 0.97f),
+                        1.0f to MaterialTheme.colorScheme.background,
+                    ) else Brush.verticalGradient(
+                        0.0f to Color(0xFF1B1512).copy(alpha = 0.82f),
+                        0.28f to Color(0xFF1B1512).copy(alpha = 0.70f),
+                        0.58f to MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                        0.86f to MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
                         1.0f to MaterialTheme.colorScheme.background,
                     )
                 ),
@@ -139,7 +151,8 @@ fun MineScreen(
                 .verticalScroll(rememberScrollState())
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp),
+                .padding(bottom = 92.dp)
+                .padding(horizontal = 20.dp),
         ) {
             Spacer(Modifier.height(14.dp))
 
@@ -239,6 +252,45 @@ fun MineScreen(
             }
 
             Spacer(Modifier.height(14.dp))
+
+            // 外观：只有深/浅两档，切了立刻重生配色，并记住上次的选择
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "外观",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = if (darkTheme) "深色 · 暗黑 + 橙" else "浅色 · 暖白 + 橙",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = darkTheme,
+                    onCheckedChange = onToggleTheme,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = Palette.Amber,
+                        uncheckedThumbColor = Color(0xFF8A8A92),
+                        // 关闭态只会出现在浅色下，轨道用浅灰，别拿深色值糊在白卡上
+                        uncheckedTrackColor = Color(0xFFD8D5CE),
+                        uncheckedBorderColor = Color.Transparent,
+                    ),
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
 
             // 「源」卡：汽水这里是免费听卡，我们换成真实可用的音源入口
             Row(
@@ -406,7 +458,7 @@ private fun GridAction(
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 14.dp, horizontal = 18.dp),
+            .padding(vertical = 14.dp, horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(

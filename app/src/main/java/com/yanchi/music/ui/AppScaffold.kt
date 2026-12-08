@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.data.local.Favorites
@@ -69,6 +71,8 @@ fun AppScaffold(
     onRefreshLocal: () -> Unit,
     onPlayLocalAt: (Int) -> Unit,
     onRequestLocalPermission: () -> Unit,
+    darkTheme: Boolean = true,
+    onToggleTheme: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(AppTab.Discover) }
@@ -170,12 +174,15 @@ fun AppScaffold(
                             PlayHistory.clear(context)
                             history = emptyList()
                         },
+                        darkTheme = darkTheme,
+                        onToggleTheme = onToggleTheme,
                     )
                 }
             }
 
             val current = state.current
-            if (current != null && !searchOpen) {
+            // 搜索页也留一条迷你播放条：以前搜索态下没有进播放页的路，点了歌只能听不能看
+            if (current != null) {
                 MiniPlayer(
                     song = current,
                     isPlaying = state.isPlaying,
@@ -204,7 +211,7 @@ fun AppScaffold(
 
         // 音源中心与内嵌登录页做成覆盖层，进来就压住主页面
         if (loginSpec != null) {
-            Box(Modifier.fillMaxSize().zIndex(2.5f)) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.zIndex(2.5f)) {
                 LoginWebViewScreen(
                     spec = loginSpec!!,
                     onBack = { loginSpec = null; sourcesVersion++ },
@@ -212,7 +219,7 @@ fun AppScaffold(
                 )
             }
         } else if (sourcesOpen) {
-            Box(Modifier.fillMaxSize().zIndex(2f)) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.zIndex(2f)) {
                 SourcesScreen(
                     version = sourcesVersion,
                     onBack = { sourcesOpen = false },
@@ -227,7 +234,7 @@ fun AppScaffold(
                 if (kind == "favorites") Favorites.songs() else history
             }
             BackHandler { playlistOpen = null }
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).zIndex(2f)) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.background(MaterialTheme.colorScheme.background).zIndex(2f)) {
                 PlaylistScreen(
                     title = if (kind == "favorites") "我喜欢的音乐" else "最近播放",
                     songs = list,
@@ -244,7 +251,7 @@ fun AppScaffold(
         }
 
         if (localOpen) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).zIndex(2f)) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.background(MaterialTheme.colorScheme.background).zIndex(2f)) {
                 LocalScreen(
                     songs = state.localSongs,
                     loading = state.localLoading,
@@ -259,20 +266,20 @@ fun AppScaffold(
         }
 
         if (logsOpen) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).zIndex(2f)) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.background(MaterialTheme.colorScheme.background).zIndex(2f)) {
                 LogScreen(onBack = { logsOpen = false })
             }
         }
 
         if (cacheOpen) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).zIndex(2f)) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.background(MaterialTheme.colorScheme.background).zIndex(2f)) {
                 CacheScreen(onBack = { cacheOpen = false })
             }
         }
 
         if (queueOpen) {
             BackHandler { queueOpen = false }
-            Box(Modifier.fillMaxSize().zIndex(3.5f)) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }.zIndex(3.5f)) {
                 QueueSheet(
                     queue = state.queue,
                     index = state.queueIndex,

@@ -19,6 +19,8 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
         TokenStore.init(this)
         Favorites.init(this)
         com.yanchi.music.data.local.PlaybackPrefs.init(this)
+        com.yanchi.music.data.local.ThemePrefs.init(this)
+        com.yanchi.music.data.local.ProbeCache.init(this)
         SearchHistory.init(this)
     }
 
