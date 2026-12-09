@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
                     onPlayNext = vm::enqueueNext,
                     onLoadMore = vm::loadMore,
                     onBookMode = vm::setBookMode,
+                    onRadioMode = vm::setRadioMode,
                     onPlayFrom = vm::playFrom,
                     onPlayAll = vm::playAll,
                     onShuffleAll = vm::shuffleAll,

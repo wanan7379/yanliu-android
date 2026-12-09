@@ -79,6 +79,8 @@ data class UiState(
     val localPermission: Boolean = false,
     /** 搜索页选「听书」时只走音频站，不再全源混搜 */
     val bookMode: Boolean = false,
+    /** 搜索页选「电台」时只走电台站（荔枝 FM） */
+    val radioMode: Boolean = false,
     /** 综合页的歌手/专辑分区（网易云 type=100 / type=10；听书模式则是喜马拉雅专辑） */
     val artists: List<ArtistHit> = emptyList(),
     val albums: List<AlbumHit> = emptyList(),
@@ -97,6 +99,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         com.yanchi.music.data.source.bodian.BodianSource(),
         com.yanchi.music.data.source.fivesing.FiveSingSource(),
         com.yanchi.music.data.source.ximalaya.XimalayaSource(),
+        com.yanchi.music.data.source.lizhi.LizhiSource(),
         MituSource(),
         BuguyySource(),
         GequbaoSource(),
@@ -165,11 +168,25 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         return now
     }
 
-    /** 听书 tab：只切搜索范围，不换页面 */
+    /** 听书 tab：只切搜索范围，不换页面。三个模式互斥，别让「听书」和「电台」同时生效 */
     fun setBookMode(on: Boolean) {
         if (_state.value.bookMode == on) return
-        update { it.copy(bookMode = on) }
+        update { it.copy(bookMode = on, radioMode = if (on) false else it.radioMode) }
         if (_state.value.query.isNotBlank()) search()
+    }
+
+    /** 电台 tab：只让电台站出手（荔枝 FM），和听书、歌曲都不混 */
+    fun setRadioMode(on: Boolean) {
+        if (_state.value.radioMode == on) return
+        update { it.copy(radioMode = on, bookMode = if (on) false else it.bookMode) }
+        if (_state.value.query.isNotBlank()) search()
+    }
+
+    /** 搜索范围：听书 / 电台 / 歌曲，三条线严格分开 */
+    private fun activeSources(state: UiState): List<com.yanchi.music.data.source.MusicSource> = when {
+        state.bookMode -> sources.filter { it.id == "ximalaya" }
+        state.radioMode -> sources.filter { it.id == "lizhi" }
+        else -> sources.filter { SourceToggle.isEnabled(it.id) && it.id != "ximalaya" && it.id != "lizhi" }
     }
 
     fun search() {
@@ -185,11 +202,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // 音源中心里被关掉的源不参与搜索。听书模式只让音频站出手，
             // 否则「鬼吹灯」这种词会把一堆同名歌搜出来，结果里全是歌不是书
-            val active = if (_state.value.bookMode) {
-                sources.filter { it.id == "ximalaya" }
-            } else {
-                sources.filter { SourceToggle.isEnabled(it.id) }
-            }
+            val active = activeSources(_state.value)
             val outcomes = runCatching {
                 coroutineScope {
                     active.map { src ->
@@ -233,8 +246,10 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             }
             fillMissingDurations(merged)
 
-            // 综合页分区：音乐走网易云歌手/专辑；听书走喜马拉雅专辑（单集没有「专辑页」可进）
-            if (_state.value.bookMode) {
+            // 综合页分区：音乐走网易云歌手/专辑；听书走喜马拉雅专辑；电台没有歌手/专辑分区
+            if (_state.value.radioMode) {
+                update { it.copy(artists = emptyList(), albums = emptyList()) }
+            } else if (_state.value.bookMode) {
                 val xm = sources.firstOrNull { it.id == "ximalaya" } as? com.yanchi.music.data.source.ximalaya.XimalayaSource
                 val bookAlbums = if (xm != null) {
                     runCatching { xm.searchAlbums(q, 6) }.getOrDefault(emptyList())
@@ -270,11 +285,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val next = st.page + 1
         update { it.copy(loadingMore = true) }
         viewModelScope.launch {
-            val active = if (st.bookMode) {
-                sources.filter { it.id == "ximalaya" }
-            } else {
-                sources.filter { SourceToggle.isEnabled(it.id) }
-            }
+            val active = activeSources(st)
             val outcomes = runCatching {
                 coroutineScope {
                     active.map { src ->

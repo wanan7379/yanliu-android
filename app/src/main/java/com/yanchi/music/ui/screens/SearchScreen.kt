@@ -59,7 +59,7 @@ import com.yanchi.music.ui.components.SearchField
 import com.yanchi.music.ui.components.SongRow
 
 /** 搜索分类，对齐汽水那一行；只有「歌曲」真的接了，其它不摆假结果 */
-private val SEARCH_TABS = listOf("综合", "歌曲", "音乐人", "专辑", "听书")
+private val SEARCH_TABS = listOf("综合", "歌曲", "音乐人", "专辑", "听书", "电台")
 
 /** 热门搜索，两列编号，点了直接搜 */
 private val HOT_WORDS = listOf(
@@ -78,6 +78,7 @@ fun SearchScreen(
     onToggleFavorite: (Song) -> Unit,
     onLoadMore: () -> Unit = {},
     onBookMode: (Boolean) -> Unit = {},
+    onRadioMode: (Boolean) -> Unit = {},
     /** 点专辑：直接进专辑页，不再把专辑名丢回搜索框 */
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
 ) {
@@ -105,7 +106,7 @@ fun SearchScreen(
             SearchField(
                 value = state.query,
                 onValueChange = onQueryChange,
-                onSubmit = { onSearch(); tab = "综合"; onBookMode(false) },
+                onSubmit = { onSearch(); tab = "综合"; onBookMode(false); onRadioMode(false) },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -114,7 +115,9 @@ fun SearchScreen(
         SearchTabs(current = tab, onSelect = {
             tab = it
             onBookMode(it == "听书")
-            if (it == "听书" && state.query.isNotBlank()) onSearch()
+            onRadioMode(it == "电台")
+            // 换分类要重新搜一遍：听书/电台是另一条检索线，不能拿歌曲结果顶上
+            if ((it == "听书" || it == "电台") && state.query.isNotBlank()) onSearch()
         })
 
         if (state.message != null) {
@@ -205,7 +208,11 @@ fun SearchScreen(
                             )
                         }
                         Text(
-                            text = if (state.bookMode) "听书" else "歌曲",
+                            text = when {
+                                state.bookMode -> "听书"
+                                state.radioMode -> "电台"
+                                else -> "歌曲"
+                            },
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground,

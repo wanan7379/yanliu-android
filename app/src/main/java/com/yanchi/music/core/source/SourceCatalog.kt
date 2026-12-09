@@ -68,6 +68,8 @@ object SourceCatalog {
         // 夸克网盘系（0.10.0）：搜索只是列表，点播才转存进「砚听音乐」目录
         "KKWSMusicClient", "HeishanMusicClient", "FiveSongMusicClient",
         "GequkeMusicClient", "GequhaiMusicClient", "XiagebaMusicClient",
+        // 电台（0.10.0）：荔枝 FM 免登录可用，单独归到「电台」分类
+        "LizhiMusicClient",
     )
 
     /** client 名 → SourceRegistry 里的源 id，用来把「全清单」和本机真正注册的源对上 */
@@ -95,6 +97,7 @@ object SourceCatalog {
         "GequkeMusicClient" to "gequke",
         "GequhaiMusicClient" to "gequhai",
         "XiagebaMusicClient" to "xiageba",
+        "LizhiMusicClient" to "lizhi",
     )
 
     /**
@@ -116,9 +119,8 @@ object SourceCatalog {
         "MyFreeMP3MusicClient" to "靠网易云 outer 链，等价于网易云源",
         "TuneHubMusicClient" to "中转 API 实测返回空数组",
         "XiaoBaiMusicClient" to "接口要人工过验证",
-        "LizhiMusicClient" to "电台，不是歌曲",
-        "QingtingMusicClient" to "电台，不是歌曲",
-        "LRTSMusicClient" to "有声书站，不是歌曲",
+        "QingtingMusicClient" to "电台；接口要 qingting_id + access_token，未登录用不了",
+        "LRTSMusicClient" to "有声书；搜索接口实测返回 485「需要登录」",
     )
 
     /** 可播 / 需账号 / 实测失效 三档统计 */

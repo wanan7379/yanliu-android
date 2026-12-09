@@ -90,6 +90,7 @@ fun AppScaffold(
     onRequestLocalPermission: () -> Unit,
     onLoadMore: () -> Unit = {},
     onBookMode: (Boolean) -> Unit = {},
+    onRadioMode: (Boolean) -> Unit = {},
     onPlayFrom: (List<Song>, Song) -> Unit = { _, song -> onPlay(song) },
     onPlayAll: (List<Song>) -> Unit = {},
     onShuffleAll: (List<Song>) -> Unit = {},
@@ -162,6 +163,7 @@ fun AppScaffold(
                         onToggleFavorite = { onToggleFavorite(it) },
                         onLoadMore = onLoadMore,
                         onBookMode = onBookMode,
+                        onRadioMode = onRadioMode,
                         onOpenAlbum = onOpenAlbum,
                     )
 

@@ -3,6 +3,7 @@ package com.yanchi.music.data.source.fivesong
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.core.network.MemoryCookieJar
+import com.yanchi.music.core.quark.CollectionTag
 import com.yanchi.music.core.quark.QuarkShareSource
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
@@ -90,7 +91,7 @@ class FivesongSource : QuarkShareSource() {
                 .findAll(b).map { it.groupValues[1].uppercase() }.toList()
             out += Song(
                 id = songId, sourceId = songId, title = title, artist = singer,
-                album = formats.joinToString(" / "), coverUrl = cover, durationMs = 0L,
+                album = CollectionTag.decorate(title, formats.joinToString(" / ")), coverUrl = cover, durationMs = 0L,
                 extra = href,
             )
         }

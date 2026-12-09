@@ -2,6 +2,7 @@ package com.yanchi.music.data.source.heishan
 
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
+import com.yanchi.music.core.quark.CollectionTag
 import com.yanchi.music.core.quark.QuarkShareSource
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
@@ -62,7 +63,7 @@ class HeishanSource : QuarkShareSource() {
                 .map { it.groupValues[1].trim() }.filter { it.matches(Regex("[A-Za-z0-9/]+")) }.toList()
             out += Song(
                 id = id, sourceId = id, title = title, artist = singer,
-                album = formats.joinToString(" / "), coverUrl = cover, durationMs = 0L,
+                album = CollectionTag.decorate(title, formats.joinToString(" / ")), coverUrl = cover, durationMs = 0L,
             )
         }
         if (out.isEmpty()) YLog.w("heishan", "没解析到条目")
