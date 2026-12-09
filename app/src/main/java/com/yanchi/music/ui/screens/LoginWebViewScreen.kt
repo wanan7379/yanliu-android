@@ -96,7 +96,11 @@ private const val MOBILE_UA =
  * 任何一步失败都返回 null，让 WebView 走原始请求——改写是加分项，不能变成新的故障点。
  */
 private fun stripViewportMeta(url: String, ua: String): WebResourceResponse? {
-    val conn = runCatching { URL(url).openConnection() as HttpURLConnection }.getOrNull() ?: return null
+    val conn = runCatching { URL(url).openConnection() as HttpURLConnection }.getOrNull()
+    if (conn == null) {
+        YLog.w("login", "改写中止：连接创建失败 $url")
+        return null
+    }
     return try {
         conn.connectTimeout = 8000
         conn.readTimeout = 8000
@@ -105,14 +109,24 @@ private fun stripViewportMeta(url: String, ua: String): WebResourceResponse? {
         conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*")
         CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }
             ?.let { conn.setRequestProperty("Cookie", it) }
-        if (conn.responseCode != 200) return null
-        if (conn.contentType?.startsWith("text/html") != true) return null
+        val code = runCatching { conn.responseCode }.getOrElse { -1 }
+        if (code != 200) {
+            YLog.w("login", "改写中止：HTTP $code $url")
+            return null
+        }
+        if (conn.contentType?.startsWith("text/html") != true) {
+            YLog.w("login", "改写中止：不是 HTML（${conn.contentType}）")
+            return null
+        }
         val bytes = conn.inputStream.use { stream ->
             val enc = conn.contentEncoding.orEmpty().lowercase()
             if (enc.contains("gzip")) GZIPInputStream(stream).readBytes() else stream.readBytes()
         }
         val html = String(bytes, Charsets.UTF_8)
-        if (!html.contains("viewport", ignoreCase = true)) return null
+        if (!html.contains("viewport", ignoreCase = true)) {
+            YLog.w("login", "改写中止：正文里没有 viewport 字样")
+            return null
+        }
         val stripped = html.replace(
             Regex("<meta[^>]*name=[\"']viewport[\"'][^>]*>", RegexOption.IGNORE_CASE),
             "",
@@ -575,10 +589,24 @@ fun LoginWebViewScreen(
                         // reload 会重新解析 HTML，meta 又回来，反而把视口变回 360。
                         if (spec.scaleToFit) {
                             view?.evaluateJavascript(
-                                "(function(){try{var ns=document.querySelectorAll('meta[name=\"viewport\"]');" +
-                                    "for(var i=0;i<ns.length;i++){ns[i].parentNode.removeChild(ns[i]);}}catch(e){}})()",
-                                null,
-                            )
+                                "(function(){try{" +
+                                    "var ns=document.querySelectorAll('meta[name=\"viewport\"]');" +
+                                    "for(var i=0;i<ns.length;i++){ns[i].parentNode.removeChild(ns[i]);}" +
+                                    // 实测咪咕 PC 版在这个环境里 html/body 高度都是 0，
+                                    // 高度链一断整屏就黑。给根节点补一个 100vh 的底，
+                                    // 让依赖父高度的容器有东西可依。
+                                    "var h0=document.documentElement.offsetHeight;" +
+                                    "if(h0<50){" +
+                                    "document.documentElement.style.minHeight='100vh';" +
+                                    "document.body.style.minHeight='100vh';" +
+                                    "var a=document.querySelector('#app');" +
+                                    "if(a){a.style.minHeight='100vh';}" +
+                                    "return '高度链修复前 '+h0;}" +
+                                    "return 'html高 '+h0;}catch(e){return 'ERR '+e;}})()",
+                            ) { r ->
+                                val msg = r?.removeSurrounding("\"")
+                                YLog.i("login", "根节点高度处理：${msg ?: "?"}")
+                            }
                         }
                                 super.onPageFinished(view, url)
                                 YLog.i("login", "页面加载完成: ${url?.take(90)}")
@@ -605,15 +633,17 @@ fun LoginWebViewScreen(
                                 // 主容器宽度还勉强算出 1050，高度直接塌成 0，整屏因此全黑。
                                 // 在 onPageFinished 里摘 meta 来晚了（布局已按 360 算完），
                                 // reload 又会把 meta 带回来，所以只能在响应源头删这一行。
-                                if (spec.scaleToFit && request != null &&
-                                    request.isForMainFrame && request.method.equals("GET", true)
-                                ) {
-                                    runCatching {
-                                        stripViewportMeta(
-                                            request.url.toString(),
-                                            view?.settings?.userAgentString ?: DESKTOP_UA,
-                                        )
-                                    }.getOrNull()?.let { return it }
+                                if (spec.scaleToFit && request != null && request.isForMainFrame) {
+                                    YLog.i(
+                                        "login",
+                                        "命中主文档请求 ${request.method} ${request.url}，尝试删 viewport meta",
+                                    )
+                                    // 这里不套 runCatching 吞异常：stripViewportMeta 自己兜底返回 null，
+                                    // 真出错也要让日志留下原因，而不是静默走原始请求
+                                    stripViewportMeta(
+                                        request.url.toString(),
+                                        view?.settings?.userAgentString ?: DESKTOP_UA,
+                                    )?.let { return it }
                                 }
                                 val headers = request?.requestHeaders ?: emptyMap()
                                 headers.forEach { (k, v) ->
