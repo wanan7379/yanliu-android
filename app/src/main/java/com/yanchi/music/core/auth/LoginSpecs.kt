@@ -120,6 +120,19 @@ object LoginSpecs {
                 "官方 vkey 接口无登录态实测一律 500003/860100005。登录后取 qm_keyst 与 uin",
             optional = true,
         ),
+        LoginSpec(
+            sourceId = "itunes",
+            displayName = "iTunes",
+            // Apple Music 网页登录后 Cookie 里带 media-user-token（Music 用户令牌）。
+            // 但要用它取正式曲目，还得配一个 Apple 签名的 developer JWT —— 那个只能由
+            // Apple Developer 私钥签发，App 内造不出来。所以这里先把令牌落地，取流仍只有试听。
+            loginUrl = "https://music.apple.com/cn/login",
+            cookieHost = "https://music.apple.com",
+            requiredKeys = listOf("media-user-token"),
+            note = "Apple Music 网页登录，取 media-user-token。完整曲目还缺 Apple 签名的 developer token，" +
+                "所以登录后仍以试听为主；令牌先存着，将来有条件再接",
+            optional = true,
+        ),
     )
 
     fun byId(id: String): LoginSpec? = all.firstOrNull { it.sourceId == id }

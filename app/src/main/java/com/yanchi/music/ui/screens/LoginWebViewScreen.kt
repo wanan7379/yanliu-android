@@ -196,6 +196,8 @@ fun LoginWebViewScreen(
     fun checkBlackScreen(view: WebView?) {
         val target = view ?: return
         if (softwareFallback) return
+        // 已经走软件渲染层就没必要再查了
+        if (target.layerType == View.LAYER_TYPE_SOFTWARE) return
         target.postDelayed({
             if (softwareFallback) return@postDelayed
             target.evaluateJavascript(
@@ -359,6 +361,11 @@ fun LoginWebViewScreen(
                         // 页面没绘制出来之前 WebView 是透空的，深色底会显成一块黑；
                         // 给个近黑但不透明的底，切页时不会闪黑
                         setBackgroundColor(android.graphics.Color.parseColor("#0A0A0B"))
+                        // 关键：Compose 的 AndroidView 里 WebView 走 GPU 合成，在部分 ROM 上
+                        // 会出现「DOM 有几百字、view.draw() 采出来也有像素（亮度 10），屏幕上却整片黑」，
+                        // 也就是最后一步贴屏丢了。实测咪咕 v5 在系统浏览器正常、内嵌全黑，正是这一例。
+                        // 登录页不需要 60fps 动画，走软件渲染最稳；页面真的卡再单独回退。
+                        setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                         webViewClient = object : WebViewClient() {
                             override fun onReceivedError(
                                 view: WebView?, request: WebResourceRequest?, error: WebResourceError?,
