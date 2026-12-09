@@ -136,25 +136,22 @@ class QuarkClient(private val cookie: String) {
 
     /** 确保 /砚听音乐 存在，返回它的目录 fid */
     suspend fun ensureDir(name: String = DIR_NAME): String? = withContext(Dispatchers.IO) {
-        // 先查（path_list 偶发 15000，重试一次）
-        var found: String? = null
-        var attempt = 0
-        while (found.isNullOrBlank() && attempt < 2) {
-            found = call(
-                api("$PC/file/info/path_list"),
-                "POST",
-                jsonObjectOf("file_path", "/$name").toString(),
-                UA_JSON,
-            )?.get("data")?.jsonArray?.firstOrNull()?.jsonObject?.get("fid")?.jsonPrimitive?.contentOrNull
-            attempt++
-        }
-        if (!found.isNullOrBlank()) return@withContext found
-
-        // path_list 不通时直接列根目录找，别急着建
+        // 顺序反过来了：先列根目录（一次 GET、实测稳定），拿到就返回。
+        // 早先是先打 path_list 再重试一次，启动时必定连吃两个 500（code=15000 服务端内部错误），
+        // 白等两轮才走兜底，日志里每次启动都挂两条红字，没有必要。
         findInRoot(name)?.let {
-            YLog.i("quark", "path_list 不可用，从根目录列表找到 /$name ($it)")
+            YLog.i("quark", "根目录里已有 /$name ($it)")
             return@withContext it
         }
+
+        // 根目录里确实没有，才去问路径接口（它的 15000 是间歇性的，不是每次都挂）
+        val viaPathList = call(
+            api("$PC/file/info/path_list"),
+            "POST",
+            jsonObjectOf("file_path", "/$name").toString(),
+            UA_JSON,
+        )?.get("data")?.jsonArray?.firstOrNull()?.jsonObject?.get("fid")?.jsonPrimitive?.contentOrNull
+        if (!viaPathList.isNullOrBlank()) return@withContext viaPathList
 
         // 再建
         val created = call(

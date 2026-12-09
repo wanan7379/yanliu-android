@@ -93,7 +93,9 @@ object LoginSpecs {
             // 在 WebView 里 DOM 有内容（标题、登录字样都在）但整屏画不出来，
             // 同一台机器系统浏览器用移动 UA 打开移动版乐库完全正常。
             // 所以这个源单独走移动 UA，破坏「默认桌面」的规则是有实测依据的。
-            loginUrl = "https://music.migu.cn/v3",
+            // 直接进移动站：PC 版 v5 在 WebView 里样式整片不生效（body 底色透明、页高只有一屏），
+            // 移动站结构简单，登录入口也在。Cookie 落在同一个 .migu.cn 域，接管处照样能取到。
+            loginUrl = "https://m.music.migu.cn/v5/",
             cookieHost = "https://music.migu.cn",
             requiredKeys = listOf("migu_music_sid", "sid", "UID"),
             note = "咪咕 v5 是单页应用，桌面 UA 在 WebView 里会黑屏；这里默认移动 UA，" +

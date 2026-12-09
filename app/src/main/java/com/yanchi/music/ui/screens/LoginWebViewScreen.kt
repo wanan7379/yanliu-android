@@ -156,8 +156,13 @@ fun LoginWebViewScreen(
                 "var ov=0;document.querySelectorAll('div,section,header').forEach(function(e){" +
                 "var s=getComputedStyle(e);if((s.position==='fixed'||s.position==='absolute')" +
                 "&&e.offsetWidth>w*0.85&&e.offsetHeight>h*0.5)ov++;});" +
+                "var sheets=document.styleSheets.length;" +
+                "var rules=0;try{for(var i=0;i<sheets;i++){rules+=document.styleSheets[i].cssRules.length;}}catch(e){}" +
+                "var col=getComputedStyle(document.body).color;" +
+                "var app=document.querySelector('#app')||document.body.firstElementChild;" +
+                "var appBox=app?(app.offsetWidth+'x'+app.offsetHeight):'无';" +
                 "return t+'|'+pwd+'|'+(hasLogin?1:0)+'|'+w+'x'+h+'|'+sh+'|'+bg+'|'+ov+'|'" +
-                "+txt.replace(/\\s+/g,' ').slice(0,60);" +
+                "+txt.replace(/\\s+/g,' ').slice(0,60)+'|'+sheets+'|'+rules+'|'+col+'|'+appBox;" +
                 "}catch(e){return 'ERR '+e;}})()"
         ) { raw ->
             val clean = raw?.removeSurrounding("\"")
@@ -171,9 +176,14 @@ fun LoginWebViewScreen(
                 val pageH = parts[4].toIntOrNull() ?: 0
                 val bg = parts[5]
                 val overlays = parts[6].toIntOrNull() ?: 0
+                val sheets = parts.getOrNull(8)?.toIntOrNull() ?: -1
+                val rules = parts.getOrNull(9)?.toIntOrNull() ?: -1
+                val bodyColor = parts.getOrNull(10) ?: "?"
+                val appBox = parts.getOrNull(11) ?: "?"
                 YLog.i(
                     "login",
-                    "版面：视口 $viewport 页高 $pageH 底色 $bg 全屏层 $overlays 文本 ${parts[7].length} 字",
+                    "版面：视口 $viewport 页高 $pageH 底色 $bg 全屏层 $overlays " +
+                        "样式表 $sheets 条/$rules 规则 字色 $bodyColor 主容器 $appBox 文本 ${parts[7]}",
                 )
                 pageInfo = buildString {
                     append(parts[0].ifBlank { "（无标题）" })
