@@ -104,12 +104,31 @@ fun AppScaffold(
     /** 进音乐页时铺热歌榜并开播 */
     onEnsureHotQueue: () -> Unit = {},
     onLoadHot: () -> Unit = {},
+    /** 调试直达：启动就把某源的登录页推上来（adbutil --es yanting_login migu） */
+    initialLogin: String? = null,
 ) {
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(AppTab.Discover) }
     // 搜索页是「替换内容区」而不是覆盖层：它没有底部导航，但要保留迷你播放条
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var overlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
+    // 调试直达登录页：启动和 onNewIntent 都能触发，同一个 id 只推一次
+    var openedDirectLogin by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(initialLogin) {
+        val id = initialLogin
+        runCatching {
+            java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "direct.txt").writeText(
+                "initialLogin=" + id + " specFound=" +
+                    (id != null && com.yanchi.music.core.auth.LoginSpecs.byId(id) != null) +
+                    " every=" + com.yanchi.music.core.auth.LoginSpecs.every.map { it.sourceId },
+            )
+        }
+        if (id != null && id != openedDirectLogin) {
+            openedDirectLogin = id
+            com.yanchi.music.core.auth.LoginSpecs.byId(id)
+                ?.let { overlays = overlays + Overlay.Login(it) }
+        }
+    }
     var sourcesVersion by remember { mutableIntStateOf(0) }
     var playlistVersion by remember { mutableIntStateOf(0) }
     var queueOpen by remember { mutableStateOf(false) }

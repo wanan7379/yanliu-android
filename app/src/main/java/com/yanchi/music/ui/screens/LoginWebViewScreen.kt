@@ -288,24 +288,55 @@ fun LoginWebViewScreen(
      * 容器是 absolute + 无高度参照，里面的表单全被压成 0——所以点了「登录」页面一动不动。
      * 这里给它一个铺满视口的参照系，再把内部那块撑到能放下一张登录卡。
      */
-    fun expandLoginOverlay(view: WebView?, onResult: ((String) -> Unit)? = null) {
+    fun expandLoginOverlay(view: WebView?, onResult: ((String) -> Unit)? = null, retry: Int = 0) {
         val target = view ?: return
+        // 视图还没量过尺寸就等一下：拿 view.width/height 当兜底值时是 0，撑开等于白撑
+        if ((target.width <= 0 || target.height <= 0) && retry < 2) {
+            target.postDelayed({ expandLoginOverlay(target, onResult, retry + 1) }, 400)
+            return
+        }
+        // WebView 自己的 View 尺寸（px）作为兜底：页面里 innerWidth/innerHeight 偶尔会报 0
+        val aw = target.width
+        val ah = target.height
         target.evaluateJavascript(
             "(function(){try{" +
-                "var c=document.querySelector('.login-container');if(!c)return 'no-container';" +
-                "var h0=c.offsetHeight;" +
-                "if(h0>200){return 'already h='+h0;}" +
-                "c.style.position='fixed';c.style.top='0';c.style.left='0';" +
-                "c.style.width='100vw';c.style.height='100vh';c.style.zIndex='99999';" +
-                "c.style.display='flex';c.style.alignItems='center';c.style.justifyContent='center';" +
-                "c.style.background='rgba(0,0,0,.45)';" +
-                "var inner=c.firstElementChild;" +
-                "if(inner&&inner.getBoundingClientRect().height<40){" +
-                "inner.style.position='relative';inner.style.width='420px';" +
-                "inner.style.minHeight='520px';inner.style.background='#fff';" +
-                "inner.style.borderRadius='12px';inner.style.overflow='visible';" +
+                "var aw=" + aw + ", ah=" + ah + ";" +
+                "var vw=window.innerWidth||0, vh=window.innerHeight||0;" +
+                "if(vw<100) vw=document.documentElement.clientWidth||aw;" +
+                "if(vh<100) vh=document.documentElement.clientHeight||ah;" +
+                "if(vw<100) vw=aw;if(vh<100) vh=ah;" +
+                "if(!document.getElementById('yanting-login-fix')){" +
+                "var st=document.createElement('style');st.id='yanting-login-fix';" +
+                "document.head.appendChild(st);}" +
+                // 站点自带规则是 .login-container{position:absolute;height:100%}，父元素 static 时
+                // height:100% 解析成 0，遮罩层就成了 0 高 —— 点了有节点、看不见。
+                // 一律用实测像素（innerWidth/innerHeight），不用 vh/%：删掉 viewport meta 后
+                // vh 的基准是初始视口，可能只有个位数像素，100vh 照样是 0。
+                "var st2=document.getElementById('yanting-login-fix');" +
+                "st2.textContent='.login-container{position:fixed!important;top:0!important;left:0!important;" +
+                "width:'+vw+'px!important;height:'+vh+'px!important;z-index:9999!important;background-color:rgba(0,0,0,.5)!important}'" +
+                "+'.login-container #login-content{position:absolute!important;top:50%!important;left:50%!important;" +
+                "transform:translate(-50%,-50%)!important;width:410px!important;height:420px!important;display:block!important}';" +
+                "var c=document.querySelector('.login-container');if(!c)return 'no-container vw='+vw+' vh='+vh;" +
+                "c.style.setProperty('position','fixed','important');" +
+                "c.style.setProperty('top','0','important');c.style.setProperty('left','0','important');" +
+                "c.style.setProperty('width',vw+'px','important');c.style.setProperty('height',vh+'px','important');" +
+                "c.style.setProperty('display','block','important');" +
+                "var lc=c.querySelector('#login-content');" +
+                "var inner='';" +
+                "if(lc){lc.style.setProperty('position','absolute','important');" +
+                "lc.style.setProperty('top','50%','important');lc.style.setProperty('left','50%','important');" +
+                "lc.style.setProperty('transform','translate(-50%,-50%)','important');" +
+                "lc.style.setProperty('width','410px','important');lc.style.setProperty('height','420px','important');" +
+                "lc.style.setProperty('display','block','important');" +
+                "inner=' lcH='+Math.round(lc.getBoundingClientRect().height)+' lcKids='+lc.childElementCount;" +
+                "var f=lc.querySelector('iframe');" +
+                "inner+=' iframe='+(f?('src='+(f.getAttribute('src')||'').slice(0,50)+' h='+Math.round(f.getBoundingClientRect().height)):'none');" +
+                "inner+=' ins='+lc.querySelectorAll('input').length+' htmlLen='+(lc.innerHTML||'').length;" +
                 "}" +
-                "return 'forced h='+c.offsetHeight+' inner='+(inner?Math.round(inner.getBoundingClientRect().height):'-');" +
+                "var r=c.getBoundingClientRect();" +
+                "return 'vw='+vw+' vh='+vh+' h='+Math.round(r.height)+' w='+Math.round(r.width)" +
+                "+' kids='+c.childElementCount+' first='+(c.firstElementChild?c.firstElementChild.tagName:'-')+inner;" +
                 "}catch(e){return 'ERR '+e;}})()",
         ) { r ->
             val msg = r?.removeSurrounding("\"") ?: "?"
@@ -326,16 +357,27 @@ fun LoginWebViewScreen(
         val target = view ?: return
         target.evaluateJavascript(
             "(function(){try{" +
+                "var info='';" +
                 "var probe=[document.querySelector('.right-login .login')," +
                 "document.querySelector('div.login'),document.querySelector('.login')];" +
-                "for(var i=0;i<probe.length;i++){if(probe[i]){probe[i].click();return 'clicked .login';}}" +
+                "for(var q=0;q<probe.length;q++){var e0=probe[q];" +
+                "info+=q+':'+(e0?('y '+Math.round(e0.getBoundingClientRect().width)+'x'+Math.round(e0.getBoundingClientRect().height)):'n')+' ';}" +
+                "var loginNodes=0;[].forEach.call(document.querySelectorAll('*'),function(e){" +
+                "if(e.children.length===0&&(e.textContent||'').trim().length<=4&&/登录|登陆/.test(e.textContent))loginNodes++;});" +
+                "var head=(document.body.innerText||'').replace(/\\s+/g,' ').slice(0,180);" +
+                "var more='dom['+info+'] loginNodes='+loginNodes+' box='+Math.round(window.innerWidth)+'x'+Math.round(window.innerHeight)+' txt='+head;" +
+                "for(var i=0;i<probe.length;i++){if(probe[i]){probe[i].click();return 'clicked .login || '+more;}}" +
                 "var els=[].slice.call(document.querySelectorAll('a,button,div,span'));" +
                 "for(var j=0;j<els.length;j++){var e=els[j];var t=(e.textContent||'').trim();" +
                 "if((t==='登录'||t==='立即登录'||t==='登陆')&&e.offsetHeight>0){e.click();return 'clicked '+t;}}" +
-                "return '没找到登录按钮';}catch(e){return 'ERR '+e;}})()",
+                "return '没找到登录按钮 || '+more;}catch(e){return 'ERR '+e;}})()",
         ) { r ->
             val msg = r?.removeSurrounding("\"")
             YLog.i("login", "页面内登录：${msg ?: "?"}")
+            runCatching {
+                java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "overlay.txt")
+                    .appendText("点击: " + (msg ?: "?") + "\n")
+            }
             // 点完再看一眼浮层到底有没有真的挂出来：
             // 点了没浮层 = SDK 渲染失败；有浮层 = 只是之前手指没踩准
             target.postDelayed({
@@ -349,11 +391,15 @@ fun LoginWebViewScreen(
                     // h=0 是 SDK 自己的容器没有高度参照，不是点了没反应；
                     // 直接给它一个视口参照，再复盘一次
                     val h = Regex("h=(\\d+)").find(self)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                    if (h != null && h < 200) {
+                    if (h == null || h < 200) {
                         target.post {
-                            expandLoginOverlay(target) { msg ->
+                            expandLoginOverlay(target, { msg ->
                                 YLog.i("login", "浮层撑开结果：$msg")
-                                if (msg.startsWith("forced")) {
+                                runCatching {
+                                    java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "overlay.txt")
+                                        .appendText("撑开: " + msg + "\n")
+                                }
+                                if (true) {
                                     target.postDelayed({
                                         target.evaluateJavascript(
                                             "(function(){try{var c=document.querySelector('.login-container');" +
@@ -362,11 +408,16 @@ fun LoginWebViewScreen(
                                                 "+' 字段='+(c.querySelectorAll('input').length)):'没有浮层';" +
                                                 "}catch(e){return 'ERR '+e;}})()",
                                         ) { r2 ->
-                                            YLog.i("login", "撑开后自检：${r2?.removeSurrounding("\"") ?: "?"}")
+                                            val t = r2?.removeSurrounding("\"") ?: "?"
+                                            YLog.i("login", "撑开后自检：$t")
+                                            runCatching {
+                                                java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "overlay.txt")
+                                                    .appendText("自检: " + t + "\n")
+                                            }
                                         }
                                     }, 900)
                                 }
-                            }
+                            }, 0)
                         }
                     }
                 }
@@ -694,15 +745,18 @@ fun LoginWebViewScreen(
                                     // 内部再用 height:100% 和 flex:1 —— 它们认父元素的 height，
                                     // 不认 min-height，所以链条一直断在 0，白底上什么都看不到。
                                     // 这里直接给 height(不是 min-height)，把链条接上。
-                                    "var H=(window.innerHeight||600)+'px';" +
-                                    "document.documentElement.style.height=H;" +
-                                    "document.body.style.height=H;" +
+                                    // 一律用实测像素：这套 WebView 里 vh 不可靠（删掉 viewport meta 后
+                                    // 基准会退化成个位数像素），calc(100vh-96px) 算出来就是 0，
+                                    // 整页内容被塌成 0 高 —— 连带登录按钮和浮层一起消失。
+                                    "var H=(window.innerHeight||600);" +
+                                    "document.documentElement.style.height=H+'px';" +
+                                    "document.body.style.height=H+'px';" +
                                     "var a=document.querySelector('#app');" +
                                     "var fixed=0;" +
-                                    "if(a){a.style.height=H;" +
+                                    "if(a){a.style.height=H+'px';" +
                                     "for(var k=0;k<a.children.length;k++){" +
                                     "var c=a.children[k];" +
-                                    "if(c.offsetHeight<50){c.style.minHeight='calc(100vh - 96px)';fixed++;}}}" +
+                                    "if(c.offsetHeight<50){c.style.minHeight=(H-96)+'px';fixed++;}}}" +
                                     "return 'html='+document.documentElement.offsetHeight" +
                                     "+' body='+document.body.offsetHeight" +
                                     "+' app='+(a?a.offsetHeight:-1)+' 补高='+fixed;" +

@@ -38,6 +38,9 @@ class MainActivity : ComponentActivity() {
 
     private var vmRef: MusicViewModel? = null
     private var pendingAudioUri: android.net.Uri? = null
+    /** 调试直达：onCreate / onNewIntent 都能写，驱动 AppScaffold 直接推登录页 */
+    private val loginDirect = mutableStateOf<String?>(null)
+
     private var shotTarget: String? = null
 
     /** 读本机音频权限，结果回来就重新扫一次；被拒也只是本地页显示授权引导 */
@@ -61,6 +64,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         pendingAudioUri = intent?.takeAudioUri()
         shotTarget = intent?.getStringExtra(EXTRA_SHOT)
+        intent?.getStringExtra(EXTRA_LOGIN)?.let { loginDirect.value = it }
 
         // Android 13+ 通知需要运行时授权，否则系统播放卡片不显示
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -125,6 +129,7 @@ class MainActivity : ComponentActivity() {
                         darkTheme = dark
                     },
                     onEnsureHotQueue = vm::ensureHotQueue,
+                    initialLogin = loginDirect.value,
                     onLoadHot = vm::retryHotQueue,
                     onRotate = {
                         val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -143,6 +148,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intent.takeAudioUri()?.let { vmRef?.playLocalUri(it) ?: run { pendingAudioUri = it } }
+        intent.getStringExtra(EXTRA_LOGIN)?.let { loginDirect.value = it }
         intent.getStringExtra(EXTRA_SHOT)?.let { path ->
             // 这台上模拟器的 GPU 合成抓不到帧，只能让 App 自己用 CPU 把界面画进 Bitmap
             window.decorView.postDelayed({ saveShot(path) }, 1200)
@@ -180,6 +186,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_SHOT = "yanting_shot_path"
+        /** 调试直达登录页：值填 sourceId，如 migu / netease */
+        const val EXTRA_LOGIN = "yanting_login"
     }
 
     private fun Intent.takeAudioUri(): android.net.Uri? =
