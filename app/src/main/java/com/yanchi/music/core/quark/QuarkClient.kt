@@ -103,16 +103,58 @@ class QuarkClient(private val cookie: String) {
         }
     }
 
+    /**
+     * 在根目录里按名字找已存在的目录。
+     *
+     * 为什么需要这条：真机日志里 `file/info/path_list` 会间歇性返回
+     * `HTTP 500 code=15000 inner error`（夸克服务端内部错误，requestId 每次都不同），
+     * 而目录其实已经建好了；同一个时间点再 POST file 建目录又会撞 `code=23008 file is doloading[同名冲突]`。
+     * 所以这两条路都得留一条「直接列根目录找同名 fid」的兜底，不然启动清空会误判成「找不到目录」。
+     */
+    private suspend fun findInRoot(name: String): String? {
+        var page = 1
+        while (page <= 4) {
+            val root = call(
+                api("$PC/file/sort", mapOf("pdir_fid" to "0", "_page" to page.toString(), "_size" to "50", "_fetch_total" to "1")),
+                "GET", null, UA_JSON,
+            ) ?: return null
+            val list = root["data"]?.jsonObject?.get("list")?.jsonArray ?: return null
+            for (e in list) {
+                val o = e.jsonObject
+                val fileName = o["file_name"]?.jsonPrimitive?.contentOrNull
+                val isDir = o["dir"]?.jsonPrimitive?.contentOrNull == "true" ||
+                    o["dir"]?.jsonPrimitive?.intOrNull == 1
+                if (fileName == name && isDir) {
+                    val fid = o["fid"]?.jsonPrimitive?.contentOrNull
+                    if (!fid.isNullOrBlank()) return fid
+                }
+            }
+            page++
+        }
+        return null
+    }
+
     /** 确保 /砚听音乐 存在，返回它的目录 fid */
     suspend fun ensureDir(name: String = DIR_NAME): String? = withContext(Dispatchers.IO) {
-        // 先查
-        val found = call(
-            api("$PC/file/info/path_list"),
-            "POST",
-            jsonObjectOf("file_path", "/$name").toString(),
-            UA_JSON,
-        )?.get("data")?.jsonArray?.firstOrNull()?.jsonObject?.get("fid")?.jsonPrimitive?.contentOrNull
+        // 先查（path_list 偶发 15000，重试一次）
+        var found: String? = null
+        var attempt = 0
+        while (found.isNullOrBlank() && attempt < 2) {
+            found = call(
+                api("$PC/file/info/path_list"),
+                "POST",
+                jsonObjectOf("file_path", "/$name").toString(),
+                UA_JSON,
+            )?.get("data")?.jsonArray?.firstOrNull()?.jsonObject?.get("fid")?.jsonPrimitive?.contentOrNull
+            attempt++
+        }
         if (!found.isNullOrBlank()) return@withContext found
+
+        // path_list 不通时直接列根目录找，别急着建
+        findInRoot(name)?.let {
+            YLog.i("quark", "path_list 不可用，从根目录列表找到 /$name ($it)")
+            return@withContext it
+        }
 
         // 再建
         val created = call(
@@ -125,9 +167,10 @@ class QuarkClient(private val cookie: String) {
             YLog.i("quark", "已创建目录 /$name ($created)")
             return@withContext created
         }
-        // 并发建目录时可能刚被别人建好，回查一次
-        call(api("$PC/file/info/path_list"), "POST", jsonObjectOf("file_path", "/$name").toString(), UA_JSON)
-            ?.get("data")?.jsonArray?.firstOrNull()?.jsonObject?.get("fid")?.jsonPrimitive?.contentOrNull
+        // 23008 同名冲突：说明目录本来就存在，回去找
+        val again = findInRoot(name)
+        if (again != null) YLog.i("quark", "建目录撞同名，改用已有目录 /$name ($again)")
+        again
     }
 
     /** 列出目录里的文件（只返回 fid，用于清空） */

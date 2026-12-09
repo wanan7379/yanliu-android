@@ -14,6 +14,7 @@ import com.yanchi.music.data.local.SearchHistory
 import com.yanchi.music.data.source.local.LocalSource
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.AlbumDetail
+import com.yanchi.music.data.model.ArtistDetail
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.Song
@@ -69,6 +70,9 @@ data class UiState(
     val playerExpanded: Boolean = false,
     val queue: List<Song> = emptyList(),
     val queueIndex: Int = -1,
+    /** 队列来自哪张专辑/歌单：播放页和迷你条优先显示它的封面，而不是单曲封面 */
+    val queueTitle: String? = null,
+    val queueCover: String? = null,
     /** 0=顺序播放 1=单曲循环 2=随机播放 */
     val repeatMode: Int = 0,
     val lyrics: List<LyricLine> = emptyList(),
@@ -87,6 +91,9 @@ data class UiState(
     /** 专辑详情页：非 null 就整屏显示专辑，不再回搜索页重搜 */
     val albumDetail: AlbumDetail? = null,
     val albumLoading: Boolean = false,
+    /** 音乐人页：非 null 就整屏显示歌手页（对齐汽水的那种头图 + 简介 + 歌曲 + 专辑） */
+    val artistDetail: ArtistDetail? = null,
+    val artistLoading: Boolean = false,
 )
 
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
@@ -187,6 +194,26 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         state.bookMode -> sources.filter { it.id == "ximalaya" }
         state.radioMode -> sources.filter { it.id == "lizhi" }
         else -> sources.filter { SourceToggle.isEnabled(it.id) && it.id != "ximalaya" && it.id != "lizhi" }
+    }
+
+    /** 音乐人页：点搜索结果里的歌手卡进来。数据走网易云 artist 接口，未登录会回 -462 */
+    fun openArtist(artistId: String) {
+        update { it.copy(artistLoading = true) }
+        viewModelScope.launch {
+            val netease = sources.firstOrNull { it.id == "netease" } as? NeteaseSource
+            val detail = if (netease != null) {
+                runCatching { netease.artistDetail(artistId) }.getOrElse {
+                    YLog.w("artist", "音乐人 $artistId 拉取失败: ${it.message}")
+                    null
+                }
+            } else null
+            update { it.copy(artistDetail = detail, artistLoading = false) }
+            if (detail == null) YLog.w("artist", "音乐人 $artistId 没拿到数据（未登录网易云时接口会 -462）")
+        }
+    }
+
+    fun closeArtist() {
+        update { it.copy(artistDetail = null, artistLoading = false) }
     }
 
     fun search() {
@@ -363,29 +390,44 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 按给定列表当队列播放（专辑页 / 歌单页用，不把搜索结果的队列搅进来） */
-    fun playFrom(list: List<Song>, song: Song) {
+    fun playFrom(list: List<Song>, song: Song, title: String? = null, cover: String? = null) {
         if (list.isEmpty()) {
             play(song)
             return
         }
         val idx = list.indexOfFirst { it.sourceId == song.sourceId && it.id == song.id }.coerceAtLeast(0)
+        setQueueMeta(title, cover)
         load(list, idx)
     }
 
     /** 播放全部 */
-    fun playAll(list: List<Song>) {
-        if (list.isNotEmpty()) load(list, 0)
+    fun playAll(list: List<Song>, title: String? = null, cover: String? = null) {
+        if (list.isNotEmpty()) {
+            setQueueMeta(title, cover)
+            load(list, 0)
+        }
     }
 
     /** 随机播放：先打散再从头放 */
-    fun shuffleAll(list: List<Song>) {
-        if (list.isNotEmpty()) load(list.shuffled(), 0)
+    fun shuffleAll(list: List<Song>, title: String? = null, cover: String? = null) {
+        if (list.isNotEmpty()) {
+            setQueueMeta(title, cover)
+            load(list.shuffled(), 0)
+        }
+    }
+
+    /** 记录队列出处（专辑名/封面、歌单名/封面）。为 null 表示回到「单曲/搜索结果」 */
+    fun setQueueMeta(title: String?, cover: String?) {
+        if (_state.value.queueTitle == title && _state.value.queueCover == cover) return
+        update { it.copy(queueTitle = title, queueCover = cover) }
     }
 
     /** 搜索结果即播放队列，点哪首从哪首开始，上一首/下一首在队列内走 */
     fun play(song: Song) {
         val list = _state.value.results.takeIf { it.isNotEmpty() } ?: listOf(song)
         val idx = list.indexOfFirst { it.id == song.id }.takeIf { it >= 0 } ?: 0
+        // 从搜索结果点播就不再是「某张专辑在播」，封面回到单曲自己
+        setQueueMeta(null, null)
         load(list, idx)
     }
 
@@ -533,7 +575,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             val ctx = getApplication<Application>()
             val c = withContext(Dispatchers.Main) { PlayerHolder.controller(ctx) }
             controller = c
-            PlayerHolder.play(c, info.url, matched.title, matched.artist, matched.coverUrl, info.headers)
+            // 通知卡要的是本地图：网络 URL 它不会自己去下
+            val artwork = com.yanchi.music.core.net.ArtworkCache.ensure(ctx, matched.coverUrl)
+            PlayerHolder.play(c, info.url, matched.title, matched.artist, matched.coverUrl, info.headers, artwork)
             // 切音质时保持播放位置，不让用户从头再听。
             // 这里不再比较 id：跨源命中时 matched 的 id 和原曲不同，一比就把续播吞了
             val resumeAt = seekAfterReload

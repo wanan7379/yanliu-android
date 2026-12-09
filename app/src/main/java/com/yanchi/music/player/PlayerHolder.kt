@@ -40,13 +40,15 @@ object PlayerHolder {
         artist: String,
         cover: String?,
         headers: Map<String, String> = emptyMap(),
+        /** 已本地化的封面 file:// 地址：通知卡/锁屏只认这个，网络 URL 它不下载 */
+        artworkUri: android.net.Uri? = null,
     ) {
         // 直链可能来自 B 站这类要校验 UA/Referer 的 CDN，头必须跟着这首歌走
         PlaybackHeaders.apply(headers)
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
-            .setArtworkUri(cover?.let { android.net.Uri.parse(it) })
+            .setArtworkUri(artworkUri ?: cover?.takeIf { it.startsWith("file") }?.let { android.net.Uri.parse(it) })
             .build()
         val item = MediaItem.Builder()
             .setUri(url)

@@ -79,6 +79,8 @@ fun SearchScreen(
     onLoadMore: () -> Unit = {},
     onBookMode: (Boolean) -> Unit = {},
     onRadioMode: (Boolean) -> Unit = {},
+    /** 点歌手卡：进独立的音乐人页（对齐汽水那套头图+简介+歌曲+专辑），不再只是把名字丢回搜索框 */
+    onOpenArtist: (String) -> Unit = {},
     /** 点专辑：直接进专辑页，不再把专辑名丢回搜索框 */
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
 ) {
@@ -141,7 +143,7 @@ fun SearchScreen(
 
             // 音乐人 / 专辑：优先用网易云的真实艺人/专辑结果；拿不到才退回按歌曲字段聚合
             tab == "音乐人" -> if (state.artists.isNotEmpty()) {
-                ArtistList(state.artists) { name -> onQueryChange(name); onSearch(); tab = "歌曲" }
+                ArtistList(state.artists) { hit -> onOpenArtist(hit.id) }
             } else GroupList(
                 label = tab,
                 results = state.results,
@@ -182,9 +184,7 @@ fun SearchScreen(
                     ) {
                         if (tab == "综合" && state.artists.isNotEmpty()) {
                             item(key = "__artists") {
-                                ArtistStrip(state.artists) { name ->
-                                    onQueryChange(name); onSearch(); tab = "歌曲"
-                                }
+                                ArtistStrip(state.artists) { hit -> onOpenArtist(hit.id) }
                             }
                         }
                         if (state.albums.isNotEmpty()) {
@@ -482,7 +482,7 @@ private fun HotRow(index: Int, word: String, onPick: (String) -> Unit) {
 
 /** 综合页顶部的歌手横排：真艺人头像 + 名字 + 曲目数 */
 @Composable
-private fun ArtistStrip(items: List<ArtistHit>, onPick: (String) -> Unit) {
+private fun ArtistStrip(items: List<ArtistHit>, onPick: (ArtistHit) -> Unit) {
     if (items.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Text(
@@ -498,7 +498,7 @@ private fun ArtistStrip(items: List<ArtistHit>, onPick: (String) -> Unit) {
             items(items, key = { it.id }) { a ->
                 Column(
                     Modifier.width(82.dp).clip(RoundedCornerShape(14.dp))
-                        .clickable { onPick(a.name) }.padding(bottom = 4.dp),
+                        .clickable { onPick(a) }.padding(bottom = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Box(
@@ -580,7 +580,7 @@ private fun AlbumStrip(
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.ArtistList(
     items: List<ArtistHit>,
-    onPick: (String) -> Unit,
+    onPick: (ArtistHit) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
@@ -591,7 +591,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ArtistList(
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .clickable { onPick(a.name) }
+                    .clickable { onPick(a) }
                     .padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

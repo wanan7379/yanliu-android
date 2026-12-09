@@ -16,5 +16,5 @@ object CollectionTag {
 
     /** 把原副标题（格式/专辑名）包装一层；命中合集则前置标记 */
     fun decorate(title: String, detail: String): String =
-        if (isCollection(title)) "合集｜$detail" else detail
+        if (isCollection(title)) "合集·播包内一首｜$detail" else detail
 }

@@ -24,6 +24,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
@@ -64,6 +67,9 @@ fun MusicScreen(
     onPlayIndex: (Int) -> Unit,
     repeatMode: Int = 0,
     onCycleRepeatMode: () -> Unit = {},
+    /** 队列来自专辑/歌单时，大封面用它，单曲封面退居其次 */
+    queueCover: String? = null,
+    queueTitle: String? = null,
     onNext: () -> Unit,
     onPrev: () -> Unit,
 ) {
@@ -179,7 +185,7 @@ fun MusicScreen(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AsyncImage(
-                        model = current.coverUrl,
+                        model = queueCover ?: current.coverUrl,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -207,6 +213,16 @@ fun MusicScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (!queueTitle.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "来自${queueTitle}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         if (!qualityLabel.isNullOrBlank()) {
                             Spacer(Modifier.height(10.dp))
                             Text(
@@ -297,6 +313,22 @@ fun MusicScreen(
                         )
                     }
                     Spacer(Modifier.weight(1f))
+                    // 播放模式：顺序 / 单曲循环 / 随机
+                    IconButton(onClick = onCycleRepeatMode, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            imageVector = when (repeatMode) {
+                                1 -> Icons.Rounded.RepeatOne
+                                2 -> Icons.Rounded.Shuffle
+                                else -> Icons.Rounded.Repeat
+                            },
+                            contentDescription = "播放模式",
+                            tint = if (repeatMode == 0) {
+                                MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f)
+                            } else Palette.Amber,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
                     Box(
                         modifier = Modifier
                             .size(40.dp)

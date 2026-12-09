@@ -80,6 +80,7 @@ class PlaybackService : MediaSessionService() {
         // 用队列感知包装器接管 MediaSession：通知卡/蓝牙的「下一首」「上一首」才有按钮，
         // 且点击后交给 ViewModel 的解析链路，而不是让 ExoPlayer 播占位项
         val queueAwarePlayer = QueueAwarePlayer(
+            appContext = this,
             player = player,
             snapshot = { PlayQueueState.songs to PlayQueueState.index },
             onNext = { PlayQueueState.onNext?.invoke() },

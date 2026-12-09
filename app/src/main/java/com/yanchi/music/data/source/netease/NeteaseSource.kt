@@ -5,6 +5,7 @@ import com.yanchi.music.core.crypto.EapiCrypto
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.AlbumDetail
+import com.yanchi.music.data.model.ArtistDetail
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.Quality
@@ -14,6 +15,7 @@ import com.yanchi.music.data.source.MusicSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -234,6 +236,71 @@ class NeteaseSource : MusicSource {
      * 专辑详情：GET /api/v1/album/{id}（免登录可用，实测 2026-12-09 返回 resourceState=true + songs）。
      * 注意不要用 /api/album/{id}，那个直接 -462 风控。
      */
+    /** 音乐人页：热门歌曲 + 简介 + 专辑。接口带登录 Cookie 才过风控，未登录会回 -462 */
+    suspend fun artistDetail(artistId: String): ArtistDetail? = withContext(Dispatchers.IO) {
+        fun fetch(path: String): JsonObject? {
+            val req = Request.Builder().url("${NETEASE_HOST}$path")
+                .header("Referer", "https://music.163.com/")
+                .get().build()
+            val body = runCatching {
+                Http.client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) { YLog.w("netease", "artist $path HTTP ${resp.code}"); null }
+                    else resp.body.string()
+                }
+            }.getOrNull() ?: return null
+            return runCatching {
+                val root = json.parseToJsonElement(body).jsonObject
+                if (root["code"]?.jsonPrimitive?.intOrNull != 200) {
+                    YLog.w("netease", "artist $path code=${root["code"]}")
+                    null
+                } else root
+            }.getOrNull()
+        }
+
+        val root = fetch("/api/v1/artist/$artistId") ?: return@withContext null
+        val a = root["artist"]?.jsonObject ?: return@withContext null
+        val name = a["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val alias = a["alias"]?.jsonArray?.joinToString(" / ") { it.jsonPrimitive.contentOrNull.orEmpty() }.orEmpty()
+        val pic = (a["picUrl"] ?: a["img1v1Url"])?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
+        val brief = (a["briefDesc"]?.jsonPrimitive?.contentOrNull.orEmpty()).trim()
+
+        val songs = (root["hotSongs"] as? JsonArray)?.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = o["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+            val ar = (o["ar"] as? JsonArray)?.firstOrNull()?.jsonObject
+            val al = o["al"] as? JsonObject
+            Song(
+                id = id.toString(), sourceId = id.toString(),
+                title = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                artist = ar?.get("name")?.jsonPrimitive?.contentOrNull ?: name,
+                album = al?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                coverUrl = al?.get("picUrl")?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") },
+                durationMs = o["dt"]?.jsonPrimitive?.longOrNull ?: 0L,
+            )
+        }.orEmpty()
+
+        val albumsRoot = fetch("/api/artist/albums/$artistId?limit=12&offset=0")
+        val albums = (albumsRoot?.get("hotAlbums") as? JsonArray)?.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = o["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+            AlbumHit(
+                id = id.toString(),
+                name = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                coverUrl = o["picUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") },
+                artist = name,
+                size = o["size"]?.jsonPrimitive?.longOrNull ?: 0L,
+            )
+        }.orEmpty()
+
+        YLog.i("netease", "音乐人 $name($artistId): ${songs.size} 首, ${albums.size} 张专辑")
+        ArtistDetail(
+            id = artistId, name = name, coverUrl = pic, alias = alias, brief = brief,
+            songCount = a["musicSize"]?.jsonPrimitive?.longOrNull ?: songs.size.toLong(),
+            albumCount = a["albumSize"]?.jsonPrimitive?.longOrNull ?: albums.size.toLong(),
+            songs = songs, albums = albums,
+        )
+    }
+
     suspend fun albumDetail(albumId: String): AlbumDetail? = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("${NETEASE_HOST}/api/v1/album/$albumId")

@@ -43,6 +43,7 @@ import com.yanchi.music.ui.screens.PlayerScreen
 import com.yanchi.music.ui.screens.PlaylistScreen
 import com.yanchi.music.ui.screens.QueueSheet
 import com.yanchi.music.ui.screens.AlbumDetailScreen
+import com.yanchi.music.ui.screens.ArtistScreen
 import com.yanchi.music.ui.screens.SearchScreen
 import com.yanchi.music.ui.screens.SettingsScreen
 import com.yanchi.music.ui.screens.SourcesScreen
@@ -91,11 +92,13 @@ fun AppScaffold(
     onLoadMore: () -> Unit = {},
     onBookMode: (Boolean) -> Unit = {},
     onRadioMode: (Boolean) -> Unit = {},
-    onPlayFrom: (List<Song>, Song) -> Unit = { _, song -> onPlay(song) },
-    onPlayAll: (List<Song>) -> Unit = {},
-    onShuffleAll: (List<Song>) -> Unit = {},
+    onPlayFrom: (List<Song>, Song, String?, String?) -> Unit = { _, song, _, _ -> onPlay(song) },
+    onPlayAll: (List<Song>, String?, String?) -> Unit = { _, _, _ -> },
+    onShuffleAll: (List<Song>, String?, String?) -> Unit = { _, _, _ -> },
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
     onCloseAlbum: () -> Unit = {},
+    onOpenArtist: (String) -> Unit = {},
+    onCloseArtist: () -> Unit = {},
     darkTheme: Boolean = true,
     onToggleTheme: (Boolean) -> Unit = {},
 ) {
@@ -128,10 +131,11 @@ fun AppScaffold(
     }
 
     // 返回键只认两件事：覆盖层有没有东西，搜索页开没开。播放页与队列自己截住返回。
-    BackHandler(enabled = overlays.isNotEmpty() || searchOpen || state.albumDetail != null || state.albumLoading) {
+    BackHandler(enabled = overlays.isNotEmpty() || searchOpen || state.albumDetail != null || state.albumLoading || state.artistDetail != null || state.artistLoading) {
         when {
             overlays.isNotEmpty() -> pop()
-            state.albumDetail != null || state.albumLoading -> onCloseAlbum()
+            state.albumDetail != null || state.albumLoading -> onCloseAlbum
+            state.artistDetail != null || state.artistLoading -> onCloseArtist()
             else -> searchOpen = false
         }
     }
@@ -144,13 +148,39 @@ fun AppScaffold(
                     state.albumLoading || state.albumDetail != null -> AlbumDetailScreen(
                         state = state,
                         onPlay = { song ->
-                            val list = state.albumDetail?.songs
-                            if (list != null) onPlayFrom(list, song) else onPlay(song)
+                            val d = state.albumDetail
+                            if (d != null) onPlayFrom(d.songs, song, d.name, d.coverUrl) else onPlay(song)
                         },
-                        onPlayAll = { state.albumDetail?.let { onPlayAll(it.songs) } },
-                        onShuffleAll = { state.albumDetail?.let { onShuffleAll(it.songs) } },
+                        onPlayAll = {
+                            state.albumDetail?.let { onPlayAll(it.songs, it.name, it.coverUrl) }
+                        },
+                        onShuffleAll = {
+                            state.albumDetail?.let { onShuffleAll(it.songs, it.name, it.coverUrl) }
+                        },
                         onToggleFavorite = { onToggleFavorite(it) },
                         onBack = onCloseAlbum,
+                    )
+
+                    // 音乐人页：和专辑页同级，压在搜索页之上
+                    state.artistLoading || state.artistDetail != null -> ArtistScreen(
+                        detail = state.artistDetail,
+                        loading = state.artistLoading,
+                        currentKey = state.current?.let { it.sourceId + "|" + it.id },
+                        favorites = state.favorites,
+                        onPlay = { song ->
+                            val d = state.artistDetail
+                            if (d != null) onPlayFrom(d.songs, song, d.name, d.coverUrl) else onPlay(song)
+                        },
+                        onPlayAll = {
+                            state.artistDetail?.let { onPlayAll(it.songs, it.name, it.coverUrl) }
+                        },
+                        onShuffleAll = {
+                            state.artistDetail?.let { onShuffleAll(it.songs, it.name, it.coverUrl) }
+                        },
+                        onToggleFavorite = { song -> onToggleFavorite(song) },
+                        onPlayNext = onPlayNext,
+                        onOpenAlbum = onOpenAlbum,
+                        onBack = onCloseArtist,
                     )
 
                     searchOpen -> SearchScreen(
@@ -164,6 +194,7 @@ fun AppScaffold(
                         onLoadMore = onLoadMore,
                         onBookMode = onBookMode,
                         onRadioMode = onRadioMode,
+                        onOpenArtist = onOpenArtist,
                         onOpenAlbum = onOpenAlbum,
                     )
 
@@ -194,6 +225,8 @@ fun AppScaffold(
                         onPlayIndex = onPlayInQueue,
                         repeatMode = state.repeatMode,
                         onCycleRepeatMode = onCycleRepeatMode,
+                        queueCover = state.queueCover,
+                        queueTitle = state.queueTitle,
                         onNext = onNext,
                         onPrev = onPrev,
                     )
@@ -301,8 +334,10 @@ fun AppScaffold(
                     zIndex = 2f,
                     background = MaterialTheme.colorScheme.background,
                 ) {
+                    val plTitle = if (kind == "favorites") "我喜欢的音乐" else "最近播放"
+                    val plCover = list.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
                     PlaylistScreen(
-                        title = if (kind == "favorites") "我喜欢的音乐" else "最近播放",
+                        title = plTitle,
                         songs = list,
                         currentKey = state.current?.let { it.sourceId + "|" + it.id },
                         isFavorite = { (it.sourceId + "|" + it.id) in state.favorites },
@@ -310,13 +345,13 @@ fun AppScaffold(
                             overlays = emptyList()
                             onPlay(song)
                         },
-                        onPlayAll = { list ->
+                        onPlayAll = { songs ->
                             overlays = emptyList()
-                            onPlayAll(list)
+                            onPlayAll(songs, plTitle, plCover)
                         },
-                        onShuffleAll = { list ->
+                        onShuffleAll = { songs ->
                             overlays = emptyList()
-                            onShuffleAll(list)
+                            onShuffleAll(songs, plTitle, plCover)
                         },
                         onToggleFavorite = { onToggleFavorite(it); playlistVersion++ },
                         onBack = { pop() },
@@ -404,6 +439,10 @@ fun AppScaffold(
                     onRotate = onRotate,
                     onOpenQueue = { queueOpen = true },
                     onSelectQuality = onSelectQuality,
+                    repeatMode = state.repeatMode,
+                    onCycleRepeatMode = onCycleRepeatMode,
+                    queueCover = state.queueCover,
+                    queueTitle = state.queueTitle,
                     hint = state.message,
                 )
             }

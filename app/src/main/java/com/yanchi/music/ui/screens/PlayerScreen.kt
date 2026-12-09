@@ -46,6 +46,9 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
@@ -124,10 +127,16 @@ fun PlayerScreen(
     onRotate: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
     onSelectQuality: (Quality) -> Unit = {},
+    repeatMode: Int = 0,
+    onCycleRepeatMode: () -> Unit = {},
+    /** 队列来自专辑/歌单时的封面：优先显示它，单曲封面退居其次 */
+    queueCover: String? = null,
+    queueTitle: String? = null,
     /** 一次性提示，比如「没有无损档，已用标准播放」 */
     hint: String? = null,
     modifier: Modifier = Modifier,
 ) {
+    val shownCover: String? = queueCover ?: song.coverUrl
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     var showCover by remember(song.id) { mutableStateOf(true) }
     var qualityPicker by remember { mutableStateOf(false) }
@@ -137,7 +146,7 @@ fun PlayerScreen(
     val shownMs = dragPreview ?: positionMs
 
     Box(modifier = modifier.fillMaxSize().background(PlayerPalette.Base)) {
-        PlayerBackdrop(song)
+        PlayerBackdrop(song, shownCover)
 
         when {
             landscape -> LandscapePlayer(
@@ -147,6 +156,7 @@ fun PlayerScreen(
                 onPreview = { dragPreview = it },
                 previewHintOf = { ms -> lyrics.getOrNull(LrcParser.indexAt(lyrics, ms))?.text },
                 onToggleFavorite = onToggleFavorite, onRotate = onRotate,
+                cover = shownCover,
             )
             showCover -> CoverPlayer(
                 song = song, index = index, total = total, quality = quality,
@@ -158,6 +168,7 @@ fun PlayerScreen(
                 onToggleFavorite = onToggleFavorite, onCollapse = onCollapse,
                 onShowLyrics = { showCover = false }, onOpenQueue = onOpenQueue,
                 onOpenQuality = { qualityPicker = true },
+                repeatMode = repeatMode, onCycleRepeatMode = onCycleRepeatMode, cover = shownCover,
             )
             else -> LyricsPlayer(
                 song = song, index = index, total = total,
@@ -168,7 +179,7 @@ fun PlayerScreen(
                 previewHintOf = { ms -> lyrics.getOrNull(LrcParser.indexAt(lyrics, ms))?.text },
                 onToggleFavorite = onToggleFavorite, onCollapse = onCollapse,
                 onShowCover = { showCover = true }, onRotate = onRotate,
-                dragging = dragPreview != null,
+                dragging = dragPreview != null, cover = shownCover,
             )
         }
 
@@ -213,11 +224,17 @@ fun PlayerScreen(
                         color = PlayerPalette.TextTertiary,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     )
+                    // 音质菜单要跟「这个源真能做到什么」对齐：不支持的直接置灰不可点，
+                    // 需要登录才能拿的高音质在档位后标平台名，别让人点完才发现拿不到
+                    val srcId = song.sourceId
                     Quality.fallbackChain.forEach { q ->
+                        val supported = com.yanchi.music.core.source.QualityGate.isSupported(srcId, q)
+                        val needSpec = com.yanchi.music.core.source.QualityGate.loginSpecNeeded(srcId, q)
+                        val isCurrent = q == (selectedQuality ?: quality)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .clickable(enabled = supported) {
                                     qualityPicker = false
                                     onSelectQuality(q)
                                 }
@@ -227,11 +244,30 @@ fun PlayerScreen(
                             Text(
                                 q.label,
                                 fontSize = 15.sp,
-                                fontWeight = if (q == (selectedQuality ?: quality)) FontWeight.Bold else FontWeight.Normal,
-                                color = if (q == (selectedQuality ?: quality)) Palette.Amber else PlayerPalette.TextPrimary,
-                                modifier = Modifier.weight(1f),
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                color = when {
+                                    !supported -> PlayerPalette.TextTertiary.copy(alpha = 0.45f)
+                                    isCurrent -> Palette.Amber
+                                    else -> PlayerPalette.TextPrimary
+                                },
                             )
-                            if (q == (selectedQuality ?: quality)) {
+                            if (needSpec != null) {
+                                Text(
+                                    text = "需登录${needSpec.displayName}",
+                                    fontSize = 10.sp,
+                                    color = Palette.Amber.copy(alpha = 0.8f),
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            } else if (!supported) {
+                                Text(
+                                    text = "该源不支持",
+                                    fontSize = 10.sp,
+                                    color = PlayerPalette.TextTertiary,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            if (isCurrent) {
                                 Icon(
                                     Icons.Rounded.Check,
                                     "当前音质",
@@ -248,9 +284,9 @@ fun PlayerScreen(
 }
 
 @Composable
-private fun PlayerBackdrop(song: Song) {
+private fun PlayerBackdrop(song: Song, cover: String? = null) {
     AsyncImage(
-        model = song.coverUrl,
+        model = cover ?: song.coverUrl,
         contentDescription = null,
         contentScale = ContentScale.Crop,
         alpha = 0.38f,
@@ -294,6 +330,7 @@ private fun LyricsPlayer(
     onShowCover: () -> Unit,
     onRotate: () -> Unit,
     dragging: Boolean = false,
+    cover: String? = null,
 ) {
     Column(
         modifier = Modifier
@@ -340,7 +377,7 @@ private fun LyricsPlayer(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AsyncImage(
-                model = song.coverUrl,
+                model = cover ?: song.coverUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -478,6 +515,9 @@ private fun CoverPlayer(
     onShowLyrics: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenQuality: () -> Unit = {},
+    repeatMode: Int = 0,
+    onCycleRepeatMode: () -> Unit = {},
+    cover: String? = null,
 ) {
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
@@ -515,7 +555,7 @@ private fun CoverPlayer(
                     .clickable(onClick = onShowLyrics),
             ) {
                 AsyncImage(
-                    model = song.coverUrl,
+                    model = cover ?: song.coverUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -604,6 +644,19 @@ private fun CoverPlayer(
                         modifier = Modifier.size(24.dp),
                     )
                 }
+                // 播放模式：顺序 / 单曲循环 / 随机，点一下切一个
+                IconButton(onClick = onCycleRepeatMode, modifier = Modifier.size(44.dp)) {
+                    Icon(
+                        imageVector = when (repeatMode) {
+                            1 -> Icons.Rounded.RepeatOne
+                            2 -> Icons.Rounded.Shuffle
+                            else -> Icons.Rounded.Repeat
+                        },
+                        contentDescription = "播放模式",
+                        tint = if (repeatMode == 0) PlayerPalette.TextSecondary else Palette.Amber,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 Text("${index + 1} / $total", fontSize = 12.sp, color = PlayerPalette.TextTertiary)
                 Spacer(Modifier.weight(1f))
@@ -660,6 +713,7 @@ private fun LandscapePlayer(
     previewHintOf: (Long) -> String? = { null },
     onToggleFavorite: () -> Unit,
     onRotate: () -> Unit,
+    cover: String? = null,
 ) {
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(
@@ -694,7 +748,7 @@ private fun LandscapePlayer(
                     .padding(start = 18.dp, top = 6.dp),
             ) {
                 AsyncImage(
-                    model = song.coverUrl,
+                    model = cover ?: song.coverUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

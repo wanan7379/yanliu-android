@@ -21,6 +21,7 @@ import com.yanchi.music.data.model.Song
  * 拦下这次 seek，转交给 ViewModel 走正常的解析、换源、播放流程，绝不让 ExoPlayer 去播占位项。
  */
 class QueueAwarePlayer(
+    private val appContext: android.content.Context,
     player: Player,
     private val snapshot: () -> Pair<List<Song>, Int>,
     private val onNext: () -> Unit,
@@ -38,7 +39,10 @@ class QueueAwarePlayer(
             val metadata = MediaMetadata.Builder()
                 .setTitle(song.title)
                 .setArtist(song.artist)
-                .setArtworkUri(song.coverUrl?.let { android.net.Uri.parse(it) })
+                .setArtworkUri(
+                    com.yanchi.music.core.net.ArtworkCache.cached(appContext, song.coverUrl)
+                        ?: song.coverUrl?.takeIf { it.startsWith("file") }?.let { android.net.Uri.parse(it) },
+                )
                 .build()
             SimpleBasePlayer.MediaItemData.Builder(key)
                 .setMediaItem(
