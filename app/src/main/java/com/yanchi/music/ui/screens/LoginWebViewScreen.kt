@@ -154,6 +154,9 @@ fun LoginWebViewScreen(
     var webView by remember { mutableStateOf<WebView?>(null) }
     var hitKeys by remember { mutableStateOf<List<String>>(emptyList()) }
     var savedHint by remember { mutableStateOf<String?>(null) }
+    // 保存成功后留在本页看结果，不自动退出（抓取结果要能看见）
+    var savedDone by remember { mutableStateOf(false) }
+    var savedDetail by remember { mutableStateOf<List<String>>(emptyList()) }
     var storageCount by remember { mutableStateOf(0) }
     var headerCount by remember { mutableStateOf(0) }
     var storageHits by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -200,8 +203,10 @@ fun LoginWebViewScreen(
         val names = cookie?.split(';')?.map { it.trim().substringBefore('=').trim() } ?: emptyList()
         hitKeys = spec.requiredKeys.filter { it in names }
         // 存储里命中关键键名才算数（qobuz 这类 token 不放 Cookie，只放 localStorage）
+        // 精确比对键名：之前用 contains 宽松匹配，结果 long/游客态下
+        // app-session-id、migu-utoken-sessionid 这类含 sid 的键会被误判成「已登录」。
         storageHits = spec.requiredKeys.filter { key ->
-            seenStorage.keys.any { it.removePrefix("sess:").contains(key, ignoreCase = true) }
+            seenStorage.keys.any { it.removePrefix("sess:").trim() == key }
         }
     }
 
@@ -893,6 +898,28 @@ fun LoginWebViewScreen(
                         )
                     }
                 }
+                if (savedDone && savedDetail.isNotEmpty()) {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            "抓取结果",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        savedDetail.forEach { line ->
+                            Text(
+                                line,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
                 Text(
                     savedHint ?: if (signedIn())
                         "已抓到登录态，可以保存了"
@@ -905,6 +932,10 @@ fun LoginWebViewScreen(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.primary)
                         .clickable {
+                            if (savedDone) {
+                                onCaptured(savedHint ?: "已保存")
+                                return@clickable
+                            }
                             YLog.i("login", "点击抓取 ${spec.sourceId}")
                             val cookie = readCookie()
                             if (!signedIn()) {
@@ -926,14 +957,29 @@ fun LoginWebViewScreen(
                                 YLog.i("login", "${spec.sourceId} cookieKeys=${cookieKeys.joinToString(",")}")
                                 YLog.i("login", "${spec.sourceId} storageKeys=${storageKeys.joinToString(",")}")
                                 YLog.i("login", "${spec.sourceId} 命中 required=${spec.requiredKeys.joinToString("/")} -> cookieHits=${hitKeys.joinToString(",")} storageHits=${storageHits.joinToString(",")}")
-                                onCaptured(savedHint!!)
+                                savedDone = true
+                                savedDetail = buildList {
+                                    add("Cookie：${cookie?.length ?: 0} 字符，${cookieKeys.size} 个键")
+                                    if (cookieKeys.isNotEmpty()) add(cookieKeys.joinToString("、"))
+                                    add("存储：${seenStorage.size} 项")
+                                    if (storageKeys.isNotEmpty()) add(storageKeys.take(12).joinToString("、"))
+                                    add("响应头：${seenHeaders.size} 项")
+                                    add(
+                                        "命中关键键：" + when {
+                                            hitKeys.isNotEmpty() -> "Cookie → ${hitKeys.joinToString("、")}"
+                                            storageHits.isNotEmpty() -> "存储 → ${storageHits.joinToString("、")}"
+                                            seenHeaders.isNotEmpty() -> "响应头 → ${seenHeaders.keys.joinToString("、")}"
+                                            else -> "无"
+                                        },
+                                    )
+                                }
                             }
                         }
                         .padding(vertical = 14.dp),
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        "抓取 Cookie / Token 并保存",
+                        if (savedDone) "已保存 · 返回音源中心" else "抓取 Cookie / Token 并保存",
                         color = Color(0xFF1A0D00), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     )
                 }

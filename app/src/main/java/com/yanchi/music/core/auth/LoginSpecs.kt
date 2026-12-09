@@ -104,9 +104,13 @@ object LoginSpecs {
             // 所以必须回 PC 版 /v5。PC 版是 1200px 宽屏布局，用整页缩放才能整块塞进屏幕。
             loginUrl = "https://music.migu.cn/v5/",
             cookieHost = "https://music.migu.cn",
-            requiredKeys = listOf("migu_music_sid", "sid", "UID"),
+            // 实测（0.13.22 打出真实键名）：咪咕 v5 的登录态根本不存在
+            // migu_music_sid / sid / UID 这三个键，那是照老接口写的假设值。
+            // 真实凭据是：Cookie 里的 mg_auth_sid / migu-utoken-sessionid / pacmtoken，
+            // localStorage 里的 mg_auth_utoken / mg_auth_uid / mg_auth_pid。
+            requiredKeys = listOf("mg_auth_sid", "mg_auth_utoken", "migu-utoken-sessionid", "pacmtoken"),
             note = "走桌面版乐库（music.migu.cn）。移动站只给「打开 App」导流页，没有网页登录口。" +
-                "PC 版按整页缩放显示，字小可双指放大；点右上「登录」进账号页。登录后无损/高码率可用",
+                "登录只用于认账号：实测 h5 直链接口对匿名与登录返回同一个 128k MP3，无损要会员权益 + App 端加密接口",
             scaleToFit = true,
             optional = true,
         ),
