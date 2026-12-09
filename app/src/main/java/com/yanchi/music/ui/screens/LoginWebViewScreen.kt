@@ -167,6 +167,10 @@ fun LoginWebViewScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
     // 一旦把 passport 登录页整页跳过去就不再重复跳（回跳/重载后复位）
     var jumpedPassport by remember(spec) { mutableStateOf(false) }
+    // 跳去 passport 时临时换成移动 UA，回主站再换回来
+    var passportUa by remember(spec) { mutableStateOf(false) }
+    // 上一次整页跳转的时间戳：防止主站重载后又被探针抓一次、来回弹
+    var lastJumpAt by remember(spec) { mutableStateOf(0L) }
     // UA 记住上次用过的那个：每个源单独记，没记过才用 spec 的默认（默认桌面）。
     // 站点行为会变，桌面/移动哪个能出登录页得现场试，试完就别再让人重试一遍。
     remember(spec, context) { UaPrefs.init(context); spec.sourceId }
@@ -219,6 +223,9 @@ fun LoginWebViewScreen(
     fun jumpToLoginIframe(view: WebView?) {
         val target = view ?: return
         if (jumpedPassport) return
+        // 5 秒冷却：loadUrl 之后主站可能还会回调一次 onPageFinished，
+        // 探针同一轮里也会再抓一次，不加冷却就会连跳好几次把 passport 页反复打断
+        if (System.currentTimeMillis() - lastJumpAt < 5_000) return
         target.evaluateJavascript(
             "(function(){try{" +
                 "var f=document.querySelector('.login-container #login-content iframe')" +
@@ -228,8 +235,19 @@ fun LoginWebViewScreen(
         ) { v ->
             val raw = v?.removeSurrounding("\"") ?: ""
             val url = raw.replace("\\u0026", "&").trim()
-            if (url.startsWith("http") && !jumpedPassport) {
+            if (url.startsWith("http") && !jumpedPassport && System.currentTimeMillis() - lastJumpAt >= 5_000) {
                 jumpedPassport = true
+                lastJumpAt = System.currentTimeMillis()
+                // passport 是咪咕自己的移动端登录页（App/移动站内嵌的那套），桌面 UA
+                // 下经常只给「请下载客户端」或干脆空白。整页打开时换成移动 UA 更稳，
+                // 回主站前再换回来。
+                try {
+                    target.settings?.userAgentString = MOBILE_UA
+                    passportUa = true
+                    YLog.i("login", "passport 登录页临时切移动 UA")
+                } catch (t: Throwable) {
+                    YLog.w("login", "切 UA 失败：${t.message}")
+                }
                 YLog.i("login", "捕获登录 iframe，整页跳转：$url")
                 target.loadUrl(url)
             }
@@ -329,6 +347,10 @@ fun LoginWebViewScreen(
      */
     fun tapPageLogin(view: WebView?) {
         val target = view ?: return
+        // 用户主动点登录 = 明确要再来一轮：允许再跳一次（自动跳只跳一次，
+        // 不然主站重载会把 passport 页反复打断）
+        jumpedPassport = false
+        lastJumpAt = 0L
         target.evaluateJavascript(
             "(function(){try{" +
                 "var info='';" +
@@ -679,8 +701,20 @@ fun LoginWebViewScreen(
                         // reload 会重新解析 HTML，meta 又回来，反而把视口变回 360。
                         // 主站重新加载（含登录后回跳）就把跳转标记复位，
                         // 下次再挂 iframe 还能跳
-                        if (url?.contains("music.migu.cn") == true) jumpedPassport = false
-                        if (spec.scaleToFit) {
+                        val isMiguMain = url?.contains("music.migu.cn") == true
+                        // 注意：这里绝不能把 jumpedPassport 复位。主站在登录过程中会重载，
+                        // 一复位、探针就再抓一次 iframe 再 loadUrl，passport 页被反复打断，
+                        // 登录永远走不完（实测就是这个循环）。复位只在用户主动点登录时做。
+                        if (isMiguMain) {
+                            if (passportUa) {
+                                passportUa = false
+                                view?.settings?.userAgentString = if (usingDesktop) DESKTOP_UA else MOBILE_UA
+                                YLog.i("login", "回到主站，UA 复原为 ${if (usingDesktop) "桌面" else "移动"}")
+                            }
+                        }
+                        // PC 版补高只对主站生效：passport 是它自己的移动页，
+                        // 强设 html/body/#app 高度只会把人家布局搞塌
+                        if (spec.scaleToFit && isMiguMain) {
                             view?.evaluateJavascript(
                                 "(function(){try{" +
                                     "var ns=document.querySelectorAll('meta[name=\"viewport\"]');" +
@@ -739,7 +773,10 @@ fun LoginWebViewScreen(
                                 // 0.13.8 里在这里读 view.settings.userAgentString，异常被 runCatching
                                 // 静默吞掉——既是"改写从未触发"的真因，也让 0.13.9 撤掉兜底后直接闪退。
                                 // 现在一律用常量 UA，且整段自己兜住异常，绝不让它冲进 WebView 内部。
-                                if (spec.scaleToFit && request != null && request.isForMainFrame) {
+                                // 只对主站删 viewport：passport 登录页靠自己的 viewport 排版，
+                                // 删了它就按 980 宽重排、整页缩成一团
+                                val isMiguMainReq = request?.url?.toString()?.contains("music.migu.cn") == true
+                                if (spec.scaleToFit && request != null && request.isForMainFrame && isMiguMainReq) {
                                     YLog.i(
                                         "login",
                                         "命中主文档请求 ${request.method} ${request.url}，尝试删 viewport meta",
