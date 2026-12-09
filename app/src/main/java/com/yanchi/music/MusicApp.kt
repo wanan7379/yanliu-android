@@ -22,6 +22,9 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
         com.yanchi.music.data.local.ThemePrefs.init(this)
         com.yanchi.music.data.local.ProbeCache.init(this)
         SearchHistory.init(this)
+        // 夸克转存：目录记忆 + 启动清空上一次残留（没登录就直接跳过）
+        com.yanchi.music.core.quark.QuarkStaging.init(this)
+        com.yanchi.music.core.quark.QuarkStaging.clearOnLaunch()
     }
 
     /**
