@@ -165,6 +165,8 @@ fun LoginWebViewScreen(
     var lastLayerLine by remember { mutableStateOf("") }
     // 白屏 / 黑屏到底是「没网」「证书错」还是「页面自己空白」，写到界面上也写进日志
     var loadError by remember { mutableStateOf<String?>(null) }
+    // 页面一出现 0 高登录浮层就自动撑一次，不用再等人去点按钮；重载后复位
+    var overlayExpanded by remember(spec) { mutableStateOf(false) }
     // UA 记住上次用过的那个：每个源单独记，没记过才用 spec 的默认（默认桌面）。
     // 站点行为会变，桌面/移动哪个能出登录页得现场试，试完就别再让人重试一遍。
     remember(spec, context) { UaPrefs.init(context); spec.sourceId }
@@ -206,6 +208,69 @@ fun LoginWebViewScreen(
     /** 三路里任意一路真的拿到关键凭据，才算登录成功；游客也有 storage，不能算 */
     fun signedIn(): Boolean =
         hitKeys.isNotEmpty() || storageHits.isNotEmpty() || seenHeaders.isNotEmpty()
+
+    fun expandLoginOverlay(view: WebView?, onResult: ((String) -> Unit)? = null, retry: Int = 0) {
+        val target = view ?: return
+        // 视图还没量过尺寸就等一下：拿 view.width/height 当兜底值时是 0，撑开等于白撑
+        if ((target.width <= 0 || target.height <= 0) && retry < 2) {
+            target.postDelayed({ expandLoginOverlay(target, onResult, retry + 1) }, 400)
+            return
+        }
+        val aw = target.width
+        val ah = target.height
+        // 不再拼 CSS 文本（上一版那段字符串拼接漏了个引号，整段 JS 直接语法错、
+        // 撑开返回 null）。这里全部走 element.style.setProperty，一条一条设，
+        // inline + !important 一样能压过站点自己的类规则，而且不会有引号问题。
+        target.evaluateJavascript(
+            "(function(){try{" +
+                "var aw=" + aw + ", ah=" + ah + ";" +
+                "var vw=window.innerWidth||0, vh=window.innerHeight||0;" +
+                "if(vw<100) vw=document.documentElement.clientWidth||aw;" +
+                "if(vh<100) vh=document.documentElement.clientHeight||ah;" +
+                "if(vw<100) vw=aw;if(vh<100) vh=ah;" +
+                "var c=document.querySelector('.login-container');" +
+                "if(!c) return 'no-container vw='+vw+' vh='+vh;" +
+                "c.style.setProperty('position','fixed','important');" +
+                "c.style.setProperty('top','0','important');" +
+                "c.style.setProperty('left','0','important');" +
+                "c.style.setProperty('width',vw+'px','important');" +
+                "c.style.setProperty('height',vh+'px','important');" +
+                "c.style.setProperty('z-index','9999','important');" +
+                "c.style.setProperty('background-color','rgba(0,0,0,0.5)','important');" +
+                "c.style.setProperty('display','block','important');" +
+                "var lc=c.querySelector('#login-content');" +
+                "var inner='';" +
+                "if(lc){" +
+                "lc.style.setProperty('position','absolute','important');" +
+                "lc.style.setProperty('top','50%','important');" +
+                "lc.style.setProperty('left','50%','important');" +
+                "lc.style.setProperty('transform','translate(-50%,-50%)','important');" +
+                "lc.style.setProperty('width','410px','important');" +
+                "lc.style.setProperty('height','auto','important');" +
+                "lc.style.setProperty('display','block','important');" +
+                "var fr=lc.querySelector('iframe');" +
+                "if(fr){" +
+                "fr.style.setProperty('position','static','important');" +
+                "fr.style.setProperty('width','410px','important');" +
+                "fr.style.setProperty('height','420px','important');" +
+                "fr.style.setProperty('border','0','important');" +
+                "fr.style.setProperty('display','block','important');" +
+                "fr.style.setProperty('visibility','visible','important');}" +
+                "inner=' lcH='+Math.round(lc.getBoundingClientRect().height)" +
+                "+' lcKids='+lc.childElementCount" +
+                "+' iframe='+(fr?((fr.getAttribute('src')||'').slice(0,50)+' h='+Math.round(fr.getBoundingClientRect().height)):'none')" +
+                "+' ins='+lc.querySelectorAll('input').length;" +
+                "}" +
+                "var r=c.getBoundingClientRect();" +
+                "return 'vw='+vw+' vh='+vh+' h='+Math.round(r.height)+' w='+Math.round(r.width)" +
+                "+' kids='+c.childElementCount+' first='+(c.firstElementChild?c.firstElementChild.tagName:'-')+inner;" +
+                "}catch(e){return 'ERR '+e;}})()",
+        ) { r ->
+            val msg = r?.removeSurrounding("\"") ?: "?"
+            YLog.i("login", "登录浮层撑开：$msg")
+            onResult?.invoke(msg)
+        }
+    }
 
     fun probePage(view: WebView?) {
         val target = view ?: return
@@ -271,6 +336,20 @@ fun LoginWebViewScreen(
                     lastProbeLine = line
                     YLog.i("login", line)
                 }
+                // 浮层挂出来了但被压成 0 高：不等用户点按钮，直接撑
+                if (!overlayExpanded) {
+                    target.evaluateJavascript(
+                        "(function(){var c=document.querySelector('.login-container');" +
+                            "return c?String(c.offsetHeight):'-1';})()",
+                    ) { hh ->
+                        val h = hh?.trim('"')?.trim('\'')?.toIntOrNull() ?: -1
+                        if (h in 0..199 && !overlayExpanded) {
+                            overlayExpanded = true
+                            YLog.i("login", "发现 0 高登录浮层，自动撑开 h=$h")
+                            expandLoginOverlay(target)
+                        }
+                    }
+                }
                 pageInfo = buildString {
                     append(parts[0].ifBlank { "（无标题）" })
                     if (pwd > 0) append(" · 有密码框")
@@ -288,70 +367,6 @@ fun LoginWebViewScreen(
      * 容器是 absolute + 无高度参照，里面的表单全被压成 0——所以点了「登录」页面一动不动。
      * 这里给它一个铺满视口的参照系，再把内部那块撑到能放下一张登录卡。
      */
-    fun expandLoginOverlay(view: WebView?, onResult: ((String) -> Unit)? = null, retry: Int = 0) {
-        val target = view ?: return
-        // 视图还没量过尺寸就等一下：拿 view.width/height 当兜底值时是 0，撑开等于白撑
-        if ((target.width <= 0 || target.height <= 0) && retry < 2) {
-            target.postDelayed({ expandLoginOverlay(target, onResult, retry + 1) }, 400)
-            return
-        }
-        // WebView 自己的 View 尺寸（px）作为兜底：页面里 innerWidth/innerHeight 偶尔会报 0
-        val aw = target.width
-        val ah = target.height
-        target.evaluateJavascript(
-            "(function(){try{" +
-                "var aw=" + aw + ", ah=" + ah + ";" +
-                "var vw=window.innerWidth||0, vh=window.innerHeight||0;" +
-                "if(vw<100) vw=document.documentElement.clientWidth||aw;" +
-                "if(vh<100) vh=document.documentElement.clientHeight||ah;" +
-                "if(vw<100) vw=aw;if(vh<100) vh=ah;" +
-                "if(!document.getElementById('yanting-login-fix')){" +
-                "var st=document.createElement('style');st.id='yanting-login-fix';" +
-                "document.head.appendChild(st);}" +
-                // 站点自带规则是 .login-container{position:absolute;height:100%}，父元素 static 时
-                // height:100% 解析成 0，遮罩层就成了 0 高 —— 点了有节点、看不见。
-                // 一律用实测像素（innerWidth/innerHeight），不用 vh/%：删掉 viewport meta 后
-                // vh 的基准是初始视口，可能只有个位数像素，100vh 照样是 0。
-                "var st2=document.getElementById('yanting-login-fix');" +
-                "st2.textContent='.login-container{position:fixed!important;top:0!important;left:0!important;" +
-                "width:'+vw+'px!important;height:'+vh+'px!important;z-index:9999!important;background-color:rgba(0,0,0,.5)!important}'" +
-                "+'.login-container #login-content{position:absolute!important;top:50%!important;left:50%!important;" +
-                "transform:translate(-50%,-50%)!important;width:410px!important;height:auto!important;display:block!important}" +
-                "+'.login-container #login-content iframe{width:410px!important;height:420px!important;border:0!important;" +
-                "display:block!important;position:static!important;visibility:visible!important;opacity:1!important}';" +
-                "var c=document.querySelector('.login-container');if(!c)return 'no-container vw='+vw+' vh='+vh;" +
-                "c.style.setProperty('position','fixed','important');" +
-                "c.style.setProperty('top','0','important');c.style.setProperty('left','0','important');" +
-                "c.style.setProperty('width',vw+'px','important');c.style.setProperty('height',vh+'px','important');" +
-                "c.style.setProperty('display','block','important');" +
-                "var lc=c.querySelector('#login-content');" +
-                "var inner='';" +
-                "if(lc){lc.style.setProperty('position','absolute','important');" +
-                "lc.style.setProperty('top','50%','important');lc.style.setProperty('left','50%','important');" +
-                "lc.style.setProperty('transform','translate(-50%,-50%)','important');" +
-                "lc.style.setProperty('width','410px','important');lc.style.setProperty('height','420px','important');" +
-                "lc.style.setProperty('display','block','important');" +
-                "inner=' lcH='+Math.round(lc.getBoundingClientRect().height)+' lcKids='+lc.childElementCount;" +
-                "var f=lc.querySelector('iframe');" +
-                "inner+=' iframe='+(f?('src='+(f.getAttribute('src')||'').slice(0,50)+' h='+Math.round(f.getBoundingClientRect().height)):'none');" +
-                "var fr=lc.querySelector('iframe');" +
-                "if(fr){fr.style.setProperty('width','410px','important');" +
-                "fr.style.setProperty('height','420px','important');" +
-                "fr.style.setProperty('border','0','important');" +
-                "fr.style.setProperty('display','block','important');}" +
-                "inner+=' ins='+lc.querySelectorAll('input').length+' htmlLen='+(lc.innerHTML||'').length;" +
-                "}" +
-                "var r=c.getBoundingClientRect();" +
-                "return 'vw='+vw+' vh='+vh+' h='+Math.round(r.height)+' w='+Math.round(r.width)" +
-                "+' kids='+c.childElementCount+' first='+(c.firstElementChild?c.firstElementChild.tagName:'-')+inner;" +
-                "}catch(e){return 'ERR '+e;}})()",
-        ) { r ->
-            val msg = r?.removeSurrounding("\"") ?: "?"
-            YLog.i("login", "登录浮层撑开：$msg")
-            onResult?.invoke(msg)
-        }
-    }
-
     /**
      * 直接在页面里点「登录」。
      *
@@ -746,6 +761,9 @@ fun LoginWebViewScreen(
                         // 主文档已经在 shouldInterceptRequest 里把 viewport meta 删掉了，
                         // 这里只对没走改写的站点兜一次，且绝不 reload——
                         // reload 会重新解析 HTML，meta 又回来，反而把视口变回 360。
+                        // 每次主文档加载完都把撑开标记复位：站点点登录后会自己重载一次，
+                        // 上一轮的 inline 样式跟着没了，得重新撑
+                        overlayExpanded = false
                         if (spec.scaleToFit) {
                             view?.evaluateJavascript(
                                 "(function(){try{" +
