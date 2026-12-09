@@ -132,6 +132,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         // 0.13.26：两个原来判「不可达 / 要解析器」的站，按实际结构接回来
         com.yanchi.music.data.source.xmfwav.XmfwavSource(),
         com.yanchi.music.data.source.jbsou.JbsouSource(),
+        // 0.13.27：蜻蜓 FM（免登录搜索 + 节目直链）
+        com.yanchi.music.data.source.qingting.QingtingSource(),
     ).also { list ->
         list.forEach { SourceRegistry.register(it) }
         // 本地源只用于解析本地曲目，不参与在线跨源搜索

@@ -69,6 +69,8 @@ object SourceCatalog {
         // xmfwav：搜索页 /src/<词>，详情页 APlayer 里写着 .ogg 直链
         // JBSou：先取 mk_visit Cookie，再 POST / 搜索，api.php 302 到 mp3
         "XMFWAVMusicClient", "JBSouMusicClient",
+        // 0.13.27：蜻蜓 FM，webapi 免登录就能搜节目并拿到 audioUrl
+        "QingtingMusicClient",
         // 0.13.0：原清单里判定「卡住」的三个源，换实测能通的路径接回来
         "KugouMusicClient", "YinyuekuMusicClient", "QQMusicClient",
     )
@@ -101,6 +103,7 @@ object SourceCatalog {
         "LizhiMusicClient" to "lizhi",
         "XMFWAVMusicClient" to "xmfwav",
         "JBSouMusicClient" to "jbsou",
+        "QingtingMusicClient" to "qingting",
         "KugouMusicClient" to "kugou",
         "YinyuekuMusicClient" to "yinyueku",
         "QQMusicClient" to "qq",
@@ -118,7 +121,6 @@ object SourceCatalog {
         // 签名 / 风控 / 必须登录
         "SodaMusicClient" to "汽水接口要签名，抖音系登录必弹验证码",
         "TuneHubMusicClient" to "中转 API 实测返回空数组",
-        "QingtingMusicClient" to "电台；接口要 qingting_id + access_token，未登录用不了",
         "LRTSMusicClient" to "有声书；搜索接口实测返回 485「需要登录」",
     )
 
