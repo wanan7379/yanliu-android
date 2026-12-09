@@ -571,8 +571,25 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 startTicker()
                 return@launch
             }
-            val (matched, info) = resolved
+            val (matchedRaw, info) = resolved
             val ctx = getApplication<Application>()
+            // 源没给封面（夸克分享包、电台、部分 CMS 站）时，按「歌名 + 歌手」补一张真实封面：
+            // 不补就会在播放页和通知卡上出现一整块黑方块。补到后顺手写回历史，
+            // 下次进「最近播放」也不用再解析一遍。补不到就保持空，界面走占位图。
+            var matched = matchedRaw
+            if (matched.coverUrl.isNullOrBlank()) {
+                val filled = runCatching {
+                    com.yanchi.music.core.net.CoverResolver.resolve(ctx, matched.title, matched.artist)
+                }.getOrNull()
+                if (!filled.isNullOrBlank()) {
+                    matched = matched.copy(coverUrl = filled)
+                    runCatching {
+                        com.yanchi.music.data.local.PlayHistory.updateCover(ctx, matched.sourceId, matched.id, filled)
+                    }
+                } else {
+                    YLog.i("cover", "没补到封面 ${matched.title.take(30)} / ${matched.artist.take(20)}")
+                }
+            }
             val c = withContext(Dispatchers.Main) { PlayerHolder.controller(ctx) }
             controller = c
             // 通知卡要的是本地图：网络 URL 它不会自己去下

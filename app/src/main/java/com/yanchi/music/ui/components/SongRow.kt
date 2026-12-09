@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -78,6 +79,13 @@ fun SongRow(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
+                // 底下垫一个音符：封面为空或加载失败时 AsyncImage 不绘制任何东西，
+                // 露出来的就是占位图标，而不是一块纯黑
+                Icon(
+                    Icons.Rounded.MusicNote, null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(22.dp),
+                )
                 AsyncImage(
                     model = song.coverUrl,
                     contentDescription = null,

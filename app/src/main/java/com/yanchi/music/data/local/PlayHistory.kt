@@ -48,6 +48,21 @@ object PlayHistory {
         }.getOrDefault(emptyList())
     }
 
+    /**
+     * 后补封面：历史里不少条目（夸克分享包、电台、CMS 站）本来就没封图，
+     * 等 CoverResolver 找到真实封面后写回，下次进「最近播放」直接有图。
+     */
+    fun updateCover(context: Context, sourceId: String, id: String, coverUrl: String) {
+        if (coverUrl.isBlank()) return
+        val current = list(context)
+        val idx = current.indexOfFirst { it.sourceId == sourceId && it.id == id }
+        if (idx < 0) return
+        if (current[idx].coverUrl == coverUrl) return
+        val next = current.toMutableList()
+        next[idx] = next[idx].copy(coverUrl = coverUrl)
+        write(context, next)
+    }
+
     fun clear(context: Context) {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().remove(KEY).apply()
     }

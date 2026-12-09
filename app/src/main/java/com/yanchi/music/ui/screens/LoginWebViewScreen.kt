@@ -28,9 +28,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import android.content.Intent
+import android.net.Uri
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.core.log.YLog
@@ -77,7 +82,7 @@ fun LoginWebViewScreen(
     onBack: () -> Unit,
     onCaptured: (String) -> Unit,
 ) {
-    LocalContext.current
+    val context = LocalContext.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     var hitKeys by remember { mutableStateOf<List<String>>(emptyList()) }
     var savedHint by remember { mutableStateOf<String?>(null) }
@@ -90,6 +95,10 @@ fun LoginWebViewScreen(
     // 白屏 / 黑屏到底是「没网」「证书错」还是「页面自己空白」，写到界面上也写进日志
     var loadError by remember { mutableStateOf<String?>(null) }
     var usingDesktop by remember(spec) { mutableStateOf(spec.desktopUa) }
+    // WebView 连不上站点时的兜底：直接跳系统浏览器，或手动粘贴已有 Cookie
+    var showPaste by remember { mutableStateOf(false) }
+    var pasteText by remember { mutableStateOf("") }
+    var retried by remember(spec) { mutableStateOf(false) }
 
     val seenHeaders = remember { ConcurrentHashMap<String, String>() }
     val seenStorage = remember { ConcurrentHashMap<String, String>() }
@@ -261,8 +270,9 @@ fun LoginWebViewScreen(
                     WebView(ctx).apply {
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        // 内嵌浏览器的 UA 统一走移动端：多数站点桌面 UA 会被导到「去下载 App」的落地页，
-                        // 移动 UA 才会给出真正的登录表单。
+                        // 内嵌浏览器默认桌面 UA：移动 UA 在多数站点会被导到「去下载 App」的落地页
+                        // （实测 pan.quark.cn 移动 UA 直接 302 到 h5.sm.cn），只有桌面 UA 才给真正的登录页。
+                        // 站点行为会变，界面上的 UA 键可现场切回移动。
                         settings.userAgentString = if (spec.desktopUa) DESKTOP_UA else MOBILE_UA
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
@@ -283,9 +293,28 @@ fun LoginWebViewScreen(
                                 view: WebView?, request: WebResourceRequest?, error: WebResourceError?,
                             ) {
                                 super.onReceivedError(view, request, error)
+                                if (request?.isForMainFrame == false) return
                                 val desc = error?.description?.toString() ?: "未知错误"
-                                loadError = "加载失败：$desc"
+                                // 区分「网络层拒绝连接」和「页面自己白」：CONNECTION_REFUSED 说明解析到了地址
+                                // 但对方端口直接拒连，多半是这个网络把它拦了，不是登录页本身的问题
+                                loadError = when {
+                                    desc.contains("ERR_CONNECTION_REFUSED") ->
+                                        "网络拒绝连接（ERR_CONNECTION_REFUSED）：这个网络连不上 ${Uri.parse(spec.loginUrl).host}，" +
+                                            "换 WiFi/流量再试，或点下面用系统浏览器打开；已有 Cookie 可直接粘贴保存"
+                                    desc.contains("ERR_NAME_NOT_RESOLVED") ->
+                                        "域名解析失败：DNS 被拦或网络异常，换网络重试"
+                                    desc.contains("ERR_TIMED_OUT") ->
+                                        "连接超时：网络到不了站点，换网络重试"
+                                    desc.contains("ERR_SSL") ->
+                                        "证书/HTTPS 握手失败：网络中间人拦截，换网络重试"
+                                    else -> "加载失败：$desc"
+                                }
                                 YLog.w("login", "WebView onReceivedError ${request?.url} code=${error?.errorCode} $desc")
+                                // 偶发的瞬时失败，自动重载一次；再失败就交给上面那两个手动入口
+                                if (!retried) {
+                                    retried = true
+                                    view?.postDelayed({ view.reload() }, 1200)
+                                }
                             }
 
                             override fun onReceivedHttpError(
@@ -341,6 +370,43 @@ fun LoginWebViewScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (loadError != null) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "用系统浏览器打开",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(spec.loginUrl))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                        YLog.i("login", "跳系统浏览器: ${spec.loginUrl}")
+                                    }.onFailure { YLog.w("login", "跳浏览器失败: ${it.message}") }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                        Text(
+                            "粘贴 Cookie 保存",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { pasteText = readCookie().orEmpty(); showPaste = true }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                    }
+                }
                 if (spec.note.isNotBlank()) {
                     Text(spec.note, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -381,6 +447,47 @@ fun LoginWebViewScreen(
                     )
                 }
             }
+        }
+
+        if (showPaste) {
+            AlertDialog(
+                onDismissRequest = { showPaste = false },
+                title = { Text("粘贴 ${spec.displayName} 的 Cookie") },
+                text = {
+                    Column {
+                        Text(
+                            "把浏览器里复制到的整段 Cookie 贴进来（形如 a=1; b=2; c=3），" +
+                                "会按 ${spec.cookieHost} 归到「${spec.displayName}」的登录态。",
+                            fontSize = 12.sp,
+                        )
+                        OutlinedTextField(
+                            value = pasteText,
+                            onValueChange = { pasteText = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 4,
+                            maxLines = 8,
+                            placeholder = { Text("a=1; b=2; …", fontSize = 12.sp) },
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val c = pasteText.trim()
+                        if (c.isBlank()) {
+                            savedHint = "粘贴内容是空的"
+                        } else {
+                            CookieStore.put(spec.cookieHost, c)
+                            savedHint = "已手写保存 Cookie ${c.length} 字符"
+                            YLog.i("login", "手动粘贴 Cookie 保存 ${spec.sourceId}: ${c.length} 字符")
+                            onCaptured(savedHint!!)
+                            showPaste = false
+                        }
+                    }) { Text("保存") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showPaste = false }) { Text("取消") }
+                },
+            )
         }
     }
 }

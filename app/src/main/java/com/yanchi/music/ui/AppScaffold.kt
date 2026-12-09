@@ -130,6 +130,24 @@ fun AppScaffold(
         history = PlayHistory.list(context)
     }
 
+    // 历史里没封面的条目（夸克分享包 / 电台 / 部分 CMS 站本来就不给图）在这里补一次：
+    // 补到就写回，补不到就保持空，列表用占位图标顶住，不再出现纯黑方块。
+    LaunchedEffect(history.size, history.take(10).joinToString("|") { "${it.id}:${it.coverUrl.orEmpty().take(24)}" }) {
+        val blanks = history.filter { it.coverUrl.isNullOrBlank() }.take(8)
+        if (blanks.isEmpty()) return@LaunchedEffect
+        var changed = false
+        blanks.forEach { s ->
+            val cover = runCatching {
+                com.yanchi.music.core.net.CoverResolver.resolve(context, s.title, s.artist)
+            }.getOrNull()
+            if (!cover.isNullOrBlank()) {
+                PlayHistory.updateCover(context, s.sourceId, s.id, cover)
+                changed = true
+            }
+        }
+        if (changed) history = PlayHistory.list(context)
+    }
+
     // 返回键只认两件事：覆盖层有没有东西，搜索页开没开。播放页与队列自己截住返回。
     BackHandler(enabled = overlays.isNotEmpty() || searchOpen || state.albumDetail != null || state.albumLoading || state.artistDetail != null || state.artistLoading) {
         when {

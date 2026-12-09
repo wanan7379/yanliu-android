@@ -70,12 +70,11 @@ object LoginSpecs {
         LoginSpec(
             sourceId = "netease",
             displayName = "网易云音乐",
-            // 桌面版首页在 WebView 里主体渲染不出来（实测白屏），换移动端 H5 登录页
+            // 桌面 UA + 移动 H5 登录页：m 页在桌面 UA 下也能出表单，桌面首页反而整片白
             loginUrl = "https://music.163.com/m/login",
             cookieHost = "https://music.163.com",
             requiredKeys = listOf("MUSIC_U"),
             note = "网页版扫码/手机号登录，取 MUSIC_U；登录后黑胶/VIP 曲目和更高码率才拿得到",
-            desktopUa = false,
             optional = true,
         ),
         LoginSpec(
