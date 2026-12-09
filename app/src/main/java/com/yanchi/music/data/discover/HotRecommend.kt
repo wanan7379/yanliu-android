@@ -1,5 +1,6 @@
 package com.yanchi.music.data.discover
 
+import android.content.Context
 import com.yanchi.music.core.network.Http
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -10,6 +11,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
@@ -84,4 +87,60 @@ object HotRecommend {
     }
 
     private fun JsonObject.str(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
+
+    // ---- 本地缓存：拿到过一次就存两小时，过期才重新拉；下拉刷新强制跳过 ----
+
+    private const val PREF = "yanting_discover"
+    private const val KEY_JSON = "cards"
+    private const val KEY_TS = "cards_ts"
+    private const val TTL_MS = 2 * 60 * 60 * 1000L
+
+    /** 只读：两小时内有效才返回，过期的旧数据不再拿来顶（用户要的是「过期就刷新」） */
+    fun cached(context: Context): List<Card>? {
+        val pref = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val ts = pref.getLong(KEY_TS, 0L)
+        if (ts <= 0L || System.currentTimeMillis() - ts > TTL_MS) return null
+        val raw = pref.getString(KEY_JSON, null) ?: return null
+        return decode(raw)
+    }
+
+    fun save(context: Context, cards: List<Card>) {
+        if (cards.isEmpty()) return
+        val arr = JSONArray()
+        cards.forEach { c ->
+            arr.put(
+                JSONObject().apply {
+                    put("title", c.title)
+                    put("subtitle", c.subtitle)
+                    put("keyword", c.keyword)
+                    put("coverUrl", c.coverUrl ?: "")
+                    put("heat", c.heat)
+                }
+            )
+        }
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putString(KEY_JSON, arr.toString())
+            .putLong(KEY_TS, System.currentTimeMillis())
+            .apply()
+    }
+
+    private fun decode(raw: String): List<Card>? = runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val title = o.optString("title")
+                if (title.isBlank()) continue
+                add(
+                    Card(
+                        title = title,
+                        subtitle = o.optString("subtitle"),
+                        keyword = o.optString("keyword").ifBlank { title },
+                        coverUrl = o.optString("coverUrl").takeIf { it.startsWith("http") },
+                        heat = o.optLong("heat"),
+                    )
+                )
+            }
+        }.takeIf { it.isNotEmpty() }
+    }.getOrNull()
 }

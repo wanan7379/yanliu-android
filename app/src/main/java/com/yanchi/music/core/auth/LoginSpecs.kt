@@ -104,6 +104,16 @@ object LoginSpecs {
             note = "扫码登录取 SESSDATA；登录后 1080P 音轨/大会员音频才拿得到",
             optional = true,
         ),
+        LoginSpec(
+            sourceId = "qq",
+            displayName = "QQ音乐",
+            loginUrl = "https://y.qq.com/",
+            cookieHost = "https://y.qq.com",
+            requiredKeys = listOf("qm_keyst", "qqmusic_key", "uin"),
+            note = "搜索不用登录也能搜（官方 soso 接口），但取流必须登录：" +
+                "官方 vkey 接口无登录态实测一律 500003/860100005。登录后取 qm_keyst 与 uin",
+            optional = true,
+        ),
     )
 
     fun byId(id: String): LoginSpec? = all.firstOrNull { it.sourceId == id }

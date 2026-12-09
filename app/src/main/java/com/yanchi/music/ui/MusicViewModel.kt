@@ -123,6 +123,10 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         com.yanchi.music.data.source.gequsic.GequkeSource(),
         com.yanchi.music.data.source.gequsic.GequhaiSource(),
         com.yanchi.music.data.source.xiageba.XiagebaSource(),
+        // 0.13.0：三个原清单里「卡住」的源，按实测通的路径接回来
+        com.yanchi.music.data.source.kugou.KugouSource(),
+        com.yanchi.music.data.source.yinyueku.YinyuekuSource(),
+        com.yanchi.music.data.source.qq.QQSource(),
     ).also { list ->
         list.forEach { SourceRegistry.register(it) }
         // 本地源只用于解析本地曲目，不参与在线跨源搜索
@@ -578,7 +582,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             // 下次进「最近播放」也不用再解析一遍。补不到就保持空，界面走占位图。
             var matched = matchedRaw
             if (matched.coverUrl.isNullOrBlank()) {
-                val filled = runCatching {
+                // 先问曲目自己那个源（音乐库这类要按 pic_id 现取），它给不出再借用网易云搜索
+                val own = runCatching {
+                    SourceRegistry.byId(matched.sourceId)?.cover(matched)
+                }.getOrNull()
+                val filled = own ?: runCatching {
                     com.yanchi.music.core.net.CoverResolver.resolve(ctx, matched.title, matched.artist)
                 }.getOrNull()
                 if (!filled.isNullOrBlank()) {

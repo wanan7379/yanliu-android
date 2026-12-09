@@ -30,7 +30,10 @@ import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SentimentSatisfied
 import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import com.yanchi.music.ui.theme.Palette
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,11 +50,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.source.SourceRegistry
 
@@ -66,25 +72,67 @@ fun DiscoverScreen(
     onPickWord: (String) -> Unit,
     onPlay: (Song) -> Unit,
 ) {
-    var cards by remember { mutableStateOf(RECOMMEND) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // 不摆默认卡片了：没有真实数据就先给加载态，两小时缓存过期自动重拉
+    var cards by remember { mutableStateOf<List<RecommendItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf<String?>(null) }
+
+    fun applyLive(list: List<com.yanchi.music.data.discover.HotRecommend.Card>) {
+        cards = list.mapIndexed { i, c ->
+            RecommendItem(
+                title = c.title,
+                subtitle = c.subtitle,
+                keyword = c.keyword,
+                colors = CARD_COLORS[i % CARD_COLORS.size],
+                icon = CARD_ICONS[i % CARD_ICONS.size],
+                artist = false,
+                coverUrl = c.coverUrl,
+            )
+        }
+        failed = null
+    }
+
     LaunchedEffect(Unit) {
+        com.yanchi.music.data.discover.HotRecommend.cached(context)?.let {
+            applyLive(it)
+            return@LaunchedEffect
+        }
+        loading = true
         val live = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             com.yanchi.music.data.discover.HotRecommend.load()
         }
-        if (!live.isNullOrEmpty()) {
-            cards = live.mapIndexed { i, c ->
-                RecommendItem(
-                    title = c.title,
-                    subtitle = c.subtitle,
-                    keyword = c.keyword,
-                    colors = CARD_COLORS[i % CARD_COLORS.size],
-                    icon = CARD_ICONS[i % CARD_ICONS.size],
-                    artist = false,
-                    coverUrl = c.coverUrl,
-                )
-            }
+        loading = false
+        if (live.isNullOrEmpty()) {
+            failed = "推荐没拉下来，检查网络或音源登录态"
+        } else {
+            com.yanchi.music.data.discover.HotRecommend.save(context, live)
+            applyLive(live)
         }
     }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            scope.launch {
+                val live = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.yanchi.music.data.discover.HotRecommend.load()
+                }
+                refreshing = false
+                if (live.isNullOrEmpty()) {
+                    failed = if (cards.isEmpty()) "推荐没拉下来，检查网络或音源登录态" else "刷新失败，仍显示上次的推荐"
+                } else {
+                    com.yanchi.music.data.discover.HotRecommend.save(context, live)
+                    applyLive(live)
+                }
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -141,8 +189,45 @@ fun DiscoverScreen(
         }
 
         // 双列卡片：奇数行左侧多一张，用两两成行的 Row 摆。
-        // 分类来自网易云 hottags 的真实热门标签 + 各标签下最热歌单，不写死；
-        // 拉不到才退回内置这套。
+        // 分类来自网易云 hottags 的真实热门标签 + 各标签下最热歌单，不写死。
+        // 没有数据时不摆假卡：加载中转圈，失败给一句人话 + 下拉提示。
+        if (cards.isEmpty()) {
+            item {
+                Box(
+                    Modifier.fillMaxWidth().height(180.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (loading) {
+                            CircularProgressIndicator(
+                                color = Palette.Amber,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(26.dp),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "正在取今日推荐…",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Text(
+                                failed ?: "还没有推荐数据",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "下拉刷新一次",
+                                fontSize = 12.sp,
+                                color = Palette.Amber,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         items(cards.chunked(2)) { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { card ->
@@ -184,6 +269,7 @@ fun DiscoverScreen(
         }
 
     }
+    }
 }
 
 private val CARD_COLORS = listOf(
@@ -214,49 +300,6 @@ private data class RecommendItem(
     val artist: Boolean = false,
     /** 真实歌单封面；有就铺底，没有就用纯渐变 */
     val coverUrl: String? = null,
-)
-
-private val RECOMMEND = listOf(
-    RecommendItem(
-        "陈奕迅", "用旋律玩转情绪魔方", "陈奕迅",
-        listOf(Color(0xFF141013), Color(0xFF201A1C)), Icons.Rounded.Mic, artist = true,
-    ),
-    RecommendItem(
-        "薛之谦", "幽默与深情奇妙碰撞", "薛之谦",
-        listOf(Color(0xFF17120F), Color(0xFF241C17)), Icons.Rounded.Mic, artist = true,
-    ),
-    RecommendItem(
-        "热门DJ", "DJ 加伤感，开车巨带感", "热门DJ",
-        listOf(Color(0xFF121216), Color(0xFF1C1C22)), Icons.Rounded.GraphicEq,
-    ),
-    RecommendItem(
-        "民谣", "一把吉他，一个远方", "民谣",
-        listOf(Color(0xFF15151A), Color(0xFF1D1D22)), Icons.Rounded.MusicNote,
-    ),
-    RecommendItem(
-        "伤感EMO", "爱人的眼睛，是第八大洋", "伤感",
-        listOf(Color(0xFF171310), Color(0xFF231C18)), Icons.Rounded.SentimentSatisfied,
-    ),
-    RecommendItem(
-        "抖音爆火emo曲", "emo 天花板歌曲", "emo",
-        listOf(Color(0xFF18120E), Color(0xFF241B14)), Icons.Rounded.MusicNote,
-    ),
-    RecommendItem(
-        "伤感流行", "听完这些歌，就应该放下你", "伤感流行",
-        listOf(Color(0xFF1A110F), Color(0xFF261A17)), Icons.Rounded.MusicNote,
-    ),
-    RecommendItem(
-        "夜晚", "深夜独享的音乐静谧时光", "夜晚",
-        listOf(Color(0xFF121216), Color(0xFF1A1A1E)), Icons.Rounded.Nightlight,
-    ),
-    RecommendItem(
-        "KTV必点", "麦霸练歌房", "KTV",
-        listOf(Color(0xFF191010), Color(0xFF251818)), Icons.Rounded.Mic,
-    ),
-    RecommendItem(
-        "粤语经典", "旧日的歌，仍然动听", "粤语",
-        listOf(Color(0xFF1A1A1E), Color(0xFF1E1E22)), Icons.Rounded.MusicNote,
-    ),
 )
 
 @Composable

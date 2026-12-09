@@ -70,6 +70,8 @@ object SourceCatalog {
         "GequkeMusicClient", "GequhaiMusicClient", "XiagebaMusicClient",
         // 电台（0.10.0）：荔枝 FM 免登录可用，单独归到「电台」分类
         "LizhiMusicClient",
+        // 0.13.0：原清单里判定「卡住」的三个源，换实测能通的路径接回来
+        "KugouMusicClient", "YinyuekuMusicClient", "QQMusicClient",
     )
 
     /** client 名 → SourceRegistry 里的源 id，用来把「全清单」和本机真正注册的源对上 */
@@ -98,6 +100,9 @@ object SourceCatalog {
         "GequhaiMusicClient" to "gequhai",
         "XiagebaMusicClient" to "xiageba",
         "LizhiMusicClient" to "lizhi",
+        "KugouMusicClient" to "kugou",
+        "YinyuekuMusicClient" to "yinyueku",
+        "QQMusicClient" to "qq",
     )
 
     /**
@@ -108,14 +113,11 @@ object SourceCatalog {
         // 网盘分享站：搜索能出，取流要夸克网盘登录后的 Cookie
         "MGMP3MusicClient" to "本机域名级不可达(000)，未写解析器",
         "SgogoMusicClient" to "本机域名级不可达(000)，未写解析器",
-        // 签名 / 风控
-        "QQMusicClient" to "要 comm 签名与 uin Cookie，未登录拿不到流",
-        "KugouMusicClient" to "接口返回 err_code 30020 风控",
+        // 签名 / 风控 / 必须登录
         "SodaMusicClient" to "汽水接口要签名，抖音系登录必弹验证码",
-        "TwoT58MusicClient" to "2t58 本机 HTTPS 连不上，且要过人机验证",
-        "XMFWAVMusicClient" to "xmfwav 本机连不上",
+        "TwoT58MusicClient" to "本机 2t58 三个域名全 000（DNS 层不通），且要过人机验证",
+        "XMFWAVMusicClient" to "xmfwav 本机域名级不可达(000)",
         "JBSouMusicClient" to "要 mk_visit Cookie + 多站聚合解析",
-        "YinyuekuMusicClient" to "搜索接口返回空数组",
         "MyFreeMP3MusicClient" to "靠网易云 outer 链，等价于网易云源",
         "TuneHubMusicClient" to "中转 API 实测返回空数组",
         "XiaoBaiMusicClient" to "接口要人工过验证",

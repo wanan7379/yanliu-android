@@ -21,6 +21,12 @@ interface MusicSource {
 
     suspend fun lyric(song: Song): String?
 
+    /**
+     * 列表里没带封面的源（音乐库这类要按 pic_id 现问的），播放前来补一张。
+     * 默认 null，表示该源自己也不提供封面。
+     */
+    suspend fun cover(song: Song): String? = null
+
     /** 搜索结果缺时长时补一次（咪咕列表不带时长，得单独查详情）。不支持就返回 null */
     suspend fun enrichDuration(song: Song): Long? = null
 
