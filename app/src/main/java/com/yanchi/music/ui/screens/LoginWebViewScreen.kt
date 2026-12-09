@@ -917,7 +917,15 @@ fun LoginWebViewScreen(
                                 }
                                 seenHeaders.forEach { (k, v) -> TokenStore.put(spec.sourceId, "header", k, v) }
                                 savedHint = "已保存：Cookie ${cookie?.length ?: 0} 字符 · 存储 ${seenStorage.size} 项 · 头 ${seenHeaders.size} 项"
+                                // 只打键名不打值：要确认关键凭据到底落在 Cookie 还是 localStorage、
+                                // 叫什么名，后面的解析器才接得准（上一版只听「contains sid」会假命中）
+                                val cookieKeys = cookie?.split(';')?.map { it.trim().substringBefore('=').trim() }
+                                    ?.filter { it.isNotEmpty() }?.take(20) ?: emptyList()
+                                val storageKeys = seenStorage.keys.map { it.removePrefix("sess:") }.take(30)
                                 YLog.i("login", "${spec.sourceId} 保存成功: cookie=${cookie?.length ?: 0} storage=${seenStorage.size} headers=${seenHeaders.size} host=${spec.cookieHost}")
+                                YLog.i("login", "${spec.sourceId} cookieKeys=${cookieKeys.joinToString(",")}")
+                                YLog.i("login", "${spec.sourceId} storageKeys=${storageKeys.joinToString(",")}")
+                                YLog.i("login", "${spec.sourceId} 命中 required=${spec.requiredKeys.joinToString("/")} -> cookieHits=${hitKeys.joinToString(",")} storageHits=${storageHits.joinToString(",")}")
                                 onCaptured(savedHint!!)
                             }
                         }

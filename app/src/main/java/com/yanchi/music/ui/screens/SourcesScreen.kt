@@ -72,6 +72,15 @@ import com.yanchi.music.data.source.SourceRegistry
  * 登录后 Cookie 落到 CookieStore，源发起请求时按域名取。
  */
 @OptIn(ExperimentalLayoutApi::class)
+/** Cookie 命中关键键，或登录页捡到的 token 条目里就有这个键（精确到「# 之后那一段」） */
+private fun loggedIn(spec: com.yanchi.music.core.auth.LoginSpec): Boolean {
+    if (spec.requiredKeys.any { com.yanchi.music.core.auth.CookieStore.hasKey(spec.cookieHost, it) }) return true
+    return com.yanchi.music.core.auth.TokenStore.entriesOf(spec.sourceId).keys.any { entry ->
+        val name = entry.substringAfterLast('#')
+        spec.requiredKeys.any { name.equals(it, ignoreCase = true) || name.startsWith(it + "=") }
+    }
+}
+
 @Composable
 private fun CatalogChips(
     implementedProbe: Map<String, String>,
@@ -420,8 +429,7 @@ fun SourcesScreen(
                                         else -> {
                                             val spec = com.yanchi.music.core.auth.LoginSpecs.every
                                                 .firstOrNull { it.sourceId == src.id }
-                                            val logged = spec != null &&
-                                                spec.requiredKeys.any { CookieStore.hasKey(spec.cookieHost, it) }
+                                            val logged = spec != null && loggedIn(spec)
                                             when {
                                                 spec == null -> "在线 · 直链实时解析"
                                                 logged -> "已登录 · 直链实时解析"
@@ -564,9 +572,7 @@ private fun LoginGroup(
             // 没实现的源不能给个能点的登录页糊弄人：登进去也放不出声，等于空按钮。
             // 例外是 standalone（夸克网盘）：账号先落地，解析器接上就能直接用
             val impl = SourceRegistry.byId(spec.sourceId) != null || spec.standalone
-            val logged = remember(version, spec.sourceId) {
-                spec.requiredKeys.any { CookieStore.hasKey(spec.cookieHost, it) }
-            }
+            val logged = remember(version, spec.sourceId) { loggedIn(spec) }
             Row(
                 Modifier.fillMaxWidth()
                     .clickable(enabled = impl) { onOpenLogin(spec) }
