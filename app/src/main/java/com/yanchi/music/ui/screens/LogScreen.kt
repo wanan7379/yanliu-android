@@ -30,9 +30,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.widget.Toast
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +60,7 @@ fun LogScreen(onBack: () -> Unit) {
         }
     }
     val entries: List<LogEntry> = remember(tick) { YLog.entries().reversed() }
+    val context = LocalContext.current
 
     Column(
         modifier = Modifier
@@ -87,6 +90,29 @@ fun LogScreen(onBack: () -> Unit) {
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // 日志能复制出去，真机上不用再一张张截图
+            Text(
+                text = "复制",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        val text = YLog.dump()
+                        runCatching {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("砚听日志", text))
+                            Toast.makeText(context, "已复制 ${entries.size} 条日志", Toast.LENGTH_SHORT).show()
+                        }.onFailure {
+                            Toast.makeText(context, "复制失败：${it.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .background(MaterialTheme.colorScheme.primary)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+            Spacer(Modifier.size(8.dp))
             Text(
                 text = "清空",
                 fontSize = 12.sp,

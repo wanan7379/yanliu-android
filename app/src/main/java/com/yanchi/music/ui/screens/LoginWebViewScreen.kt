@@ -2,6 +2,9 @@ package com.yanchi.music.ui.screens
 
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
+import android.net.http.SslError
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -84,6 +87,8 @@ fun LoginWebViewScreen(
     // 页面自检：网页里到底是什么（标题、有没有密码框、有没有「登录」字样），
     // 用来区分「这是登录页」和「这是导流下载页」——WebView 内容不进 uiautomator，只能这样看
     var pageInfo by remember { mutableStateOf("页面加载中…") }
+    // 白屏 / 黑屏到底是「没网」「证书错」还是「页面自己空白」，写到界面上也写进日志
+    var loadError by remember { mutableStateOf<String?>(null) }
     var usingDesktop by remember(spec) { mutableStateOf(spec.desktopUa) }
 
     val seenHeaders = remember { ConcurrentHashMap<String, String>() }
@@ -211,6 +216,14 @@ fun LoginWebViewScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
+                    loadError?.let {
+                        Text(
+                            it,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                        )
+                    }
                 }
                 Box(
                     Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
@@ -266,8 +279,35 @@ fun LoginWebViewScreen(
                         // 给个近黑但不透明的底，切页时不会闪黑
                         setBackgroundColor(android.graphics.Color.parseColor("#0A0A0B"))
                         webViewClient = object : WebViewClient() {
+                            override fun onReceivedError(
+                                view: WebView?, request: WebResourceRequest?, error: WebResourceError?,
+                            ) {
+                                super.onReceivedError(view, request, error)
+                                val desc = error?.description?.toString() ?: "未知错误"
+                                loadError = "加载失败：$desc"
+                                YLog.w("login", "WebView onReceivedError ${request?.url} code=${error?.errorCode} $desc")
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView?, request: WebResourceRequest?, response: WebResourceResponse?,
+                            ) {
+                                super.onReceivedHttpError(view, request, response)
+                                loadError = "HTTP ${response?.statusCode} · ${request?.url?.path}"
+                                YLog.w("login", "WebView onReceivedHttpError ${response?.statusCode} ${request?.url}")
+                            }
+
+                            // 证书错默认就走取消，不 proceed：放过证书等于给中间人开门
+                            override fun onReceivedSslError(
+                                view: WebView?, handler: SslErrorHandler?, error: SslError?,
+                            ) {
+                                super.onReceivedSslError(view, handler, error)
+                                loadError = "SSL 证书校验失败 · ${error?.url.orEmpty().take(60)}"
+                                YLog.w("login", "WebView SSL 错误 primary=${error?.primaryError} url=${error?.url}")
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
+                                YLog.i("login", "页面加载完成: ${url?.take(90)}")
                                 refreshHit()
                                 scanStorage(view)
                                 probePage(view)

@@ -108,6 +108,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         com.yanchi.music.data.source.htqyy.HtqyySource(),
         com.yanchi.music.data.source.leedodo.LeedodoSource(),
         com.yanchi.music.data.source.kkws.KkwsSource(),
+        com.yanchi.music.data.source.heishan.HeishanSource(),
+        com.yanchi.music.data.source.fivesong.FivesongSource(),
+        com.yanchi.music.data.source.gequsic.GequkeSource(),
+        com.yanchi.music.data.source.gequsic.GequhaiSource(),
+        com.yanchi.music.data.source.xiageba.XiagebaSource(),
     ).also { list ->
         list.forEach { SourceRegistry.register(it) }
         // 本地源只用于解析本地曲目，不参与在线跨源搜索
