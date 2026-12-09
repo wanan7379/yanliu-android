@@ -65,6 +65,9 @@ object SourceCatalog {
         "FangpiMusicClient", "YinyuedaoMusicClient", "ITunesMusicClient",
         "HTQYYMusicClient", "LeedodoMusicClient",
         "BodianMusicClient", "FiveSingMusicClient", "QianqianMusicClient", "XimalayaMusicClient",
+        // 夸克网盘系（0.10.0）：搜索只是列表，点播才转存进「砚听音乐」目录
+        "KKWSMusicClient", "HeishanMusicClient", "FiveSongMusicClient",
+        "GequkeMusicClient", "GequhaiMusicClient", "XiagebaMusicClient",
     )
 
     /** client 名 → SourceRegistry 里的源 id，用来把「全清单」和本机真正注册的源对上 */
@@ -86,6 +89,12 @@ object SourceCatalog {
         "FiveSingMusicClient" to "fivesing",
         "QianqianMusicClient" to "qianqian",
         "XimalayaMusicClient" to "ximalaya",
+        "KKWSMusicClient" to "kkws",
+        "HeishanMusicClient" to "heishan",
+        "FiveSongMusicClient" to "fivesong_quark",
+        "GequkeMusicClient" to "gequke",
+        "GequhaiMusicClient" to "gequhai",
+        "XiagebaMusicClient" to "xiageba",
     )
 
     /**
@@ -94,14 +103,8 @@ object SourceCatalog {
      */
     val reasonOf: Map<String, String> = mapOf(
         // 网盘分享站：搜索能出，取流要夸克网盘登录后的 Cookie
-        "KKWSMusicClient" to "网盘站，取流要夸克账号",
-        "HeishanMusicClient" to "网盘站，取流要夸克账号",
-        "FiveSongMusicClient" to "网盘站，取流要夸克账号",
-        "MGMP3MusicClient" to "网盘站，取流要夸克账号",
-        "SgogoMusicClient" to "网盘站，取流要夸克账号",
-        "GequkeMusicClient" to "网盘站，取流要夸克账号",
-        "GequhaiMusicClient" to "网盘站，取流要夸克账号",
-        "XiagebaMusicClient" to "网盘站，取流要夸克账号",
+        "MGMP3MusicClient" to "本机域名级不可达(000)，未写解析器",
+        "SgogoMusicClient" to "本机域名级不可达(000)，未写解析器",
         // 签名 / 风控
         "QQMusicClient" to "要 comm 签名与 uin Cookie，未登录拿不到流",
         "KugouMusicClient" to "接口返回 err_code 30020 风控",
