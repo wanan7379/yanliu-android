@@ -224,17 +224,29 @@ fun PlayerScreen(
                         color = PlayerPalette.TextTertiary,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     )
-                    // 音质菜单要跟「这个源真能做到什么」对齐：不支持的直接置灰不可点，
-                    // 需要登录才能拿的高音质在档位后标平台名，别让人点完才发现拿不到
+                    // 音质菜单只列「这个源真能给出」的档位。
+                    // 原来把不支持的档位也排出来、还打了个勾：源明明给不了臻音，
+                    // 勾却停在臻音上，菜单和实际播放自相矛盾（用户截图那一屏）。
                     val srcId = song.sourceId
-                    Quality.fallbackChain.forEach { q ->
-                        val supported = com.yanchi.music.core.source.QualityGate.isSupported(srcId, q)
+                    val supportedList = Quality.fallbackChain.filter {
+                        com.yanchi.music.core.source.QualityGate.isSupported(srcId, it)
+                    }
+                    if (supportedList.size <= 1) {
+                        Text(
+                            text = "该源只支持 ${supportedList.firstOrNull()?.label ?: "标准"}",
+                            fontSize = 11.sp,
+                            color = PlayerPalette.TextTertiary,
+                            modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp),
+                        )
+                    }
+                    supportedList.forEach { q ->
                         val needSpec = com.yanchi.music.core.source.QualityGate.loginSpecNeeded(srcId, q)
-                        val isCurrent = q == (selectedQuality ?: quality)
+                        // 勾打在「实际生效」的那一档上，不是用户点过的那一档
+                        val isCurrent = q == (quality ?: selectedQuality)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = supported) {
+                                .clickable {
                                     qualityPicker = false
                                     onSelectQuality(q)
                                 }
@@ -245,24 +257,13 @@ fun PlayerScreen(
                                 q.label,
                                 fontSize = 15.sp,
                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                color = when {
-                                    !supported -> PlayerPalette.TextTertiary.copy(alpha = 0.45f)
-                                    isCurrent -> Palette.Amber
-                                    else -> PlayerPalette.TextPrimary
-                                },
+                                color = if (isCurrent) Palette.Amber else PlayerPalette.TextPrimary,
                             )
                             if (needSpec != null) {
                                 Text(
                                     text = "需登录${needSpec.displayName}",
                                     fontSize = 10.sp,
                                     color = Palette.Amber.copy(alpha = 0.8f),
-                                    modifier = Modifier.padding(start = 6.dp),
-                                )
-                            } else if (!supported) {
-                                Text(
-                                    text = "该源不支持",
-                                    fontSize = 10.sp,
-                                    color = PlayerPalette.TextTertiary,
                                     modifier = Modifier.padding(start = 6.dp),
                                 )
                             }

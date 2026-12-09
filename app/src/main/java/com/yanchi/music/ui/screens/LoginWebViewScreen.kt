@@ -284,6 +284,42 @@ fun LoginWebViewScreen(
     }
 
     /**
+     * 直接在页面里点「登录」。
+     *
+     * 咪咕 v5 的登录按钮是 div.login + onClick，点了由它自己的 auth SDK 在
+     * #login-content 里挂一个登录浮层（we.config withCookie:true）。
+     * 但整页按 PC 版排版后会被缩放塞进手机宽，那个按钮在屏幕上只剩二十来像素，
+     * 手指基本踩不准——所以这里不走触摸，直接调它的 click()。
+     */
+    fun tapPageLogin(view: WebView?) {
+        val target = view ?: return
+        target.evaluateJavascript(
+            "(function(){try{" +
+                "var probe=[document.querySelector('.right-login .login')," +
+                "document.querySelector('div.login'),document.querySelector('.login')];" +
+                "for(var i=0;i<probe.length;i++){if(probe[i]){probe[i].click();return 'clicked .login';}}" +
+                "var els=[].slice.call(document.querySelectorAll('a,button,div,span'));" +
+                "for(var j=0;j<els.length;j++){var e=els[j];var t=(e.textContent||'').trim();" +
+                "if((t==='登录'||t==='立即登录'||t==='登陆')&&e.offsetHeight>0){e.click();return 'clicked '+t;}}" +
+                "return '没找到登录按钮';}catch(e){return 'ERR '+e;}})()",
+        ) { r ->
+            val msg = r?.removeSurrounding("\"")
+            YLog.i("login", "页面内登录：${msg ?: "?"}")
+            // 点完再看一眼浮层到底有没有真的挂出来：
+            // 点了没浮层 = SDK 渲染失败；有浮层 = 只是之前手指没踩准
+            target.postDelayed({
+                target.evaluateJavascript(
+                    "(function(){try{var c=document.querySelector('.login-container');" +
+                        "return c?('浮层已出现 h='+c.offsetHeight+' 子节点='+c.childElementCount):'没有浮层';" +
+                        "}catch(e){return 'ERR '+e;}})()",
+                ) { rr ->
+                    YLog.i("login", "登录浮层自检：${rr?.removeSurrounding("\"") ?: "?"}")
+                }
+            }, 1200)
+        }
+    }
+
+    /**
      * 内容在 DOM 里、样式表也生效，但页面高度是 0、屏幕全黑——这时候唯一有用的信息
      * 是「屏幕中央那个像素到底属于谁」。elementFromPoint 会把命中的元素连同它的
      * opacity / visibility / 背景色一起交出来：#app 里的容器被某个 0 高 flex 撑不住，
@@ -725,6 +761,28 @@ fun LoginWebViewScreen(
                 }
                 if (spec.note.isNotBlank()) {
                     Text(spec.note, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // 桌面版式页面被缩放后，「登录」按钮在屏幕上只剩二十来像素，手指踩不准。
+                // 这个入口直接调它自己的 click()，不依赖触摸坐标。
+                if (spec.scaleToFit) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable {
+                                YLog.i("login", "手动触发页面内登录按钮")
+                                tapPageLogin(webView)
+                            }
+                            .padding(vertical = 9.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "页面内点登录（页面里点不出登录框就用这个）",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
                 }
                 Text(
                     savedHint ?: if (signedIn())

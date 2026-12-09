@@ -75,29 +75,6 @@ fun ArtistScreen(
     var briefExpanded by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        // 头图：封面铺满上方 340dp，底部渐隐到背景色，名字压在图上——汽水的做法
-        if (detail?.coverUrl != null) {
-            AsyncImage(
-                model = detail.coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().height(380.dp),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(380.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.15f),
-                            Color.Black.copy(alpha = 0.55f),
-                            MaterialTheme.colorScheme.background,
-                        ),
-                    ),
-                ),
-        )
 
         if (loading && detail == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -122,44 +99,73 @@ fun ArtistScreen(
                 modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
                 contentPadding = PaddingValues(bottom = 96.dp),
             ) {
-                item(key = "__head_space") { Spacer(Modifier.height(196.dp)) }
-
-                item(key = "__name") {
-                    Column(Modifier.padding(horizontal = 20.dp)) {
-                        Text(
-                            text = detail.name,
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "热门 ${detail.songCount} 首 · ${detail.albumCount} 张专辑",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                // 头图必须是列表的第一项，不能当固定背景层：
+                // 固定层会原地不动，列表往上滚时内容压在图上、图片从行缝里透出来，
+                // 标题还会在半透明的图上留一层残影（用户截图里就是这个）。
+                item(key = "__head") {
+                    Box(Modifier.fillMaxWidth().height(380.dp)) {
+                        if (detail.coverUrl != null) {
+                            AsyncImage(
+                                model = detail.coverUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
                             )
-                            if (detail.alias.isNotBlank()) {
+                        } else {
+                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant))
+                        }
+                        // 压暗到底，名字才敢用白字；原来用 onBackground 的深色字压在图上，
+                        // 深色对深色等于看不见
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.20f),
+                                        Color.Black.copy(alpha = 0.55f),
+                                        Color.Black.copy(alpha = 0.88f),
+                                    ),
+                                ),
+                            ),
+                        )
+                        Column(
+                            Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp)
+                                .padding(bottom = 14.dp),
+                        ) {
+                            Text(
+                                text = detail.name,
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = " · ${detail.alias}",
+                                    text = "热门 ${detail.songCount} 首 · ${detail.albumCount} 张专辑",
                                     fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    color = Color.White.copy(alpha = 0.72f),
+                                )
+                                if (detail.alias.isNotBlank()) {
+                                    Text(
+                                        text = " · ${detail.alias}",
+                                        fontSize = 12.sp,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (detail.brief.isNotBlank()) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = detail.brief,
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    maxLines = if (briefExpanded) 3 else 2,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clickable { briefExpanded = !briefExpanded },
                                 )
                             }
-                        }
-                        if (detail.brief.isNotBlank()) {
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = detail.brief,
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
-                                maxLines = if (briefExpanded) 12 else 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable { briefExpanded = !briefExpanded },
-                            )
                         }
                     }
                 }
@@ -281,9 +287,11 @@ fun ArtistScreen(
         // 返回键浮在头图上，滚动时也一直在
         IconButton(
             onClick = onBack,
-            modifier = Modifier.statusBarsPadding().padding(start = 6.dp, top = 4.dp).size(40.dp),
+            modifier = Modifier.statusBarsPadding().padding(start = 10.dp, top = 8.dp).size(38.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(Color.Black.copy(alpha = 0.38f)),
         ) {
-            Icon(Icons.Rounded.ArrowBack, "返回", tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(22.dp))
+            Icon(Icons.Rounded.ArrowBack, "返回", tint = Color.White, modifier = Modifier.size(22.dp))
         }
     }
 }
