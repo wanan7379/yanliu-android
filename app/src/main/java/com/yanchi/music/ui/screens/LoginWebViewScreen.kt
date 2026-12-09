@@ -98,6 +98,8 @@ fun LoginWebViewScreen(
     // 页面自检：网页里到底是什么（标题、有没有密码框、有没有「登录」字样），
     // 用来区分「这是登录页」和「这是导流下载页」——WebView 内容不进 uiautomator，只能这样看
     var pageInfo by remember { mutableStateOf("页面加载中…") }
+    // 上一次打过的版面指纹，避免每 2.5 秒重复刷同一条日志
+    var lastProbeLine by remember { mutableStateOf("") }
     // 白屏 / 黑屏到底是「没网」「证书错」还是「页面自己空白」，写到界面上也写进日志
     var loadError by remember { mutableStateOf<String?>(null) }
     // UA 记住上次用过的那个：每个源单独记，没记过才用 spec 的默认（默认桌面）。
@@ -167,9 +169,12 @@ fun LoginWebViewScreen(
                 "var col=getComputedStyle(document.body).color;" +
                 "var app=document.querySelector('#app')||document.body.firstElementChild;" +
                 "var appBox=app?(app.offsetWidth+'x'+app.offsetHeight):'无';" +
-                "return t+'|'+pwd+'|'+(hasLogin?1:0)+'|'+w+'x'+h+'|'+sh+'|'+bg+'|'+ov+'|'" +
-                "+txt.replace(/\\s+/g,' ').slice(0,60)+'|'+sheets+'|'+rules+'|'+col+'|'+appBox+'|'+sw+" +
-                "+'|'+links.length+'|'+dead+'|'+appKids;" +
+                // 这里必须用数组 join 拼结果：以前是逐段 '+\'|\'+' 相接，
+                // 跨 Kotlin 字符串拼接时多出一个 +，JS 里成了 sw++'|' 这种语法错，
+                // 脚本每次注入都报 Uncaught SyntaxError，诊断数据一直拿不到
+                "return [t,pwd,(hasLogin?1:0),w+'x'+h,sh,bg,ov," +
+                "txt.replace(/\\s+/g,' ').slice(0,60),sheets,rules,col,appBox,sw," +
+                "links.length,dead,appKids].join('|');" +
                 "}catch(e){return 'ERR '+e;}})()"
         ) { raw ->
             val clean = raw?.removeSurrounding("\"")
@@ -193,14 +198,16 @@ fun LoginWebViewScreen(
                 val appKids = parts.getOrNull(15)?.toIntOrNull() ?: -1
                 // 横向溢出是「PC 页面塞进窄视口」的铁证：内容宽度远超视口，眼睛看到的是左侧空白
                 val overflow = pageW > 0 && pageW > (viewport.substringBefore('x').toIntOrNull() ?: 0) * 2
-                YLog.i(
-                    "login",
-                    "版面：视口 $viewport 页宽 $pageW 页高 $pageH 底色 $bg 全屏层 $overlays " +
+                val line = "版面：视口 $viewport 页宽 $pageW 页高 $pageH 底色 $bg 全屏层 $overlays " +
                         "样式表 $sheets 条/$rules 规则 字色 $bodyColor 主容器 $appBox" +
                         (if (overflow) " 【横向溢出】" else "") +
                         " 样式链接 $linkCount 条/未生效 $deadLinks 条 #app 子节点 $appKids" +
-                        " 文本 ${parts[7]}",
-                )
+                        " 文本 ${parts[7]}"
+                // 每 2.5 秒都会探一次，页面没变就别把同一条刷满日志
+                if (line != lastProbeLine) {
+                    lastProbeLine = line
+                    YLog.i("login", line)
+                }
                 pageInfo = buildString {
                     append(parts[0].ifBlank { "（无标题）" })
                     if (pwd > 0) append(" · 有密码框")
