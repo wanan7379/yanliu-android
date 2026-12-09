@@ -495,8 +495,10 @@ fun SourcesScreen(
         Text("全清单对照 · ${SourceCatalog.all.size} 个", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onBackground)
         Spacer(Modifier.height(4.dp))
+        val groupCount = SourceCatalog.all.groupBy { it.group }
+            .entries.joinToString(" + ") { "${it.key} ${it.value.size}" }
         Text(
-            "对齐 musicdl 2.14.2：平台 28 + 聚站 19 + 其他 10。能直接搜能播 $ready 个，" +
+            "对齐 musicdl 2.14.2：$groupCount。能直接搜能播 $ready 个，" +
                 "另外 $blocked 个每一条都写明了卡在哪：$rest 个待重测。",
             fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

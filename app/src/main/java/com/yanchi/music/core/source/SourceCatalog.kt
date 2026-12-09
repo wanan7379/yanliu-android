@@ -40,11 +40,8 @@ object SourceCatalog {
         Entry("KKWSMusicClient", "kkws", "聚合", null),
         Entry("HeishanMusicClient", "黑山", "聚合", null),
         Entry("HTQYYMusicClient", "好听音乐", "聚合", null),
-        Entry("TwoT58MusicClient", "2t58", "聚合", null),
         Entry("YinyuekuMusicClient", "音乐库", "聚合", null),
-        Entry("MGMP3MusicClient", "MGMP3", "聚合", null),
         Entry("LeedodoMusicClient", "乐多多", "聚合", null),
-        Entry("SgogoMusicClient", "sgogo", "聚合", null),
         Entry("XMFWAVMusicClient", "xmfwav", "聚合", null),
         Entry("JBSouMusicClient", "JBSou", "聚合", null),
         // 音频/其他 10
@@ -54,8 +51,6 @@ object SourceCatalog {
         Entry("QingtingMusicClient", "蜻蜓FM", "其他", "https://www.qingting.fm"),
         Entry("LRTSMusicClient", "懒人听书", "其他", null),
         Entry("TuneHubMusicClient", "TuneHub", "其他", null),
-        Entry("MyFreeMP3MusicClient", "MyFreeMP3", "其他", null),
-        Entry("XiaoBaiMusicClient", "小白音乐", "其他", null),
     )
 
     /** 已在本 App 里实现、能直接搜能播的源（对应 REGISTERED_MODULES 里的类名） */
@@ -70,6 +65,10 @@ object SourceCatalog {
         "GequkeMusicClient", "GequhaiMusicClient", "XiagebaMusicClient",
         // 电台（0.10.0）：荔枝 FM 免登录可用，单独归到「电台」分类
         "LizhiMusicClient",
+        // 0.13.26：原来判「不可达/要解析器」的两个，按实际结构接回来
+        // xmfwav：搜索页 /src/<词>，详情页 APlayer 里写着 .ogg 直链
+        // JBSou：先取 mk_visit Cookie，再 POST / 搜索，api.php 302 到 mp3
+        "XMFWAVMusicClient", "JBSouMusicClient",
         // 0.13.0：原清单里判定「卡住」的三个源，换实测能通的路径接回来
         "KugouMusicClient", "YinyuekuMusicClient", "QQMusicClient",
     )
@@ -100,27 +99,25 @@ object SourceCatalog {
         "GequhaiMusicClient" to "gequhai",
         "XiagebaMusicClient" to "xiageba",
         "LizhiMusicClient" to "lizhi",
+        "XMFWAVMusicClient" to "xmfwav",
+        "JBSouMusicClient" to "jbsou",
         "KugouMusicClient" to "kugou",
         "YinyuekuMusicClient" to "yinyueku",
         "QQMusicClient" to "qq",
     )
 
     /**
-     * 没接入的 44 个源，每一个的拦路虎都是实测过的，不是猜的：
+     * 没接入的源，每一个的拦路虎都是实测过的，不是猜的：
+     * 0.13.26 移除了 5 个：MyFreeMP3（网易云 outer 链代理，接了等于多一个网易云马甲，无增量）、
+     * MGMP3 / sgogo（Cloudflare 盾 / 空首页，连详情页都拿不到）、2t58（三个域名全 000，且要过人机验证）、
+     * 小白音乐（接口要人工过验证）。
      * 取流要夸克网盘 Cookie / 要 OAuth 或付费 token / 官方 API 已停用 / 本机连不上。
      */
     val reasonOf: Map<String, String> = mapOf(
         // 网盘分享站：搜索能出，取流要夸克网盘登录后的 Cookie
-        "MGMP3MusicClient" to "本机域名级不可达(000)，未写解析器",
-        "SgogoMusicClient" to "本机域名级不可达(000)，未写解析器",
         // 签名 / 风控 / 必须登录
         "SodaMusicClient" to "汽水接口要签名，抖音系登录必弹验证码",
-        "TwoT58MusicClient" to "本机 2t58 三个域名全 000（DNS 层不通），且要过人机验证",
-        "XMFWAVMusicClient" to "xmfwav 本机域名级不可达(000)",
-        "JBSouMusicClient" to "要 mk_visit Cookie + 多站聚合解析",
-        "MyFreeMP3MusicClient" to "靠网易云 outer 链，等价于网易云源",
         "TuneHubMusicClient" to "中转 API 实测返回空数组",
-        "XiaoBaiMusicClient" to "接口要人工过验证",
         "QingtingMusicClient" to "电台；接口要 qingting_id + access_token，未登录用不了",
         "LRTSMusicClient" to "有声书；搜索接口实测返回 485「需要登录」",
     )

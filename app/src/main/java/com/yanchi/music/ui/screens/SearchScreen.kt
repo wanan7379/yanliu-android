@@ -440,8 +440,8 @@ private fun SearchIdle(
             Text(
                 text = when {
                     hot == null -> "正在拉"
-                    hot?.live == true -> "B 站热搜"
-                    else -> "常用歌名"
+                    hot?.from.isNullOrBlank() -> "没取到"
+                    else -> hot?.from.orEmpty()
                 },
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),

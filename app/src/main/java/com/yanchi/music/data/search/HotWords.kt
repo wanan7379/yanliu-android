@@ -10,68 +10,100 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
+import java.util.concurrent.TimeUnit
 
 /**
- * 搜索页的「热门搜索」。
+ * 搜索页的「热门搜索」。都不写死，两级：
  *
- * 以前是写死的 10 个词（HOT_WORDS），半年过去还是那几个，等于摆设。
- * 这里改吃 B 站搜索广场：
- *   GET https://api.bilibili.com/x/web-interface/search/square?limit=10
- * 实测 2026-12-10 免登录 200，返回当天真实热搜（第一条是「英国明年实施未成年人社媒禁令」），
- * 带 referer 才给数据，不带会被拦。
+ *  1) 网易云热搜榜 GET https://music.163.com/api/search/hot?type=1
+ *     实测 2026-12-10 免登录 200，返回 result.hots[10]，每项 first 就是搜索词
+ *     （当天是「我不难过 / 谢谢一辈子 / Top Barry / 我好想你 …」），带 Referer 才给数据。
+ *     它是榜单、不是联想词，最贴合这个位置。
+ *  2) 兜底：小蜜蜂音乐网首页的「本周热门搜索」https://www.xmfwav.com/
+ *     页面里一批 `<a href="/src/xxx" class="srckeytagN">词</a>`，也是真实曲库热词。
  *
- * 只有这一处来源、且没有更稳的备选，所以拿不到就退回 [fallback]，
- * 页面上会显示「热词没拉到，先按这些看」，不假装是实时榜单。
+ * 两级都拿不到时返回空，页面直接说「热词没取到」，不再摆一份假榜单。
  */
 object HotWords {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    /** 上一次成功拉到的词，进程内复用，避免每开一次搜索页都打一次网络 */
+    /** 进程内缓存，避免每开一次搜索页打一次网络 */
     @Volatile
     private var cache: List<String> = emptyList()
 
-    val fallback = listOf(
-        "晴天", "海阔天空", "起风了", "夜曲", "富士山下",
-        "七里香", "稻香", "告白气球", "小幸运", "平凡之路",
+    @Volatile
+    private var cacheFrom: String = ""
+
+    data class Result(
+        val words: List<String>,
+        /** 这一份从哪来：B 站热搜 / 小蜜蜂热榜 / 空 */
+        val from: String = "",
     )
 
-    /** true 表示这次拿的是真实热搜榜；false 表示走兜底 */
-    data class Result(val words: List<String>, val live: Boolean)
-
     suspend fun load(force: Boolean = false): Result = withContext(Dispatchers.IO) {
-        if (!force && cache.isNotEmpty()) return@withContext Result(cache, true)
-        val words = runCatching { fetchBilibili() }.getOrElse { e ->
-            YLog.w("hotwords", "B 站热搜没拿到: ${e.message}")
+        if (!force && cache.isNotEmpty()) return@withContext Result(cache, cacheFrom)
+
+        val nc = runCatching { fetchNetease() }.getOrElse {
+            YLog.w("hotwords", "网易云热搜没拿到: ${it.message}")
             emptyList()
         }
-        if (words.size >= 6) {
-            cache = words
-            YLog.i("hotwords", "热搜 ${words.size} 条: ${words.joinToString("/")}")
-            Result(words, true)
-        } else {
-            Result(fallback, false)
+        if (nc.size >= 6) return@withContext save(nc, "网易云热搜")
+
+        val xmf = runCatching { fetchXmfwav() }.getOrElse {
+            YLog.w("hotwords", "小蜜蜂热榜没拿到: ${it.message}")
+            emptyList()
         }
+        if (xmf.size >= 6) return@withContext save(xmf, "小蜜蜂热榜")
+
+        YLog.w("hotwords", "两个热词来源都没拿到")
+        Result(emptyList(), "")
     }
 
-    private fun fetchBilibili(): List<String> {
-        val req = Request.Builder()
-            .url("https://api.bilibili.com/x/web-interface/search/square?limit=10")
+    private fun save(words: List<String>, from: String): Result {
+        cache = words
+        cacheFrom = from
+        YLog.i("hotwords", "$from ${words.size} 条: ${words.joinToString("/")}")
+        return Result(words, from)
+    }
+
+    private fun get(url: String, referer: String): String {
+        val req = Request.Builder().url(url)
             .header("User-Agent", Http.UA)
-            .header("Referer", "https://www.bilibili.com/")
-            .header("Accept", "application/json, text/plain, */*")
+            .header("Referer", referer)
+            .header("Accept", "text/html,application/json,*/*")
+            .header("Accept-Language", "zh-CN,zh;q=0.9")
             .build()
-        return Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-            val body = resp.body.string()
-            val root = json.parseToJsonElement(body).jsonObject
-            if (root["code"]?.jsonPrimitive?.contentOrNull != "0") {
-                error("code=${root["code"]}")
+        Http.rawClient.newBuilder()
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+            .newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                return resp.body.string()
             }
-            val list = root["data"]?.jsonObject?.get("trending")?.jsonObject?.get("list")?.jsonArray
-                ?: return emptyList()
-            list.mapNotNull { it.jsonObject["keyword"]?.jsonPrimitive?.contentOrNull?.trim() }
-                .filter { it.isNotBlank() }
-        }
+    }
+
+    private fun fetchNetease(): List<String> {
+        val root = json.parseToJsonElement(
+            get("https://music.163.com/api/search/hot?type=1", "https://music.163.com/")
+        ).jsonObject
+        if (root["code"]?.jsonPrimitive?.contentOrNull != "200") error("code=${root["code"]}")
+        val hots = root["result"]?.jsonObject?.get("hots")?.jsonArray ?: return emptyList()
+        return hots.mapNotNull { it.jsonObject["first"]?.jsonPrimitive?.contentOrNull?.trim() }
+            .filter { it.isNotBlank() }
+    }
+
+    /** 小蜜蜂音乐网：只切「本周热门搜索」这块，别把别处热词混进来 */
+    private fun fetchXmfwav(): List<String> {
+        val html = get("https://www.xmfwav.com/", "https://www.xmfwav.com/")
+        val start = html.indexOf("本周热门搜索").takeIf { it >= 0 } ?: 0
+        val end = html.indexOf("最近更新", start).takeIf { it > start } ?: html.length
+        val block = html.substring(start, end)
+        val re = Regex("""href="/src/[^"]+"\s*class="srckeytag\d*">([^<]+)</a>""")
+        return re.findAll(block).map { it.groupValues[1].trim() }
+            .filter { it.isNotBlank() }
+            .toList()
+            .distinct()
+            .take(20)
     }
 }

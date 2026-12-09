@@ -129,6 +129,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         com.yanchi.music.data.source.kugou.KugouSource(),
         com.yanchi.music.data.source.yinyueku.YinyuekuSource(),
         com.yanchi.music.data.source.qq.QQSource(),
+        // 0.13.26：两个原来判「不可达 / 要解析器」的站，按实际结构接回来
+        com.yanchi.music.data.source.xmfwav.XmfwavSource(),
+        com.yanchi.music.data.source.jbsou.JbsouSource(),
     ).also { list ->
         list.forEach { SourceRegistry.register(it) }
         // 本地源只用于解析本地曲目，不参与在线跨源搜索
