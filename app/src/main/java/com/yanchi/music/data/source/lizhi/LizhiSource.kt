@@ -1,6 +1,8 @@
 package com.yanchi.music.data.source.lizhi
 
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.model.AlbumDetail
+import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -12,6 +14,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -91,6 +95,134 @@ class LizhiSource : MusicSource {
             YLog.i(id, "搜索 $keyword -> ${out.size} 条")
             out.take(size)
         }
+
+    private fun getHtml(url: String): String {
+        val req = Request.Builder().url(url)
+            .header("User-Agent", mobileUa)
+            .header("Referer", "https://www.lizhi.fm/")
+            .header("Accept", "text/html,application/xhtml+xml")
+            .build()
+        com.yanchi.music.core.network.Http.rawClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            return resp.body.string()
+        }
+    }
+
+    /**
+     * 主播卡：电台 tab 顶部的「电台专辑」。
+     *
+     * 荔枝没有 search/user 接口（实测 /vodapi/search/user 回「未找到信息」），
+     * 所以只能从 search/voice 的每条结果里把 userInfo 摘出来，按 userId 去重聚合：
+     * 主播名当标题、头像当封面、fansCnt 当副标题、audioNum 当节目数。
+     * 这里给的是「搜这个词命中的主播」，不是全站主播榜，页面上照这个说。
+     */
+    suspend fun searchHosts(keyword: String, limit: Int = 6): List<AlbumHit> =
+        withContext(Dispatchers.IO) {
+            val url = "https://m.lizhi.fm/vodapi/search/voice".toHttpUrl().newBuilder()
+                .addQueryParameter("deviceId", "h5-b6ef91a9-3dbb-c716-1fdd-43ba08851150")
+                .addQueryParameter("keywords", keyword)
+                .addQueryParameter("page", "1")
+                .addQueryParameter("receiptData", "")
+                .build().toString()
+            val body = runCatching { getJson(url) }.getOrElse {
+                YLog.w(id, "主播聚合失败: ${it.message}")
+                return@withContext emptyList()
+            }
+            val arr = runCatching {
+                json.parseToJsonElement(body).jsonObject["data"] as? JsonArray
+            }.getOrNull() ?: return@withContext emptyList()
+            val hosts = arr.mapNotNull { it as? JsonObject }
+                .mapNotNull { o -> (o["userInfo"] as? JsonObject) }
+                .mapNotNull { u ->
+                    val uid = u["userId"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val name = u["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    if (name.isBlank()) return@mapNotNull null
+                    AlbumHit(
+                        id = uid,
+                        name = name,
+                        coverUrl = u["photo"]?.jsonPrimitive?.contentOrNull,
+                        artist = u["fansCnt"]?.jsonPrimitive?.longOrNull?.let {
+                            if (it >= 10000) "粉丝 ${it / 10000}.${it % 10000 / 1000}万" else "粉丝 $it"
+                        }.orEmpty(),
+                        size = u["audioNum"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        sourceId = id,
+                        kind = "radio",
+                    )
+                }
+                .distinctBy { it.id }
+                .take(limit)
+            YLog.i(id, "主播卡 $keyword -> ${hosts.size} 个: ${hosts.map { it.name }.joinToString("/")}")
+            hosts
+        }
+
+    /**
+     * 主播页：GET https://www.lizhi.fm/user/<userId>，页面里是 Next.js 的序列化数据，
+     * 剥出 {"total":N,"list":[{voiceId, name, cover, duration, voiceTrack, payFlag, userInfo}]}。
+     *
+     * 实测 2026-12-10：免登录 200（约 220KB），首屏给 10 集，`?page=2` 拿到的还是同一批，
+     * 分页没生效，所以 total 与列表条数会差很远，note 里如实写出来。
+     */
+    suspend fun hostDetail(userId: String): AlbumDetail? = withContext(Dispatchers.IO) {
+        val html = runCatching { getHtml("https://www.lizhi.fm/user/$userId") }.getOrElse {
+            YLog.w(id, "主播页拉取失败: ${it.message}")
+            return@withContext null
+        }
+        val hit = html.indexOf("\\\"total\\\":")
+        if (hit < 0) {
+            YLog.w(id, "主播页里没找到序列化数据: ${html.length}B")
+            return@withContext null
+        }
+        var start = hit
+        while (start > 0 && html[start] != '{') start--
+        var depth = 0
+        var end = -1
+        for (j in start until minOf(html.length, start + 300_000)) {
+            when (html[j]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) { end = j + 1; break }
+                }
+            }
+        }
+        if (end < 0) return@withContext null
+        val raw = html.substring(start, end).replace("\\\"", "\"")
+        val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrElse {
+            YLog.w(id, "主播页 JSON 解析失败: ${it.message}")
+            return@withContext null
+        }
+        val total = obj["total"]?.jsonPrimitive?.longOrNull ?: 0L
+        val list = obj["list"] as? JsonArray ?: return@withContext null
+        val songs = list.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val vid = o["voiceId"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val name = o["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val paid = (o["payFlag"]?.jsonPrimitive?.intOrNull ?: 0) != 0
+            val track = o["voiceTrack"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            Song(
+                id = vid, sourceId = id,
+                title = if (paid) "$name（付费）" else name,
+                artist = (o["userInfo"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                album = "播客",
+                coverUrl = o["cover"]?.jsonPrimitive?.contentOrNull,
+                durationMs = (o["duration"]?.jsonPrimitive?.intOrNull ?: 0).toLong() * 1000L,
+                extra = track.replace("http://", "https://"),
+            )
+        }
+        if (songs.isEmpty()) return@withContext null
+        AlbumDetail(
+            id = userId,
+            name = songs.first().artist.ifBlank { "荔枝主播" },
+            coverUrl = songs.first().coverUrl,
+            artist = "荔枝FM",
+            sourceId = id,
+            kind = "radio",
+            description = "",
+            totalCount = total,
+            songs = songs,
+            note = if (total > songs.size) "共 $total 集，网页版只放首屏 ${songs.size} 集，往后翻的接口要多带参数，暂时没打" else "",
+        )
+    }
 
     /** 搜索里已经带回 trackUrl 就直接用；没有再查一次 voice/info */
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =

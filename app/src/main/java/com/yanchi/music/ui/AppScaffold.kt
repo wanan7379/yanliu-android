@@ -90,6 +90,8 @@ fun AppScaffold(
     onPlayLocalAt: (Int) -> Unit,
     onRequestLocalPermission: () -> Unit,
     onLoadMore: () -> Unit = {},
+    /** 打开搜索页前把上一轮的查询/结果/模式清掉 */
+    onResetSearch: () -> Unit = {},
     onBookMode: (Boolean) -> Unit = {},
     onRadioMode: (Boolean) -> Unit = {},
     onPlayFrom: (List<Song>, Song, String?, String?) -> Unit = { _, song, _, _ -> onPlay(song) },
@@ -246,8 +248,12 @@ fun AppScaffold(
 
                     tab == AppTab.Discover -> DiscoverScreen(
                         history = history,
-                        onOpenSearch = { searchOpen = true },
+                        onOpenSearch = {
+                            onResetSearch()
+                            searchOpen = true
+                        },
                         onPickWord = { word ->
+                            onResetSearch()
                             onQueryChange(word)
                             onSearch()
                             searchOpen = true

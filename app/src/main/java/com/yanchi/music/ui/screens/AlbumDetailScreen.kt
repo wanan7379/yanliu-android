@@ -21,10 +21,15 @@ fun AlbumDetailScreen(
     val sourceName = when (detail?.sourceId) {
         "ximalaya" -> "喜马拉雅"
         "netease" -> "网易云"
+        "lizhi" -> "荔枝FM"
         else -> detail?.sourceId.orEmpty()
     }
     CollectionScreen(
-        headerLabel = if (detail?.kind == "audiobook") "听书专辑" else "专辑",
+        headerLabel = when (detail?.kind) {
+            "audiobook" -> "听书专辑"
+            "radio" -> "电台主播"
+            else -> "专辑"
+        },
         title = detail?.name.orEmpty(),
         subtitle = listOf(detail?.artist, sourceName)
             .filter { !it.isNullOrBlank() }

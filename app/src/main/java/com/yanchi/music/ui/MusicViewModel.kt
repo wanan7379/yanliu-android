@@ -150,6 +150,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             val detail = when (sourceId) {
                 "ximalaya" -> (sources.firstOrNull { it.id == "ximalaya" }
                     as? com.yanchi.music.data.source.ximalaya.XimalayaSource)?.albumDetail(albumId)
+                "lizhi" -> (sources.firstOrNull { it.id == "lizhi" }
+                    as? com.yanchi.music.data.source.lizhi.LizhiSource)?.hostDetail(albumId)
                 else -> (sources.firstOrNull { it.id == sourceId } as? NeteaseSource)?.albumDetail(albumId)
             }
             update {
@@ -172,6 +174,20 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setQuery(q: String) = update { it.copy(query = q) }
+
+    /**
+     * 每次打开搜索页先复位：上一轮的结果、模式、分页都不能留到下一次。
+     * 之前是「打开就还是上次那批结果」，容易让人以为搜过了。
+     */
+    fun resetSearch() {
+        update {
+            it.copy(
+                query = "", results = emptyList(), artists = emptyList(), albums = emptyList(),
+                message = null, loading = false, loadingMore = false, page = 0, hasMore = true,
+                bookMode = false, radioMode = false, resolvingId = null,
+            )
+        }
+    }
 
     /** 心形按钮：本机收藏，立即反映到列表 */
     fun toggleFavorite(song: Song): Boolean {
@@ -281,7 +297,14 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
             // 综合页分区：音乐走网易云歌手/专辑；听书走喜马拉雅专辑；电台没有歌手/专辑分区
             if (_state.value.radioMode) {
-                update { it.copy(artists = emptyList(), albums = emptyList()) }
+                // 电台没有「专辑」，但每个 voice 都带主播信息，主播就等于电台专辑
+                val lz = sources.firstOrNull { it.id == "lizhi" }
+                    as? com.yanchi.music.data.source.lizhi.LizhiSource
+                val hosts = if (lz != null) {
+                    runCatching { lz.searchHosts(q, 6) }.getOrDefault(emptyList())
+                } else emptyList()
+                update { it.copy(artists = emptyList(), albums = hosts) }
+                YLog.i("search", "电台主播卡: ${hosts.size}: $q")
             } else if (_state.value.bookMode) {
                 val xm = sources.firstOrNull { it.id == "ximalaya" } as? com.yanchi.music.data.source.ximalaya.XimalayaSource
                 val bookAlbums = if (xm != null) {

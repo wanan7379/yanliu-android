@@ -53,6 +53,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.Song
+import com.yanchi.music.data.search.HotWords
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.UiState
 import com.yanchi.music.ui.components.SearchField
@@ -60,12 +61,6 @@ import com.yanchi.music.ui.components.SongRow
 
 /** 搜索分类，对齐汽水那一行；只有「歌曲」真的接了，其它不摆假结果 */
 private val SEARCH_TABS = listOf("综合", "歌曲", "音乐人", "专辑", "听书", "电台")
-
-/** 热门搜索，两列编号，点了直接搜 */
-private val HOT_WORDS = listOf(
-    "慌啥子嘛", "超级棒棒糖", "茶花开了", "譬如我", "再见吧我的女孩",
-    "Teeth", "天下", "法海你不懂爱", "年轮", "疑心病",
-)
 
 @Composable
 fun SearchScreen(
@@ -85,6 +80,9 @@ fun SearchScreen(
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
 ) {
     var tab by remember { mutableStateOf("综合") }
+    // 热门搜索改吃真实热搜（B 站搜索广场），拉到之前先别装作有榜
+    var hot by remember { mutableStateOf<HotWords.Result?>(null) }
+    LaunchedEffect(Unit) { if (hot == null) hot = HotWords.load() }
     // 每次出现新结果就重读一次历史，chips 才会是最新的
     val history = remember(state.results.size, state.loading) { SearchHistory.list() }
 
@@ -160,6 +158,7 @@ fun SearchScreen(
 
             state.results.isEmpty() -> SearchIdle(
                 history = history,
+                hot = hot,
                 onPick = { word -> onQueryChange(word); onSearch() },
             )
 
@@ -179,7 +178,7 @@ fun SearchScreen(
                     contentPadding = PaddingValues(bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    if ((tab == "综合" || tab == "听书") &&
+                    if ((tab == "综合" || tab == "听书" || tab == "电台") &&
                         (state.artists.isNotEmpty() || state.albums.isNotEmpty())
                     ) {
                         if (tab == "综合" && state.artists.isNotEmpty()) {
@@ -191,7 +190,11 @@ fun SearchScreen(
                             item(key = "__albums") {
                                 AlbumStrip(
                                     items = state.albums,
-                                    label = if (tab == "听书") "听书专辑" else "专辑",
+                                    label = when {
+                                        tab == "听书" -> "听书专辑"
+                                        tab == "电台" -> "电台主播"
+                                        else -> "专辑"
+                                    },
                                     onOpen = { hit -> onOpenAlbum(hit.id, hit.sourceId) },
                                 )
                             }
@@ -379,7 +382,11 @@ private fun SearchTabs(current: String, onSelect: (String) -> Unit) {
 }
 
 @Composable
-private fun SearchIdle(history: List<String>, onPick: (String) -> Unit) {
+private fun SearchIdle(
+    history: List<String>,
+    hot: HotWords.Result?,
+    onPick: (String) -> Unit,
+) {
     Column(modifier = Modifier.fillMaxWidth()) {
         if (history.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -422,22 +429,43 @@ private fun SearchIdle(history: List<String>, onPick: (String) -> Unit) {
             Spacer(Modifier.height(22.dp))
         }
 
-        Text(
-            text = "热门搜索",
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "热门搜索",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = when {
+                    hot == null -> "正在拉"
+                    hot?.live == true -> "B 站热搜"
+                    else -> "常用歌名"
+                },
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            )
+        }
         Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(modifier = Modifier.weight(1f)) {
-                HOT_WORDS.take(5).forEachIndexed { i, w ->
-                    HotRow(index = i + 1, word = w, onPick = onPick)
+        val words = hot?.words.orEmpty()
+        if (words.isEmpty()) {
+            Text(
+                text = if (hot == null) "稍等，正在取当天热搜…" else "热词没取到，直接打字搜也行",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    words.take(5).forEachIndexed { i, w ->
+                        HotRow(index = i + 1, word = w, onPick = onPick)
+                    }
                 }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                HOT_WORDS.drop(5).forEachIndexed { i, w ->
-                    HotRow(index = i + 6, word = w, onPick = onPick)
+                Column(modifier = Modifier.weight(1f)) {
+                    words.drop(5).take(5).forEachIndexed { i, w ->
+                        HotRow(index = i + 6, word = w, onPick = onPick)
+                    }
                 }
             }
         }
@@ -563,8 +591,8 @@ private fun AlbumStrip(
                     Text(al.name, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        if (al.artist.isNotBlank()) "${al.artist} · ${al.size} ${if (al.kind == "audiobook") "集" else "首"}"
-                        else "${al.size} ${if (al.kind == "audiobook") "集" else "首"}",
+                        if (al.artist.isNotBlank()) "${al.artist} · ${al.size} ${when (al.kind) { "audiobook" -> "集"; "radio" -> "个节目"; else -> "首" }}"
+                        else "${al.size} ${when (al.kind) { "audiobook" -> "集"; "radio" -> "个节目"; else -> "首" }}",
                         fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
@@ -657,8 +685,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.AlbumList(
                     Text(al.name, fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        if (al.artist.isNotBlank()) "${al.artist} · ${al.size} ${if (al.kind == "audiobook") "集" else "首"}"
-                        else "${al.size} ${if (al.kind == "audiobook") "集" else "首"}",
+                        if (al.artist.isNotBlank()) "${al.artist} · ${al.size} ${when (al.kind) { "audiobook" -> "集"; "radio" -> "个节目"; else -> "首" }}"
+                        else "${al.size} ${when (al.kind) { "audiobook" -> "集"; "radio" -> "个节目"; else -> "首" }}",
                         fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )

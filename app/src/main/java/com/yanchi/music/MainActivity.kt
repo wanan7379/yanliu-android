@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     onQueryChange = vm::setQuery,
                     onSearch = vm::search,
+                    onResetSearch = vm::resetSearch,
                     onPlay = vm::play,
                     onPlayInQueue = vm::playInQueue,
                     onCycleRepeatMode = vm::cycleRepeatMode,
