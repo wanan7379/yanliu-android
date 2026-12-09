@@ -95,7 +95,7 @@ private const val MOBILE_UA =
  *
  * 任何一步失败都返回 null，让 WebView 走原始请求——改写是加分项，不能变成新的故障点。
  */
-private fun stripViewportMeta(url: String, ua: String): WebResourceResponse? {
+private fun stripViewportMeta(url: String): WebResourceResponse? {
     val conn = runCatching { URL(url).openConnection() as HttpURLConnection }.getOrNull()
     if (conn == null) {
         YLog.w("login", "改写中止：连接创建失败 $url")
@@ -105,9 +105,12 @@ private fun stripViewportMeta(url: String, ua: String): WebResourceResponse? {
         conn.connectTimeout = 8000
         conn.readTimeout = 8000
         conn.instanceFollowRedirects = true
-        conn.setRequestProperty("User-Agent", ua)
+        // 这个函数只在 scaleToFit 的源上走（咪咕 PC 版 / Apple 登录页），它们默认就是桌面 UA。
+        // 不能从 WebSettings 读：那是 UI 线程独占的对象。
+        conn.setRequestProperty("User-Agent", DESKTOP_UA)
         conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*")
-        CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }
+        runCatching { CookieManager.getInstance().getCookie(url) }
+            .getOrNull()?.takeIf { it.isNotBlank() }
             ?.let { conn.setRequestProperty("Cookie", it) }
         val code = runCatching { conn.responseCode }.getOrElse { -1 }
         if (code != 200) {
@@ -525,7 +528,7 @@ fun LoginWebViewScreen(
                         // 只有 WebChromeClient 上还留着这个回调。
                         webChromeClient = object : WebChromeClient() {
                             override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-                                val level = m.messageLevel()
+                                val level = m.messageLevel() ?: return true
                                 if (level >= ConsoleMessage.MessageLevel.WARNING) {
                                     YLog.w(
                                         "login",
@@ -633,17 +636,22 @@ fun LoginWebViewScreen(
                                 // 主容器宽度还勉强算出 1050，高度直接塌成 0，整屏因此全黑。
                                 // 在 onPageFinished 里摘 meta 来晚了（布局已按 360 算完），
                                 // reload 又会把 meta 带回来，所以只能在响应源头删这一行。
+                                // 注意：这个回调跑在 WebView 的 IO 线程，WebSettings 不是线程安全的。
+                                // 0.13.8 里在这里读 view.settings.userAgentString，异常被 runCatching
+                                // 静默吞掉——既是"改写从未触发"的真因，也让 0.13.9 撤掉兜底后直接闪退。
+                                // 现在一律用常量 UA，且整段自己兜住异常，绝不让它冲进 WebView 内部。
                                 if (spec.scaleToFit && request != null && request.isForMainFrame) {
                                     YLog.i(
                                         "login",
                                         "命中主文档请求 ${request.method} ${request.url}，尝试删 viewport meta",
                                     )
-                                    // 这里不套 runCatching 吞异常：stripViewportMeta 自己兜底返回 null，
-                                    // 真出错也要让日志留下原因，而不是静默走原始请求
-                                    stripViewportMeta(
-                                        request.url.toString(),
-                                        view?.settings?.userAgentString ?: DESKTOP_UA,
-                                    )?.let { return it }
+                                    val rewritten = try {
+                                        stripViewportMeta(request.url.toString())
+                                    } catch (t: Throwable) {
+                                        YLog.w("login", "改写抛出异常，按原始请求继续：${t.javaClass.simpleName} ${t.message}")
+                                        null
+                                    }
+                                    if (rewritten != null) return rewritten
                                 }
                                 val headers = request?.requestHeaders ?: emptyMap()
                                 headers.forEach { (k, v) ->
