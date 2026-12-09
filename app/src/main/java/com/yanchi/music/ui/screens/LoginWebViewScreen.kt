@@ -15,6 +15,10 @@ import android.webkit.WebView
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebViewClient
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.zip.GZIPInputStream
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -82,6 +86,47 @@ private const val MOBILE_UA =
  * 只读浏览器自己发出的东西，不做模拟登录、不碰密码。
  */
 @SuppressLint("SetJavaScriptEnabled")
+/**
+ * 把主文档里的 viewport meta 删掉再交给 WebView。
+ *
+ * 只为一件事：`width=device-width` 会让 1200px 宽的桌面版式按手机宽排版，
+ * 主容器高度算成 0，屏幕整片黑（咪咕 v5 实测：主容器 1050x0、页高=视口高）。
+ * 删掉这一行，WebView 回到「默认宽视口 + 整页缩放」，也就是系统浏览器打开 PC 版的样子。
+ *
+ * 任何一步失败都返回 null，让 WebView 走原始请求——改写是加分项，不能变成新的故障点。
+ */
+private fun stripViewportMeta(url: String, ua: String): WebResourceResponse? {
+    val conn = runCatching { URL(url).openConnection() as HttpURLConnection }.getOrNull() ?: return null
+    return try {
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        conn.instanceFollowRedirects = true
+        conn.setRequestProperty("User-Agent", ua)
+        conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*")
+        CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }
+            ?.let { conn.setRequestProperty("Cookie", it) }
+        if (conn.responseCode != 200) return null
+        if (conn.contentType?.startsWith("text/html") != true) return null
+        val bytes = conn.inputStream.use { stream ->
+            val enc = conn.contentEncoding.orEmpty().lowercase()
+            if (enc.contains("gzip")) GZIPInputStream(stream).readBytes() else stream.readBytes()
+        }
+        val html = String(bytes, Charsets.UTF_8)
+        if (!html.contains("viewport", ignoreCase = true)) return null
+        val stripped = html.replace(
+            Regex("<meta[^>]*name=[\"']viewport[\"'][^>]*>", RegexOption.IGNORE_CASE),
+            "",
+        )
+        YLog.i("login", "主文档已改写：删掉 viewport meta（原 ${html.length} 字符）")
+        WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(stripped.toByteArray(Charsets.UTF_8)))
+    } catch (t: Throwable) {
+        YLog.w("login", "主文档改写失败，退回原始请求：${t.message}")
+        null
+    } finally {
+        runCatching { conn.disconnect() }
+    }
+}
+
 @Composable
 fun LoginWebViewScreen(
     spec: LoginSpec,
@@ -100,6 +145,7 @@ fun LoginWebViewScreen(
     var pageInfo by remember { mutableStateOf("页面加载中…") }
     // 上一次打过的版面指纹，避免每 2.5 秒重复刷同一条日志
     var lastProbeLine by remember { mutableStateOf("") }
+    var lastLayerLine by remember { mutableStateOf("") }
     // 白屏 / 黑屏到底是「没网」「证书错」还是「页面自己空白」，写到界面上也写进日志
     var loadError by remember { mutableStateOf<String?>(null) }
     // UA 记住上次用过的那个：每个源单独记，没记过才用 spec 的默认（默认桌面）。
@@ -178,7 +224,7 @@ fun LoginWebViewScreen(
                 "}catch(e){return 'ERR '+e;}})()"
         ) { raw ->
             val clean = raw?.removeSurrounding("\"")
-                ?.replace("\\n", " ")?.replace("\\\"", "\"")?.replace("\\\\", "\\")
+                ?.replace("\\n", " ")?.replace("\\\"", "'")?.replace("\\\\", "\\")
                 ?: return@evaluateJavascript
             val parts = clean.split('|')
             if (parts.size >= 7) {
@@ -216,6 +262,41 @@ fun LoginWebViewScreen(
                     append(" · $viewport 页高$pageH")
                     if (overlays > 0) append(" · $overlays 层盖屏")
                 }
+            }
+        }
+    }
+
+    /**
+     * 内容在 DOM 里、样式表也生效，但页面高度是 0、屏幕全黑——这时候唯一有用的信息
+     * 是「屏幕中央那个像素到底属于谁」。elementFromPoint 会把命中的元素连同它的
+     * opacity / visibility / 背景色一起交出来：#app 里的容器被某个 0 高 flex 撑不住，
+     * 还是被一层透明遮罩盖住，这个答案分得干净。
+     */
+    fun probeLayers(view: WebView?) {
+        val target = view ?: return
+        target.evaluateJavascript(
+            "(function(){try{var pts=[[180,60],[180,277],[180,450],[40,277],[320,277]];" +
+                "var out=[];pts.forEach(function(p){var e=document.elementFromPoint(p[0],p[1]);" +
+                "if(!e){out.push('null');return;}var s=getComputedStyle(e);" +
+                "out.push((e.tagName||'')+'#'+(e.id||'-')+' op='+s.opacity+' vis='+s.visibility" +
+                "+' bg='+s.backgroundColor+' z='+s.zIndex+' h='+Math.round(e.getBoundingClientRect().height));});" +
+                "var app=document.querySelector('#app');var k='';" +
+                "if(app){var n=Math.min(app.children.length,4);for(var i=0;i<n;i++){" +
+                "var c=app.children[i];var s2=getComputedStyle(c);var r=c.getBoundingClientRect();" +
+                "k+=c.tagName+' h='+Math.round(r.height)+' w='+Math.round(r.width)+' op='+s2.opacity" +
+                "+' dis='+s2.display+' pos='+s2.position+' ov='+s2.overflow+' | ';}}" +
+                "var htmlS=getComputedStyle(document.documentElement);" +
+                "var bodyS=getComputedStyle(document.body);" +
+                "return 'html[hov='+htmlS.overflow+' hh='+htmlS.height+'] body[ov='+bodyS.overflow" +
+                "+' h='+bodyS.height+'] pts['+out.join(' ;; ')+'] kids['+k+']';" +
+                "}catch(e){return 'ERR '+e;}})()",
+        ) { raw ->
+            val clean = raw?.removeSurrounding("\"")
+                ?.replace("\\n", " ")?.replace("\\\"", "'")?.replace("\\\\", "\\")
+                ?: return@evaluateJavascript
+            if (clean.isNotBlank() && clean != lastLayerLine) {
+                lastLayerLine = clean
+                YLog.i("login", "元素层：$clean")
             }
         }
     }
@@ -291,6 +372,7 @@ fun LoginWebViewScreen(
             headerCount = seenHeaders.size
             scanStorage(webView)
             probePage(webView)
+            probeLayers(webView)
             delay(2500)
         }
     }
@@ -488,20 +570,13 @@ fun LoginWebViewScreen(
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
-                        // 桌面版式的页面几乎都带 width=device-width + user-scalable=no 这个 meta：
-                        //   · width=device-width 让 1200px 宽的 PC 版式按 360 排版 → 表单挤成一列
-                        //   · user-scalable=no 把捏合缩放从系统层直接掐掉 → 界面开 setSupportZoom 也没用
-                        // 只有把 viewport meta 整个摘掉，WebView 才退回「默认宽视口 + 整页缩放」的老逻辑，
-                        // 也就是系统浏览器打开 PC 版的那个效果。摘完必须 reload 一次才重新排版，
-                        // 用 sessionStorage 打标记，保证只重载一次、不循环。
+                        // 主文档已经在 shouldInterceptRequest 里把 viewport meta 删掉了，
+                        // 这里只对没走改写的站点兜一次，且绝不 reload——
+                        // reload 会重新解析 HTML，meta 又回来，反而把视口变回 360。
                         if (spec.scaleToFit) {
                             view?.evaluateJavascript(
-                                "(function(){try{" +
-                                    "if(sessionStorage.getItem('__yt_vp'))return;" +
-                                    "sessionStorage.setItem('__yt_vp','1');" +
-                                    "var ns=document.querySelectorAll('meta[name=\"viewport\"]');" +
-                                    "for(var i=0;i<ns.length;i++){ns[i].parentNode.removeChild(ns[i]);}" +
-                                    "location.reload();}catch(e){}})()",
+                                "(function(){try{var ns=document.querySelectorAll('meta[name=\"viewport\"]');" +
+                                    "for(var i=0;i<ns.length;i++){ns[i].parentNode.removeChild(ns[i]);}}catch(e){}})()",
                                 null,
                             )
                         }
@@ -524,6 +599,22 @@ fun LoginWebViewScreen(
                             override fun shouldInterceptRequest(
                                 view: WebView?, request: WebResourceRequest?,
                             ): WebResourceResponse? {
+                                // 桌面版式的站点（咪咕 PC 版 / Apple 登录页）自带
+                                // <meta name=viewport content="width=device-width">，
+                                // 这一行会让 WebView 把 1200px 的 PC 版式按 360 排版：
+                                // 主容器宽度还勉强算出 1050，高度直接塌成 0，整屏因此全黑。
+                                // 在 onPageFinished 里摘 meta 来晚了（布局已按 360 算完），
+                                // reload 又会把 meta 带回来，所以只能在响应源头删这一行。
+                                if (spec.scaleToFit && request != null &&
+                                    request.isForMainFrame && request.method.equals("GET", true)
+                                ) {
+                                    runCatching {
+                                        stripViewportMeta(
+                                            request.url.toString(),
+                                            view?.settings?.userAgentString ?: DESKTOP_UA,
+                                        )
+                                    }.getOrNull()?.let { return it }
+                                }
                                 val headers = request?.requestHeaders ?: emptyMap()
                                 headers.forEach { (k, v) ->
                                     val lk = k.lowercase()
