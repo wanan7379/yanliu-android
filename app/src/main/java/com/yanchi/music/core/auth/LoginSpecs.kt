@@ -29,6 +29,13 @@ data class LoginSpec(
     /** true = 这个源不登录也能用，登录只是解锁更高音质/更全曲库 */
     val optional: Boolean = false,
     /**
+     * true = 按整页缩放（loadWithOverviewMode=true）。
+     * 站点是「桌面版式、有宽屏布局」的（咪咕 PC 版 / Apple Music 登录页）时必须开，
+     * 否则 1000+px 宽的版式被塞进 360 视口，表单框会被挤扁、输入框溢出容器。
+     * 移动站或自带 viewport meta 的窄页保持 false。
+     */
+    val scaleToFit: Boolean = false,
+    /**
      * true = 账号先登、解析器后接。夸克网盘属于这种：登录入口现在就要能用，
      * Cookie 先落地，解析链路接上就有数据。
      */
@@ -93,14 +100,14 @@ object LoginSpecs {
             // 在 WebView 里 DOM 有内容（标题、登录字样都在）但整屏画不出来，
             // 同一台机器系统浏览器用移动 UA 打开移动版乐库完全正常。
             // 所以这个源单独走移动 UA，破坏「默认桌面」的规则是有实测依据的。
-            // 直接进移动站：PC 版 v5 在 WebView 里样式整片不生效（body 底色透明、页高只有一屏），
-            // 移动站结构简单，登录入口也在。Cookie 落在同一个 .migu.cn 域，接管处照样能取到。
-            loginUrl = "https://m.music.migu.cn/v5/",
+            // 移动站 m.music.migu.cn 实测只给「打开 App 登录」的导流页，拿不到网页登录表单，
+            // 所以必须回 PC 版 /v5。PC 版是 1200px 宽屏布局，用整页缩放才能整块塞进屏幕。
+            loginUrl = "https://music.migu.cn/v5/",
             cookieHost = "https://music.migu.cn",
             requiredKeys = listOf("migu_music_sid", "sid", "UID"),
-            note = "咪咕 v5 是单页应用，桌面 UA 在 WebView 里会黑屏；这里默认移动 UA，" +
-                "出不来就点右上 UA 键切桌面版。登录后无损/高码率可用",
-            desktopUa = false,
+            note = "走桌面版乐库（music.migu.cn）。移动站只给「打开 App」导流页，没有网页登录口。" +
+                "PC 版按整页缩放显示，字小可双指放大；点右上「登录」进账号页。登录后无损/高码率可用",
+            scaleToFit = true,
             optional = true,
         ),
         LoginSpec(
@@ -133,6 +140,7 @@ object LoginSpecs {
             requiredKeys = listOf("media-user-token"),
             note = "Apple Music 网页登录，取 media-user-token。完整曲目还缺 Apple 签名的 developer token，" +
                 "所以登录后仍以试听为主；令牌先存着，将来有条件再接",
+            scaleToFit = true,
             optional = true,
         ),
     )

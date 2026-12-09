@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.net.http.SslError
 import android.webkit.SslErrorHandler
@@ -11,6 +12,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -152,17 +154,22 @@ fun LoginWebViewScreen(
                 "var hasLogin=/登录|登陆|sign in|log in|scan|扫码/i.test(txt);" +
                 "var w=window.innerWidth,h=window.innerHeight;" +
                 "var sh=document.documentElement.scrollHeight;" +
+                "var sw=document.documentElement.scrollWidth;" +
                 "var bg=getComputedStyle(document.body).backgroundColor;" +
                 "var ov=0;document.querySelectorAll('div,section,header').forEach(function(e){" +
                 "var s=getComputedStyle(e);if((s.position==='fixed'||s.position==='absolute')" +
                 "&&e.offsetWidth>w*0.85&&e.offsetHeight>h*0.5)ov++;});" +
                 "var sheets=document.styleSheets.length;" +
                 "var rules=0;try{for(var i=0;i<sheets;i++){rules+=document.styleSheets[i].cssRules.length;}}catch(e){}" +
+                "var links=document.querySelectorAll('link[rel=\"stylesheet\"]');" +
+                "var dead=0;links.forEach(function(l){if(!l.sheet)dead++;});" +
+                "var appKids=(document.querySelector('#app')&&document.querySelector('#app').childElementCount)||0;" +
                 "var col=getComputedStyle(document.body).color;" +
                 "var app=document.querySelector('#app')||document.body.firstElementChild;" +
                 "var appBox=app?(app.offsetWidth+'x'+app.offsetHeight):'无';" +
                 "return t+'|'+pwd+'|'+(hasLogin?1:0)+'|'+w+'x'+h+'|'+sh+'|'+bg+'|'+ov+'|'" +
-                "+txt.replace(/\\s+/g,' ').slice(0,60)+'|'+sheets+'|'+rules+'|'+col+'|'+appBox;" +
+                "+txt.replace(/\\s+/g,' ').slice(0,60)+'|'+sheets+'|'+rules+'|'+col+'|'+appBox+'|'+sw+" +
+                "+'|'+links.length+'|'+dead+'|'+appKids;" +
                 "}catch(e){return 'ERR '+e;}})()"
         ) { raw ->
             val clean = raw?.removeSurrounding("\"")
@@ -180,10 +187,19 @@ fun LoginWebViewScreen(
                 val rules = parts.getOrNull(9)?.toIntOrNull() ?: -1
                 val bodyColor = parts.getOrNull(10) ?: "?"
                 val appBox = parts.getOrNull(11) ?: "?"
+                val pageW = parts.getOrNull(12)?.toIntOrNull() ?: 0
+                val linkCount = parts.getOrNull(13)?.toIntOrNull() ?: -1
+                val deadLinks = parts.getOrNull(14)?.toIntOrNull() ?: -1
+                val appKids = parts.getOrNull(15)?.toIntOrNull() ?: -1
+                // 横向溢出是「PC 页面塞进窄视口」的铁证：内容宽度远超视口，眼睛看到的是左侧空白
+                val overflow = pageW > 0 && pageW > (viewport.substringBefore('x').toIntOrNull() ?: 0) * 2
                 YLog.i(
                     "login",
-                    "版面：视口 $viewport 页高 $pageH 底色 $bg 全屏层 $overlays " +
-                        "样式表 $sheets 条/$rules 规则 字色 $bodyColor 主容器 $appBox 文本 ${parts[7]}",
+                    "版面：视口 $viewport 页宽 $pageW 页高 $pageH 底色 $bg 全屏层 $overlays " +
+                        "样式表 $sheets 条/$rules 规则 字色 $bodyColor 主容器 $appBox" +
+                        (if (overflow) " 【横向溢出】" else "") +
+                        " 样式链接 $linkCount 条/未生效 $deadLinks 条 #app 子节点 $appKids" +
+                        " 文本 ${parts[7]}",
                 )
                 pageInfo = buildString {
                     append(parts[0].ifBlank { "（无标题）" })
@@ -380,12 +396,13 @@ fun LoginWebViewScreen(
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
-                        // 页面自带 viewport meta 就尊重它；但绝不把整页缩到一屏
-                        // （loadWithOverviewMode=true 会把移动版 SPA 压成一条，看着就是"整片底色"）
+                        // 页面自带 viewport meta 就尊重它。
+                        // scaleToFit：桌面版式（咪咕 PC 版、Apple 登录页）按整页缩放塞进屏幕，
+                        // 并放开双指放大，否则表单框被挤扁、输入框溢出容器。
                         settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = false
-                        settings.setSupportZoom(false)
-                        settings.builtInZoomControls = false
+                        settings.loadWithOverviewMode = spec.scaleToFit
+                        settings.setSupportZoom(spec.scaleToFit)
+                        settings.builtInZoomControls = spec.scaleToFit
                         settings.displayZoomControls = false
                         settings.textZoom = 100
                         // 部分登录页会混用 http 资源，混用就白屏/停摆
@@ -399,7 +416,25 @@ fun LoginWebViewScreen(
                         // 也就是最后一步贴屏丢了。实测咪咕 v5 在系统浏览器正常、内嵌全黑，正是这一例。
                         // 登录页不需要 60fps 动画，走软件渲染最稳；页面真的卡再单独回退。
                         setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                        // 页面自己报的错只有这里能看到：SPA 挂载失败、脚本被 CSP 拦、
+                        // 样式表被 MIME 拒绝，都会在这条通道里冒出来。
+                        // 注意：compileSdk 37 的 WebViewClient 里没有 onConsoleMessage（实测 javap 无此方法），
+                        // 只有 WebChromeClient 上还留着这个回调。
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                                val level = m.messageLevel()
+                                if (level >= ConsoleMessage.MessageLevel.WARNING) {
+                                    YLog.w(
+                                        "login",
+                                        "console[$level] ${m.message().take(200)} " +
+                                            "@${m.sourceId()?.takeLast(40)}:${m.lineNumber()}",
+                                    )
+                                }
+                                return true
+                            }
+                        }
                         webViewClient = object : WebViewClient() {
+
                             override fun onReceivedError(
                                 view: WebView?, request: WebResourceRequest?, error: WebResourceError?,
                             ) {
@@ -446,6 +481,23 @@ fun LoginWebViewScreen(
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
+                        // 桌面版式的页面几乎都带 width=device-width + user-scalable=no 这个 meta：
+                        //   · width=device-width 让 1200px 宽的 PC 版式按 360 排版 → 表单挤成一列
+                        //   · user-scalable=no 把捏合缩放从系统层直接掐掉 → 界面开 setSupportZoom 也没用
+                        // 只有把 viewport meta 整个摘掉，WebView 才退回「默认宽视口 + 整页缩放」的老逻辑，
+                        // 也就是系统浏览器打开 PC 版的那个效果。摘完必须 reload 一次才重新排版，
+                        // 用 sessionStorage 打标记，保证只重载一次、不循环。
+                        if (spec.scaleToFit) {
+                            view?.evaluateJavascript(
+                                "(function(){try{" +
+                                    "if(sessionStorage.getItem('__yt_vp'))return;" +
+                                    "sessionStorage.setItem('__yt_vp','1');" +
+                                    "var ns=document.querySelectorAll('meta[name=\"viewport\"]');" +
+                                    "for(var i=0;i<ns.length;i++){ns[i].parentNode.removeChild(ns[i]);}" +
+                                    "location.reload();}catch(e){}})()",
+                                null,
+                            )
+                        }
                                 super.onPageFinished(view, url)
                                 YLog.i("login", "页面加载完成: ${url?.take(90)}")
                                 // 切 UA 的那一次绕过了缓存，这里恢复默认，别让后续请求每次都重新拉

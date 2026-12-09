@@ -14,7 +14,8 @@ import android.content.SharedPreferences
  */
 object UaPrefs {
 
-    private const val PREFS = "yanting_login_ua"
+    // v2：咪咕从移动站改回 PC 版后，v1 里记的「mobile」是旧结论，不能再沿用
+    private const val PREFS = "yanting_login_ua_v2"
     const val DESKTOP = "desktop"
     const val MOBILE = "mobile"
 
