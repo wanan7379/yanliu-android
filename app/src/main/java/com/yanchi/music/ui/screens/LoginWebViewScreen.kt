@@ -598,23 +598,29 @@ fun LoginWebViewScreen(
                                 "(function(){try{" +
                                     "var ns=document.querySelectorAll('meta[name=\"viewport\"]');" +
                                     "for(var i=0;i<ns.length;i++){ns[i].parentNode.removeChild(ns[i]);}" +
-                                    // 实测咪咕 PC 版在这个环境里 html/body 高度都是 0，
-                                    // 高度链一断整屏就黑。给根节点补一个 100vh 的底，
-                                    // 让依赖父高度的容器有东西可依。
-                                    "var h0=document.documentElement.offsetHeight;" +
-                                    "if(h0<50){" +
-                                    "document.documentElement.style.minHeight='100vh';" +
-                                    "document.body.style.minHeight='100vh';" +
+                                    // 实测咪咕 PC 版：html/body/#app 的 height 全是 0，
+                                    // 内部再用 height:100% 和 flex:1 —— 它们认父元素的 height，
+                                    // 不认 min-height，所以链条一直断在 0，白底上什么都看不到。
+                                    // 这里直接给 height(不是 min-height)，把链条接上。
+                                    "var H=(window.innerHeight||600)+'px';" +
+                                    "document.documentElement.style.height=H;" +
+                                    "document.body.style.height=H;" +
                                     "var a=document.querySelector('#app');" +
-                                    "if(a){a.style.minHeight='100vh';}" +
-                                    "return '高度链修复前 '+h0;}" +
-                                    "return 'html高 '+h0;}catch(e){return 'ERR '+e;}})()",
+                                    "var fixed=0;" +
+                                    "if(a){a.style.height=H;" +
+                                    "for(var k=0;k<a.children.length;k++){" +
+                                    "var c=a.children[k];" +
+                                    "if(c.offsetHeight<50){c.style.minHeight='calc(100vh - 96px)';fixed++;}}}" +
+                                    "return 'html='+document.documentElement.offsetHeight" +
+                                    "+' body='+document.body.offsetHeight" +
+                                    "+' app='+(a?a.offsetHeight:-1)+' 补高='+fixed;" +
+                                    "}catch(e){return 'ERR '+e;}})()",
                             ) { r ->
                                 val msg = r?.removeSurrounding("\"")
                                 YLog.i("login", "根节点高度处理：${msg ?: "?"}")
                             }
                         }
-                                super.onPageFinished(view, url)
+                        super.onPageFinished(view, url)
                                 YLog.i("login", "页面加载完成: ${url?.take(90)}")
                                 // 切 UA 的那一次绕过了缓存，这里恢复默认，别让后续请求每次都重新拉
                                 if (bypassCache) {
