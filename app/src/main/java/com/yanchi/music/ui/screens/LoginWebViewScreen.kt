@@ -54,6 +54,7 @@ import android.content.Intent
 import android.net.Uri
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.auth.LoginSpec
+import com.yanchi.music.core.auth.UaPrefs
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.auth.TokenStore
 import kotlinx.coroutines.delay
@@ -94,11 +95,19 @@ fun LoginWebViewScreen(
     var pageInfo by remember { mutableStateOf("页面加载中…") }
     // 白屏 / 黑屏到底是「没网」「证书错」还是「页面自己空白」，写到界面上也写进日志
     var loadError by remember { mutableStateOf<String?>(null) }
-    var usingDesktop by remember(spec) { mutableStateOf(spec.desktopUa) }
+    // UA 记住上次用过的那个：每个源单独记，没记过才用 spec 的默认（默认桌面）。
+    // 站点行为会变，桌面/移动哪个能出登录页得现场试，试完就别再让人重试一遍。
+    remember(spec, context) { UaPrefs.init(context); spec.sourceId }
+    var usingDesktop by remember(spec) {
+        mutableStateOf(UaPrefs.isDesktop(spec.sourceId, spec.desktopUa))
+    }
     // WebView 连不上站点时的兜底：直接跳系统浏览器，或手动粘贴已有 Cookie
     var showPaste by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
     var retried by remember(spec) { mutableStateOf(false) }
+    // 切 UA 后这一次加载要绕开磁盘缓存：同一个 URL 的缓存正文可能是旧 UA 拿到的，
+    // 命中缓存等于白切。页面加载完成就恢复默认缓存策略。
+    var bypassCache by remember(spec) { mutableStateOf(false) }
 
     val seenHeaders = remember { ConcurrentHashMap<String, String>() }
     val seenStorage = remember { ConcurrentHashMap<String, String>() }
@@ -243,11 +252,25 @@ fun LoginWebViewScreen(
                         fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.clip(CircleShape).clickable {
-                            // 站点行为会变，让 UA 现场可切，切完立即重载
+                            // 切完立刻重载：UA 只对新发出的请求生效，reload 有可能命中缓存还带着旧 UA，
+                            // 所以直接重新 load 一次登录页，确保这次的请求头里就是新 UA。
                             usingDesktop = !usingDesktop
+                            UaPrefs.put(
+                                spec.sourceId,
+                                if (usingDesktop) UaPrefs.DESKTOP else UaPrefs.MOBILE,
+                            )
                             webView?.settings?.userAgentString =
                                 if (usingDesktop) DESKTOP_UA else MOBILE_UA
-                            webView?.reload()
+                            loadError = null
+                            retried = false
+                            // 这次请求不许走磁盘缓存，否则可能拿回旧 UA 缓存的页面
+                            bypassCache = true
+                            webView?.settings?.cacheMode = WebSettings.LOAD_NO_CACHE
+                            webView?.loadUrl(spec.loginUrl)
+                            YLog.i(
+                                "login",
+                                "${spec.sourceId} 切到 ${if (usingDesktop) "桌面" else "移动"} UA 并重载 ${spec.loginUrl}",
+                            )
                         }.padding(8.dp),
                     )
                 }
@@ -273,7 +296,7 @@ fun LoginWebViewScreen(
                         // 内嵌浏览器默认桌面 UA：移动 UA 在多数站点会被导到「去下载 App」的落地页
                         // （实测 pan.quark.cn 移动 UA 直接 302 到 h5.sm.cn），只有桌面 UA 才给真正的登录页。
                         // 站点行为会变，界面上的 UA 键可现场切回移动。
-                        settings.userAgentString = if (spec.desktopUa) DESKTOP_UA else MOBILE_UA
+                        settings.userAgentString = if (usingDesktop) DESKTOP_UA else MOBILE_UA
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
@@ -337,6 +360,11 @@ fun LoginWebViewScreen(
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 YLog.i("login", "页面加载完成: ${url?.take(90)}")
+                                // 切 UA 的那一次绕过了缓存，这里恢复默认，别让后续请求每次都重新拉
+                                if (bypassCache) {
+                                    bypassCache = false
+                                    view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT
+                                }
                                 refreshHit()
                                 scanStorage(view)
                                 probePage(view)

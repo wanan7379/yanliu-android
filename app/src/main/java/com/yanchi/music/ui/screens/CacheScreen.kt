@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yanchi.music.core.webview.WebViewCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,6 +55,7 @@ fun CacheScreen(onBack: () -> Unit) {
     var cover by remember { mutableStateOf(0L) }
     var other by remember { mutableStateOf(0L) }
     var external by remember { mutableStateOf(0L) }
+    var browser by remember { mutableStateOf(0L) }
     var confirm by remember { mutableStateOf(false) }
     var lastCleared by remember { mutableStateOf(0L) }
 
@@ -64,7 +66,9 @@ fun CacheScreen(onBack: () -> Unit) {
             cover = sizeOf(imageCache)
             other = sizeOf(cache) - cover
             external = sizeOf(context.externalCacheDir)
-            total = sizeOf(cache) + external
+            // 登录页/网页用掉的那部分也要算进来，不然「清空缓存」清完数字不变
+            browser = WebViewCache.size(context)
+            total = sizeOf(cache) + external + browser
         }
     }
 
@@ -110,6 +114,16 @@ fun CacheScreen(onBack: () -> Unit) {
             CacheRow("播放临时文件", other)
             Spacer(Modifier.height(10.dp))
             CacheRow("外部缓存", external)
+            Spacer(Modifier.height(10.dp))
+            CacheRow("浏览器缓存", browser)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "浏览器缓存是登录页和网页用掉的磁盘缓存；清它不会让人退出登录，" +
+                    "Cookie 和站点存储都保留。",
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         Spacer(Modifier.height(14.dp))
@@ -151,7 +165,7 @@ fun CacheScreen(onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("清空缓存？") },
-            text = { Text("会删掉封面图和播放临时文件，下次打开会重新下载。收藏与历史不受影响。") },
+            text = { Text("会删掉封面图、播放临时文件和浏览器缓存，下次打开会重新下载。收藏、历史、登录 Cookie 都不受影响。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
@@ -161,6 +175,8 @@ fun CacheScreen(onBack: () -> Unit) {
                             clearChildren(context.cacheDir)
                             context.externalCacheDir?.let { clearChildren(it) }
                         }
+                        // WebView.clearCache 必须在主线程
+                        withContext(Dispatchers.Main) { WebViewCache.clear(context) }
                         measure()
                         lastCleared = before
                     }

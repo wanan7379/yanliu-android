@@ -3,6 +3,7 @@ package com.yanchi.music
 import android.app.Application
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.auth.TokenStore
+import com.yanchi.music.core.auth.UaPrefs
 import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.local.Favorites
 import com.yanchi.music.data.local.SearchHistory
@@ -17,6 +18,7 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
         CookieStore.init(this)
         SourceToggle.init(this)
         TokenStore.init(this)
+        UaPrefs.init(this)
         Favorites.init(this)
         com.yanchi.music.data.local.PlaybackPrefs.init(this)
         com.yanchi.music.data.local.ThemePrefs.init(this)

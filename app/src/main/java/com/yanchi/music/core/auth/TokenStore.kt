@@ -38,6 +38,18 @@ object TokenStore {
 
     fun has(sourceId: String): Boolean = entriesOf(sourceId).isNotEmpty()
 
+    /** 全部条目（key 形如 sourceId#kind#name），导出登录态时整包带走 */
+    fun allEntries(): Map<String, String> =
+        prefs?.all?.mapValues { it.value as? String ?: "" } ?: emptyMap()
+
+    /** 从导出的 key 还原成一条：按第一个 # 和第二个 # 拆成三段 */
+    fun putByKey(key: String, value: String): Boolean {
+        val parts = key.split('#', limit = 3)
+        if (parts.size < 3) return false
+        put(parts[0], parts[1], parts[2], value)
+        return true
+    }
+
     fun clear(sourceId: String) {
         val all = prefs?.all ?: return
         val ed = prefs!!.edit()

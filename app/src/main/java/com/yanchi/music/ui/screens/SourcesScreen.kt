@@ -1,8 +1,11 @@
 package com.yanchi.music.ui.screens
 
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +34,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -53,6 +59,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import com.yanchi.music.core.auth.CookieStore
+import com.yanchi.music.core.auth.AuthPort
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.core.auth.LoginSpecs
 import com.yanchi.music.core.source.SourceCatalog
@@ -226,6 +233,46 @@ fun SourcesScreen(
     val ctx = LocalContext.current
     var probing by remember { mutableStateOf(false) }
     var probeResult by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    // 登录态导入导出：换设备、重装、或者让别人帮着测，不用重新扫码一遍
+    var showImport by remember { mutableStateOf(false) }
+    var importText by remember { mutableStateOf("") }
+
+    fun doExport(uri: android.net.Uri?) {
+        val json = AuthPort.exportJson()
+        if (uri != null) {
+            runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+            }.onSuccess {
+                Toast.makeText(ctx, "已导出登录态 ${CookieStore.loggedHosts().size} 个域名", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(ctx, "写入失败：${it.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+        // 文件之外再放一份到剪贴板：没法存文件时也能直接贴给对方
+        (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+            ?.setPrimaryClip(ClipData.newPlainText("yanting-auth", json))
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> doExport(uri) }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (text.isNullOrBlank()) {
+                Toast.makeText(ctx, "文件读不到内容", Toast.LENGTH_SHORT).show()
+            } else {
+                val r = AuthPort.importText(text)
+                Toast.makeText(ctx, r.message, Toast.LENGTH_LONG).show()
+                if (r.ok) showImport = false
+            }
+        }
+    }
 
     Column(
         Modifier.fillMaxSize()
@@ -253,7 +300,35 @@ fun SourcesScreen(
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "导出登录态",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable {
+                        exportLauncher.launch("yanting-auth.json")
+                    }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+            )
+            Text(
+                "导入登录态",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable {
+                        importText = ""
+                        showImport = true
+                    }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+            )
+            Spacer(Modifier.weight(1f))
             Text(
                 "复制全部登录态",
                 fontSize = 12.sp,
@@ -262,21 +337,16 @@ fun SourcesScreen(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .clickable {
-                        val sb = StringBuilder()
-                        CookieStore.loggedHosts().forEach { host ->
-                            val raw = CookieStore.cookieFor(host)?.trim().orEmpty()
-                            if (raw.isNotBlank()) sb.append("# ").append(host).append('\n').append(raw).append("\n\n")
-                        }
-                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
-                            as? android.content.ClipboardManager
-                        if (sb.isNotEmpty() && cm != null) {
-                            cm.setPrimaryClip(ClipData.newPlainText("yanting-cookies", sb.toString()))
-                            Toast.makeText(ctx, "已复制 ${CookieStore.loggedHosts().size} 份登录态", Toast.LENGTH_SHORT).show()
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val json = AuthPort.exportJson()
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("yanting-auth", json))
+                            Toast.makeText(ctx, "已复制 ${CookieStore.loggedHosts().size} 份登录态（JSON）", Toast.LENGTH_SHORT).show()
                         } else {
                             Toast.makeText(ctx, "没有已保存的登录态", Toast.LENGTH_SHORT).show()
                         }
                     }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -403,6 +473,53 @@ fun SourcesScreen(
         CatalogChips(implementedProbe = probeResult, onProbeImplemented = onProbeOne)
         Spacer(Modifier.height(26.dp))
         Spacer(Modifier.height(40.dp))
+    }
+
+    if (showImport) {
+        AlertDialog(
+            onDismissRequest = { showImport = false },
+            title = { Text("导入登录态") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "贴进「导出登录态」得到的 JSON，或老格式的「# 域名 + Cookie 原文」。" +
+                            "只写 Cookie 与 token，不碰密码。",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = importText,
+                        onValueChange = { importText = it },
+                        label = { Text("登录态内容") },
+                        modifier = Modifier.fillMaxWidth().height(160.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)?.coerceToText(ctx)?.toString()
+                            if (!clip.isNullOrBlank()) importText = clip
+                            else Toast.makeText(ctx, "剪贴板是空的", Toast.LENGTH_SHORT).show()
+                        }) { Text("读剪贴板", fontSize = 12.sp) }
+                        TextButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
+                            Text("从文件选", fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val r = AuthPort.importText(importText)
+                    Toast.makeText(ctx, r.message, Toast.LENGTH_LONG).show()
+                    if (r.ok) {
+                        showImport = false
+                        Toast.makeText(ctx, "导入完成，退出重进本页即可看到登录态", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("导入") }
+            },
+            dismissButton = { TextButton(onClick = { showImport = false }) { Text("取消") } },
+        )
     }
 }
 

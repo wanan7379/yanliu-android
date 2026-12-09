@@ -73,4 +73,8 @@ object CookieStore {
     /** 已登录域名列表，给「音源中心」展示用 */
     fun loggedHosts(): List<String> =
         prefs?.all?.keys?.map { it }?.sorted() ?: emptyList()
+
+    /** 全部域名与 Cookie 原文，导出登录态用 */
+    fun allEntries(): Map<String, String> =
+        prefs?.all?.mapValues { it.value as? String ?: "" } ?: emptyMap()
 }
