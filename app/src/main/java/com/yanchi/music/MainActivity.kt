@@ -124,6 +124,8 @@ class MainActivity : ComponentActivity() {
                         ThemePrefs.setDark(dark)
                         darkTheme = dark
                     },
+                    onEnsureHotQueue = vm::ensureHotQueue,
+                    onLoadHot = vm::retryHotQueue,
                     onRotate = {
                         val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                         requestedOrientation = if (land) {

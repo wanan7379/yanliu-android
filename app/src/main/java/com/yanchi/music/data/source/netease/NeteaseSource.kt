@@ -270,7 +270,7 @@ class NeteaseSource : MusicSource {
             val ar = (o["ar"] as? JsonArray)?.firstOrNull()?.jsonObject
             val al = o["al"] as? JsonObject
             Song(
-                id = id.toString(), sourceId = id.toString(),
+                id = id.toString(), sourceId = this@NeteaseSource.id,
                 title = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 artist = ar?.get("name")?.jsonPrimitive?.contentOrNull ?: name,
                 album = al?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),

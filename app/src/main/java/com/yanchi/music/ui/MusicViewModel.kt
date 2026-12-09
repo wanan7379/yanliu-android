@@ -94,6 +94,8 @@ data class UiState(
     /** 音乐人页：非 null 就整屏显示歌手页（对齐汽水的那种头图 + 简介 + 歌曲 + 专辑） */
     val artistDetail: ArtistDetail? = null,
     val artistLoading: Boolean = false,
+    /** 音乐页自动热歌：0=就绪/未开始 1=正在拉 2=拉取失败（失败不自动重试，等用户点） */
+    val hotStatus: Int = 0,
 )
 
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
@@ -410,6 +412,40 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             setQueueMeta(title, cover)
             load(list, 0)
         }
+    }
+
+    private var hotJob: Job? = null
+
+    /**
+     * 进音乐页时自动铺一份热歌榜并开播。
+     * 只在这种情况下动手：播放台是空的、没有正在拉的请求、上一轮不是失败态。
+     * 失败态不自动重试——每次切页都打一次网络，失败源会被反复打。
+     */
+    fun ensureHotQueue() {
+        if (hotJob?.isActive == true) return
+        val s = _state.value
+        if (s.current != null || s.queue.isNotEmpty()) return
+        if (s.hotStatus == 2) return
+        hotJob = viewModelScope.launch {
+            update { it.copy(hotStatus = 1) }
+            val hit = com.yanchi.music.data.discover.HotSongs.load(getApplication())
+            if (hit == null || hit.songs.isEmpty()) {
+                YLog.w("hot", "音乐页热歌没拉到")
+                update { it.copy(hotStatus = 2) }
+                return@launch
+            }
+            update { it.copy(hotStatus = 0) }
+            setQueueMeta(hit.title, hit.coverUrl)
+            load(hit.songs, 0)
+            YLog.i("hot", "音乐页已铺 ${hit.songs.size} 首热歌并开播")
+        }
+    }
+
+    /** 空态卡片上点重试：把失败标记清掉再拉一次 */
+    fun retryHotQueue() {
+        update { it.copy(hotStatus = 0) }
+        hotJob = null
+        ensureHotQueue()
     }
 
     /** 随机播放：先打散再从头放 */

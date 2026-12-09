@@ -284,6 +284,37 @@ fun LoginWebViewScreen(
     }
 
     /**
+     * 咪咕 auth SDK 的浮层挂出来是 0 高：`.login-container` 宽 980、高 0、只有一个子节点。
+     * 容器是 absolute + 无高度参照，里面的表单全被压成 0——所以点了「登录」页面一动不动。
+     * 这里给它一个铺满视口的参照系，再把内部那块撑到能放下一张登录卡。
+     */
+    fun expandLoginOverlay(view: WebView?, onResult: ((String) -> Unit)? = null) {
+        val target = view ?: return
+        target.evaluateJavascript(
+            "(function(){try{" +
+                "var c=document.querySelector('.login-container');if(!c)return 'no-container';" +
+                "var h0=c.offsetHeight;" +
+                "if(h0>200){return 'already h='+h0;}" +
+                "c.style.position='fixed';c.style.top='0';c.style.left='0';" +
+                "c.style.width='100vw';c.style.height='100vh';c.style.zIndex='99999';" +
+                "c.style.display='flex';c.style.alignItems='center';c.style.justifyContent='center';" +
+                "c.style.background='rgba(0,0,0,.45)';" +
+                "var inner=c.firstElementChild;" +
+                "if(inner&&inner.getBoundingClientRect().height<40){" +
+                "inner.style.position='relative';inner.style.width='420px';" +
+                "inner.style.minHeight='520px';inner.style.background='#fff';" +
+                "inner.style.borderRadius='12px';inner.style.overflow='visible';" +
+                "}" +
+                "return 'forced h='+c.offsetHeight+' inner='+(inner?Math.round(inner.getBoundingClientRect().height):'-');" +
+                "}catch(e){return 'ERR '+e;}})()",
+        ) { r ->
+            val msg = r?.removeSurrounding("\"") ?: "?"
+            YLog.i("login", "登录浮层撑开：$msg")
+            onResult?.invoke(msg)
+        }
+    }
+
+    /**
      * 直接在页面里点「登录」。
      *
      * 咪咕 v5 的登录按钮是 div.login + onClick，点了由它自己的 auth SDK 在
@@ -313,7 +344,31 @@ fun LoginWebViewScreen(
                         "return c?('浮层已出现 h='+c.offsetHeight+' 子节点='+c.childElementCount):'没有浮层';" +
                         "}catch(e){return 'ERR '+e;}})()",
                 ) { rr ->
-                    YLog.i("login", "登录浮层自检：${rr?.removeSurrounding("\"") ?: "?"}")
+                    val self = rr?.removeSurrounding("\"") ?: "?"
+                    YLog.i("login", "登录浮层自检：$self")
+                    // h=0 是 SDK 自己的容器没有高度参照，不是点了没反应；
+                    // 直接给它一个视口参照，再复盘一次
+                    val h = Regex("h=(\\d+)").find(self)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    if (h != null && h < 200) {
+                        target.post {
+                            expandLoginOverlay(target) { msg ->
+                                YLog.i("login", "浮层撑开结果：$msg")
+                                if (msg.startsWith("forced")) {
+                                    target.postDelayed({
+                                        target.evaluateJavascript(
+                                            "(function(){try{var c=document.querySelector('.login-container');" +
+                                                "var i=c&&c.firstElementChild;" +
+                                                "return c?('h='+c.offsetHeight+' inner='+(i?Math.round(i.getBoundingClientRect().height):'-')" +
+                                                "+' 字段='+(c.querySelectorAll('input').length)):'没有浮层';" +
+                                                "}catch(e){return 'ERR '+e;}})()",
+                                        ) { r2 ->
+                                            YLog.i("login", "撑开后自检：${r2?.removeSurrounding("\"") ?: "?"}")
+                                        }
+                                    }, 900)
+                                }
+                            }
+                        }
+                    }
                 }
             }, 1200)
         }
@@ -328,7 +383,8 @@ fun LoginWebViewScreen(
     fun probeLayers(view: WebView?) {
         val target = view ?: return
         target.evaluateJavascript(
-            "(function(){try{var pts=[[180,60],[180,277],[180,450],[40,277],[320,277]];" +
+            "(function(){try{if(!document.body||!document.documentElement)return 'not-ready';" +
+                "var pts=[[180,60],[180,277],[180,450],[40,277],[320,277]];" +
                 "var out=[];pts.forEach(function(p){var e=document.elementFromPoint(p[0],p[1]);" +
                 "if(!e){out.push('null');return;}var s=getComputedStyle(e);" +
                 "out.push((e.tagName||'')+'#'+(e.id||'-')+' op='+s.opacity+' vis='+s.visibility" +

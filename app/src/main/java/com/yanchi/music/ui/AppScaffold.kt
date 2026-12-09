@@ -101,6 +101,9 @@ fun AppScaffold(
     onCloseArtist: () -> Unit = {},
     darkTheme: Boolean = true,
     onToggleTheme: (Boolean) -> Unit = {},
+    /** 进音乐页时铺热歌榜并开播 */
+    onEnsureHotQueue: () -> Unit = {},
+    onLoadHot: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(AppTab.Discover) }
@@ -146,6 +149,12 @@ fun AppScaffold(
             }
         }
         if (changed) history = PlayHistory.list(context)
+    }
+
+    // 切到「音乐」页且播放台是空的：自动铺一份热歌榜开播，不用用户先去搜一首。
+    // hotStatus 的判断在 ViewModel 里，这里只管「进页就试一次」。
+    LaunchedEffect(tab, state.current?.id) {
+        if (tab == AppTab.Music && state.current == null) onEnsureHotQueue()
     }
 
     // 返回键只认两件事：覆盖层有没有东西，搜索页开没开。播放页与队列自己截住返回。
@@ -247,6 +256,8 @@ fun AppScaffold(
                         queueTitle = state.queueTitle,
                         onNext = onNext,
                         onPrev = onPrev,
+                        hotStatus = state.hotStatus,
+                        onLoadHot = onLoadHot,
                     )
 
                     else -> MineScreen(

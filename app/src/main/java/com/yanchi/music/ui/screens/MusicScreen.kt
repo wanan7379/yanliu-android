@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +73,9 @@ fun MusicScreen(
     queueTitle: String? = null,
     onNext: () -> Unit,
     onPrev: () -> Unit,
+    /** 进音乐页自动热歌：0=就绪/未开始 1=正在拉 2=失败 */
+    hotStatus: Int = 0,
+    onLoadHot: () -> Unit = {},
 ) {
     if (current == null) {
         Column(
@@ -88,7 +92,10 @@ fun MusicScreen(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "还没有播放队列",
+                text = when (hotStatus) {
+                    2 -> "热歌没拉下来"
+                    else -> "正在准备今日热歌"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -105,21 +112,35 @@ fun MusicScreen(
                             )
                         )
                     )
-                    .clickable(onClick = onExpand)
+                    .clickable { if (hotStatus == 2) onLoadHot() }
                     .padding(horizontal = 20.dp, vertical = 26.dp),
             ) {
-                Column {
-                    Text(
-                        text = "播放台是空的",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "去发现页搜一首，这里会变成正在播的那一张",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (hotStatus == 2) "点这里重试" else "热歌榜正在路上",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (hotStatus == 2) {
+                                "网络或登录态没就绪，点一下重新拉一次热歌榜"
+                            } else {
+                                "网易云热歌榜，拉下来就直接开播，不用自己去搜"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (hotStatus != 2) {
+                        // 只在拉取中显示转圈；失败态不转，免得看着像还在等
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }
