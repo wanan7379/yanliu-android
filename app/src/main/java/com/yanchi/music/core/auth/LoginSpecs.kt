@@ -89,10 +89,16 @@ object LoginSpecs {
         LoginSpec(
             sourceId = "migu",
             displayName = "咪咕音乐",
+            // 咪咕 v5 是 Vue3 + ES module 的单页应用：桌面 UA 下给 PC 版壳，
+            // 在 WebView 里 DOM 有内容（标题、登录字样都在）但整屏画不出来，
+            // 同一台机器系统浏览器用移动 UA 打开移动版乐库完全正常。
+            // 所以这个源单独走移动 UA，破坏「默认桌面」的规则是有实测依据的。
             loginUrl = "https://music.migu.cn/v3",
             cookieHost = "https://music.migu.cn",
             requiredKeys = listOf("migu_music_sid", "sid", "UID"),
-            note = "网页版登录，取咪咕会话 Cookie；登录后无损/高码率可用",
+            note = "咪咕 v5 是单页应用，桌面 UA 在 WebView 里会黑屏；这里默认移动 UA，" +
+                "出不来就点右上 UA 键切桌面版。登录后无损/高码率可用",
+            desktopUa = false,
             optional = true,
         ),
         LoginSpec(

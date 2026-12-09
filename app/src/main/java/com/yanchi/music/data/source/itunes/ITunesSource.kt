@@ -25,7 +25,7 @@ import java.io.IOException
  */
 class ITunesSource : MusicSource {
     override val id = "itunes"
-    override val displayName = "iTunes 试听"
+    override val displayName = "iTunes"
 
     private val json = Json { ignoreUnknownKeys = true }
 

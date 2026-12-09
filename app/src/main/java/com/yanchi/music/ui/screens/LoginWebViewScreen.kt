@@ -1,6 +1,9 @@
 package com.yanchi.music.ui.screens
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
 import android.webkit.CookieManager
 import android.net.http.SslError
 import android.webkit.SslErrorHandler
@@ -108,6 +111,13 @@ fun LoginWebViewScreen(
     // 切 UA 后这一次加载要绕开磁盘缓存：同一个 URL 的缓存正文可能是旧 UA 拿到的，
     // 命中缓存等于白切。页面加载完成就恢复默认缓存策略。
     var bypassCache by remember(spec) { mutableStateOf(false) }
+    // 「页面有内容但整屏全黑」已经试过软件渲染兜底了，别循环重载
+    var softwareFallback by remember(spec) { mutableStateOf(false) }
+    // 把内核版本显示出来：黑屏到底是内核老、还是页面自己画不出来，一眼能分
+    val webViewVer = remember(context) {
+        val ua = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull().orEmpty()
+        Regex("Chrome/(\\d+)").find(ua)?.groupValues?.get(1)?.let { " · 内核 $it" }.orEmpty()
+    }
 
     val seenHeaders = remember { ConcurrentHashMap<String, String>() }
     val seenStorage = remember { ConcurrentHashMap<String, String>() }
@@ -181,6 +191,44 @@ fun LoginWebViewScreen(
         }
     }
 
+    // 页面有内容、也有高度，但画面整片黑：先把当前画面缩到 36×72 采样亮度，
+    // 真的全黑就切软件渲染层再重载一次。系统浏览器能开、内嵌全黑，多半卡在这里。
+    fun checkBlackScreen(view: WebView?) {
+        val target = view ?: return
+        if (softwareFallback) return
+        target.postDelayed({
+            if (softwareFallback) return@postDelayed
+            target.evaluateJavascript(
+                "(document.body&&document.body.innerText||'').length"
+            ) { raw ->
+                val len = raw?.trim()?.removeSurrounding("\"")?.toIntOrNull() ?: 0
+                if (len < 30) return@evaluateJavascript
+                val w = 36
+                val h = 72
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bmp)
+                canvas.drawColor(android.graphics.Color.BLACK)
+                val drawn = runCatching { target.draw(canvas) }.isSuccess
+                var sum = 0L
+                if (drawn) {
+                    for (y in 0 until h) for (x in 0 until w) {
+                        val p = bmp.getPixel(x, y)
+                        sum += (((p shr 16) and 0xFF) + ((p shr 8) and 0xFF) + (p and 0xFF)) / 3
+                    }
+                }
+                bmp.recycle()
+                val avg = if (drawn) sum / (w * h) else -1
+                YLog.i("login", "渲染自检：文本 $len 字，平均亮度 $avg")
+                if (drawn && avg in 0..8) {
+                    softwareFallback = true
+                    YLog.w("login", "页面有内容但整屏画不出来，切软件渲染重载一次")
+                    target.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                    target.reload()
+                }
+            }
+        }, 900)
+    }
+
     // 页面会不断跳，登录态可能在任意时刻写进存储，所以周期性扫
     LaunchedEffect(webView, spec) {
         while (webView != null) {
@@ -229,7 +277,7 @@ fun LoginWebViewScreen(
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        "${if (usingDesktop) "桌面 UA" else "移动 UA"} · $pageInfo",
+                        "${if (usingDesktop) "桌面 UA" else "移动 UA"} · $pageInfo$webViewVer",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -364,10 +412,13 @@ fun LoginWebViewScreen(
                                 if (bypassCache) {
                                     bypassCache = false
                                     view?.settings?.cacheMode = WebSettings.LOAD_DEFAULT
+                                    // UA 切换也把软件层兜底重置，让新页面按正常路径先试一次
+                                    softwareFallback = false
                                 }
                                 refreshHit()
                                 scanStorage(view)
                                 probePage(view)
+                                checkBlackScreen(view)
                             }
 
                             // 登录后站点会带 Bearer / x-auth-token 发请求，这里只记下头
