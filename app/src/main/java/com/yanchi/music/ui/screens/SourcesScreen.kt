@@ -245,6 +245,9 @@ fun SourcesScreen(
     // 登录态导入导出：换设备、重装、或者让别人帮着测，不用重新扫码一遍
     var showImport by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
+    // 登录态一有变化（登出 / 导入 / 抓取保存）就要让 remember 缓存失效，
+    // 否则列表还显示导入前的状态（导入完仍全是「未登录」）
+    var logoutTick by remember { mutableStateOf(0) }
 
     fun doExport(uri: android.net.Uri?) {
         val json = AuthPort.exportJson()
@@ -278,7 +281,10 @@ fun SourcesScreen(
             } else {
                 val r = AuthPort.importText(text)
                 Toast.makeText(ctx, r.message, Toast.LENGTH_LONG).show()
-                if (r.ok) showImport = false
+                if (r.ok) {
+                    showImport = false
+                    logoutTick++
+                }
             }
         }
     }
@@ -467,7 +473,6 @@ fun SourcesScreen(
         }
 
         Spacer(Modifier.height(26.dp))
-        var logoutTick by remember { mutableStateOf(0) }
         LoginGroup(
             title = "已接入源的账号 · ${LoginSpecs.optionalSpecs.size} 个（可选）",
             hint = "这几个源不登录也能搜能播；登录只是解锁 VIP / 无损 / 更高码率。",
@@ -540,7 +545,7 @@ fun SourcesScreen(
                     Toast.makeText(ctx, r.message, Toast.LENGTH_LONG).show()
                     if (r.ok) {
                         showImport = false
-                        Toast.makeText(ctx, "导入完成，退出重进本页即可看到登录态", Toast.LENGTH_SHORT).show()
+                        logoutTick++
                     }
                 }) { Text("导入") }
             },
