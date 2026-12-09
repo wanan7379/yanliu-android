@@ -165,12 +165,8 @@ fun LoginWebViewScreen(
     var lastLayerLine by remember { mutableStateOf("") }
     // 白屏 / 黑屏到底是「没网」「证书错」还是「页面自己空白」，写到界面上也写进日志
     var loadError by remember { mutableStateOf<String?>(null) }
-    // 一旦把 passport 登录页整页跳过去就不再重复跳（回跳/重载后复位）
-    var jumpedPassport by remember(spec) { mutableStateOf(false) }
-    // 跳去 passport 时临时换成移动 UA，回主站再换回来
-    var passportUa by remember(spec) { mutableStateOf(false) }
-    // 上一次整页跳转的时间戳：防止主站重载后又被探针抓一次、来回弹
-    var lastJumpAt by remember(spec) { mutableStateOf(0L) }
+    // 登录 iframe 已经被提到页面顶层时的尺寸，用来只在变化时打一行日志
+    var promotedInfo by remember(spec) { mutableStateOf("") }
     // UA 记住上次用过的那个：每个源单独记，没记过才用 spec 的默认（默认桌面）。
     // 站点行为会变，桌面/移动哪个能出登录页得现场试，试完就别再让人重试一遍。
     remember(spec, context) { UaPrefs.init(context); spec.sourceId }
@@ -220,36 +216,61 @@ fun LoginWebViewScreen(
      * （带 sourceid、带回跳参数，是完整可用的）整页读过来跳过去，表单原生尺寸能输能点；
      * Cookie 仍写进同一个 CookieManager，回跳后照常抓取。
      */
-    fun jumpToLoginIframe(view: WebView?) {
+    /**
+     * 登录必须留在主站自己的 iframe 里跑，不能整页跳走。
+     *
+     * 依据是咪咕那个授权中转页（y.migu.cn/app/v3/p/api/auth/index.html）的源码：
+     *   if (callbackURL === 'PostToken' && window.parent) {
+     *       window.parent.postMessage({channel:'__AUTH_LOGIN__', token: ...}, '*'); return;
+     *   }
+     * 它只负责把 token 丢给父窗口，自己不写 Cookie、也不跳转。整页打开时
+     * window.parent === window，token 丢给自己没人接，于是永远停在 loading...
+     *
+     * 站点那张浮层本来是正确的入口，只是 iframe 被压在 #login-content（实测 37px 高）
+     * 里看不见。所以这里不改 src、不重载、不碰 UA —— 只把 iframe 挪到 body 顶层，
+     * 居中摆成 420x480 并加遮罩/关闭：postMessage 的父窗口仍是主站，链路不变。
+     */
+    fun promoteLoginIframe(view: WebView?) {
         val target = view ?: return
-        if (jumpedPassport) return
-        // 5 秒冷却：loadUrl 之后主站可能还会回调一次 onPageFinished，
-        // 探针同一轮里也会再抓一次，不加冷却就会连跳好几次把 passport 页反复打断
-        if (System.currentTimeMillis() - lastJumpAt < 5_000) return
         target.evaluateJavascript(
             "(function(){try{" +
+                "var fr=document.querySelector('.login-container #login-content iframe')" +
+                "||document.querySelector('.login-container iframe');" +
+                "if(!fr) return 'no-iframe';" +
+                "var vw=window.innerWidth||980, vh=window.innerHeight||1400;" +
+                "var W=420, H=480;" +
+                "var mask=document.getElementById('yt-login-mask');" +
+                "if(!mask){mask=document.createElement('div');mask.id='yt-login-mask';document.body.appendChild(mask);}" +
+                "var close=document.getElementById('yt-login-close');" +
+                "if(!close){close=document.createElement('div');close.id='yt-login-close';" +
+                "close.textContent='×';document.body.appendChild(close);}" +
+                "mask.style.cssText='position:fixed;left:0;top:0;width:'+vw+'px;height:'+vh+'px;" +
+                "background:rgba(0,0,0,0.55);z-index:99990;';" +
+                "close.style.cssText='position:fixed;left:'+((vw-W)/2+W-14)+'px;top:'+((vh-H)/2-18)+'px;" +
+                "width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,0.75);color:#fff;" +
+                "font:26px/34px sans-serif;text-align:center;z-index:99992;';" +
+                // 只在第一次（或在站点把它搬回去之后）才真的挪一次，避免每 2.5 秒重建
+                "var atTop = fr.parentElement===document.body && fr.style.position==='fixed';" +
+                "if(!atTop){" +
+                "document.body.appendChild(fr);" +
+                "fr.style.cssText='position:fixed;left:'+((vw-W)/2)+'px;top:'+((vh-H)/2)+'px;" +
+                "width:'+W+'px;height:'+H+'px;border:0;background:#fff;z-index:99991;" +
+                "border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,0.35);';}" +
+                "if(!close.__yt){close.__yt=1;close.addEventListener('click',function(){" +
                 "var f=document.querySelector('.login-container #login-content iframe')" +
-                "||document.querySelector('.login-container iframe')" +
-                "||document.querySelector('iframe');" +
-                "return f?(f.getAttribute('src')||f.src||''):'';}catch(e){return '';}})()",
+                "||(document.body.getElementsByTagName('iframe')[0]);" +
+                "if(f)f.parentNode.removeChild(f);" +
+                "var m=document.getElementById('yt-login-mask');if(m)m.parentNode.removeChild(m);" +
+                "close.parentNode.removeChild(close);});}" +
+                "var r=fr.getBoundingClientRect();" +
+                "return 'w='+Math.round(r.width)+' h='+Math.round(r.height)+' at='+Math.round(r.left)+','+Math.round(r.top);" +
+                "}catch(e){return 'ERR '+e;}})()",
         ) { v ->
-            val raw = v?.removeSurrounding("\"") ?: ""
-            val url = raw.replace("\\u0026", "&").trim()
-            if (url.startsWith("http") && !jumpedPassport && System.currentTimeMillis() - lastJumpAt >= 5_000) {
-                jumpedPassport = true
-                lastJumpAt = System.currentTimeMillis()
-                // passport 是咪咕自己的移动端登录页（App/移动站内嵌的那套），桌面 UA
-                // 下经常只给「请下载客户端」或干脆空白。整页打开时换成移动 UA 更稳，
-                // 回主站前再换回来。
-                try {
-                    target.settings?.userAgentString = MOBILE_UA
-                    passportUa = true
-                    YLog.i("login", "passport 登录页临时切移动 UA")
-                } catch (t: Throwable) {
-                    YLog.w("login", "切 UA 失败：${t.message}")
-                }
-                YLog.i("login", "捕获登录 iframe，整页跳转：$url")
-                target.loadUrl(url)
+            val msg = v?.removeSurrounding("\"") ?: "?"
+            // 每 2.5 秒探一次，尺寸没变就别刷日志
+            if (msg != promotedInfo && msg != "\"no-iframe\"") {
+                promotedInfo = msg
+                YLog.i("login", "登录 iframe 提到顶层：$msg")
             }
         }
     }
@@ -318,8 +339,8 @@ fun LoginWebViewScreen(
                     lastProbeLine = line
                     YLog.i("login", line)
                 }
-                // 浮层里一旦挂出登录 iframe 就整页跳过去（2.5 秒一轮，很便宜）
-                if (!jumpedPassport) jumpToLoginIframe(target)
+                // 浮层里一旦挂出登录 iframe 就把它提到顶层摆正（2.5 秒一轮，很便宜）
+                promoteLoginIframe(target)
                 pageInfo = buildString {
                     append(parts[0].ifBlank { "（无标题）" })
                     if (pwd > 0) append(" · 有密码框")
@@ -347,10 +368,6 @@ fun LoginWebViewScreen(
      */
     fun tapPageLogin(view: WebView?) {
         val target = view ?: return
-        // 用户主动点登录 = 明确要再来一轮：允许再跳一次（自动跳只跳一次，
-        // 不然主站重载会把 passport 页反复打断）
-        jumpedPassport = false
-        lastJumpAt = 0L
         target.evaluateJavascript(
             "(function(){try{" +
                 "var info='';" +
@@ -383,7 +400,7 @@ fun LoginWebViewScreen(
                         "return '浮层已出现 h='+c.offsetHeight+' iframe='+(f?(f.getAttribute('src')||'').slice(0,80):'none');" +
                         "})()",
                 ) { rr -> YLog.i("login", "登录浮层自检：${rr?.removeSurrounding("\"") ?: "?"}") }
-                jumpToLoginIframe(target)
+                promoteLoginIframe(target)
             }, 1200)
         }
     }
@@ -702,15 +719,16 @@ fun LoginWebViewScreen(
                         // 主站重新加载（含登录后回跳）就把跳转标记复位，
                         // 下次再挂 iframe 还能跳
                         val isMiguMain = url?.contains("music.migu.cn") == true
-                        // 注意：这里绝不能把 jumpedPassport 复位。主站在登录过程中会重载，
-                        // 一复位、探针就再抓一次 iframe 再 loadUrl，passport 页被反复打断，
-                        // 登录永远走不完（实测就是这个循环）。复位只在用户主动点登录时做。
+                        // 在站内页面接一次 postMessage，把 __AUTH_LOGIN__ 的 token 打进日志：
+                        // 有这行就说明登录链路真的跑通了（站点 SDK 同时也是靠它完成登录的）
                         if (isMiguMain) {
-                            if (passportUa) {
-                                passportUa = false
-                                view?.settings?.userAgentString = if (usingDesktop) DESKTOP_UA else MOBILE_UA
-                                YLog.i("login", "回到主站，UA 复原为 ${if (usingDesktop) "桌面" else "移动"}")
-                            }
+                            view?.evaluateJavascript(
+                                "(function(){if(window.__ytMsgListener)return 'on';window.__ytMsgListener=1;" +
+                                    "window.addEventListener('message',function(e){try{" +
+                                    "var d=e.data;var s=(typeof d==='string')?d:JSON.stringify(d);" +
+                                    "console.log('[yt-auth] from='+(e.origin||'-')+' '+String(s).slice(0,220));}catch(x){}});" +
+                                    "return 'on';})()",
+                            ) { _ -> }
                         }
                         // PC 版补高只对主站生效：passport 是它自己的移动页，
                         // 强设 html/body/#app 高度只会把人家布局搞塌
