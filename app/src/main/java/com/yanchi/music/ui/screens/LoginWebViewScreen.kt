@@ -514,9 +514,12 @@ fun LoginWebViewScreen(
                         // 部分登录页会混用 http 资源，混用就白屏/停摆
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         settings.mediaPlaybackRequiresUserGesture = false
-                        // 页面没绘制出来之前 WebView 是透空的，深色底会显成一块黑；
-                        // 给个近黑但不透明的底，切页时不会闪黑
-                        setBackgroundColor(android.graphics.Color.parseColor("#0A0A0B"))
+                        // 白底，不是深色底。
+                        // 实测咪咕 v5：body 底色 transparent、字色 rgb(0,0,0)，
+                        // 之前给近黑底(#0A0A0B)等于「黑字刷在黑纸上」——内容早就在画，
+                        // 只是被自己的衬底吃掉了，看起来就是整屏全黑。
+                        // 登录页绝大多数是浅色主题，白底最安全；深色主题的站(Apple)自带底色，不受影响。
+                        setBackgroundColor(android.graphics.Color.WHITE)
                         // 关键：Compose 的 AndroidView 里 WebView 走 GPU 合成，在部分 ROM 上
                         // 会出现「DOM 有几百字、view.draw() 采出来也有像素（亮度 10），屏幕上却整片黑」，
                         // 也就是最后一步贴屏丢了。实测咪咕 v5 在系统浏览器正常、内嵌全黑，正是这一例。
