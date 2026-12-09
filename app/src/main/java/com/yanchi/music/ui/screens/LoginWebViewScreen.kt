@@ -142,26 +142,46 @@ fun LoginWebViewScreen(
 
     fun probePage(view: WebView?) {
         val target = view ?: return
+        // 除了「是不是登录页」，这次把版面本身也量出来：
+        // 视口尺寸、页面总高、body 底色、有没有盖满屏幕的 fixed 层。
+        // 黑屏到底是「页面被压扁」「盖了一层遮罩」还是「真没画」，靠这几个数字分。
         target.evaluateJavascript(
             "(function(){try{var t=(document.title||'').slice(0,40);" +
                 "var pwd=document.querySelectorAll('input[type=password]').length;" +
                 "var txt=(document.body&&document.body.innerText||'').slice(0,400);" +
                 "var hasLogin=/登录|登陆|sign in|log in|scan|扫码/i.test(txt);" +
-                "return t+'|'+pwd+'|'+(hasLogin?1:0)+'|'+txt.replace(/\\s+/g,' ').slice(0,60);" +
+                "var w=window.innerWidth,h=window.innerHeight;" +
+                "var sh=document.documentElement.scrollHeight;" +
+                "var bg=getComputedStyle(document.body).backgroundColor;" +
+                "var ov=0;document.querySelectorAll('div,section,header').forEach(function(e){" +
+                "var s=getComputedStyle(e);if((s.position==='fixed'||s.position==='absolute')" +
+                "&&e.offsetWidth>w*0.85&&e.offsetHeight>h*0.5)ov++;});" +
+                "return t+'|'+pwd+'|'+(hasLogin?1:0)+'|'+w+'x'+h+'|'+sh+'|'+bg+'|'+ov+'|'" +
+                "+txt.replace(/\\s+/g,' ').slice(0,60);" +
                 "}catch(e){return 'ERR '+e;}})()"
         ) { raw ->
             val clean = raw?.removeSurrounding("\"")
                 ?.replace("\\n", " ")?.replace("\\\"", "\"")?.replace("\\\\", "\\")
                 ?: return@evaluateJavascript
             val parts = clean.split('|')
-            if (parts.size >= 3) {
+            if (parts.size >= 7) {
                 val pwd = parts[1].toIntOrNull() ?: 0
                 val hasLogin = parts[2] == "1"
+                val viewport = parts[3]
+                val pageH = parts[4].toIntOrNull() ?: 0
+                val bg = parts[5]
+                val overlays = parts[6].toIntOrNull() ?: 0
+                YLog.i(
+                    "login",
+                    "版面：视口 $viewport 页高 $pageH 底色 $bg 全屏层 $overlays 文本 ${parts[7].length} 字",
+                )
                 pageInfo = buildString {
                     append(parts[0].ifBlank { "（无标题）" })
                     if (pwd > 0) append(" · 有密码框")
                     if (hasLogin) append(" · 看到登录字样")
                     if (pwd == 0 && !hasLogin) append(" · 没看到登录入口")
+                    append(" · $viewport 页高$pageH")
+                    if (overlays > 0) append(" · $overlays 层盖屏")
                 }
             }
         }
@@ -350,11 +370,14 @@ fun LoginWebViewScreen(
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
+                        // 页面自带 viewport meta 就尊重它；但绝不把整页缩到一屏
+                        // （loadWithOverviewMode=true 会把移动版 SPA 压成一条，看着就是"整片底色"）
                         settings.useWideViewPort = true
-                        settings.loadWithOverviewMode = true
-                        settings.setSupportZoom(true)
-                        settings.builtInZoomControls = true
+                        settings.loadWithOverviewMode = false
+                        settings.setSupportZoom(false)
+                        settings.builtInZoomControls = false
                         settings.displayZoomControls = false
+                        settings.textZoom = 100
                         // 部分登录页会混用 http 资源，混用就白屏/停摆
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         settings.mediaPlaybackRequiresUserGesture = false
