@@ -321,15 +321,15 @@ private fun RecommendCard(card: RecommendItem, onClick: () -> Unit, modifier: Mo
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        // 右下角大水印图标，压出层次，不用网图也不显空
+        // 装饰图标放右上角：卡片底部是标题和描述，58dp 的大图标压在上面等于糊字
         Icon(
             imageVector = card.icon,
             contentDescription = null,
-            tint = Palette.Amber.copy(alpha = 0.40f),
+            tint = Palette.Amber.copy(alpha = 0.22f),
             modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 10.dp, bottom = 6.dp)
-                .size(58.dp),
+                .align(Alignment.TopEnd)
+                .padding(end = 10.dp, top = 8.dp)
+                .size(34.dp),
         )
         if (card.artist) {
             Box(

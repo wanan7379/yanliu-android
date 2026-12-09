@@ -316,7 +316,9 @@ fun LoginWebViewScreen(
                 "st2.textContent='.login-container{position:fixed!important;top:0!important;left:0!important;" +
                 "width:'+vw+'px!important;height:'+vh+'px!important;z-index:9999!important;background-color:rgba(0,0,0,.5)!important}'" +
                 "+'.login-container #login-content{position:absolute!important;top:50%!important;left:50%!important;" +
-                "transform:translate(-50%,-50%)!important;width:410px!important;height:420px!important;display:block!important}';" +
+                "transform:translate(-50%,-50%)!important;width:410px!important;height:auto!important;display:block!important}" +
+                "+'.login-container #login-content iframe{width:410px!important;height:420px!important;border:0!important;" +
+                "display:block!important;position:static!important;visibility:visible!important;opacity:1!important}';" +
                 "var c=document.querySelector('.login-container');if(!c)return 'no-container vw='+vw+' vh='+vh;" +
                 "c.style.setProperty('position','fixed','important');" +
                 "c.style.setProperty('top','0','important');c.style.setProperty('left','0','important');" +
@@ -332,6 +334,11 @@ fun LoginWebViewScreen(
                 "inner=' lcH='+Math.round(lc.getBoundingClientRect().height)+' lcKids='+lc.childElementCount;" +
                 "var f=lc.querySelector('iframe');" +
                 "inner+=' iframe='+(f?('src='+(f.getAttribute('src')||'').slice(0,50)+' h='+Math.round(f.getBoundingClientRect().height)):'none');" +
+                "var fr=lc.querySelector('iframe');" +
+                "if(fr){fr.style.setProperty('width','410px','important');" +
+                "fr.style.setProperty('height','420px','important');" +
+                "fr.style.setProperty('border','0','important');" +
+                "fr.style.setProperty('display','block','important');}" +
                 "inner+=' ins='+lc.querySelectorAll('input').length+' htmlLen='+(lc.innerHTML||'').length;" +
                 "}" +
                 "var r=c.getBoundingClientRect();" +
@@ -405,7 +412,10 @@ fun LoginWebViewScreen(
                                             "(function(){try{var c=document.querySelector('.login-container');" +
                                                 "var i=c&&c.firstElementChild;" +
                                                 "return c?('h='+c.offsetHeight+' inner='+(i?Math.round(i.getBoundingClientRect().height):'-')" +
-                                                "+' 字段='+(c.querySelectorAll('input').length)):'没有浮层';" +
+                                                "+' 字段='+(c.querySelectorAll('input').length)" +
+                                                "+' iframeH='+(function(){var f=c&&c.querySelector('#login-content iframe');" +
+                                                "return f?Math.round(f.getBoundingClientRect().height):-1;})())" +
+                                                ":'没有浮层';" +
                                                 "}catch(e){return 'ERR '+e;}})()",
                                         ) { r2 ->
                                             val t = r2?.removeSurrounding("\"") ?: "?"

@@ -411,7 +411,25 @@ fun SourcesScreen(
                             color = MaterialTheme.colorScheme.onSurface)
                         Text(
                             buildString {
-                                append(if (src.id == "local") "本地文件" else "在线 · 直链实时解析")
+                                // 以前这里对所有源写死「在线 · 直链实时解析」——那是句口气，
+                                // 不是事实：要登录才能取流的源在未登录状态下根本拿不到直链。
+                                // 现在按登录态说实话，实测结果仍然接在后面。
+                                append(
+                                    when {
+                                        src.id == "local" -> "本地文件"
+                                        else -> {
+                                            val spec = com.yanchi.music.core.auth.LoginSpecs.every
+                                                .firstOrNull { it.sourceId == src.id }
+                                            val logged = spec != null &&
+                                                spec.requiredKeys.any { CookieStore.hasKey(spec.cookieHost, it) }
+                                            when {
+                                                spec == null -> "在线 · 直链实时解析"
+                                                logged -> "已登录 · 直链实时解析"
+                                                else -> "需登录才能取流 · 未登录"
+                                            }
+                                        }
+                                    },
+                                )
                                 probeResult[src.id]?.let { append("  ·  "); append(it) }
                             },
                             fontSize = 11.sp,

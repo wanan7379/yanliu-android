@@ -393,6 +393,10 @@ fun AppScaffold(
                             overlays = emptyList()
                             onPlay(song)
                         },
+                        onPlayFrom = { songs, song ->
+                            overlays = emptyList()
+                            onPlayFrom(songs, song, plTitle, plCover)
+                        },
                         onPlayAll = { songs ->
                             overlays = emptyList()
                             onPlayAll(songs, plTitle, plCover)

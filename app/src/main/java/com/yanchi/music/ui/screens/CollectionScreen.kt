@@ -27,11 +27,18 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +78,10 @@ fun CollectionScreen(
     onToggleFavorite: (Song) -> Unit,
     onBack: () -> Unit,
     loading: Boolean = false,
+    /** 空列表时的说明；专辑和歌单不是同一句话 */
+    emptyText: String = "这张专辑没拿到曲目",
+    /** 给了就从这份列表起播（队列=整张），不给就退回单曲播放 */
+    onPlayFrom: ((List<Song>, Song) -> Unit)? = null,
 ) {
     val bg = MaterialTheme.colorScheme.background
     val accent = MaterialTheme.colorScheme.primary
@@ -78,6 +89,8 @@ fun CollectionScreen(
     val variant = MaterialTheme.colorScheme.surfaceVariant
     val onSurface = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    // 「更多」不再是死按钮：播放全部 / 随机播放 / 一次收藏没收藏过的
+    var moreOpen by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -176,13 +189,40 @@ fun CollectionScreen(
                         fontSize = 12.sp,
                         color = muted,
                     )
-                    IconButton(onClick = {}, modifier = Modifier.size(44.dp)) {
-                        Icon(
-                            Icons.Rounded.MoreHoriz,
-                            "更多",
-                            tint = onSurface,
-                            modifier = Modifier.size(22.dp),
-                        )
+                    Box {
+                        IconButton(onClick = { moreOpen = true }, modifier = Modifier.size(44.dp)) {
+                            Icon(
+                                Icons.Rounded.MoreHoriz,
+                                "更多",
+                                tint = onSurface,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("播放全部", fontSize = 14.sp) },
+                                onClick = { moreOpen = false; onPlayAll() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("随机播放", fontSize = 14.sp) },
+                                onClick = { moreOpen = false; onShuffleAll() },
+                            )
+                            if (songs.any { !isFavorite(it) }) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "收藏全部（${songs.count { !isFavorite(it) }} 首）",
+                                            fontSize = 14.sp,
+                                        )
+                                    },
+                                    onClick = {
+                                        moreOpen = false
+                                        songs.filterNot { isFavorite(it) }.forEach(onToggleFavorite)
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -370,7 +410,7 @@ fun CollectionScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        "这张专辑没拿到曲目",
+                        emptyText,
                         fontSize = 13.sp,
                         color = muted,
                     )
@@ -400,7 +440,7 @@ fun CollectionScreen(
                     song = song,
                     isCurrent = currentKey != null && currentKey == song.sourceId + "|" + song.id,
                     isResolving = false,
-                    onClick = { onPlay(song) },
+                    onClick = { onPlayFrom?.invoke(songs, song) ?: onPlay(song) },
                     isFavorite = isFavorite(song),
                     onToggleFavorite = { onToggleFavorite(song) },
                     showCover = false,

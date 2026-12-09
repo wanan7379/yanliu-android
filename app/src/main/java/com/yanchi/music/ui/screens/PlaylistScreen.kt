@@ -49,6 +49,8 @@ fun PlaylistScreen(
     onShuffleAll: (List<Song>) -> Unit,
     onToggleFavorite: (Song) -> Unit,
     onBack: () -> Unit,
+    /** 从歌单里点一首歌，队列要按整张歌单铺，不能只放这一首 */
+    onPlayFrom: ((List<Song>, Song) -> Unit)? = null,
 ) {
     // 歌单页与专辑页共用同一套汽水式版式，这里只喂数据
     CollectionScreen(
@@ -66,5 +68,7 @@ fun PlaylistScreen(
         onShuffleAll = { onShuffleAll(songs) },
         onToggleFavorite = onToggleFavorite,
         onBack = onBack,
+        emptyText = "这个歌单还是空的 · 去发现页或搜索里收藏几首",
+        onPlayFrom = onPlayFrom,
     )
 }
