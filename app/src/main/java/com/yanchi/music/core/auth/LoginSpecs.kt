@@ -63,6 +63,20 @@ object LoginSpecs {
             note = "进抖音网页端点右上角登录（扫码/短信）；取 sessionid。qishui 官网那个是宣传页，没有登录口",
         ),
         LoginSpec(
+            sourceId = "lrts",
+            displayName = "懒人听书",
+            // m.lrts.me/login 实测 200，标题「登录 - 懒人听书官网」，手机号验证码登录
+            loginUrl = "https://m.lrts.me/login",
+            cookieHost = "https://m.lrts.me",
+            // 关键 Cookie 名还没摸到：未登录时只能确认 /ajax/getUserInfo 回 {"status":9999,"msg":"尚未登录"}，
+            // 键名得登录一次才有。所以这里留空，登录页会把拿到的 Cookie 全量落地，再把真名补进来
+            requiredKeys = emptyList(),
+            note = "账号先登、解析器后接。懒人的 /ajax/search 未登录一律 485「你好，需要登录才能继续使用此功能」，" +
+                "页面还挂了腾讯验证码；先在这里把账号登进去，Cookie 落地后再接搜索解析",
+            standalone = true,
+            optional = true,
+        ),
+        LoginSpec(
             sourceId = "qianqian",
             displayName = "千千音乐",
             loginUrl = "https://music.91q.com/",

@@ -52,6 +52,7 @@ import com.yanchi.music.data.local.SearchHistory
 import androidx.compose.foundation.lazy.LazyRow
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.ArtistHit
+import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.search.HotWords
 import com.yanchi.music.data.source.SourceRegistry
@@ -59,8 +60,11 @@ import com.yanchi.music.ui.UiState
 import com.yanchi.music.ui.components.SearchField
 import com.yanchi.music.ui.components.SongRow
 
-/** 搜索分类，对齐汽水那一行；只有「歌曲」真的接了，其它不摆假结果 */
-private val SEARCH_TABS = listOf("综合", "歌曲", "音乐人", "专辑", "听书", "电台")
+/**
+ * 搜索分类。MV 单列一栏，同时在「综合」里以横卡出现；
+ * MV 只有 B 站一条线（它免登录就给音视频合一的 mp4），别的站拿不到可播地址。
+ */
+private val SEARCH_TABS = listOf("综合", "歌曲", "音乐人", "专辑", "MV", "听书", "电台")
 
 @Composable
 fun SearchScreen(
@@ -78,6 +82,10 @@ fun SearchScreen(
     onOpenArtist: (String) -> Unit = {},
     /** 点专辑：直接进专辑页，不再把专辑名丢回搜索框 */
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
+    /** 切到 MV 分类：只让 B 站视频这条线出结果 */
+    onMvMode: (Boolean) -> Unit = {},
+    /** 点一支 MV：盖一层视频页把它放出来 */
+    onOpenMv: (MvItem) -> Unit = {},
 ) {
     var tab by remember { mutableStateOf("综合") }
     // 热门搜索改吃真实热搜（B 站搜索广场），拉到之前先别装作有榜
@@ -106,7 +114,9 @@ fun SearchScreen(
             SearchField(
                 value = state.query,
                 onValueChange = onQueryChange,
-                onSubmit = { onSearch(); tab = "综合"; onBookMode(false); onRadioMode(false) },
+                onSubmit = {
+                    onSearch(); tab = "综合"; onBookMode(false); onRadioMode(false); onMvMode(false)
+                },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -116,8 +126,9 @@ fun SearchScreen(
             tab = it
             onBookMode(it == "听书")
             onRadioMode(it == "电台")
-            // 换分类要重新搜一遍：听书/电台是另一条检索线，不能拿歌曲结果顶上
-            if ((it == "听书" || it == "电台") && state.query.isNotBlank()) onSearch()
+            onMvMode(it == "MV")
+            // 换分类要重新搜一遍：听书/电台/MV 各是另一条检索线，不能拿歌曲结果顶上
+            if ((it == "听书" || it == "电台" || it == "MV") && state.query.isNotBlank()) onSearch()
         })
 
         if (state.message != null) {
@@ -137,6 +148,19 @@ fun SearchScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
+            }
+
+            // MV：只走 B 站视频搜索，别的站拿不到可播地址
+            tab == "MV" -> if (state.mvItems.isNotEmpty()) {
+                MvList(state.mvItems) { mv -> onOpenMv(mv) }
+            } else {
+                Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (state.query.isBlank()) "搜点东西，MV 走 B 站那条线" else "没有搜到 MV",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             // 音乐人 / 专辑：优先用网易云的真实艺人/专辑结果；拿不到才退回按歌曲字段聚合
@@ -186,13 +210,18 @@ fun SearchScreen(
                                 ArtistStrip(state.artists) { hit -> onOpenArtist(hit.id) }
                             }
                         }
+                        if (tab == "综合" && state.mvItems.isNotEmpty()) {
+                            item(key = "__mvs") {
+                                MvStrip(state.mvItems) { mv -> onOpenMv(mv) }
+                            }
+                        }
                         if (state.albums.isNotEmpty()) {
                             item(key = "__albums") {
                                 AlbumStrip(
                                     items = state.albums,
                                     label = when {
                                         tab == "听书" -> "听书专辑"
-                                        tab == "电台" -> "电台主播"
+                                        tab == "电台" -> "电台主播 · 频道"
                                         else -> "专辑"
                                     },
                                     onOpen = { hit -> onOpenAlbum(hit.id, hit.sourceId) },
@@ -574,7 +603,8 @@ private fun AlbumStrip(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(start = 6.dp, end = 6.dp),
         ) {
-            items(items, key = { it.id }) { al ->
+            // key 用「源:id」：荔枝主播 id 和蜻蜓频道 id 都是纯数字，只用 id 会撞 key 崩掉横排
+            items(items, key = { "${it.sourceId}:${it.id}" }) { al ->
                 Column(
                     Modifier.width(104.dp).clip(RoundedCornerShape(14.dp))
                         .clickable { onOpen(al) },
@@ -591,8 +621,27 @@ private fun AlbumStrip(
                     Text(al.name, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        if (al.artist.isNotBlank()) "${al.artist} · ${al.size} ${when (al.kind) { "audiobook" -> "集"; "radio" -> "个节目"; else -> "首" }}"
-                        else "${al.size} ${when (al.kind) { "audiobook" -> "集"; "radio" -> "个节目"; else -> "首" }}",
+                        buildString {
+                            // 蜻蜓频道卡拿不到集数（要进详情页才知道），这时只显示主播名，不摆一个「0 集」
+                            if (al.artist.isNotBlank()) append(al.artist)
+                            if (al.size > 0) {
+                                if (al.artist.isNotBlank()) append(" · ")
+                                append(
+                                    "${al.size} " + when (al.kind) {
+                                        "audiobook" -> "集"
+                                        "radio" -> "个节目"
+                                        else -> "首"
+                                    }
+                                )
+                            }
+                            if (isEmpty()) append(
+                                when (al.kind) {
+                                    "audiobook" -> "音频专辑"
+                                    "radio" -> "电台主播"
+                                    else -> "专辑"
+                                }
+                            )
+                        },
                         fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
@@ -694,4 +743,130 @@ private fun androidx.compose.foundation.layout.ColumnScope.AlbumList(
             }
         }
     }
+}
+
+/** 综合页的 MV 横卡：封面 16:9 + 时长角标 + 播放量 */
+@Composable
+private fun MvStrip(items: List<MvItem>, onOpen: (MvItem) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+        Text(
+            text = "MV",
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(start = 6.dp, bottom = 8.dp),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(start = 6.dp, end = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(items, key = { it.id }) { mv -> MvCard(mv, 208.dp) { onOpen(mv) } }
+        }
+    }
+}
+
+/** MV 分类的竖排列表 */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.MvList(
+    items: List<MvItem>,
+    onOpen: (MvItem) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 92.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "__mv_head") {
+            Text(
+                text = "共 ${items.size} 支 · 来自 B 站",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
+            )
+        }
+        items(items, key = { it.id }) { mv -> MvCard(mv, null) { onOpen(mv) } }
+    }
+}
+
+@Composable
+private fun MvCard(mv: MvItem, fixedWidth: androidx.compose.ui.unit.Dp?, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .then(if (fixedWidth != null) Modifier.width(fixedWidth) else Modifier.fillMaxWidth())
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() },
+    ) {
+        Box(
+            modifier = Modifier
+                .then(if (fixedWidth != null) Modifier.width(fixedWidth).height(fixedWidth / 16f * 9f)
+                else Modifier.fillMaxWidth().height(190.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            if (mv.coverUrl != null) {
+                AsyncImage(
+                    model = mv.coverUrl,
+                    contentDescription = mv.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(androidx.compose.ui.graphics.Color(0xCC000000))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatCount(mv.playCount) + " ▶",
+                    fontSize = 10.sp,
+                    color = androidx.compose.ui.graphics.Color.White,
+                )
+                if (mv.durationMs > 0) {
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = formatMvDuration(mv.durationMs),
+                        fontSize = 10.sp,
+                        color = androidx.compose.ui.graphics.Color.White,
+                    )
+                }
+            }
+        }
+        Text(
+            text = mv.title,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+        )
+        Text(
+            text = mv.author,
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 2.dp),
+        )
+    }
+}
+
+/** 17800365 → 1780万 */
+private fun formatCount(n: Long): String = when {
+    n >= 100_000_000L -> String.format("%.1f亿", n / 100_000_000.0)
+    n >= 10_000L -> "${n / 10_000}万"
+    n > 0 -> n.toString()
+    else -> "0"
+}
+
+private fun formatMvDuration(ms: Long): String {
+    val sec = ms / 1000
+    val m = sec / 60
+    val s = sec % 60
+    return if (m >= 60) String.format("%d:%02d:%02d", m / 60, m % 60, s)
+    else String.format("%d:%02d", m, s)
 }

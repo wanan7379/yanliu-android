@@ -212,7 +212,9 @@ fun LoginWebViewScreen(
 
     /** 三路里任意一路真的拿到关键凭据，才算登录成功；游客也有 storage，不能算 */
     fun signedIn(): Boolean =
-        hitKeys.isNotEmpty() || storageHits.isNotEmpty() || seenHeaders.isNotEmpty()
+        hitKeys.isNotEmpty() || storageHits.isNotEmpty() || seenHeaders.isNotEmpty() ||
+            // 还没摸到键名的源（懒人听书）：只要这一域下有 Cookie 就允许落地，不装作检测到了什么
+            (spec.requiredKeys.isEmpty() && !readCookie().isNullOrBlank())
 
     /**
      * 站点点登录后，会把表单塞进 passport.migu.cn 的跨域 iframe。
@@ -921,7 +923,9 @@ fun LoginWebViewScreen(
                     }
                 }
                 Text(
-                    savedHint ?: if (signedIn())
+                    savedHint ?: if (spec.requiredKeys.isEmpty())
+                        "这个源还没定关键键名，登录完直接点保存，Cookie 会全量落地"
+                    else if (signedIn())
                         "已抓到登录态，可以保存了"
                     else
                         "还没拿到 ${spec.requiredKeys.joinToString(" / ")}，先在页面里完成登录",
@@ -940,7 +944,10 @@ fun LoginWebViewScreen(
                             val cookie = readCookie()
                             if (!signedIn()) {
                                 YLog.w("login", "${spec.sourceId} 未检出登录态，Cookie=${cookie?.length ?: 0} 存储=${seenStorage.size} 头=${seenHeaders.size}")
-                                savedHint = "还没拿到登录凭据（要 ${spec.requiredKeys.joinToString(" / ")}），先完成登录"
+                                savedHint = if (spec.requiredKeys.isEmpty())
+                                    "这一域下还没 Cookie，先把登录页走完"
+                                else
+                                    "还没拿到登录凭据（要 ${spec.requiredKeys.joinToString(" / ")}），先完成登录"
                             } else {
                                 if (!cookie.isNullOrBlank()) CookieStore.put(spec.cookieHost, cookie)
                                 seenStorage.forEach { (k, v) ->

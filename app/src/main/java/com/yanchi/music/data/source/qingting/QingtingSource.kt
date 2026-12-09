@@ -2,6 +2,8 @@ package com.yanchi.music.data.source.qingting
 
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
+import com.yanchi.music.data.model.AlbumDetail
+import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -12,6 +14,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -31,8 +34,8 @@ import java.io.IOException
  *        audioUrl = https://audio.qtfm.cn/audiostream/redirect/<ch>/<pid>?device_id=MOBILESITE&t=..&sign=..
  *        实测 302 到 https://vohwod-client-sign.qtfm.cn/m4a/xxx.m4a，Range 返回 206 audio/mpeg，能播。
  *
- * 说明：这里只把「节目」当搜索结果（能直接播）；专辑（channel）卡要节目列表接口，
- * 那个接口必须以某个 pid 为锚点，暂时没做卡片，只保留节目这条线。
+ * 频道（专辑）卡也能做：频道详情走 channels/<ch>，节目列表走 player/channels/<ch>/pages/<n>（每页 30 集），
+ * 所以搜索页的频道卡点进去有完整曲目列表。
  */
 class QingtingSource : MusicSource {
 
@@ -120,6 +123,114 @@ class QingtingSource : MusicSource {
         val info = fetchProgram(song) ?: return@withContext null
         val sec = info["duration"]?.jsonPrimitive?.intOrNull ?: return@withContext null
         sec.toLong() * 1000L
+    }
+
+    /**
+     * 搜索里的频道（= 蜻蜓的「专辑」）卡。
+     *
+     * search/keyword 返回的 `channels.data` 就是频道项：{id, title, podcaster, cover, description, playcount}，
+     * 免登录直接可用，不需要额外请求。
+     */
+    suspend fun searchChannels(keyword: String, size: Int = 6): List<AlbumHit> =
+        withContext(Dispatchers.IO) {
+            val url = "https://webapi.qingting.fm/api/mobile/search/keyword/"
+                .toHttpUrl().newBuilder()
+                .addPathSegment(keyword)
+                .build().toString()
+            val body = runCatching { get(url) }.getOrElse {
+                YLog.w(id, "频道搜索失败 $keyword: ${it.message}")
+                return@withContext emptyList()
+            }
+            val arr = runCatching {
+                json.parseToJsonElement(body).jsonObject["channels"]?.jsonObject?.get("data")?.jsonArray
+            }.getOrNull() ?: return@withContext emptyList()
+            arr.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                .mapNotNull { o ->
+                    val cid = o["id_str"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val title = o["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    if (title.isBlank()) return@mapNotNull null
+                    AlbumHit(
+                        id = cid,
+                        name = title,
+                        coverUrl = o["cover"]?.jsonPrimitive?.contentOrNull
+                            ?.substringBefore("!")?.replace("http://", "https://"),
+                        artist = o["podcaster"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        // 频道项给的是一级类目，不是集数，集数要进详情页才知道
+                        size = 0L,
+                        sourceId = id,
+                        kind = "audiobook",
+                    )
+                }
+                .distinctBy { it.id }
+                .take(size)
+        }
+
+    /**
+     * 频道详情页：频道信息 + 节目列表。
+     *
+     * 实测两条接口：
+     *  频道信息  GET /api/mobile/channels/<ch>                     → channel{title,cover,desc,program_count}
+     *  节目列表  GET /api/mobile/player/channels/<ch>/pages/<n>    → {pageIndex,pageSize:30,total,programs:[{programId,title,duration,canPlay}]}
+     *  （`.../programs/<pid>` 是「以某集为锚点的那一页」，锚点给 0 就是第一页；正经翻页是 `/pages/<n>`）
+     *
+     * 一次拉 3 页（90 集），再多就慢；note 里如实写总数。
+     */
+    suspend fun channelDetail(channelId: String): AlbumDetail? = withContext(Dispatchers.IO) {
+        val info = runCatching {
+            json.parseToJsonElement(get("https://webapi.qingting.fm/api/mobile/channels/$channelId"))
+                .jsonObject["channel"]?.jsonObject
+        }.getOrNull() ?: run {
+            YLog.w(id, "频道 $channelId 没取到详情")
+            return@withContext null
+        }
+        val title = info["title"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "蜻蜓FM 频道" }
+        val total = info["program_count"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+            ?: info["program_count"]?.jsonPrimitive?.longOrNull ?: 0L
+
+        val songs = mutableListOf<Song>()
+        for (page in 1..3) {
+            val body = runCatching {
+                get("https://webapi.qingting.fm/api/mobile/player/channels/$channelId/pages/$page")
+            }.getOrElse { break }
+            val arr = runCatching {
+                json.parseToJsonElement(body).jsonObject["programs"]?.jsonArray
+            }.getOrNull() ?: break
+            if (arr.isEmpty()) break
+            arr.mapNotNull { it as? kotlinx.serialization.json.JsonObject }.forEach { p ->
+                val pid = p["programId"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                songs += Song(
+                    id = pid,
+                    sourceId = id,
+                    title = p["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
+                    artist = title,
+                    album = title,
+                    coverUrl = info["cover"]?.jsonPrimitive?.contentOrNull
+                        ?.replace("http://", "https://"),
+                    durationMs = (p["duration"]?.jsonPrimitive?.longOrNull ?: 0L) * 1000L,
+                    extra = "$channelId|$pid",
+                )
+            }
+        }
+
+        val paid = info["purchase"]?.toString()?.contains("true") == true
+        AlbumDetail(
+            id = channelId,
+            name = title,
+            coverUrl = info["cover"]?.jsonPrimitive?.contentOrNull?.replace("http://", "https://"),
+            artist = info["podcasters"]?.jsonArray?.firstOrNull()?.jsonObject
+                ?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "蜻蜓FM" },
+            sourceId = id,
+            kind = "audiobook",
+            description = info["desc"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                .ifBlank { info["description"]?.jsonPrimitive?.contentOrNull.orEmpty() },
+            totalCount = total,
+            songs = songs,
+            note = buildString {
+                append("共 ${if (total > 0) total else songs.size} 集")
+                if (songs.isNotEmpty() && songs.size < total) append("，这里先放前 ${songs.size} 集")
+                if (paid) append("；含付费集，非免费的点开会告诉你原因")
+            },
+        )
     }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =

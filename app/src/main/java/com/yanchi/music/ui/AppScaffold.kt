@@ -38,6 +38,7 @@ import com.yanchi.music.ui.screens.LocalScreen
 import com.yanchi.music.ui.screens.LogScreen
 import com.yanchi.music.ui.screens.LoginWebViewScreen
 import com.yanchi.music.ui.screens.MineScreen
+import com.yanchi.music.ui.screens.MvPlayerScreen
 import com.yanchi.music.ui.screens.MusicScreen
 import com.yanchi.music.ui.screens.PlayerScreen
 import com.yanchi.music.ui.screens.PlaylistScreen
@@ -90,6 +91,10 @@ fun AppScaffold(
     onPlayLocalAt: (Int) -> Unit,
     onRequestLocalPermission: () -> Unit,
     onLoadMore: () -> Unit = {},
+    onMvMode: (Boolean) -> Unit = {},
+    onOpenMv: (com.yanchi.music.data.model.MvItem) -> Unit = {},
+    /** 关掉 MV 视频页 */
+    onCloseMv: () -> Unit = {},
     /** 打开搜索页前把上一轮的查询/结果/模式清掉 */
     onResetSearch: () -> Unit = {},
     onBookMode: (Boolean) -> Unit = {},
@@ -244,6 +249,8 @@ fun AppScaffold(
                         onRadioMode = onRadioMode,
                         onOpenArtist = onOpenArtist,
                         onOpenAlbum = onOpenAlbum,
+                        onMvMode = onMvMode,
+                        onOpenMv = onOpenMv,
                     )
 
                     tab == AppTab.Discover -> DiscoverScreen(
@@ -451,6 +458,19 @@ fun AppScaffold(
             }
 
             null -> Unit
+        }
+
+        // MV 视频页：不进覆盖层栈，它属于播放动作而不是页面导航 —— 关掉就回原来的列表
+        state.playingMv?.let { mv ->
+            BackHandler { onCloseMv() }
+            Box(Modifier.fillMaxSize().zIndex(4f)) {
+                MvPlayerScreen(
+                    mv = mv,
+                    url = if (state.mvUrl.isNullOrBlank()) null else state.mvUrl,
+                    loading = state.mvLoading,
+                    onClose = onCloseMv,
+                )
+            }
         }
 
         if (queueOpen) {

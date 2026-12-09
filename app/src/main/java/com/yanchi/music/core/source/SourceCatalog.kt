@@ -121,7 +121,7 @@ object SourceCatalog {
         // 签名 / 风控 / 必须登录
         "SodaMusicClient" to "汽水接口要签名，抖音系登录必弹验证码",
         "TuneHubMusicClient" to "中转 API 实测返回空数组",
-        "LRTSMusicClient" to "有声书；搜索接口实测返回 485「需要登录」",
+        "LRTSMusicClient" to "有声书；/ajax/search 未登录回 485「需要登录」+ 腾讯验证码。App 里已给登录入口（m.lrts.me/login），登录后接解析",
     )
 
     /** 可播 / 需账号 / 实测失效 三档统计 */

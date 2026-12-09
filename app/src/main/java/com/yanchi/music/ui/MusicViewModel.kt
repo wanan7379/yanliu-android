@@ -16,6 +16,7 @@ import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.AlbumDetail
 import com.yanchi.music.data.model.ArtistDetail
 import com.yanchi.music.data.model.AlbumHit
+import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -90,6 +91,15 @@ data class UiState(
     val albums: List<AlbumHit> = emptyList(),
     /** 专辑详情页：非 null 就整屏显示专辑，不再回搜索页重搜 */
     val albumDetail: AlbumDetail? = null,
+    /** MV 分类：B 站视频搜索结果（综合页也会带前几条） */
+    val mvItems: List<MvItem> = emptyList(),
+    val mvMode: Boolean = false,
+    /** 正在放的那支 MV；非空时 AppScaffold 会盖一层视频页 */
+    val playingMv: MvItem? = null,
+    val mvLoading: Boolean = false,
+    /** MV 的 mp4 直链与要带的请求头；视频页自己建 ExoPlayer 来放，不占后台播放器 */
+    val mvUrl: String? = null,
+    val mvHeaders: Map<String, String> = emptyMap(),
     val albumLoading: Boolean = false,
     /** 音乐人页：非 null 就整屏显示歌手页（对齐汽水的那种头图 + 简介 + 歌曲 + 专辑） */
     val artistDetail: ArtistDetail? = null,
@@ -157,6 +167,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     as? com.yanchi.music.data.source.ximalaya.XimalayaSource)?.albumDetail(albumId)
                 "lizhi" -> (sources.firstOrNull { it.id == "lizhi" }
                     as? com.yanchi.music.data.source.lizhi.LizhiSource)?.hostDetail(albumId)
+                "qingting" -> (sources.firstOrNull { it.id == "qingting" }
+                    as? com.yanchi.music.data.source.qingting.QingtingSource)?.channelDetail(albumId)
                 else -> (sources.firstOrNull { it.id == sourceId } as? NeteaseSource)?.albumDetail(albumId)
             }
             update {
@@ -189,7 +201,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 query = "", results = emptyList(), artists = emptyList(), albums = emptyList(),
                 message = null, loading = false, loadingMore = false, page = 0, hasMore = true,
-                bookMode = false, radioMode = false, resolvingId = null,
+                bookMode = false, radioMode = false, mvMode = false, mvItems = emptyList(), resolvingId = null,
             )
         }
     }
@@ -214,6 +226,53 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.radioMode == on) return
         update { it.copy(radioMode = on, bookMode = if (on) false else it.bookMode) }
         if (_state.value.query.isNotBlank()) search()
+    }
+
+    /** MV 分类：同样是互斥模式，只让 B 站视频站出来 */
+    fun setMvMode(on: Boolean) {
+        if (_state.value.mvMode == on) return
+        update {
+            it.copy(
+                mvMode = on,
+                bookMode = if (on) false else it.bookMode,
+                radioMode = if (on) false else it.radioMode,
+            )
+        }
+        if (_state.value.query.isNotBlank()) search()
+    }
+
+    /**
+     * 点一支 MV：现解析 mp4（fnval=1 的 durl），交给同一个播放器，但这次是带画面的。
+     * 视频页由 AppScaffold 根据 state.playingMv 盖上来。
+     */
+    fun openMv(mv: MvItem) {
+        // 进 MV 页先把音频暂停，两条播放链路不要叠着响
+        controller?.pause()
+        update { it.copy(playingMv = mv, mvLoading = true, mvUrl = null) }
+        viewModelScope.launch {
+            val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
+            val stream = bili?.let { src ->
+                runCatching { src.mvStream(mv.id) }.getOrElse {
+                    YLog.w("mv", "MV 解析失败 ${mv.title}: ${it.message}")
+                    null
+                }
+            }
+            if (stream == null) {
+                update { it.copy(playingMv = null, mvLoading = false, message = "这支 MV 没取到可播地址") }
+                return@launch
+            }
+            // 视频页自建 ExoPlayer 读的是同一个 PlaybackHeaders 快照，B 站 CDN 才不会 403
+            com.yanchi.music.player.PlaybackHeaders.apply(stream.headers)
+            update {
+                it.copy(mvUrl = stream.url, mvHeaders = stream.headers, mvLoading = false)
+            }
+            YLog.i("mv", "MV 直链就绪: ${mv.title} (${mv.id})")
+        }
+    }
+
+    /** 关掉 MV 页：视频页会自己 release 播放器，这里只清状态 */
+    fun closeMv() {
+        update { it.copy(playingMv = null, mvLoading = false, mvUrl = null) }
     }
 
     /** 搜索范围：听书 / 电台 / 歌曲，三条线严格分开 */
@@ -301,22 +360,41 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             fillMissingDurations(merged)
 
             // 综合页分区：音乐走网易云歌手/专辑；听书走喜马拉雅专辑；电台没有歌手/专辑分区
-            if (_state.value.radioMode) {
+            if (_state.value.mvMode) {
+                val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
+                val mvs = if (bili != null) {
+                    runCatching { bili.searchMvs(q, 12) }.getOrDefault(emptyList())
+                } else emptyList()
+                update { it.copy(artists = emptyList(), albums = emptyList(), mvItems = mvs) }
+                YLog.i("search", "MV: ${mvs.size} 支: $q")
+            } else if (_state.value.radioMode) {
                 // 电台没有「专辑」，但每个 voice 都带主播信息，主播就等于电台专辑
                 val lz = sources.firstOrNull { it.id == "lizhi" }
                     as? com.yanchi.music.data.source.lizhi.LizhiSource
                 val hosts = if (lz != null) {
                     runCatching { lz.searchHosts(q, 6) }.getOrDefault(emptyList())
                 } else emptyList()
-                update { it.copy(artists = emptyList(), albums = hosts) }
-                YLog.i("search", "电台主播卡: ${hosts.size}: $q")
+                // 蜻蜓的频道卡（有声书 / 播客专辑），和荔枝主播一起摆在电台这一栏
+                val qt = sources.firstOrNull { it.id == "qingting" }
+                    as? com.yanchi.music.data.source.qingting.QingtingSource
+                val qtChannels = if (qt != null) {
+                    runCatching { qt.searchChannels(q, 6) }.getOrDefault(emptyList())
+                } else emptyList()
+                update { it.copy(artists = emptyList(), albums = hosts + qtChannels) }
+                YLog.i("search", "电台卡: 主播 ${hosts.size} / 蜻蜓频道 ${qtChannels.size}: $q")
             } else if (_state.value.bookMode) {
                 val xm = sources.firstOrNull { it.id == "ximalaya" } as? com.yanchi.music.data.source.ximalaya.XimalayaSource
                 val bookAlbums = if (xm != null) {
                     runCatching { xm.searchAlbums(q, 6) }.getOrDefault(emptyList())
                 } else emptyList()
-                update { it.copy(artists = emptyList(), albums = bookAlbums) }
-                YLog.i("search", "听书专辑: ${bookAlbums.size}: $q")
+                // 蜻蜓也有大量有声书频道，一并放进听书这一栏
+                val qt = sources.firstOrNull { it.id == "qingting" }
+                    as? com.yanchi.music.data.source.qingting.QingtingSource
+                val qtChannels = if (qt != null) {
+                    runCatching { qt.searchChannels(q, 6) }.getOrDefault(emptyList())
+                } else emptyList()
+                update { it.copy(artists = emptyList(), albums = bookAlbums + qtChannels) }
+                YLog.i("search", "听书专辑: 喜马 ${bookAlbums.size} / 蜻蜓 ${qtChannels.size}: $q")
             } else {
                 val netease = sources.firstOrNull { it.id == "netease" } as? NeteaseSource
                 if (netease != null) {
@@ -329,8 +407,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         val artists = artistsJob.await()
                         val albums = albumsJob.await()
-                        update { it.copy(artists = artists, albums = albums) }
-                        YLog.i("search", "分区: 歌手 ${artists.size} / 专辑 ${albums.size}: $q")
+                        val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
+                        val mvs = if (bili != null) {
+                            runCatching { bili.searchMvs(q, 6) }.getOrDefault(emptyList())
+                        } else emptyList()
+                        update { it.copy(artists = artists, albums = albums, mvItems = mvs) }
+                        YLog.i("search", "分区: 歌手 ${artists.size} / 专辑 ${albums.size} / MV ${mvs.size}: $q")
                     }
                 }
             }

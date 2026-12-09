@@ -2,6 +2,7 @@ package com.yanchi.music.data.source.bilibili
 
 import com.yanchi.music.core.auth.AuthHeaders
 import com.yanchi.music.core.network.Http
+import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -139,6 +140,87 @@ class BilibiliSource : MusicSource {
                 )
             }
         }
+
+    /**
+     * MV 搜索：同一个 search/type 接口，但保留 up 主、播放量、时长，用来做「MV」分类。
+     *
+     * 实测 2026-12-10：带 buvid3 才能过 412 风控；结果里 title 带 <em> 高亮标签、pic 是 // 开头。
+     */
+    suspend fun searchMvs(keyword: String, limit: Int = 12): List<MvItem> =
+        withContext(Dispatchers.IO) {
+            val url = "https://api.bilibili.com/x/web-interface/search/type"
+                .toHttpUrl().newBuilder()
+                .addQueryParameter("search_type", "video")
+                .addQueryParameter("keyword", "$keyword MV")
+                .addQueryParameter("page", "1")
+                .build()
+            val req = Request.Builder().url(url).get().apply {
+                searchHeaders().forEach { (k, v) -> header(k, v) }
+            }.build()
+            Http.rawClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
+                    .getOrNull() ?: return@withContext emptyList()
+                if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@withContext emptyList()
+                val items = root["data"]?.jsonObject?.get("result")?.jsonArray
+                    ?: return@withContext emptyList()
+                items.mapNotNull { el ->
+                    val o = el.jsonObject
+                    val bvid = o["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val title = cleanTitle(o["title"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    if (title.isBlank()) return@mapNotNull null
+                    MvItem(
+                        id = bvid,
+                        title = title,
+                        author = o["author"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        coverUrl = o["pic"]?.jsonPrimitive?.contentOrNull
+                            ?.let { if (it.startsWith("//")) "https:$it" else it },
+                        durationMs = parseDuration(o["duration"]?.jsonPrimitive?.contentOrNull) ?: 0L,
+                        playCount = o["play"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        sourceId = id,
+                    )
+                }.distinctBy { it.id }.take(limit)
+            }
+        }
+
+    /**
+     * MV 播放地址：pagelist 拿 cid → playurl 用 fnval=1（durl，音视频合一的 mp4）。
+     *
+     * 实测 fnval=1 / fnval=0 都返回 durl（quality=16，360p），fnval=16 才是 dash 分离流。
+     * CDN 认 Referer/UA/Cookie，所以 headers 必须跟着这首 MV 一起交给播放器。
+     */
+    suspend fun mvStream(bvid: String): StreamInfo? = withContext(Dispatchers.IO) {
+        val cid = fetchCid(bvid) ?: return@withContext null
+        val url = "https://api.bilibili.com/x/player/playurl".toHttpUrl().newBuilder()
+            .addQueryParameter("bvid", bvid)
+            .addQueryParameter("cid", cid.toString())
+            .addQueryParameter("fnval", "1")
+            .build()
+        val req = Request.Builder().url(url).get().apply {
+            searchHeaders().forEach { (k, v) -> header(k, v) }
+        }.build()
+        Http.rawClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@withContext null
+            val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
+                .getOrNull() ?: return@withContext null
+            if (root["code"]?.jsonPrimitive?.intOrNull != 0) {
+                com.yanchi.music.core.log.YLog.w(id, "MV playurl code=${root["code"]} ${root["message"]}")
+                return@withContext null
+            }
+            val durl = root["data"]?.jsonObject?.get("durl")?.jsonArray
+                ?: return@withContext null
+            val playUrl = durl.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+                ?: return@withContext null
+            com.yanchi.music.core.log.YLog.i(id, "MV 直链 $bvid -> ${playUrl.take(70)}…")
+            StreamInfo(
+                url = playUrl,
+                quality = Quality.STANDARD,
+                sizeBytes = 0L,
+                format = "mp4",
+                headers = playHeaders(),
+            )
+        }
+    }
 
     private fun fetchCid(bvid: String): Long? {
         val url = "https://api.bilibili.com/x/player/pagelist".toHttpUrl().newBuilder()
