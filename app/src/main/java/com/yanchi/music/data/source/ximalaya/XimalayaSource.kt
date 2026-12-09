@@ -2,6 +2,8 @@ package com.yanchi.music.data.source.ximalaya
 
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
+import com.yanchi.music.data.model.AlbumDetail
+import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -15,6 +17,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
@@ -100,6 +104,89 @@ class XimalayaSource : MusicSource {
                 )
             }
         }
+
+
+    /** 听书专辑搜索：core=album，返回的 id 就是 albumId */
+    suspend fun searchAlbums(keyword: String, limit: Int = 6): List<AlbumHit> =
+        withContext(Dispatchers.IO) {
+            val url = "https://www.ximalaya.com/revision/search".toHttpUrl().newBuilder()
+                .addQueryParameter("core", "album")
+                .addQueryParameter("kw", keyword)
+                .addQueryParameter("page", "1")
+                .addQueryParameter("rows", limit.toString())
+                .addQueryParameter("device", "web")
+                .addQueryParameter("spellchecker", "true")
+                .addQueryParameter("condition", "relation")
+                .build()
+            val root = runCatching { json.parseToJsonElement(get(url.toString())).jsonObject }.getOrNull()
+                ?: return@withContext emptyList()
+            val docs = root["data"]?.jsonObject?.get("result")?.jsonObject
+                ?.get("response")?.jsonObject?.get("docs")?.jsonArray
+                ?: return@withContext emptyList()
+            docs.mapNotNull { el ->
+                val o = el.jsonObject
+                val aid = o.str("id") ?: return@mapNotNull null
+                AlbumHit(
+                    id = aid,
+                    name = o.str("title") ?: return@mapNotNull null,
+                    coverUrl = o.str("cover_path")?.let { if (it.startsWith("//")) "https:$it" else it },
+                    artist = o.str("nickname").orEmpty(),
+                    size = o["tracks"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    sourceId = id,
+                    kind = "audiobook",
+                )
+            }
+        }
+
+    /**
+     * 听书专辑页：GET /revision/album?albumId=。
+     * 实测 2026-12-09：免登录能拿 mainInfo + tracksInfo 前 30 集（分页参数无效，
+     * getTracksList 直接 401 用户未登录），所以先在页面上讲清楚「只放开前 N 集」。
+     */
+    suspend fun albumDetail(albumId: String): AlbumDetail? = withContext(Dispatchers.IO) {
+        val url = "https://www.ximalaya.com/revision/album".toHttpUrl().newBuilder()
+            .addQueryParameter("albumId", albumId)
+            .build()
+        val root = runCatching { json.parseToJsonElement(get(url.toString())).jsonObject }.getOrNull()
+            ?: return@withContext null
+        if (root["ret"]?.jsonPrimitive?.intOrNull != 200) {
+            YLog.w("ximalaya", "albumDetail ret=${root["ret"]} msg=${root["msg"]}")
+            return@withContext null
+        }
+        val data = root["data"]?.jsonObject ?: return@withContext null
+        val main = data["mainInfo"]?.jsonObject
+        val info = data["tracksInfo"]?.jsonObject
+        val albumTitle = main?.str("albumTitle").orEmpty()
+        val cover = main?.str("cover")?.let { if (it.startsWith("//")) "https:$it" else it }
+        val anchor = data["anchorInfo"]?.jsonObject?.str("anchorName").orEmpty()
+        val total = info?.get("trackTotalCount")?.jsonPrimitive?.longOrNull ?: 0L
+        val tracks = info?.get("tracks")?.jsonArray ?: return@withContext null
+        val songs = tracks.mapNotNull { el ->
+            val o = el.jsonObject
+            val tid = o["trackId"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+            Song(
+                id = tid.toString(),
+                sourceId = id,
+                title = o.str("title").orEmpty(),
+                artist = o.str("anchorName") ?: anchor,
+                album = o.str("albumTitle") ?: albumTitle,
+                coverUrl = o.str("albumCoverPath")?.let { if (it.startsWith("//")) "https:$it" else it } ?: cover,
+                durationMs = ((o["duration"]?.jsonPrimitive?.doubleOrNull ?: 0.0) * 1000).toLong(),
+            )
+        }
+        AlbumDetail(
+            id = albumId,
+            name = albumTitle,
+            coverUrl = cover,
+            artist = anchor,
+            sourceId = id,
+            kind = "audiobook",
+            description = main?.str("shortIntro") ?: main?.str("richIntro").orEmpty(),
+            totalCount = total,
+            songs = songs,
+            note = if (total > songs.size) "共 $total 集，免登录只放开前 ${songs.size} 集；登录喜马拉雅后翻页才会全" else "",
+        )
+    }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
         withContext(Dispatchers.IO) {

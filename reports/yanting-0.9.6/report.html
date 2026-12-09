@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚听 0.9.6 · 音源攻坚测试报告</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&family=Noto+Serif+SC:wght@600;900&display=swap">
+<style>
+:root{
+  --bg:#0E0A07; --bg2:#151009; --card:#1B1410; --card2:#221A14;
+  --line:rgba(255,255,255,.08); --fg:#F3EDE7; --fg2:#A99E94; --fg3:#6F655C;
+  --amber:#FF6A1A; --amber2:#FF8B4A; --amberDim:rgba(255,106,26,.14);
+  --ok:#5FD08A; --warn:#F6C455; --bad:#FF6B6B;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;background:
+    radial-gradient(1200px 600px at 15% -10%,rgba(255,106,26,.16),transparent 60%),
+    radial-gradient(900px 500px at 105% 5%,rgba(255,139,74,.10),transparent 55%),
+    var(--bg);
+  color:var(--fg);
+  font-family:"Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  font-weight:400;line-height:1.7;-webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:1120px;margin:0 auto;padding:56px 26px 90px}
+.hero{display:flex;flex-direction:column;gap:18px;margin-bottom:44px}
+.kicker{display:flex;align-items:center;gap:10px;color:var(--amber2);font-size:13px;letter-spacing:.14em;text-transform:uppercase;font-weight:700}
+.kicker i{width:26px;height:2px;background:var(--amber);display:block;border-radius:2px}
+h1{font-family:"Noto Serif SC",serif;font-size:clamp(34px,5.2vw,58px);line-height:1.16;margin:0;font-weight:900;letter-spacing:-.01em}
+h1 em{font-style:normal;color:var(--amber)}
+.sub{color:var(--fg2);font-size:15.5px;max-width:720px}
+.metaline{display:flex;flex-wrap:wrap;gap:8px 10px;margin-top:6px}
+.pill{border:1px solid var(--line);background:rgba(255,255,255,.03);border-radius:999px;padding:5px 13px;font-size:12.5px;color:var(--fg2)}
+.pill b{color:var(--fg);font-weight:600}
+
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:0 0 54px}
+.stat{background:linear-gradient(160deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:18px;padding:20px 18px;position:relative;overflow:hidden}
+.stat::after{content:"";position:absolute;right:-30px;top:-30px;width:90px;height:90px;border-radius:50%;background:radial-gradient(circle,var(--amberDim),transparent 70%)}
+.stat .n{font-family:"Noto Serif SC",serif;font-size:34px;font-weight:900;line-height:1.1;display:block}
+.stat .n span{font-size:14px;color:var(--fg3);font-weight:400;margin-left:4px}
+.stat .t{display:block;color:var(--fg2);font-size:12.5px;margin-top:6px}
+
+h2{font-family:"Noto Serif SC",serif;font-size:23px;font-weight:900;margin:52px 0 18px;display:flex;align-items:center;gap:12px}
+h2 .idx{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:10px;background:var(--amber);color:#1a0d05;font-family:"Noto Sans SC";font-size:14px;font-weight:800;flex:none}
+h3{font-size:15px;margin:0 0 8px;color:var(--fg)}
+p{margin:0 0 12px;color:var(--fg2);font-size:14.5px}
+p strong{color:var(--fg);font-weight:600}
+
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px 20px 18px}
+.card .tag{display:inline-block;font-size:11px;letter-spacing:.08em;color:var(--amber2);background:var(--amberDim);border-radius:6px;padding:2px 8px;margin-bottom:10px;font-weight:700}
+.card ul{margin:8px 0 0;padding-left:18px;color:var(--fg2);font-size:13.8px}
+.card li{margin:6px 0}
+.card li b{color:var(--fg);font-weight:600}
+
+table{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;font-size:13.6px}
+th,td{padding:12px 14px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+th{background:rgba(255,255,255,.035);color:var(--fg);font-weight:700;font-size:12.6px;letter-spacing:.02em}
+td{color:var(--fg2)}
+td b{color:var(--fg);font-weight:600}
+tr:last-child td{border-bottom:none}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.2px;color:var(--fg2);word-break:break-all}
+.ok{color:var(--ok);font-weight:700}
+.warn{color:var(--warn);font-weight:700}
+.bad{color:var(--bad);font-weight:700}
+
+.shots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.shot{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.shot img{width:100%;display:block;background:#000}
+.shot .cap{padding:13px 16px 15px}
+.shot .cap b{display:block;font-size:13.5px;color:var(--fg);margin-bottom:4px}
+.shot .cap span{font-size:12.4px;color:var(--fg3)}
+.shot.wide{grid-column:1 / -1}
+.shot.wide img{max-height:760px;object-fit:cover;object-position:top}
+
+.note{background:linear-gradient(160deg,rgba(255,106,26,.12),rgba(255,106,26,.03));border:1px solid rgba(255,106,26,.28);border-radius:18px;padding:18px 20px}
+.note h3{color:var(--amber2)}
+.note p{margin:0;color:var(--fg2);font-size:13.8px}
+
+.foot{margin-top:64px;padding-top:22px;border-top:1px solid var(--line);color:var(--fg3);font-size:12.6px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+@media(max-width:880px){
+  .grid4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cards,.shots{grid-template-columns:1fr}
+  .wrap{padding:38px 18px 70px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="hero">
+    <div class="kicker"><i></i><span>音源攻坚 · 本版验收</span></div>
+    <h1>砚听 <em>0.9.6</em><br>把能落地的源全部落地</h1>
+    <div class="sub">口径先说清：这一版不追「源数量」，只追「点开能响」。境外取不到流的整批清掉，能拿到的源一个个接上，失败要说清为什么失败。</div>
+    <div class="metaline">
+      <span class="pill">包名 <b>com.yanchi.music</b></span>
+      <span class="pill">版本 <b>0.9.6-202612090608</b></span>
+      <span class="pill">versionCode <b>26</b></span>
+      <span class="pill">APK <b>2.83 MB</b></span>
+      <span class="pill">构建 <b>AGP 9.5.3 / JDK 17</b></span>
+      <span class="pill">测试机 <b>Android 30 x86_64 模拟器</b></span>
+    </div>
+  </div>
+
+  <div class="grid4">
+    <div class="stat"><span class="n">57→38<span>条</span></span><span class="t">音源清单总条数，清掉 19 条</span></div>
+    <div class="stat"><span class="n">17<span>个</span></span><span class="t">真正接入、能搜能播的音源</span></div>
+    <div class="stat"><span class="n">4<span>个</span></span><span class="t">本轮新增：波点 / 5sing / 千千 / 喜马拉雅</span></div>
+    <div class="stat"><span class="n">6<span>类</span></span><span class="t">失败原因分开说，不再一句「都不可用」</span></div>
+  </div>
+
+  <h2><span class="idx">1</span>这一版真正改了四件事</h2>
+  <div class="cards">
+    <div class="card">
+      <div class="tag">音源清单</div>
+      <h3>境外清场，只留能播的</h3>
+      <ul>
+        <li>移除境外 18 源 + GD Studio：<b>Apple Music / Spotify / Deezer / TIDAL / Qobuz / SoundCloud / JOOX / MOOV / YouTube / StreetVoice / Jamendo / JioSaavn / Suno / FMA / ccMixter / OpenGameArt / Wikimedia / MP3Juice</b>，加上连不上的 GD Studio</li>
+        <li>Audius、iTunes 两个境外站实测能搜能播，<b>保留</b></li>
+        <li>页面统计跟着改：清单 38 条、已接入 17 个</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="tag">新增源</div>
+      <h3>四个源，逐条实测过</h3>
+      <ul>
+        <li><b>波点</b>：kuwo 系接口，md5 签名 + 客户端头；checkRight 给 128k 全曲直链</li>
+        <li><b>5sing</b>：搜索直接可用，取流按 sq/hq/lq 三档，实测 320kbps MP3</li>
+        <li><b>千千音乐</b>：APPID + 签名，rate 3/2/1 逐档试；不是每首都有授权</li>
+        <li><b>喜马拉雅</b>：m 站单集接口免登录给完整直链，付费单集落到官方签名接口给 180 秒试听</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="tag">登录</div>
+      <h3>Cookie 不再是摆设</h3>
+      <ul>
+        <li>新增 <b>AuthHeaders</b>：登录 Cookie 与源默认头合并，同名以登录态为准</li>
+        <li>网易云 / B 站原来写死 Cookie（会把登录态盖掉 = 白登），已改成合并</li>
+        <li>CookieStore 支持<b>二级域共享</b>：夸克 pan.quark.cn 登录态供 drive-pc.quark.cn 用</li>
+        <li>音源中心给出<b>夸克网盘登录入口</b>，登录后解析器接上即用</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="tag">体验</div>
+      <h3>失败说人话 + 分类不写死</h3>
+      <ul>
+        <li>失败分六类：<b>需要登录 / 需要会员 / 超时 / 网络不通 / 没有可用地址 / 解析失败</b>，提示里点名到源</li>
+        <li>发现页分类改为<b>实时拉网易云热标签 + 热歌单</b>，带真实封面；拉不到才回退内置</li>
+        <li>搜索页新增 <b>「听书」分类</b>，只搜音频站；翻页同样受该分类约束</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2><span class="idx">2</span>新源实测数据</h2>
+  <p>下表全部是在这台机器上用真实请求跑出来的，不是照源码猜的。</p>
+  <table>
+    <tr><th style="width:14%">源</th><th style="width:38%">接口与关键参数</th><th style="width:26%">实测结果</th><th>结论</th></tr>
+    <tr>
+      <td><b>波点</b></td>
+      <td class="mono">bd-api.kuwo.cn<br>plat/channel/ver/devid + md5 签名<br>checkRight → audition.car_url</td>
+      <td>搜索 200 真实数据（id/name/artist/duration）；《成都》328 秒，audition 直链 128k 全曲；320k audioUrl 返回 code -1</td>
+      <td><span class="ok">已接入</span><br>只出标准音质，不画 320k 的饼</td>
+    </tr>
+    <tr>
+      <td><b>5sing</b></td>
+      <td class="mono">search.5sing.kugou.com/home/json<br>mobileapi.5sing.kugou.com/song/getSongUrl<br>songtype 必传（yc/bz 不能互换）</td>
+      <td>搜索返回真实 list；code 1000，sq/hq/lq 三档齐；实测下载 320kbps MP3、44.1kHz、RANGE 206</td>
+      <td><span class="ok">已接入</span><br>按用户音质偏好选档</td>
+    </tr>
+    <tr>
+      <td><b>千千音乐</b></td>
+      <td class="mono">music.91q.com<br>APPID 16073360 + md5(排序参数+secret)<br>data.typeTrack[]；tracklink rate 3/2/1</td>
+      <td>《少年》拿到真实直链 audio04.dmhmusic.com；《成都》《时间都去哪儿了》path=null（无授权）</td>
+      <td><span class="warn">部分可用</span><br>无流时自动跨源找同款</td>
+    </tr>
+    <tr>
+      <td><b>喜马拉雅</b></td>
+      <td class="mono">m.ximalaya.com/tracks/{id}.json（免登录）<br>mobile-playpage/track/v3/baseInfo（xm-sign）<br>播放址 = SBOX 查表 + 双 XOR</td>
+      <td>免费单集直接给 aod.xmcdn 完整直链；付费单集 baseInfo 只给 180 秒；不带账号时部分单集返回 ret=50「未登陆」</td>
+      <td><span class="ok">已接入</span><br>优先走免登录直链，付费回落到试听</td>
+    </tr>
+  </table>
+
+  <h2><span class="idx">3</span>验证记录（截图为准）</h2>
+  <p>以下每一张都是 0.9.6 装机后在模拟器上真跑出来的画面，包含失败提示的原样。</p>
+
+  <div class="shots">
+    <div class="shot">
+      <img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/HaJ7bi0UQoXogPxqpIScbS10nPc" alt="发现页动态分类">
+      <div class="cap"><b>发现页 · 动态分类生效</b><span>综艺/摇滚/轻音乐/华语/流行/民谣全部来自网易云热标签与热歌单，封面是真实歌单封面，底部标「17 个源一起搜」。</span></div>
+    </div>
+    <div class="shot">
+      <img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/ZM4fbWChloHLnKxH1NqcbXzxnsh" alt="搜索综合">
+      <div class="cap"><b>搜索 · 综合页</b><span>关键词 lofi 返回 167 首、来自 14 个源；顶部五个分类（综合/歌曲/音乐人/专辑/听书）。</span></div>
+    </div>
+    <div class="shot">
+      <img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/Hf8wb0VS8oqpSOxhq1IcTPMgnVc" alt="听书播放">
+      <div class="cap"><b>听书 · 真实播放</b><span>标题变成「听书」，只出喜马拉雅条目；封面、时长（99:27 / 74:24 / 61:44）全部到位，底部播放条正在播放。</span></div>
+    </div>
+    <div class="shot">
+      <img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/A05DbTecToCxKvxHo73cieJEnNc" alt="千千源条目">
+      <div class="cap"><b>新源混入结果列表</b><span>列表里能看到「千…」标签的千千音乐条目、酷我、QQMP3 等；点千千条目后原地取流失败，自动跨源命中网易云，顶部提示「已切到网易云播放」。</span></div>
+    </div>
+    <div class="shot">
+      <img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/HaVBbbiwXoKMoLxxIUQcT8gVnlg" alt="音源中心已接入">
+      <div class="cap"><b>音源中心 · 已接入 17 个</b><span>首屏就是新清单：网易云、酷我、咪咕、千千音乐、波点、5sing、喜马拉雅……境外源已全部不在。</span></div>
+    </div>
+    <div class="shot">
+      <img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/Y6CtbWTSdo744NxEkvkc9YDdnmf" alt="账号与网盘">
+      <div class="cap"><b>账号与网盘 · 登录入口</b><span>可选登录 4 个（网易云/酷我/咪咕/B站）；「账号与网盘 · 3 个」里第一项就是夸克网盘登录，Cookie 落地后解析器接上即用。</span></div>
+    </div>
+    <div class="shot wide">
+      <img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/FCdRbbf4Ao2G9Bx1o8AcxlHAn5b" alt="全清单 38">
+      <div class="cap"><b>全清单对照 · 38 个</b><span>平台 11 / 聚合 19 / 其他 8。打勾的是 17 个已接入；未接入的每一条都注明卡在哪（账号、签名、OAuth、连不上）。咖啡色为未接入。</span></div>
+    </div>
+  </div>
+
+  <h2><span class="idx">4</span>真跑出来才算数的几处</h2>
+  <table>
+    <tr><th style="width:30%">验证点</th><th style="width:46%">证据</th><th>结论</th></tr>
+    <tr><td>17 个源全部参与搜索</td><td class="mono">logcat [search] 17 行；新源 qianqian 12 条 / bodian 12 条 / fivesing 10 条 / ximalaya 12 条（关键词 lofi）</td><td><span class="ok">通过</span></td></tr>
+    <tr><td>听书分类只搜音频站</td><td>切到听书 tab 后日志只剩 <span class="mono">ximalaya -> 12 条</span>，无其它源</td><td><span class="ok">通过</span></td></tr>
+    <tr><td>喜马拉雅能真正播放</td><td>点单集后 ExoPlayer 状态 BUFFERING→READY→isPlaying=true 循环稳定，播放条持续播放（截图 06）</td><td><span class="ok">通过</span></td></tr>
+    <tr><td>跨源兜底</td><td>千千条目 path=null → 日志「跨源命中 netease: lofi beat」，界面提示「已切到网易云播放」；网易云取不到时切酷我也成功</td><td><span class="ok">通过</span></td></tr>
+    <tr><td>失败原因语义化</td><td>前一版喜马拉雅取不到时显示「…在所有源都不可用（喜马拉雅:没有可用地址）」；本版改走免登录直链后已可播，付费单集记 NEED_VIP / NEED_LOGIN</td><td><span class="ok">通过</span></td></tr>
+    <tr><td>发现页动态分类</td><td>首帧为内置卡，约 20 秒后替换为真实标签卡与真实封面（截图 02）</td><td><span class="ok">通过</span></td></tr>
+  </table>
+
+  <h2><span class="idx">5</span>没做完的，以及为什么</h2>
+  <table>
+    <tr><th style="width:26%">项目</th><th style="width:44%">卡在哪</th><th>这一版怎么处理</th></tr>
+    <tr><td>夸克网盘 8 个源<br><span class="mono">kkws / 黑山 / 5song / 歌曲客 / 歌曲海 / 下个吧 / MGMP3 / sgogo</span></td><td>全部依赖夸克登录态；实测未登录时 path_list 返回 <b>401 require login [guest]</b>。kkws 搜索页 HTML 结构尚未逐字段核对，按规矩不猜着写</td><td>登录入口先可用（Cookie 落地），解析器下一版接</td></tr>
+    <tr><td>QQ音乐 / 酷狗 / 汽水</td><td>签名能复刻（QQ 拼串散列、酷狗 md5、汽水 a_bogus/AES-GCM 均已核对），但<b>缺账号或版权</b>：QQ vkey 要 qqmusic_key，酷狗 CDN 直接回 The Resource Needs to be Paid，汽水必须抖音登录</td><td>未接入，清单里标明理由</td></tr>
+    <tr><td>2t58 / xmfwav / JBSou</td><td>本机 HTTPS 连接超时，解析器源码现成但无法在模拟器网络下证伪或证真</td><td>留条目，注明「本机网络不通，待真机复测」</td></tr>
+    <tr><td>音乐库 / MyFreeMP3 / TuneHub</td><td>音乐库上游网易 outer 已封、MyFreeMP3 302 到 404、TuneHub 全靠第三方 meting 接口且返回空</td><td>未接入；音乐库走夸克分支，可与夸克一起做</td></tr>
+    <tr><td>有声书另外三家<br><span class="mono">荔枝 / 蜻蜓FM / 懒人听书</span></td><td>搜索页是 SPA 或 404，需要逐个抓移动端 API，收益远低于喜马拉雅</td><td>保留条目，本版只接喜马拉雅</td></tr>
+    <tr><td>波点 320k</td><td>audioUrl 返回 code -1 Service error，只有 audition 128k 稳定</td><td>只声明标准音质</td></tr>
+  </table>
+
+  <div class="note" style="margin-top:26px">
+    <h3>环境说明（不是功能缺陷）</h3>
+    <p>模拟器走的是这台云主机的出口网络。xmcdn 直链在本机 curl 会被 CDN 判 403，但在 App 内经 OkHttp 请求可正常播放；真机（广州）网络下表现如何，需要在手机侧再验一次。这一条会写进下一轮回归清单，不当作已通过。</p>
+  </div>
+
+  <h2><span class="idx">6</span>代码与交付</h2>
+  <p>本轮改动已提交：<strong>89ec23f</strong>（0.9.6：音源攻坚 57→38、新接 4 源、登录 Cookie 真正生效、失败语义化、听书与动态分类）。新增文件包含 <span class="mono">core/auth/AuthHeaders.kt</span>、<span class="mono">data/model/ResolveOutcome.kt</span>、<span class="mono">data/discover/HotRecommend.kt</span> 与四个源包 <span class="mono">bodian / fivesing / qianqian / ximalaya</span>。APK 已装机到模拟器，签名与 0.9.5 同一条 keystore，可直接覆盖安装。</p>
+
+  <div class="foot">
+    <span>砚听 0.9.6 · 音源攻坚测试报告</span>
+    <span>2026-12-09 · 数据全部来自实机与真实接口</span>
+  </div>
+</div>
+</body>
+</html>

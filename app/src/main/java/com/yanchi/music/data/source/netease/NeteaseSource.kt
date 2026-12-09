@@ -4,6 +4,9 @@ import com.yanchi.music.core.auth.AuthHeaders
 import com.yanchi.music.core.crypto.EapiCrypto
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
+import com.yanchi.music.data.model.AlbumDetail
+import com.yanchi.music.data.model.AlbumHit
+import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -11,6 +14,7 @@ import com.yanchi.music.data.source.MusicSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -154,6 +158,142 @@ class NeteaseSource : MusicSource {
             root["lrc"]?.jsonObject?.get("lyric")?.jsonPrimitive?.contentOrNull
                 ?.takeIf { it.isNotBlank() }
         }
+    }
+
+
+    /** 综合页「歌手」分区：同一个 cloudsearch，type=100 */
+    suspend fun searchArtists(keyword: String, limit: Int = 6): List<ArtistHit> =
+        withContext(Dispatchers.IO) {
+            val root = postSearch(keyword, "100", limit) ?: return@withContext emptyList()
+            val artists = root["result"]?.jsonObject?.get("artists")?.jsonArray ?: return@withContext emptyList()
+            artists.mapNotNull { el ->
+                val o = el.jsonObject
+                val id = o["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                ArtistHit(
+                    id = id.toString(),
+                    name = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    coverUrl = o["picUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") },
+                    alias = o["alias"]?.jsonArray?.joinToString(" / ") {
+                        it.jsonPrimitive.contentOrNull.orEmpty()
+                    }.orEmpty(),
+                    songCount = o["musicSize"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    albumCount = o["albumSize"]?.jsonPrimitive?.longOrNull ?: 0L,
+                )
+            }
+        }
+
+    /** 综合页「专辑」分区：同一个 cloudsearch，type=10 */
+    suspend fun searchAlbums(keyword: String, limit: Int = 6): List<AlbumHit> =
+        withContext(Dispatchers.IO) {
+            val root = postSearch(keyword, "10", limit) ?: return@withContext emptyList()
+            val albums = root["result"]?.jsonObject?.get("albums")?.jsonArray ?: return@withContext emptyList()
+            albums.mapNotNull { el ->
+                val o = el.jsonObject
+                val id = o["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                AlbumHit(
+                    id = id.toString(),
+                    name = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    coverUrl = (o["picUrl"] ?: o["blurPicUrl"])?.jsonPrimitive?.contentOrNull
+                        ?.takeIf { it.startsWith("http") },
+                    artist = o["artist"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    size = o["size"]?.jsonPrimitive?.longOrNull ?: 0L,
+                )
+            }
+        }
+
+    /** 搜索类请求的公共壳：失败只记日志、返回 null，不把异常抛给上层分区 */
+    private fun postSearch(keyword: String, type: String, limit: Int): JsonObject? {
+        val form = FormBody.Builder()
+            .add("s", keyword)
+            .add("type", type)
+            .add("limit", limit.toString())
+            .add("offset", "0")
+            .build()
+        val req = Request.Builder()
+            .url(SEARCH_URL)
+            .header("Referer", "https://music.163.com/")
+            .post(form)
+            .build()
+        return runCatching {
+            Http.client.newCall(req).execute().use { resp ->
+                val body = resp.body.string()
+                if (!resp.isSuccessful) {
+                    YLog.w("netease", "search type=$type HTTP ${resp.code}: ${body.take(80)}")
+                    return null
+                }
+                val root = json.parseToJsonElement(body).jsonObject
+                val code = root["code"]?.jsonPrimitive?.intOrNull
+                if (code != null && code != 200) YLog.w("netease", "search type=$type code=$code")
+                root
+            }
+        }.getOrNull()
+    }
+
+
+    /**
+     * 专辑详情：GET /api/v1/album/{id}（免登录可用，实测 2026-12-09 返回 resourceState=true + songs）。
+     * 注意不要用 /api/album/{id}，那个直接 -462 风控。
+     */
+    suspend fun albumDetail(albumId: String): AlbumDetail? = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("${NETEASE_HOST}/api/v1/album/$albumId")
+            .header("Referer", "https://music.163.com/")
+            .get()
+            .build()
+        val body = runCatching {
+            Http.client.newCall(req).execute().use { resp ->
+                val text = resp.body.string()
+                if (!resp.isSuccessful) {
+                    YLog.w("netease", "albumDetail HTTP ${resp.code}: ${text.take(80)}")
+                    null
+                } else text
+            }
+        }.getOrNull() ?: return@withContext null
+
+        runCatching {
+            val root = json.parseToJsonElement(body).jsonObject
+            if (root["code"]?.jsonPrimitive?.intOrNull != 200) {
+                YLog.w("netease", "albumDetail code=${root["code"]}")
+                return@runCatching null
+            }
+            val album = root["album"]?.jsonObject
+            val songsArr = root["songs"]?.jsonArray ?: return@runCatching null
+            val albumName = album?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val albumCover = album?.get("picUrl")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.startsWith("http") }
+            val albumArtist = album?.get("artist")?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+                ?: album?.get("artists")?.jsonArray?.joinToString(" / ") {
+                    it.jsonObject["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                }.orEmpty()
+            val songs = songsArr.mapNotNull { el ->
+                val o = el.jsonObject
+                val sid = o["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                val artists = o["ar"]?.jsonArray?.joinToString(" / ") {
+                    it.jsonObject["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                }.orEmpty()
+                Song(
+                    id = sid.toString(),
+                    sourceId = id,
+                    title = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    artist = artists,
+                    album = o["al"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull ?: albumName,
+                    coverUrl = o["al"]?.jsonObject?.get("picUrl")?.jsonPrimitive?.contentOrNull
+                        ?.takeIf { it.startsWith("http") } ?: albumCover,
+                    durationMs = o["dt"]?.jsonPrimitive?.longOrNull ?: 0L,
+                )
+            }
+            AlbumDetail(
+                id = albumId,
+                name = albumName,
+                coverUrl = albumCover,
+                artist = albumArtist,
+                sourceId = id,
+                kind = "album",
+                description = album?.get("description")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                totalCount = songs.size.toLong(),
+                songs = songs,
+            )
+        }.getOrNull()
     }
 
     companion object {

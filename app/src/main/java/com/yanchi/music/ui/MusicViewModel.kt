@@ -13,6 +13,9 @@ import com.yanchi.music.data.local.LocalLibrary
 import com.yanchi.music.data.local.SearchHistory
 import com.yanchi.music.data.source.local.LocalSource
 import com.yanchi.music.data.model.Quality
+import com.yanchi.music.data.model.AlbumDetail
+import com.yanchi.music.data.model.AlbumHit
+import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.model.ResolveFailure
@@ -76,6 +79,12 @@ data class UiState(
     val localPermission: Boolean = false,
     /** 搜索页选「听书」时只走音频站，不再全源混搜 */
     val bookMode: Boolean = false,
+    /** 综合页的歌手/专辑分区（网易云 type=100 / type=10；听书模式则是喜马拉雅专辑） */
+    val artists: List<ArtistHit> = emptyList(),
+    val albums: List<AlbumHit> = emptyList(),
+    /** 专辑详情页：非 null 就整屏显示专辑，不再回搜索页重搜 */
+    val albumDetail: AlbumDetail? = null,
+    val albumLoading: Boolean = false,
 )
 
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
@@ -111,6 +120,31 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     private var ticker: Job? = null
     private var lyricJob: Job? = null
 
+    /** 点专辑进专辑页：不重新走搜索，直接按源拿专辑曲目 */
+    fun openAlbum(albumId: String, sourceId: String) {
+        update { it.copy(albumLoading = true, albumDetail = null) }
+        viewModelScope.launch {
+            YLog.i("album", "打开专辑 $albumId ($sourceId)")
+            val detail = when (sourceId) {
+                "ximalaya" -> (sources.firstOrNull { it.id == "ximalaya" }
+                    as? com.yanchi.music.data.source.ximalaya.XimalayaSource)?.albumDetail(albumId)
+                else -> (sources.firstOrNull { it.id == sourceId } as? NeteaseSource)?.albumDetail(albumId)
+            }
+            update {
+                it.copy(
+                    albumLoading = false,
+                    albumDetail = detail,
+                    message = if (detail == null) "这张专辑没取到，接口没给数据" else it.message,
+                )
+            }
+            if (detail != null) YLog.i("album", "专辑 ${detail.name}: ${detail.songs.size} 首 / 共 ${detail.totalCount}")
+        }
+    }
+
+    fun closeAlbum() {
+        update { it.copy(albumDetail = null, albumLoading = false) }
+    }
+
     private fun update(block: (UiState) -> UiState) {
         _state.value = block(_state.value)
     }
@@ -136,7 +170,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val q = _state.value.query.trim()
         if (q.isBlank()) return
         SearchHistory.add(q)
-        update { it.copy(loading = true, message = null, page = 0, hasMore = true, loadingMore = false) }
+        update {
+            it.copy(
+                loading = true, message = null, page = 0, hasMore = true, loadingMore = false,
+                artists = emptyList(), albums = emptyList(),
+            )
+        }
         viewModelScope.launch {
             // 音源中心里被关掉的源不参与搜索。听书模式只让音频站出手，
             // 否则「鬼吹灯」这种词会把一堆同名歌搜出来，结果里全是歌不是书
@@ -187,6 +226,32 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             fillMissingDurations(merged)
+
+            // 综合页分区：音乐走网易云歌手/专辑；听书走喜马拉雅专辑（单集没有「专辑页」可进）
+            if (_state.value.bookMode) {
+                val xm = sources.firstOrNull { it.id == "ximalaya" } as? com.yanchi.music.data.source.ximalaya.XimalayaSource
+                val bookAlbums = if (xm != null) {
+                    runCatching { xm.searchAlbums(q, 6) }.getOrDefault(emptyList())
+                } else emptyList()
+                update { it.copy(artists = emptyList(), albums = bookAlbums) }
+                YLog.i("search", "听书专辑: ${bookAlbums.size}: $q")
+            } else {
+                val netease = sources.firstOrNull { it.id == "netease" } as? NeteaseSource
+                if (netease != null) {
+                    coroutineScope {
+                        val artistsJob = async(Dispatchers.IO) {
+                            runCatching { netease.searchArtists(q, 6) }.getOrDefault(emptyList())
+                        }
+                        val albumsJob = async(Dispatchers.IO) {
+                            runCatching { netease.searchAlbums(q, 6) }.getOrDefault(emptyList())
+                        }
+                        val artists = artistsJob.await()
+                        val albums = albumsJob.await()
+                        update { it.copy(artists = artists, albums = albums) }
+                        YLog.i("search", "分区: 歌手 ${artists.size} / 专辑 ${albums.size}: $q")
+                    }
+                }
+            }
         }
     }
 
@@ -278,6 +343,26 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    /** 按给定列表当队列播放（专辑页 / 歌单页用，不把搜索结果的队列搅进来） */
+    fun playFrom(list: List<Song>, song: Song) {
+        if (list.isEmpty()) {
+            play(song)
+            return
+        }
+        val idx = list.indexOfFirst { it.sourceId == song.sourceId && it.id == song.id }.coerceAtLeast(0)
+        load(list, idx)
+    }
+
+    /** 播放全部 */
+    fun playAll(list: List<Song>) {
+        if (list.isNotEmpty()) load(list, 0)
+    }
+
+    /** 随机播放：先打散再从头放 */
+    fun shuffleAll(list: List<Song>) {
+        if (list.isNotEmpty()) load(list.shuffled(), 0)
     }
 
     /** 搜索结果即播放队列，点哪首从哪首开始，上一首/下一首在队列内走 */

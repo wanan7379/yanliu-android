@@ -49,6 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yanchi.music.data.local.SearchHistory
+import androidx.compose.foundation.lazy.LazyRow
+import com.yanchi.music.data.model.AlbumHit
+import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.UiState
@@ -75,6 +78,8 @@ fun SearchScreen(
     onToggleFavorite: (Song) -> Unit,
     onLoadMore: () -> Unit = {},
     onBookMode: (Boolean) -> Unit = {},
+    /** 点专辑：直接进专辑页，不再把专辑名丢回搜索框 */
+    onOpenAlbum: (String, String) -> Unit = { _, _ -> },
 ) {
     var tab by remember { mutableStateOf("综合") }
     // 每次出现新结果就重读一次历史，chips 才会是最新的
@@ -131,15 +136,21 @@ fun SearchScreen(
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
             }
 
-            // 音乐人 / 专辑：不做假页面，直接用当前结果按字段分组，点进去就是按这个名字再搜一次
-            tab == "音乐人" || tab == "专辑" -> GroupList(
+            // 音乐人 / 专辑：优先用网易云的真实艺人/专辑结果；拿不到才退回按歌曲字段聚合
+            tab == "音乐人" -> if (state.artists.isNotEmpty()) {
+                ArtistList(state.artists) { name -> onQueryChange(name); onSearch(); tab = "歌曲" }
+            } else GroupList(
                 label = tab,
                 results = state.results,
-                onPick = { name ->
-                    onQueryChange(name)
-                    onSearch()
-                    tab = "综合"
-                },
+                onPick = { name -> onQueryChange(name); onSearch(); tab = "综合" },
+            )
+
+            tab == "专辑" -> if (state.albums.isNotEmpty()) {
+                AlbumList(state.albums) { hit -> onOpenAlbum(hit.id, hit.sourceId) }
+            } else GroupList(
+                label = tab,
+                results = state.results,
+                onPick = { name -> onQueryChange(name); onSearch(); tab = "综合" },
             )
 
             state.results.isEmpty() -> SearchIdle(
@@ -163,6 +174,26 @@ fun SearchScreen(
                     contentPadding = PaddingValues(bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    if ((tab == "综合" || tab == "听书") &&
+                        (state.artists.isNotEmpty() || state.albums.isNotEmpty())
+                    ) {
+                        if (tab == "综合" && state.artists.isNotEmpty()) {
+                            item(key = "__artists") {
+                                ArtistStrip(state.artists) { name ->
+                                    onQueryChange(name); onSearch(); tab = "歌曲"
+                                }
+                            }
+                        }
+                        if (state.albums.isNotEmpty()) {
+                            item(key = "__albums") {
+                                AlbumStrip(
+                                    items = state.albums,
+                                    label = if (tab == "听书") "听书专辑" else "专辑",
+                                    onOpen = { hit -> onOpenAlbum(hit.id, hit.sourceId) },
+                                )
+                            }
+                        }
+                    }
                     item {
                         Spacer(Modifier.height(4.dp))
                         if (tab == "综合") {
@@ -439,5 +470,193 @@ private fun HotRow(index: Int, word: String, onPick: (String) -> Unit) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/** 综合页顶部的歌手横排：真艺人头像 + 名字 + 曲目数 */
+@Composable
+private fun ArtistStrip(items: List<ArtistHit>, onPick: (String) -> Unit) {
+    if (items.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Text(
+            "歌手",
+            fontSize = 15.sp, fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(start = 6.dp, bottom = 8.dp),
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = 6.dp, end = 6.dp),
+        ) {
+            items(items, key = { it.id }) { a ->
+                Column(
+                    Modifier.width(82.dp).clip(RoundedCornerShape(14.dp))
+                        .clickable { onPick(a.name) }.padding(bottom = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier.size(66.dp).clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (a.coverUrl != null) {
+                            AsyncImage(model = a.coverUrl, contentDescription = a.name, modifier = Modifier.fillMaxSize())
+                        } else {
+                            Text(a.name.take(1), fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(a.name, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (a.songCount > 0) "${a.songCount} 首" else "歌手",
+                        fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+/** 综合页顶部的专辑横排：方形封面 + 专辑名 + 歌手 */
+@Composable
+private fun AlbumStrip(
+    items: List<AlbumHit>,
+    label: String = "专辑",
+    onOpen: (AlbumHit) -> Unit,
+) {
+    if (items.isEmpty()) return
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            label,
+            fontSize = 15.sp, fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(start = 6.dp, bottom = 8.dp),
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = 6.dp, end = 6.dp),
+        ) {
+            items(items, key = { it.id }) { al ->
+                Column(
+                    Modifier.width(104.dp).clip(RoundedCornerShape(14.dp))
+                        .clickable { onOpen(al) },
+                ) {
+                    Box(
+                        Modifier.size(104.dp).clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                    ) {
+                        if (al.coverUrl != null) {
+                            AsyncImage(model = al.coverUrl, contentDescription = al.name, modifier = Modifier.fillMaxSize())
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(al.name, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (al.artist.isNotBlank()) "${al.artist} · ${al.size} ${if (al.kind == "audiobook") "集" else "首"}"
+                        else "${al.size} ${if (al.kind == "audiobook") "集" else "首"}",
+                        fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+    }
+}
+
+/** 「音乐人」tab 的竖列表 */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.ArtistList(
+    items: List<ArtistHit>,
+    onPick: (String) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 92.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(items, key = { it.id }) { a ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clickable { onPick(a.name) }
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(46.dp).clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (a.coverUrl != null) {
+                        AsyncImage(model = a.coverUrl, contentDescription = a.name, modifier = Modifier.fillMaxSize())
+                    } else {
+                        Text(a.name.take(1), fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(a.name, fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        buildString {
+                            if (a.alias.isNotBlank()) append(a.alias).append(" · ")
+                            append("${a.songCount} 首 · ${a.albumCount} 张专辑")
+                        },
+                        fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 「专辑」tab 的竖列表 */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.AlbumList(
+    items: List<AlbumHit>,
+    onOpen: (AlbumHit) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 92.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(items, key = { it.id }) { al ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clickable { onOpen(al) }
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(52.dp).clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    if (al.coverUrl != null) {
+                        AsyncImage(model = al.coverUrl, contentDescription = al.name, modifier = Modifier.fillMaxSize())
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(al.name, fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (al.artist.isNotBlank()) "${al.artist} · ${al.size} ${if (al.kind == "audiobook") "集" else "首"}"
+                        else "${al.size} ${if (al.kind == "audiobook") "集" else "首"}",
+                        fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }

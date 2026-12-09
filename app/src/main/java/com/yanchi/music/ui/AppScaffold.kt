@@ -42,6 +42,7 @@ import com.yanchi.music.ui.screens.MusicScreen
 import com.yanchi.music.ui.screens.PlayerScreen
 import com.yanchi.music.ui.screens.PlaylistScreen
 import com.yanchi.music.ui.screens.QueueSheet
+import com.yanchi.music.ui.screens.AlbumDetailScreen
 import com.yanchi.music.ui.screens.SearchScreen
 import com.yanchi.music.ui.screens.SettingsScreen
 import com.yanchi.music.ui.screens.SourcesScreen
@@ -89,6 +90,11 @@ fun AppScaffold(
     onRequestLocalPermission: () -> Unit,
     onLoadMore: () -> Unit = {},
     onBookMode: (Boolean) -> Unit = {},
+    onPlayFrom: (List<Song>, Song) -> Unit = { _, song -> onPlay(song) },
+    onPlayAll: (List<Song>) -> Unit = {},
+    onShuffleAll: (List<Song>) -> Unit = {},
+    onOpenAlbum: (String, String) -> Unit = { _, _ -> },
+    onCloseAlbum: () -> Unit = {},
     darkTheme: Boolean = true,
     onToggleTheme: (Boolean) -> Unit = {},
 ) {
@@ -121,14 +127,31 @@ fun AppScaffold(
     }
 
     // 返回键只认两件事：覆盖层有没有东西，搜索页开没开。播放页与队列自己截住返回。
-    BackHandler(enabled = overlays.isNotEmpty() || searchOpen) {
-        if (overlays.isNotEmpty()) pop() else searchOpen = false
+    BackHandler(enabled = overlays.isNotEmpty() || searchOpen || state.albumDetail != null || state.albumLoading) {
+        when {
+            overlays.isNotEmpty() -> pop()
+            state.albumDetail != null || state.albumLoading -> onCloseAlbum()
+            else -> searchOpen = false
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
+                    // 专辑页压在搜索页之上：点专辑卡后整屏进来，返回就退回搜索页
+                    state.albumLoading || state.albumDetail != null -> AlbumDetailScreen(
+                        state = state,
+                        onPlay = { song ->
+                            val list = state.albumDetail?.songs
+                            if (list != null) onPlayFrom(list, song) else onPlay(song)
+                        },
+                        onPlayAll = { state.albumDetail?.let { onPlayAll(it.songs) } },
+                        onShuffleAll = { state.albumDetail?.let { onShuffleAll(it.songs) } },
+                        onToggleFavorite = { onToggleFavorite(it) },
+                        onBack = onCloseAlbum,
+                    )
+
                     searchOpen -> SearchScreen(
                         state = state,
                         onQueryChange = onQueryChange,
@@ -139,6 +162,7 @@ fun AppScaffold(
                         onToggleFavorite = { onToggleFavorite(it) },
                         onLoadMore = onLoadMore,
                         onBookMode = onBookMode,
+                        onOpenAlbum = onOpenAlbum,
                     )
 
                     tab == AppTab.Discover -> DiscoverScreen(
@@ -283,6 +307,14 @@ fun AppScaffold(
                         onPlay = { song ->
                             overlays = emptyList()
                             onPlay(song)
+                        },
+                        onPlayAll = { list ->
+                            overlays = emptyList()
+                            onPlayAll(list)
+                        },
+                        onShuffleAll = { list ->
+                            overlays = emptyList()
+                            onShuffleAll(list)
                         },
                         onToggleFavorite = { onToggleFavorite(it); playlistVersion++ },
                         onBack = { pop() },

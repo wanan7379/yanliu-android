@@ -45,77 +45,26 @@ fun PlaylistScreen(
     currentKey: String?,
     isFavorite: (Song) -> Boolean,
     onPlay: (Song) -> Unit,
+    onPlayAll: (List<Song>) -> Unit,
+    onShuffleAll: (List<Song>) -> Unit,
     onToggleFavorite: (Song) -> Unit,
     onBack: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    "返回",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    title,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Black,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    "共 ${songs.size} 首",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        if (songs.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    "这里还没有歌",
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                itemsIndexed(songs, key = { _, s -> s.sourceId + ":" + s.id }) { _, song ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surface)
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        SongRow(
-                            song = song,
-                            isCurrent = currentKey != null && currentKey == song.sourceId + "|" + song.id,
-                            isResolving = false,
-                            onClick = { onPlay(song) },
-                            isFavorite = isFavorite(song),
-                            onToggleFavorite = { onToggleFavorite(song) },
-                            showCover = true,
-                        )
-                    }
-                }
-            }
-        }
-    }
+    // 歌单页与专辑页共用同一套汽水式版式，这里只喂数据
+    CollectionScreen(
+        headerLabel = "歌单",
+        title = title,
+        subtitle = "砚听",
+        coverUrl = songs.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl,
+        description = null,
+        note = null,
+        songs = songs,
+        currentKey = currentKey,
+        isFavorite = isFavorite,
+        onPlay = onPlay,
+        onPlayAll = { onPlayAll(songs) },
+        onShuffleAll = { onShuffleAll(songs) },
+        onToggleFavorite = onToggleFavorite,
+        onBack = onBack,
+    )
 }

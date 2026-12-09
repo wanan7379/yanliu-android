@@ -1,5 +1,8 @@
 package com.yanchi.music.ui.screens
 
+import android.content.ClipData
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,10 +41,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -216,6 +223,7 @@ fun SourcesScreen(
 ) {
     val toggles = remember { mutableStateMapOf<String, Boolean>() }
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     var probing by remember { mutableStateOf(false) }
     var probeResult by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
@@ -244,7 +252,34 @@ fun SourcesScreen(
                 "能不能用一律以这台手机的实测为准，服务端替它下结论没有意义。",
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Text(
+                "复制全部登录态",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        val sb = StringBuilder()
+                        CookieStore.loggedHosts().forEach { host ->
+                            val raw = CookieStore.cookieFor(host)?.trim().orEmpty()
+                            if (raw.isNotBlank()) sb.append("# ").append(host).append('\n').append(raw).append("\n\n")
+                        }
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
+                            as? android.content.ClipboardManager
+                        if (sb.isNotEmpty() && cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("yanting-cookies", sb.toString()))
+                            Toast.makeText(ctx, "已复制 ${CookieStore.loggedHosts().size} 份登录态", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(ctx, "没有已保存的登录态", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        Spacer(Modifier.height(16.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("已接入 · ${SourceRegistry.online().size} 个", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
@@ -260,13 +295,21 @@ fun SourcesScreen(
                         probing = true
                         probeResult = emptyMap()
                         scope.launch {
-                            val out = mutableMapOf<String, String>()
-                            withContext(Dispatchers.IO) {
+                            // 谁先测完谁先上屏：同时最多 4 个在跑，每出一条就刷一条，
+                            // 不让用户盯着「正在实测」等全部跑完
+                            coroutineScope {
+                                val gate = Semaphore(4)
                                 SourceRegistry.online().forEach { src ->
-                                    out[src.id] = probeSource(src)
+                                    launch(Dispatchers.IO) {
+                                        gate.withPermit {
+                                            val res = probeSource(src)
+                                            withContext(Dispatchers.Main) {
+                                                probeResult = probeResult + (src.id to res)
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                            probeResult = out
                             probing = false
                         }
                     }
@@ -372,6 +415,7 @@ private fun LoginGroup(
     onOpenLogin: (LoginSpec) -> Unit,
     onLogoutTick: () -> Unit,
 ) {
+    val ctx = LocalContext.current
     Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onBackground)
     Spacer(Modifier.height(4.dp))
@@ -419,6 +463,27 @@ private fun LoginGroup(
                     )
                 }
                 if (impl && logged) {
+                    // 把这份登录态原文复制到剪贴板：方便用户自己核对，也方便贴给
+                    // 开发者排查（cookie 等同于登录凭证，只在用户主动点时才复制）
+                    Text(
+                        "复制",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                val raw = CookieStore.cookieFor(spec.cookieHost).orEmpty()
+                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE)
+                                    as? android.content.ClipboardManager
+                                if (raw.isNotBlank() && cm != null) {
+                                    cm.setPrimaryClip(ClipData.newPlainText("cookie", raw))
+                                    Toast.makeText(ctx, "已复制 ${spec.displayName} 的 Cookie", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(ctx, "这份 Cookie 是空的，请先重新登录", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
                     Text(
                         "退出",
                         fontSize = 12.sp,
