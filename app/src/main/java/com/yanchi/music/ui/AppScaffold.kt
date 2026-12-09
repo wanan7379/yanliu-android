@@ -301,8 +301,11 @@ fun AppScaffold(
             }
 
             val current = state.current
+            // 音乐 tab 在播时整页已经是播放器（封面/进度/播放列表都在），底下再压一条
+            // 迷你条就是同一个歌重复两遍；搜索态仍要留，那是另一套内容区
+            val showMiniPlayer = current != null && !(tab == AppTab.Music && !searchOpen)
             // 搜索页也留一条迷你播放条：以前搜索态下没有进播放页的路，点了歌只能听不能看
-            if (current != null) {
+            if (showMiniPlayer) {
                 MiniPlayer(
                     song = current,
                     isPlaying = state.isPlaying,

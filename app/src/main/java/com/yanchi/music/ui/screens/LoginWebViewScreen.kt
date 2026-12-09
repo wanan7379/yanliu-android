@@ -165,8 +165,8 @@ fun LoginWebViewScreen(
     var lastLayerLine by remember { mutableStateOf("") }
     // 白屏 / 黑屏到底是「没网」「证书错」还是「页面自己空白」，写到界面上也写进日志
     var loadError by remember { mutableStateOf<String?>(null) }
-    // 页面一出现 0 高登录浮层就自动撑一次，不用再等人去点按钮；重载后复位
-    var overlayExpanded by remember(spec) { mutableStateOf(false) }
+    // 一旦把 passport 登录页整页跳过去就不再重复跳（回跳/重载后复位）
+    var jumpedPassport by remember(spec) { mutableStateOf(false) }
     // UA 记住上次用过的那个：每个源单独记，没记过才用 spec 的默认（默认桌面）。
     // 站点行为会变，桌面/移动哪个能出登录页得现场试，试完就别再让人重试一遍。
     remember(spec, context) { UaPrefs.init(context); spec.sourceId }
@@ -209,66 +209,30 @@ fun LoginWebViewScreen(
     fun signedIn(): Boolean =
         hitKeys.isNotEmpty() || storageHits.isNotEmpty() || seenHeaders.isNotEmpty()
 
-    fun expandLoginOverlay(view: WebView?, onResult: ((String) -> Unit)? = null, retry: Int = 0) {
+    /**
+     * 站点点登录后，会把表单塞进 passport.migu.cn 的跨域 iframe。
+     * 从外面既读不到它内部，也改不动它的尺寸（改了也只是在猜），之前那套撑浮层的
+     * CSS/JS 注入纯属绕路。这里换个更直接的思路：把站点自己生成的那个地址
+     * （带 sourceid、带回跳参数，是完整可用的）整页读过来跳过去，表单原生尺寸能输能点；
+     * Cookie 仍写进同一个 CookieManager，回跳后照常抓取。
+     */
+    fun jumpToLoginIframe(view: WebView?) {
         val target = view ?: return
-        // 视图还没量过尺寸就等一下：拿 view.width/height 当兜底值时是 0，撑开等于白撑
-        if ((target.width <= 0 || target.height <= 0) && retry < 2) {
-            target.postDelayed({ expandLoginOverlay(target, onResult, retry + 1) }, 400)
-            return
-        }
-        val aw = target.width
-        val ah = target.height
-        // 不再拼 CSS 文本（上一版那段字符串拼接漏了个引号，整段 JS 直接语法错、
-        // 撑开返回 null）。这里全部走 element.style.setProperty，一条一条设，
-        // inline + !important 一样能压过站点自己的类规则，而且不会有引号问题。
+        if (jumpedPassport) return
         target.evaluateJavascript(
             "(function(){try{" +
-                "var aw=" + aw + ", ah=" + ah + ";" +
-                "var vw=window.innerWidth||0, vh=window.innerHeight||0;" +
-                "if(vw<100) vw=document.documentElement.clientWidth||aw;" +
-                "if(vh<100) vh=document.documentElement.clientHeight||ah;" +
-                "if(vw<100) vw=aw;if(vh<100) vh=ah;" +
-                "var c=document.querySelector('.login-container');" +
-                "if(!c) return 'no-container vw='+vw+' vh='+vh;" +
-                "c.style.setProperty('position','fixed','important');" +
-                "c.style.setProperty('top','0','important');" +
-                "c.style.setProperty('left','0','important');" +
-                "c.style.setProperty('width',vw+'px','important');" +
-                "c.style.setProperty('height',vh+'px','important');" +
-                "c.style.setProperty('z-index','9999','important');" +
-                "c.style.setProperty('background-color','rgba(0,0,0,0.5)','important');" +
-                "c.style.setProperty('display','block','important');" +
-                "var lc=c.querySelector('#login-content');" +
-                "var inner='';" +
-                "if(lc){" +
-                "lc.style.setProperty('position','absolute','important');" +
-                "lc.style.setProperty('top','50%','important');" +
-                "lc.style.setProperty('left','50%','important');" +
-                "lc.style.setProperty('transform','translate(-50%,-50%)','important');" +
-                "lc.style.setProperty('width','410px','important');" +
-                "lc.style.setProperty('height','auto','important');" +
-                "lc.style.setProperty('display','block','important');" +
-                "var fr=lc.querySelector('iframe');" +
-                "if(fr){" +
-                "fr.style.setProperty('position','static','important');" +
-                "fr.style.setProperty('width','410px','important');" +
-                "fr.style.setProperty('height','420px','important');" +
-                "fr.style.setProperty('border','0','important');" +
-                "fr.style.setProperty('display','block','important');" +
-                "fr.style.setProperty('visibility','visible','important');}" +
-                "inner=' lcH='+Math.round(lc.getBoundingClientRect().height)" +
-                "+' lcKids='+lc.childElementCount" +
-                "+' iframe='+(fr?((fr.getAttribute('src')||'').slice(0,50)+' h='+Math.round(fr.getBoundingClientRect().height)):'none')" +
-                "+' ins='+lc.querySelectorAll('input').length;" +
-                "}" +
-                "var r=c.getBoundingClientRect();" +
-                "return 'vw='+vw+' vh='+vh+' h='+Math.round(r.height)+' w='+Math.round(r.width)" +
-                "+' kids='+c.childElementCount+' first='+(c.firstElementChild?c.firstElementChild.tagName:'-')+inner;" +
-                "}catch(e){return 'ERR '+e;}})()",
-        ) { r ->
-            val msg = r?.removeSurrounding("\"") ?: "?"
-            YLog.i("login", "登录浮层撑开：$msg")
-            onResult?.invoke(msg)
+                "var f=document.querySelector('.login-container #login-content iframe')" +
+                "||document.querySelector('.login-container iframe')" +
+                "||document.querySelector('iframe');" +
+                "return f?(f.getAttribute('src')||f.src||''):'';}catch(e){return '';}})()",
+        ) { v ->
+            val raw = v?.removeSurrounding("\"") ?: ""
+            val url = raw.replace("\\u0026", "&").trim()
+            if (url.startsWith("http") && !jumpedPassport) {
+                jumpedPassport = true
+                YLog.i("login", "捕获登录 iframe，整页跳转：$url")
+                target.loadUrl(url)
+            }
         }
     }
 
@@ -336,20 +300,8 @@ fun LoginWebViewScreen(
                     lastProbeLine = line
                     YLog.i("login", line)
                 }
-                // 浮层挂出来了但被压成 0 高：不等用户点按钮，直接撑
-                if (!overlayExpanded) {
-                    target.evaluateJavascript(
-                        "(function(){var c=document.querySelector('.login-container');" +
-                            "return c?String(c.offsetHeight):'-1';})()",
-                    ) { hh ->
-                        val h = hh?.trim('"')?.trim('\'')?.toIntOrNull() ?: -1
-                        if (h in 0..199 && !overlayExpanded) {
-                            overlayExpanded = true
-                            YLog.i("login", "发现 0 高登录浮层，自动撑开 h=$h")
-                            expandLoginOverlay(target)
-                        }
-                    }
-                }
+                // 浮层里一旦挂出登录 iframe 就整页跳过去（2.5 秒一轮，很便宜）
+                if (!jumpedPassport) jumpToLoginIframe(target)
                 pageInfo = buildString {
                     append(parts[0].ifBlank { "（无标题）" })
                     if (pwd > 0) append(" · 有密码框")
@@ -400,52 +352,16 @@ fun LoginWebViewScreen(
                 java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "overlay.txt")
                     .appendText("点击: " + (msg ?: "?") + "\n")
             }
-            // 点完再看一眼浮层到底有没有真的挂出来：
-            // 点了没浮层 = SDK 渲染失败；有浮层 = 只是之前手指没踩准
+            // 点完等一下：站点挂出登录 iframe 就整页跳过去，不再复盘高度
             target.postDelayed({
                 target.evaluateJavascript(
-                    "(function(){try{var c=document.querySelector('.login-container');" +
-                        "return c?('浮层已出现 h='+c.offsetHeight+' 子节点='+c.childElementCount):'没有浮层';" +
-                        "}catch(e){return 'ERR '+e;}})()",
-                ) { rr ->
-                    val self = rr?.removeSurrounding("\"") ?: "?"
-                    YLog.i("login", "登录浮层自检：$self")
-                    // h=0 是 SDK 自己的容器没有高度参照，不是点了没反应；
-                    // 直接给它一个视口参照，再复盘一次
-                    val h = Regex("h=(\\d+)").find(self)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                    if (h == null || h < 200) {
-                        target.post {
-                            expandLoginOverlay(target, { msg ->
-                                YLog.i("login", "浮层撑开结果：$msg")
-                                runCatching {
-                                    java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "overlay.txt")
-                                        .appendText("撑开: " + msg + "\n")
-                                }
-                                if (true) {
-                                    target.postDelayed({
-                                        target.evaluateJavascript(
-                                            "(function(){try{var c=document.querySelector('.login-container');" +
-                                                "var i=c&&c.firstElementChild;" +
-                                                "return c?('h='+c.offsetHeight+' inner='+(i?Math.round(i.getBoundingClientRect().height):'-')" +
-                                                "+' 字段='+(c.querySelectorAll('input').length)" +
-                                                "+' iframeH='+(function(){var f=c&&c.querySelector('#login-content iframe');" +
-                                                "return f?Math.round(f.getBoundingClientRect().height):-1;})())" +
-                                                ":'没有浮层';" +
-                                                "}catch(e){return 'ERR '+e;}})()",
-                                        ) { r2 ->
-                                            val t = r2?.removeSurrounding("\"") ?: "?"
-                                            YLog.i("login", "撑开后自检：$t")
-                                            runCatching {
-                                                java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "overlay.txt")
-                                                    .appendText("自检: " + t + "\n")
-                                            }
-                                        }
-                                    }, 900)
-                                }
-                            }, 0)
-                        }
-                    }
-                }
+                    "(function(){var c=document.querySelector('.login-container');" +
+                        "if(!c) return '没有浮层';" +
+                        "var f=c.querySelector('iframe');" +
+                        "return '浮层已出现 h='+c.offsetHeight+' iframe='+(f?(f.getAttribute('src')||'').slice(0,80):'none');" +
+                        "})()",
+                ) { rr -> YLog.i("login", "登录浮层自检：${rr?.removeSurrounding("\"") ?: "?"}") }
+                jumpToLoginIframe(target)
             }, 1200)
         }
     }
@@ -761,9 +677,9 @@ fun LoginWebViewScreen(
                         // 主文档已经在 shouldInterceptRequest 里把 viewport meta 删掉了，
                         // 这里只对没走改写的站点兜一次，且绝不 reload——
                         // reload 会重新解析 HTML，meta 又回来，反而把视口变回 360。
-                        // 每次主文档加载完都把撑开标记复位：站点点登录后会自己重载一次，
-                        // 上一轮的 inline 样式跟着没了，得重新撑
-                        overlayExpanded = false
+                        // 主站重新加载（含登录后回跳）就把跳转标记复位，
+                        // 下次再挂 iframe 还能跳
+                        if (url?.contains("music.migu.cn") == true) jumpedPassport = false
                         if (spec.scaleToFit) {
                             view?.evaluateJavascript(
                                 "(function(){try{" +
