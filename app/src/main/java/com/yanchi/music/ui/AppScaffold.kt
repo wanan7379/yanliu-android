@@ -109,7 +109,12 @@ fun AppScaffold(
     onCloseMv: () -> Unit = {},
     onPickQuality: (com.yanchi.music.data.model.MvVariant) -> Unit = {},
     onNeedVideoStream: (com.yanchi.music.data.model.MvItem) -> Unit = {},
+    onRetryVideoStream: (com.yanchi.music.data.model.MvItem) -> Unit = {},
+    onVideoStreamBroken: (com.yanchi.music.data.model.MvItem) -> Unit = {},
     onQualityFailed: () -> Unit = {},
+    onToggleBackgroundPlay: () -> Unit = {},
+    /** 播放页「重试」：重新解析这条的直链（抖音会重新现签） */
+    onRetryMv: (com.yanchi.music.data.model.MvItem) -> Unit = {},
     /** 打开搜索页前把上一轮的查询/结果/模式清掉 */
     onResetSearch: () -> Unit = {},
     onBookMode: (Boolean) -> Unit = {},
@@ -316,10 +321,13 @@ fun AppScaffold(
                             mvHistory = com.yanchi.music.data.local.MvHistory.list(context)
                             onOpenMv(mv)
                         },
-                        onLoad = { if (state.discoverVideo.isEmpty()) onLoadVideo() },
+                        onLoad = onLoadVideo,
                         onLoadMore = onLoadMoreVideo,
                         streams = state.videoStreams,
                         onNeedStream = onNeedVideoStream,
+                        streamsError = state.videoStreamErrors,
+                        onRetryStream = onRetryVideoStream,
+                        onStreamBroken = onVideoStreamBroken,
                     )
 
                     tab == AppTab.Discover -> DiscoverScreen(
@@ -597,6 +605,9 @@ fun AppScaffold(
                     onClose = onCloseMv,
                     onPickQuality = onPickQuality,
                     onQualityFailed = onQualityFailed,
+                    backgroundPlay = state.mvBackgroundPlay,
+                    onToggleBackgroundPlay = onToggleBackgroundPlay,
+                    onRetryPlay = { onRetryMv(mv) },
                 )
             }
         }

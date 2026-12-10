@@ -30,8 +30,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,11 +88,17 @@ fun VideoScreen(
     streams: Map<String, MvStream> = emptyMap(),
     /** 当前屏要播了，去要它的直链 */
     onNeedStream: (MvItem) -> Unit = {},
+    /** 哪几条没取到直链（id -> 原因） */
+    streamsError: Map<String, String> = emptyMap(),
+    /** 取不到时点一下重试 */
+    onRetryStream: (MvItem) -> Unit = {},
+    /** 直链在播的时候坏了（403/过期），交回 VM 扔掉缓存，列表会跳过它 */
+    onStreamBroken: (MvItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    // 首次进这一栏自己去取，别等用户下拉
-    LaunchedEffect(video.isEmpty(), loading) {
-        if (video.isEmpty() && !loading) onLoad()
+    // 每次进这一栏都刷一次：列表和抖音直链都是有时效的，拿旧的播不出来
+    LaunchedEffect(Unit) {
+        onLoad()
     }
 
     Box(modifier.fillMaxSize().background(Color.Black)) {
@@ -126,9 +134,12 @@ fun VideoScreen(
             VideoPagerList(
                 video = video,
                 streams = streams,
+                streamsError = streamsError,
                 onOpen = onOpen,
                 onLoadMore = onLoadMore,
                 onNeedStream = onNeedStream,
+                onRetryStream = onRetryStream,
+                onStreamBroken = onStreamBroken,
             )
         }
     }
@@ -143,15 +154,19 @@ fun VideoScreen(
 private fun VideoPagerList(
     video: List<MvItem>,
     streams: Map<String, MvStream>,
+    streamsError: Map<String, String>,
     onOpen: (MvItem) -> Unit,
     onLoadMore: () -> Unit,
     onNeedStream: (MvItem) -> Unit,
+    onRetryStream: (MvItem) -> Unit,
+    onStreamBroken: (MvItem) -> Unit,
 ) {
     val context = LocalContext.current
     val pagerState = rememberPagerState(pageCount = { video.size })
     val current = video.getOrNull(pagerState.currentPage)
     val currentStream = current?.let { streams[it.id] }
     var playing by remember { mutableStateOf(false) }
+    var brokenTick by remember { mutableIntStateOf(0) }
 
     val player = remember {
         ExoPlayer.Builder(context)
@@ -175,6 +190,28 @@ private fun VideoPagerList(
             }
     }
 
+    // 视频流不做后台播放：切到别的 App 一律停，回到前台且还在这条才接着放
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val streamNow = rememberUpdatedState(currentStream)
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    if (player.isPlaying) {
+                        player.pause()
+                        YLog.i("video", "切后台，视频流暂停")
+                    }
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                    if (streamNow.value != null) player.play()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
     DisposableEffect(Unit) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -183,6 +220,8 @@ private fun VideoPagerList(
 
             override fun onPlayerError(error: PlaybackException) {
                 YLog.w("video", "视频流这屏播不动: ${error.errorCodeName}")
+                // 别停在黑屏上：标记这条坏了，随后自动滑到下一条
+                brokenTick++
             }
         }
         player.addListener(listener)
@@ -192,11 +231,26 @@ private fun VideoPagerList(
         }
     }
 
+    LaunchedEffect(brokenTick) {
+        if (brokenTick == 0) return@LaunchedEffect
+        val bad = video.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
+        onStreamBroken(bad)
+        val next = pagerState.currentPage + 1
+        if (next < video.size) {
+            YLog.w("video", "跳过播不动的一条 -> 第 ${next + 1} 条")
+            pagerState.animateScrollToPage(next)
+        }
+    }
+
     LaunchedEffect(pagerState.currentPage, video.size) {
         if (pagerState.currentPage >= video.size - 2) onLoadMore()
-        video.getOrNull(pagerState.currentPage)?.let(onNeedStream)
-        // 预取下一屏：B 站解析要 1–2 秒，滑过去才有片子
-        video.getOrNull(pagerState.currentPage + 1)?.let(onNeedStream)
+        // 一次备好当前这条和后面 3 条：B 站 playurl 一条要 1–2 秒，
+        // 只备一条的话快速下滑就得干等；VM 那边限了并发 3，多要的排队/下一轮再来
+        val from = pagerState.currentPage
+        val to = minOf(from + 4, video.size)
+        for (i in from until to) {
+            video.getOrNull(i)?.let(onNeedStream)
+        }
     }
 
     LaunchedEffect(current?.id, currentStream?.videoUrl, currentStream?.audioUrl) {
@@ -267,11 +321,37 @@ private fun VideoPagerList(
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
                 }
                 if (isCurrent && !hasStream) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.align(Alignment.Center).size(24.dp),
-                    )
+                    val err = streamsError[item.id]
+                    if (err == null) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.align(Alignment.Center).size(24.dp),
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = "这条取不到可播地址：$err",
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.85f),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "点这里重试",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Palette.Amber)
+                                    .clickable { onRetryStream(item) }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                 }
                 Box(
                     Modifier.fillMaxSize().background(

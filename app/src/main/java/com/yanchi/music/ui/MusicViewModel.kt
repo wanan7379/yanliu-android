@@ -121,6 +121,10 @@ data class UiState(
     val mvVariants: List<com.yanchi.music.data.model.MvVariant> = emptyList(),
     /** 视频流每条的直链缓存，VideoScreen 里当前屏自动播放就读它 */
     val videoStreams: Map<String, com.yanchi.music.data.model.MvStream> = emptyMap(),
+    /** 哪几条的直链没取到（id -> 短原因），列表里要能「点一下重试」而不是无限转圈 */
+    val videoStreamErrors: Map<String, String> = emptyMap(),
+    /** 自研播放器的「后台播放」开关：关着就切后台即暂停，开着继续放 */
+    val mvBackgroundPlay: Boolean = false,
     val mvHeaders: Map<String, String> = emptyMap(),
 
     // ==== 发现页三个分类（MV / 听书 / 电台）====
@@ -213,6 +217,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 视频流列表里当前屏的直链缓存（id -> 直链），滑回来不用重解析 */
     private val videoStreamPending = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** 失败过的视频 id -> 失败时刻，防止在列表里反复重试同一条 */
+    private val videoStreamFailedAt = java.util.Collections.synchronizedMap(HashMap<String, Long>())
 
     /** 切画质前那一档（quality, videoUrl, audioUrl），新档失败就回退 */
     private var mvLastGood: Triple<String, String, String?>? = null
@@ -333,12 +340,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
      * 点一支 MV：现解析 mp4（fnval=1 的 durl），交给同一个播放器，但这次是带画面的。
      * 视频页由 AppScaffold 根据 state.playingMv 盖上来。
      */
-    fun openMv(mv: MvItem) {
+    fun openMv(mv: MvItem, resign: Boolean = false) {
         // 进 MV 页先把音频暂停，两条播放链路不要叠着响
         controller?.pause()
         update { it.copy(playingMv = mv, mvLoading = true, mvUrl = null) }
         viewModelScope.launch {
-            val stream = resolveMvStream(mv)
+            val stream = resolveMvStream(mv, resign)
             if (stream == null) {
                 update { it.copy(playingMv = null, mvLoading = false, message = "这支 MV 没取到可播地址") }
                 return@launch
@@ -361,9 +368,20 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 解析一条视频的直链：抖音直接吃 feed 里现签的地址，其余走 B 站 dash */
-    private suspend fun resolveMvStream(mv: MvItem): com.yanchi.music.data.model.MvStream? =
+    private suspend fun resolveMvStream(mv: MvItem, resign: Boolean = false): com.yanchi.music.data.model.MvStream? =
         withContext(Dispatchers.IO) {
             if (mv.sourceId == "douyin") {
+                // 缓存里的地址过了有效时间会 403，那就重新拉一次 feed 现签
+                if (resign || douyinPlays[mv.id] == null) {
+                    val raw = runCatching { com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20) }.getOrNull()
+                    if (raw != null) {
+                        val r = com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw)
+                        r.playUrls.forEach { (k, v) -> douyinPlays[k] = v }
+                        YLog.i("douyin", "重新现签 ${r.playUrls.size} 条直链")
+                    } else {
+                        YLog.w("douyin", "重新现签失败（WebView 没拿到 feed）")
+                    }
+                }
                 douyinPlays[mv.id]?.let { url ->
                     com.yanchi.music.data.model.MvStream(
                         videoUrl = url,
@@ -394,16 +412,27 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun requestVideoStream(mv: MvItem) {
         val st = _state.value
         if (st.videoStreams.containsKey(mv.id)) return
+        // 刚失败过的先别急着再打一遍接口，冷却 30 秒，滑回来会自动再试
+        val failedAt = videoStreamFailedAt[mv.id]
+        if (failedAt != null && System.currentTimeMillis() - failedAt < 30_000) return
+        // 同时最多解析 3 条：B 站 playurl 连着打会被限速，多出来的等下一次翻页再要
+        if (videoStreamPending.size >= 3) return
         // 视频流要出画面了，先把后台音乐停掉，两条链路别叠着响
         controller?.pause()
         if (!videoStreamPending.add(mv.id)) return
         viewModelScope.launch {
-            val stream = runCatching { resolveMvStream(mv) }.getOrNull()
+            val stream = runCatching { resolveMvStream(mv, resign = videoStreamFailedAt.containsKey(mv.id)) }.getOrElse { err ->
+                YLog.w("discover", "视频流直链异常 ${mv.title}: ${err.message}")
+                null
+            }
             videoStreamPending.remove(mv.id)
             if (stream == null) {
+                videoStreamFailedAt[mv.id] = System.currentTimeMillis()
+                update { it.copy(videoStreamErrors = it.videoStreamErrors + (mv.id to "没取到直链")) }
                 YLog.w("discover", "视频流直链没取到 ${mv.title}")
                 return@launch
             }
+            videoStreamFailedAt.remove(mv.id)
             update {
                 // 直链有有效期，缓存只留最近 60 条，别无限涨
                 val next = it.videoStreams + (mv.id to stream)
@@ -412,10 +441,34 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     next
                 }
-                it.copy(videoStreams = trimmed)
+                it.copy(videoStreams = trimmed, videoStreamErrors = it.videoStreamErrors - mv.id)
             }
             YLog.i("discover", "视频流直链就绪 ${mv.id} (${stream.label})")
         }
+    }
+
+    fun toggleMvBackgroundPlay() {
+        update { it.copy(mvBackgroundPlay = !it.mvBackgroundPlay) }
+    }
+
+    /** 这屏的直链播不动（403/过期）：从缓存里扔掉并记失败，列表会跳过它 */
+    fun markVideoStreamDead(mv: MvItem) {
+        videoStreamPending.remove(mv.id)
+        videoStreamFailedAt[mv.id] = System.currentTimeMillis()
+        update {
+            it.copy(
+                videoStreams = it.videoStreams - mv.id,
+                videoStreamErrors = it.videoStreamErrors + (mv.id to "直链播不动"),
+            )
+        }
+    }
+
+    /** 用户点「重试」：越过 30 秒冷却，强制再解析一次 */
+    fun retryVideoStream(mv: MvItem) {
+        if (_state.value.videoStreams.containsKey(mv.id)) return
+        videoStreamFailedAt.remove(mv.id)
+        update { it.copy(videoStreamErrors = it.videoStreamErrors - mv.id) }
+        requestVideoStream(mv)
     }
 
     /** 视频页里切画质：直链都是同一份 dash 里现成的，换 URL 就行，不用再解析一次 */
