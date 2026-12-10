@@ -597,8 +597,10 @@ private fun LoginGroup(
                     Text(
                         when {
                             !impl -> "未接入 · 登录了也播不了，先别点"
-                            spec.standalone && logged -> "已登录 · 账号已落地，解析器接上即可取流"
-                            spec.standalone -> "未登录 · 点击登录（解析器接上后直接用这份 Cookie）"
+                            spec.standalone && logged -> spec.loggedHint ?: "已登录 · 账号已落地，解析器接上即可取流"
+                            spec.standalone -> if (spec.loggedHint != null)
+                                "未登录 · 点击登录（登进去视频流才取得动）"
+                            else "未登录 · 点击登录（解析器接上后直接用这份 Cookie）"
                             logged -> "已登录 · 点击可重新登录"
                             else -> "未登录 · 点击登录"
                         },

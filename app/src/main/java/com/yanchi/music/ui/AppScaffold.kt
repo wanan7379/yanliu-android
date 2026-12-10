@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
@@ -96,6 +99,7 @@ fun AppScaffold(
     onRequestLocalPermission: () -> Unit,
     onLoadMore: () -> Unit = {},
     onMvMode: (Boolean) -> Unit = {},
+    onVideoMode: (Boolean) -> Unit = {},
     onOpenMv: (com.yanchi.music.data.model.MvItem) -> Unit = {},
     /** 关掉 MV 视频页 */
     onCloseMv: () -> Unit = {},
@@ -221,6 +225,16 @@ fun AppScaffold(
     }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        // 隐藏 WebView 的挂载点：1dp、透明、挪到屏幕外。必须 attach 到窗口里，页面上的 JS 才会跑。
+        // 懒人听书现签音频直链、抖音现签 a_bogus 都靠它，见 core/bridge/HiddenWeb.kt
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { ctx ->
+                android.widget.FrameLayout(ctx).also { com.yanchi.music.core.bridge.HiddenWeb.bind(it) }
+            },
+            modifier = Modifier
+                .size(androidx.compose.ui.unit.Dp(1f))
+                .offset(x = androidx.compose.ui.unit.Dp(-80f), y = androidx.compose.ui.unit.Dp(-80f)),
+        )
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
@@ -277,6 +291,7 @@ fun AppScaffold(
                         onOpenArtist = onOpenArtist,
                         onOpenAlbum = onOpenAlbum,
                         onMvMode = onMvMode,
+                        onVideoMode = onVideoMode,
                         onOpenMv = { mv ->
                             com.yanchi.music.data.local.MvHistory.add(context, mv)
                             mvHistory = com.yanchi.music.data.local.MvHistory.list(context)
@@ -376,7 +391,10 @@ fun AppScaffold(
             val current = state.current
             // 音乐 tab 在播时整页已经是播放器（封面/进度/播放列表都在），底下再压一条
             // 迷你条就是同一个歌重复两遍；搜索态仍要留，那是另一套内容区
-            val showMiniPlayer = current != null && !(tab == AppTab.Music && !searchOpen)
+            val showMiniPlayer = current != null &&
+                !(tab == AppTab.Music && !searchOpen) &&
+                !(tab == AppTab.Discover && !searchOpen) &&
+                !(tab == AppTab.Mine && !searchOpen)
             // 搜索页也留一条迷你播放条：以前搜索态下没有进播放页的路，点了歌只能听不能看
             if (showMiniPlayer) {
                 MiniPlayer(

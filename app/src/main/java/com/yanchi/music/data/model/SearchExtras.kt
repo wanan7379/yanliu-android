@@ -28,4 +28,6 @@ data class AlbumHit(
     val sourceId: String = "netease",
     /** 网易云是「专辑」，喜马拉雅是「听书专辑」，界面上要区分 */
     val kind: String = "album",
+    /** 源里标了整张要会员/付费（蜻蜓 free=false、懒人 payFree=1） */
+    val paid: Boolean = false,
 )

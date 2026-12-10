@@ -44,13 +44,12 @@ object SourceCatalog {
         Entry("LeedodoMusicClient", "乐多多", "聚合", null),
         Entry("XMFWAVMusicClient", "xmfwav", "聚合", null),
         Entry("JBSouMusicClient", "JBSou", "聚合", null),
-        // 音频/其他 10
+        // 音频/其他 9
         Entry("ITunesMusicClient", "iTunes", "其他", "https://itunes.apple.com"),
         Entry("XimalayaMusicClient", "喜马拉雅", "其他", "https://www.ximalaya.com"),
         Entry("LizhiMusicClient", "荔枝", "其他", "https://www.lizhi.fm"),
         Entry("QingtingMusicClient", "蜻蜓FM", "其他", "https://www.qingting.fm"),
         Entry("LRTSMusicClient", "懒人听书", "其他", null),
-        Entry("TuneHubMusicClient", "TuneHub", "其他", null),
     )
 
     /** 已在本 App 里实现、能直接搜能播的源（对应 REGISTERED_MODULES 里的类名） */
@@ -120,7 +119,6 @@ object SourceCatalog {
         // 网盘分享站：搜索能出，取流要夸克网盘登录后的 Cookie
         // 签名 / 风控 / 必须登录
         "SodaMusicClient" to "汽水接口要签名，抖音系登录必弹验证码",
-        "TuneHubMusicClient" to "中转 API 实测返回空数组",
         "LRTSMusicClient" to "有声书；/ajax/search 未登录回 485「需要登录」+ 腾讯验证码。App 里已给登录入口（m.lrts.me/login），登录后接解析",
     )
 

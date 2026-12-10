@@ -107,6 +107,9 @@ data class UiState(
     /** MV 分类：B 站视频搜索结果（综合页也会带前几条） */
     val mvItems: List<MvItem> = emptyList(),
     val mvMode: Boolean = false,
+    /** 搜索页「视频」：和 MV 共用 MvItem，但不补 "MV" 后缀，搜的就是普通视频 */
+    val videoMode: Boolean = false,
+    val videoItems: List<MvItem> = emptyList(),
     /** 正在放的那支 MV；非空时 AppScaffold 会盖一层视频页 */
     val playingMv: MvItem? = null,
     val mvLoading: Boolean = false,
@@ -192,6 +195,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         com.yanchi.music.data.source.jbsou.JbsouSource(),
         // 0.13.27：蜻蜓 FM（免登录搜索 + 节目直链）
         com.yanchi.music.data.source.qingting.QingtingSource(),
+        // 0.13.33：懒人听书（搜索/章节走 HTTP，取流走隐藏 WebView 现签）
+        com.yanchi.music.data.source.lrts.LrtsSource(),
     ).also { list ->
         list.forEach { SourceRegistry.register(it) }
         // 本地源只用于解析本地曲目，不参与在线跨源搜索
@@ -200,6 +205,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _state = MutableStateFlow(UiState(favorites = Favorites.all()))
     val state: StateFlow<UiState> = _state.asStateFlow()
+
+    /** 抖音 feed 里每条视频的 H.264 直链（签名 URL，拿到就能直接播） */
+    private val douyinPlays = HashMap<String, String>()
 
     private var controller: MediaController? = null
     private var ticker: Job? = null
@@ -223,6 +231,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     as? com.yanchi.music.data.source.lizhi.LizhiSource)?.hostDetail(albumId)
                 "qingting" -> (sources.firstOrNull { it.id == "qingting" }
                     as? com.yanchi.music.data.source.qingting.QingtingSource)?.channelDetail(albumId)
+                "lrts" -> (sources.firstOrNull { it.id == "lrts" }
+                    as? com.yanchi.music.data.source.lrts.LrtsSource)?.bookDetail(albumId)
                 else -> (sources.firstOrNull { it.id == sourceId } as? NeteaseSource)?.albumDetail(albumId)
             }
             update {
@@ -255,7 +265,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 query = "", results = emptyList(), artists = emptyList(), albums = emptyList(),
                 message = null, loading = false, loadingMore = false, page = 0, hasMore = true,
-                bookMode = false, radioMode = false, mvMode = false, mvItems = emptyList(), resolvingId = null,
+                bookMode = false, radioMode = false, mvMode = false, videoMode = false,
+                mvItems = emptyList(), videoItems = emptyList(), resolvingId = null,
             )
         }
     }
@@ -282,12 +293,27 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.query.isNotBlank()) search()
     }
 
+    /** 搜索页「视频」：同一条 B 站搜索线，只是关键词不补 "MV"，出来的是普通视频 */
+    fun setVideoMode(on: Boolean) {
+        if (_state.value.videoMode == on) return
+        update {
+            it.copy(
+                videoMode = on,
+                mvMode = if (on) false else it.mvMode,
+                bookMode = if (on) false else it.bookMode,
+                radioMode = if (on) false else it.radioMode,
+            )
+        }
+        if (_state.value.query.isNotBlank()) search()
+    }
+
     /** MV 分类：同样是互斥模式，只让 B 站视频站出来 */
     fun setMvMode(on: Boolean) {
         if (_state.value.mvMode == on) return
         update {
             it.copy(
                 mvMode = on,
+                videoMode = if (on) false else it.videoMode,
                 bookMode = if (on) false else it.bookMode,
                 radioMode = if (on) false else it.radioMode,
             )
@@ -304,11 +330,26 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         controller?.pause()
         update { it.copy(playingMv = mv, mvLoading = true, mvUrl = null) }
         viewModelScope.launch {
-            val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
-            val stream = bili?.let { src ->
-                runCatching { src.mvStream(mv.id) }.getOrElse {
-                    YLog.w("mv", "MV 解析失败 ${mv.title}: ${it.message}")
-                    null
+            val stream = if (mv.sourceId == "douyin") {
+                // 抖音的直链是 feed 里现签好的，H.264 + Referer 就能播，不用再走一次鉴权
+                douyinPlays[mv.id]?.let { url ->
+                    com.yanchi.music.data.model.MvStream(
+                        videoUrl = url,
+                        audioUrl = null,
+                        label = "抖音 H.264",
+                        headers = mapOf(
+                            "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+                            "Referer" to "https://www.douyin.com/",
+                        ),
+                    )
+                }
+            } else {
+                val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
+                bili?.let { src ->
+                    runCatching { src.mvStream(mv.id) }.getOrElse {
+                        YLog.w("mv", "MV 解析失败 ${mv.title}: ${it.message}")
+                        null
+                    }
                 }
             }
             if (stream == null) {
@@ -452,7 +493,23 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                             discoverError = if (list.isEmpty()) "视频流没取到（B 站可能被风控，下拉再试）" else null,
                         )
                     }
-                    YLog.i("discover", "视频流首屏 ${list.size} 条")
+                    YLog.i("discover", "视频流首屏 B站 ${list.size} 条")
+
+                    // 抖音那一路：页面里现签 fetch 推荐流，慢一点，所以不挡 B 站先出来
+                    val dyRaw = com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20)
+                    if (dyRaw != null) {
+                        val r = com.yanchi.music.data.source.douyin.DouyinFeed.parse(dyRaw)
+                        r.playUrls.forEach { (k, v) -> douyinPlays[k] = v }
+                        update {
+                            it.copy(
+                                discoverVideo = dedupVideo(it.discoverVideo + r.items),
+                                discoverHasMore = it.discoverVideo.isNotEmpty(),
+                            )
+                        }
+                        YLog.i("discover", "抖音并入 ${r.items.size} 条")
+                    } else {
+                        YLog.w("discover", "抖音 feed 没拿到（WebView 现签失败或没登录）")
+                    }
                 }
 
                 DiscoverTab.MV -> {
@@ -699,7 +756,14 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             fillMissingDurations(merged)
 
             // 综合页分区：音乐走网易云歌手/专辑；听书走喜马拉雅专辑；电台没有歌手/专辑分区
-            if (_state.value.mvMode) {
+            if (_state.value.videoMode) {
+                val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
+                val videos = if (bili != null) {
+                    runCatching { bili.searchMvs(q, 18, appendMvSuffix = false) }.getOrDefault(emptyList())
+                } else emptyList()
+                update { it.copy(artists = emptyList(), albums = emptyList(), videoItems = videos) }
+                YLog.i("search", "视频: ${videos.size} 条: $q")
+            } else if (_state.value.mvMode) {
                 val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
                 val mvs = if (bili != null) {
                     runCatching { bili.searchMvs(q, 12) }.getOrDefault(emptyList())

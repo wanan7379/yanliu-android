@@ -37,6 +37,8 @@ data class Song(
     val durationMs: Long,
     /** 源内附加标识，例如咪咕的 copyrightId */
     val extra: String = "",
+    /** 源里标了要会员/付费才能听：界面上打标签，别让人以为是取流失败 */
+    val paid: Boolean = false,
 ) {
     val durationLabel: String
         get() {

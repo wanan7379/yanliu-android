@@ -66,7 +66,7 @@ import com.yanchi.music.ui.components.SongRow
  * 音乐人、专辑不再单开一栏 —— 它们在「综合」里已经是横卡（点进去就是独立页），
  * 再留两个 tab 只是把同一批数据换个排版。听书含听书专辑卡，电台含主播/频道卡。
  */
-private val SEARCH_TABS = listOf("综合", "歌曲", "MV", "听书", "电台")
+private val SEARCH_TABS = listOf("综合", "歌曲", "视频", "MV", "听书", "电台")
 
 @Composable
 fun SearchScreen(
@@ -84,6 +84,8 @@ fun SearchScreen(
     onOpenArtist: (String) -> Unit = {},
     /** 点专辑：直接进专辑页，不再把专辑名丢回搜索框 */
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
+    /** 切到「视频」：同样是 B 站那条线，但关键词不补 "MV" */
+    onVideoMode: (Boolean) -> Unit = {},
     /** 切到 MV 分类：只让 B 站视频这条线出结果 */
     onMvMode: (Boolean) -> Unit = {},
     /** 点一支 MV：盖一层视频页把它放出来 */
@@ -117,7 +119,8 @@ fun SearchScreen(
                 value = state.query,
                 onValueChange = onQueryChange,
                 onSubmit = {
-                    onSearch(); tab = "综合"; onBookMode(false); onRadioMode(false); onMvMode(false)
+                    onSearch(); tab = "综合"; onBookMode(false); onRadioMode(false)
+                    onMvMode(false); onVideoMode(false)
                 },
                 modifier = Modifier.weight(1f),
             )
@@ -128,9 +131,10 @@ fun SearchScreen(
             tab = it
             onBookMode(it == "听书")
             onRadioMode(it == "电台")
+            onVideoMode(it == "视频")
             onMvMode(it == "MV")
-            // 换分类要重新搜一遍：听书/电台/MV 各是另一条检索线，不能拿歌曲结果顶上
-            if ((it == "听书" || it == "电台" || it == "MV") && state.query.isNotBlank()) onSearch()
+            // 换分类要重新搜一遍：听书/电台/视频/MV 各是另一条检索线，不能拿歌曲结果顶上
+            if ((it == "听书" || it == "电台" || it == "视频" || it == "MV") && state.query.isNotBlank()) onSearch()
         })
 
         if (state.message != null) {
@@ -150,6 +154,19 @@ fun SearchScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
+            }
+
+            // 视频：和 MV 同一条 B 站搜索线，只是关键词不补 "MV" —— 出来的是普通视频
+            tab == "视频" -> if (state.videoItems.isNotEmpty()) {
+                MvList(state.videoItems) { mv -> onOpenMv(mv) }
+            } else {
+                Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (state.query.isBlank()) "搜点东西，视频走 B 站那条线" else "没有搜到视频",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             // MV：只走 B 站视频搜索，别的站拿不到可播地址
@@ -780,7 +797,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.MvList(
     ) {
         item(key = "__mv_head") {
             Text(
-                text = "共 ${items.size} 支 · 来自 B 站",
+                text = "共 ${items.size} 条 · 来自 B 站",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
@@ -811,6 +828,11 @@ private fun MvCard(mv: MvItem, fixedWidth: androidx.compose.ui.unit.Dp?, onClick
                     contentDescription = mv.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (mv.paid) {
+                com.yanchi.music.ui.components.PaidBadge(
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
                 )
             }
             Row(

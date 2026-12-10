@@ -48,6 +48,8 @@ data class LoginSpec(
      * Cookie 先落地，解析链路接上就有数据。
      */
     val standalone: Boolean = false,
+    /** 已登录那行字想说得更具体时填它（不填就按通用文案） */
+    val loggedHint: String? = null,
 )
 
 object LoginSpecs {
@@ -68,7 +70,14 @@ object LoginSpecs {
             loginUrl = "https://www.douyin.com/",
             cookieHost = "https://www.douyin.com",
             requiredKeys = listOf("sessionid", "sessionid_ss", "sid_tt"),
-            note = "进抖音网页端点右上角登录（扫码/短信）；取 sessionid。qishui 官网那个是宣传页，没有登录口",
+            note = "这是抖音网页版登录，不是汽水：登进来是为了「发现页视频流 / 搜索视频」——" +
+                "抖音接口要 a_bogus 签名，App 靠隐藏 WebView 在页面内现签（实测 tab/feed 返回 200、20 条 aweme）。" +
+                "扫码或短信都行，取 sessionid/sessionid_ss/sid_tt",
+            // 抖音不走 SourceRegistry（它不是一个能搜歌的 MusicSource），但登录口要放开：
+            // 这份 Cookie 是给隐藏 WebView 里的抖音 feed 用的
+            standalone = true,
+            optional = true,
+            loggedHint = "已登录 · 抖音视频流走这份 Cookie（页面内现签）",
         ),
         LoginSpec(
             sourceId = "lrts",

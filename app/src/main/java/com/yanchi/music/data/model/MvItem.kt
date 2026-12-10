@@ -17,4 +17,6 @@ data class MvItem(
     val playCount: Long = 0L,
     /** 来源站，目前恒为 bilibili */
     val sourceId: String = "bilibili",
+    /** 付费/会员内容（B 站充电专属、抖音付费短剧等） */
+    val paid: Boolean = false,
 )

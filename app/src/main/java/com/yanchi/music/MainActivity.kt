@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
                     onBookMode = vm::setBookMode,
                     onRadioMode = vm::setRadioMode,
                     onMvMode = vm::setMvMode,
+                    onVideoMode = vm::setVideoMode,
                     onOpenMv = vm::openMv,
                     onCloseMv = vm::closeMv,
         onDiscoverTab = vm::setDiscoverTab,

@@ -67,6 +67,7 @@ import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.DiscoverTab
+import com.yanchi.music.ui.components.PaidBadge
 import com.yanchi.music.ui.theme.Palette
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -444,32 +445,6 @@ fun DiscoverScreen(
                                 }
                             }
 
-                            if (history.isNotEmpty()) {
-                                item {
-                                    Spacer(Modifier.height(6.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "最近播放",
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onBackground,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            text = "${history.size} 首",
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                item {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        items(history.take(12), key = { it.sourceId + ":" + it.id }) { song ->
-                                            HistoryCard(song = song, onClick = { onPlay(song) })
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -562,6 +537,9 @@ private fun VideoFeed(
                     .background(Color.Black.copy(alpha = 0.55f))
                     .padding(horizontal = 7.dp, vertical = 2.dp),
             )
+            if (item.paid) {
+                PaidBadge(modifier = Modifier.align(Alignment.TopEnd).padding(14.dp))
+            }
             Column(Modifier.align(Alignment.BottomStart).padding(16.dp).fillMaxWidth(0.8f)) {
                 Text(
                     text = item.title,
@@ -672,6 +650,11 @@ private fun MvCell(mv: MvItem, onClick: (MvItem) -> Unit, modifier: Modifier = M
             ) {
                 Text(formatMvDuration(mv.durationMs), fontSize = 9.sp, color = Color.White)
             }
+            if (mv.paid) {
+                PaidBadge(
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                )
+            }
         }
         Spacer(Modifier.height(5.dp))
         Text(
@@ -697,16 +680,25 @@ private fun MvCell(mv: MvItem, onClick: (MvItem) -> Unit, modifier: Modifier = M
 @Composable
 private fun AlbumCell(hit: AlbumHit, onClick: (AlbumHit) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.clickable { onClick(hit) }) {
-        AsyncImage(
-            model = hit.coverUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
+        Box(
+            Modifier
                 .fillMaxWidth()
                 .height(126.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
-        )
+        ) {
+            AsyncImage(
+                model = hit.coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (hit.paid) {
+                PaidBadge(
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                )
+            }
+        }
         Spacer(Modifier.height(5.dp))
         Text(
             text = hit.name,
