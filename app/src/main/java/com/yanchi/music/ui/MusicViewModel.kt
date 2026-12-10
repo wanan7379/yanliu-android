@@ -8,6 +8,7 @@ import androidx.media3.session.MediaController
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.lyrics.LrcParser
 import com.yanchi.music.core.lyrics.LyricLine
+import com.yanchi.music.data.discover.Recommend
 import com.yanchi.music.data.local.Favorites
 import com.yanchi.music.data.local.LocalLibrary
 import com.yanchi.music.data.local.SearchHistory
@@ -1200,7 +1201,73 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         if (s.queue.isEmpty()) return
         val target = if (s.repeatMode == 2) randomOtherIndex(s.queue.size, s.queueIndex)
         else s.queueIndex + 1
-        if (target in s.queue.indices) load(s.queue, target)
+        if (target in s.queue.indices) {
+            load(s.queue, target)
+            return
+        }
+        // 到队尾了不是停住，补一批推荐接着播
+        extendThenPlay()
+    }
+
+    private var extending = false
+
+    /** 队列只剩 6 首以内就顺手补一批推荐（去重），顺序播放不断档 */
+    private fun maybeExtendQueue() {
+        if (extending) return
+        val s = _state.value
+        if (s.queue.isEmpty() || s.queueIndex < 0) return
+        if (s.current?.sourceId != "netease") return
+        if (s.queue.size - s.queueIndex > 6) return
+        extending = true
+        viewModelScope.launch {
+            val have = _state.value.queue.map { it.id }.toSet()
+            val add = freshSongs(have)
+            extending = false
+            val st = _state.value
+            if (add.isEmpty() || st.queue.isEmpty()) return@launch
+            val newQueue = st.queue + add
+            update { it.copy(queue = newQueue) }
+            PlayQueueState.update(newQueue, st.queueIndex, next = { next() }, prev = { prev() })
+            YLog.i("queue", "队列补 ${add.size} 首推荐，共 ${newQueue.size} 首")
+        }
+    }
+
+    /** 从推荐池里挑队列还没有的歌；每轮换一个榜，凑够 8 首就停，最多 4 轮 */
+    private suspend fun freshSongs(exclude: Set<String>): List<Song> {
+        val got = LinkedHashSet<String>()
+        val out = mutableListOf<Song>()
+        repeat(4) {
+            if (out.size >= 8) return out
+            Recommend.load(20).forEach { s ->
+                if (s.id !in exclude && got.add(s.id)) out.add(s)
+            }
+        }
+        if (out.isEmpty()) YLog.w("queue", "四轮推荐都和队列重复，先不补")
+        return out
+    }
+
+    /** 播到最后一首：补一批推荐，成功就直接接着播新补的第一首 */
+    private fun extendThenPlay() {
+        if (extending) return
+        val s = _state.value
+        if (s.current?.sourceId != "netease") {
+            YLog.i("queue", "到队尾，当前不是网易云源，不补推荐")
+            return
+        }
+        extending = true
+        viewModelScope.launch {
+            val have = _state.value.queue.map { it.id }.toSet()
+            val add = freshSongs(have)
+            extending = false
+            val st = _state.value
+            if (add.isEmpty()) {
+                YLog.w("queue", "队尾补推荐没拿到新歌，停在最后一首")
+                return@launch
+            }
+            val newQueue = st.queue + add
+            YLog.i("queue", "队尾补 ${add.size} 首推荐，接着播")
+            load(newQueue, (st.queueIndex + 1).coerceIn(0, newQueue.size - 1))
+        }
     }
 
     /** 随机模式下「下一首」要真的换一首，不能原地重复 */
@@ -1268,6 +1335,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
         // 同步给 MediaSession 一侧，通知卡才会出现「下一首」，点它走这里的解析链路
         PlayQueueState.update(queue, index, next = { next() }, prev = { prev() })
+        // 快播到队尾时提前补推荐，别等到断档才去请求
+        maybeExtendQueue()
         viewModelScope.launch {
             val (resolved, failures) = resolveWithFallback(song)
             if (resolved == null) {

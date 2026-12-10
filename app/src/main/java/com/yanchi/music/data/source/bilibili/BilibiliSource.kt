@@ -241,30 +241,63 @@ class BilibiliSource : MusicSource {
      * 和 mvFeed 的字段一致，所以共用一套解析。pn 从 1 开始，返回空即到底。
      */
     suspend fun videoFeed(page: Int, size: Int = 20): List<MvItem> = withContext(Dispatchers.IO) {
-        val url = "https://api.bilibili.com/x/web-interface/popular?ps=$size&pn=${page + 1}"
-        val req = Request.Builder().url(url).get().apply {
-            searchHeaders().forEach { (k, v) -> header(k, v) }
-        }.build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@withContext emptyList()
-            val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
-                .getOrNull() ?: return@withContext emptyList()
-            if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@withContext emptyList()
-            val arr = (root["data"]?.jsonObject?.get("list") as? JsonArray) ?: return@withContext emptyList()
-            arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
-                val bvid = o["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val seconds = o["duration"]?.jsonPrimitive?.intOrNull ?: 0
-                MvItem(
-                    id = bvid,
-                    title = cleanTitle(o["title"]?.jsonPrimitive?.contentOrNull.orEmpty()),
-                    author = (o["owner"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    coverUrl = o["pic"]?.jsonPrimitive?.contentOrNull,
-                    durationMs = seconds.toLong() * 1000,
-                    playCount = ((o["stat"] as? JsonObject)?.get("view")?.jsonPrimitive?.longOrNull) ?: 0L,
-                    sourceId = id,
-                )
+        val rnd = kotlin.random.Random(System.currentTimeMillis())
+        val rec = runCatching { rcmdFeed(10, rnd) }.getOrDefault(emptyList())
+        val hot = runCatching {
+            popularFeed(if (page == 0) rnd.nextInt(1, 9) else rnd.nextInt(2, 9), size)
+        }.getOrDefault(emptyList())
+        val rank = if (page == 0) {
+            runCatching { rankingFeed() }.getOrDefault(emptyList()).shuffled(rnd).take(12)
+        } else emptyList()
+        // 推荐打头：fresh_idx 每次都随机，所以首条不再老是热门第一页那一支
+        val merged = if (page == 0) (rec + hot + rank) else (rec + hot)
+        merged.distinctBy { it.id }
+    }
+
+    /** 热门（推荐位）：pn 从 1 开始，实测能翻到 8 页以上 */
+    private suspend fun popularFeed(pn: Int, size: Int): List<MvItem> = fetchList(
+        "https://api.bilibili.com/x/web-interface/popular?ps=$size&pn=$pn"
+    ) { d -> d["list"] as? JsonArray }
+
+    /** 全站排行榜（热点），一次给 100 条，首屏随取 12 条掺进去 */
+    private suspend fun rankingFeed(): List<MvItem> = fetchList(
+        "https://api.bilibili.com/x/web-interface/ranking/v2?rid=0&type=all"
+    ) { d -> d["list"] as? JsonArray }
+
+    /** 推荐流，fresh_idx 每次随机，所以每次进来都是新的一批 */
+    private suspend fun rcmdFeed(size: Int, rnd: kotlin.random.Random): List<MvItem> = fetchList(
+        "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd?ps=$size&fresh_type=3" +
+            "&fresh_idx=${rnd.nextInt(1, 6)}&fresh_idx_1h=${rnd.nextInt(1, 6)}"
+    ) { d -> (d["item"] as? JsonArray) ?: (d["list"] as? JsonArray) }
+
+    private suspend fun fetchList(url: String, pick: (JsonObject) -> JsonArray?): List<MvItem> =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder().url(url).get().apply {
+                searchHeaders().forEach { (k, v) -> header(k, v) }
+            }.build()
+            Http.rawClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList<MvItem>()
+                val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
+                    .getOrNull() ?: return@withContext emptyList<MvItem>()
+                if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@withContext emptyList<MvItem>()
+                val data = root["data"]?.jsonObject ?: return@withContext emptyList<MvItem>()
+                val arr = pick(data) ?: return@withContext emptyList<MvItem>()
+                arr.mapNotNull { it as? JsonObject }.mapNotNull { toMvItem(it) }
             }
         }
+
+    private fun toMvItem(o: JsonObject): MvItem? {
+        val bvid = o["bvid"]?.jsonPrimitive?.contentOrNull ?: return null
+        val seconds = o["duration"]?.jsonPrimitive?.intOrNull ?: 0
+        return MvItem(
+            id = bvid,
+            title = cleanTitle(o["title"]?.jsonPrimitive?.contentOrNull.orEmpty()),
+            author = (o["owner"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+            coverUrl = o["pic"]?.jsonPrimitive?.contentOrNull,
+            durationMs = seconds.toLong() * 1000,
+            playCount = ((o["stat"] as? JsonObject)?.get("view")?.jsonPrimitive?.longOrNull) ?: 0L,
+            sourceId = id,
+        )
     }
 
     /**

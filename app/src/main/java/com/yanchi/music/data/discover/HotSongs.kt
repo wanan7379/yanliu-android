@@ -56,8 +56,29 @@ object HotSongs {
         }
     }
 
-    /** 拉热歌榜，取前 [limit] 首；失败返回 null，由界面给重试入口 */
+    /**
+     * 进音乐页用的曲库：热歌榜 + 网易云推荐新音乐，混合去重后再打散。
+     * 只拉热榜的话每次都是同一批歌、同一首开播，掺一批推荐就不会每次撞脸。
+     */
     suspend fun load(context: Context, limit: Int = 40): Hit? = withContext(Dispatchers.IO) {
+        val hot = loadHot(context, limit) ?: return@withContext null
+        val rec = Recommend.load(20)
+        val mixed = mix(hot.songs, rec)
+        YLog.i("hot", "进页曲库 热榜${hot.songs.size} + 推荐${rec.size} -> ${mixed.size} 首")
+        Hit(hot.title, hot.coverUrl, mixed)
+    }
+
+    /** 热歌榜前 12 首打散放开头（有名气但不固定顺序），后面先插推荐、再接热榜剩余 */
+    private fun mix(hot: List<Song>, rec: List<Song>): List<Song> {
+        val rnd = java.util.Random(System.currentTimeMillis())
+        val hotUnique = hot.distinctBy { it.id }.shuffled(rnd)
+        val hotIds = hot.map { it.id }.toSet()
+        val recUnique = rec.distinctBy { it.id }.filter { it.id !in hotIds }.shuffled(rnd)
+        return (hotUnique.take(12) + recUnique + hotUnique.drop(12)).distinctBy { it.id }
+    }
+
+    /** 拉热歌榜，取前 [limit] 首；失败返回 null（会回退到半小时缓存） */
+    private suspend fun loadHot(context: Context, limit: Int = 40): Hit? = withContext(Dispatchers.IO) {
         val hit = runCatching {
             val root = json.parseToJsonElement(fetch()).jsonObject
             val code = root["code"]?.jsonPrimitive?.contentOrNull
