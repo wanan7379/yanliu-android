@@ -68,11 +68,11 @@ object LoginSpecs {
             // m.lrts.me/login 实测 200，标题「登录 - 懒人听书官网」，手机号验证码登录
             loginUrl = "https://m.lrts.me/login",
             cookieHost = "https://m.lrts.me",
-            // 关键 Cookie 名还没摸到：未登录时只能确认 /ajax/getUserInfo 回 {"status":9999,"msg":"尚未登录"}，
-            // 键名得登录一次才有。所以这里留空，登录页会把拿到的 Cookie 全量落地，再把真名补进来
-            requiredKeys = emptyList(),
-            note = "账号先登、解析器后接。懒人的 /ajax/search 未登录一律 485「你好，需要登录才能继续使用此功能」，" +
-                "页面还挂了腾讯验证码；先在这里把账号登进去，Cookie 落地后再接搜索解析",
+            // 0.13.28 真机登录后落地的真实键名：Cookie 273 字符 3 个键 —— TDC_itoken / token / token.sig
+            // 判登录只认 token + token.sig（TDC_itoken 是腾讯验证码的 itoken，游客态也可能有）
+            requiredKeys = listOf("token", "token.sig"),
+            note = "账号先登、解析器后接。/ajax/search 未登录一律 485「你好，需要登录才能继续使用此功能」。" +
+                "登录后 Cookie 是 TDC_itoken / token / token.sig 三键；保存时会自动拿它试一次真实搜索，返回结构直接显示在下面",
             standalone = true,
             optional = true,
         ),

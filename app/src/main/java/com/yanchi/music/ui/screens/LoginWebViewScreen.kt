@@ -49,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,7 +67,10 @@ import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.core.auth.UaPrefs
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.auth.TokenStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 private const val DESKTOP_UA =
@@ -157,6 +161,7 @@ fun LoginWebViewScreen(
     // 保存成功后留在本页看结果，不自动退出（抓取结果要能看见）
     var savedDone by remember { mutableStateOf(false) }
     var savedDetail by remember { mutableStateOf<List<String>>(emptyList()) }
+    val probeScope = rememberCoroutineScope()
     var storageCount by remember { mutableStateOf(0) }
     var headerCount by remember { mutableStateOf(0) }
     var storageHits by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -965,6 +970,15 @@ fun LoginWebViewScreen(
                                 YLog.i("login", "${spec.sourceId} storageKeys=${storageKeys.joinToString(",")}")
                                 YLog.i("login", "${spec.sourceId} 命中 required=${spec.requiredKeys.joinToString("/")} -> cookieHits=${hitKeys.joinToString(",")} storageHits=${storageHits.joinToString(",")}")
                                 savedDone = true
+                                if (spec.sourceId == "lrts") {
+                                    // 懒人的搜索只有登录态才能问，键名/返回结构都只能靠这次真跑拿；
+                                    // 结果直接摆在面板里，不靠我猜。
+                                    probeScope.launch {
+                                        val raw = withContext(Dispatchers.IO) { probeLrtsSearch(cookie) }
+                                        savedDetail = savedDetail + "懒人搜索探针（keyword=鬼吹灯）：" + raw.take(800)
+                                        YLog.i("login", "lrts search probe: ${raw.take(800)}")
+                                    }
+                                }
                                 savedDetail = buildList {
                                     add("Cookie：${cookie?.length ?: 0} 字符，${cookieKeys.size} 个键")
                                     if (cookieKeys.isNotEmpty()) add(cookieKeys.joinToString("、"))
@@ -1034,4 +1048,32 @@ fun LoginWebViewScreen(
             )
         }
     }
+}
+
+/**
+ * 只给懒人听书用的探针：拿刚落地的 Cookie 真打一次 /ajax/search。
+ *
+ * 为什么放在 App 里：这条接口未登录一律 485，没有登录态就永远看不到返回结构，
+ * 而返回结构决定解析器怎么写 —— 与其照猜，不如让真机把原始响应摆出来。
+ */
+private fun probeLrtsSearch(cookie: String?): String {
+    if (cookie.isNullOrBlank()) return "没有 Cookie，探针没法打"
+    val kw = java.net.URLEncoder.encode("鬼吹灯", "UTF-8")
+    val conn = runCatching {
+        (URL("https://m.lrts.me/ajax/search?keyword=" + kw).openConnection() as HttpURLConnection)
+    }.getOrNull() ?: return "探针建连失败"
+    return runCatching {
+        conn.requestMethod = "GET"
+        conn.connectTimeout = 12000
+        conn.readTimeout = 15000
+        conn.setRequestProperty(
+            "User-Agent",
+            "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+        )
+        conn.setRequestProperty("Cookie", cookie)
+        conn.setRequestProperty("Referer", "https://m.lrts.me/search")
+        conn.setRequestProperty("Accept", "application/json, text/plain, */*")
+        conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+    }.getOrElse { "探针异常: ${it.message}" }.also { conn.disconnect() }
 }
