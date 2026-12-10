@@ -123,6 +123,7 @@ class LrtsSource : MusicSource {
                     (o["listenPrice"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: 0f) > 0f,
             )
         }
+        val total = (menu["sections"]?.jsonPrimitive?.intOrNull ?: songs.size).toLong()
         AlbumDetail(
             id = bookId,
             name = detail?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -131,9 +132,14 @@ class LrtsSource : MusicSource {
             sourceId = id,
             kind = "audiobook",
             description = detail?.get("desc")?.jsonPrimitive?.contentOrNull.orEmpty(),
-            totalCount = (menu["sections"]?.jsonPrimitive?.intOrNull ?: songs.size).toLong(),
+            totalCount = total,
             songs = songs,
-            note = if (songs.isEmpty()) "这本书没拿到章节" else "共 ${songs.size} 集 · 播放时由网页现签直链（24h 有效）",
+            note = when {
+                songs.isEmpty() -> "这本书没拿到章节"
+                total > songs.size -> "共 $total 集 · web 端只开放前 ${songs.size} 集" +
+                    "（全集目录要过腾讯人机验证，不做）· 播放时现签直链，24h 有效"
+                else -> "共 ${songs.size} 集 · 播放时由网页现签直链（24h 有效）"
+            },
         )
     }
 
