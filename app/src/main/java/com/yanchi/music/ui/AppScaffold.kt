@@ -107,6 +107,9 @@ fun AppScaffold(
     onOpenMv: (com.yanchi.music.data.model.MvItem) -> Unit = {},
     /** 关掉 MV 视频页 */
     onCloseMv: () -> Unit = {},
+    onPickQuality: (com.yanchi.music.data.model.MvVariant) -> Unit = {},
+    onNeedVideoStream: (com.yanchi.music.data.model.MvItem) -> Unit = {},
+    onQualityFailed: () -> Unit = {},
     /** 打开搜索页前把上一轮的查询/结果/模式清掉 */
     onResetSearch: () -> Unit = {},
     onBookMode: (Boolean) -> Unit = {},
@@ -315,6 +318,8 @@ fun AppScaffold(
                         },
                         onLoad = { if (state.discoverVideo.isEmpty()) onLoadVideo() },
                         onLoadMore = onLoadMoreVideo,
+                        streams = state.videoStreams,
+                        onNeedStream = onNeedVideoStream,
                     )
 
                     tab == AppTab.Discover -> DiscoverScreen(
@@ -587,8 +592,11 @@ fun AppScaffold(
                     url = if (state.mvUrl.isNullOrBlank()) null else state.mvUrl,
                     audioUrl = state.mvAudioUrl,
                     quality = state.mvQuality,
+                    variants = state.mvVariants,
                     loading = state.mvLoading,
                     onClose = onCloseMv,
+                    onPickQuality = onPickQuality,
+                    onQualityFailed = onQualityFailed,
                 )
             }
         }

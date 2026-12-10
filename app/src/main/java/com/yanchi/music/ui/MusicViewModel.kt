@@ -117,6 +117,10 @@ data class UiState(
     val mvAudioUrl: String? = null,
     /** 画质标签（1080P / 720P / 360P），直接显示在视频页副标题 */
     val mvQuality: String = "",
+    /** 这份 dash 里还能选哪些档位；播放页的画质入口列它 */
+    val mvVariants: List<com.yanchi.music.data.model.MvVariant> = emptyList(),
+    /** 视频流每条的直链缓存，VideoScreen 里当前屏自动播放就读它 */
+    val videoStreams: Map<String, com.yanchi.music.data.model.MvStream> = emptyMap(),
     val mvHeaders: Map<String, String> = emptyMap(),
 
     // ==== 发现页三个分类（MV / 听书 / 电台）====
@@ -206,6 +210,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 抖音 feed 里每条视频的 H.264 直链（签名 URL，拿到就能直接播） */
     private val douyinPlays = HashMap<String, String>()
+
+    /** 视频流列表里当前屏的直链缓存（id -> 直链），滑回来不用重解析 */
+    private val videoStreamPending = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** 切画质前那一档（quality, videoUrl, audioUrl），新档失败就回退 */
+    private var mvLastGood: Triple<String, String, String?>? = null
 
     private var controller: MediaController? = null
     private var ticker: Job? = null
@@ -328,8 +338,32 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         controller?.pause()
         update { it.copy(playingMv = mv, mvLoading = true, mvUrl = null) }
         viewModelScope.launch {
-            val stream = if (mv.sourceId == "douyin") {
-                // 抖音的直链是 feed 里现签好的，H.264 + Referer 就能播，不用再走一次鉴权
+            val stream = resolveMvStream(mv)
+            if (stream == null) {
+                update { it.copy(playingMv = null, mvLoading = false, message = "这支 MV 没取到可播地址") }
+                return@launch
+            }
+            // 视频页自建 ExoPlayer 读的是同一个 PlaybackHeaders 快照，B 站 CDN 才不会 403
+            com.yanchi.music.player.PlaybackHeaders.apply(stream.headers)
+            mvLastGood = null
+            update {
+                it.copy(
+                    mvUrl = stream.videoUrl,
+                    mvAudioUrl = stream.audioUrl,
+                    mvQuality = stream.label,
+                    mvVariants = stream.variants,
+                    mvHeaders = stream.headers,
+                    mvLoading = false,
+                )
+            }
+            YLog.i("mv", "MV 直链就绪: ${mv.title} (${mv.id})")
+        }
+    }
+
+    /** 解析一条视频的直链：抖音直接吃 feed 里现签的地址，其余走 B 站 dash */
+    private suspend fun resolveMvStream(mv: MvItem): com.yanchi.music.data.model.MvStream? =
+        withContext(Dispatchers.IO) {
+            if (mv.sourceId == "douyin") {
                 douyinPlays[mv.id]?.let { url ->
                     com.yanchi.music.data.model.MvStream(
                         videoUrl = url,
@@ -350,23 +384,64 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
+        }
+
+    /**
+     * 视频流里当前这一屏要播，先备好它的直链。
+     * 列表里往往是边滑边要，所以结果按 id 缓存，滑回来不再发一次 playurl。
+     * B 站每解析一条要 1–2 秒，所以调用方会在滑动时同时预取下一屏。
+     */
+    fun requestVideoStream(mv: MvItem) {
+        val st = _state.value
+        if (st.videoStreams.containsKey(mv.id)) return
+        // 视频流要出画面了，先把后台音乐停掉，两条链路别叠着响
+        controller?.pause()
+        if (!videoStreamPending.add(mv.id)) return
+        viewModelScope.launch {
+            val stream = runCatching { resolveMvStream(mv) }.getOrNull()
+            videoStreamPending.remove(mv.id)
             if (stream == null) {
-                update { it.copy(playingMv = null, mvLoading = false, message = "这支 MV 没取到可播地址") }
+                YLog.w("discover", "视频流直链没取到 ${mv.title}")
                 return@launch
             }
-            // 视频页自建 ExoPlayer 读的是同一个 PlaybackHeaders 快照，B 站 CDN 才不会 403
-            com.yanchi.music.player.PlaybackHeaders.apply(stream.headers)
             update {
-                it.copy(
-                    mvUrl = stream.videoUrl,
-                    mvAudioUrl = stream.audioUrl,
-                    mvQuality = stream.label,
-                    mvHeaders = stream.headers,
-                    mvLoading = false,
-                )
+                // 直链有有效期，缓存只留最近 60 条，别无限涨
+                val next = it.videoStreams + (mv.id to stream)
+                val trimmed = if (next.size > 60) {
+                    next.entries.drop(next.size - 60).associate { e -> e.key to e.value }
+                } else {
+                    next
+                }
+                it.copy(videoStreams = trimmed)
             }
-            YLog.i("mv", "MV 直链就绪: ${mv.title} (${mv.id})")
+            YLog.i("discover", "视频流直链就绪 ${mv.id} (${stream.label})")
         }
+    }
+
+    /** 视频页里切画质：直链都是同一份 dash 里现成的，换 URL 就行，不用再解析一次 */
+    fun switchMvQuality(v: com.yanchi.music.data.model.MvVariant) {
+        val cur = _state.value
+        // 记住切之前那档，新档播不出来就退回它（而不是停在黑屏）
+        if (!cur.mvUrl.isNullOrBlank()) {
+            mvLastGood = Triple(cur.mvQuality, cur.mvUrl, cur.mvAudioUrl)
+        }
+        update { it.copy(mvUrl = v.videoUrl, mvAudioUrl = v.audioUrl, mvQuality = v.label) }
+        YLog.i("mv", "切画质 -> ${v.label}")
+    }
+
+    /** 新画质解码/取流失败后回退：MvPlayerScreen 的 onPlayerError 调它 */
+    fun revertMvQuality() {
+        val good = mvLastGood ?: return
+        mvLastGood = null
+        update {
+            it.copy(
+                mvUrl = good.second,
+                mvAudioUrl = good.third,
+                mvQuality = good.first,
+                message = "这档播不了，已退回 ${good.first}",
+            )
+        }
+        YLog.w("mv", "画质回退 -> ${good.first}")
     }
 
     // ===================== 发现页：导航条 + 子分类 =====================

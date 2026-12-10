@@ -16,4 +16,13 @@ data class MvStream(
     /** 画质标签，例如 1080p / 720p / 480p / 360p */
     val label: String = "",
     val headers: Map<String, String> = emptyMap(),
+    /** 同一个 dash 里能挑的其它档位（播放页的画质入口就用这个，不用再发一次 playurl） */
+    val variants: List<MvVariant> = emptyList(),
+)
+
+/** 一路可选画质：标签 + 视频/音轨直链 */
+data class MvVariant(
+    val label: String,
+    val videoUrl: String,
+    val audioUrl: String? = null,
 )

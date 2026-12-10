@@ -3,6 +3,7 @@ package com.yanchi.music.ui.screens
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,8 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -33,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -73,16 +77,26 @@ fun MvPlayerScreen(
     /** dash 的音轨；非空就要和视频合流 */
     audioUrl: String? = null,
     quality: String = "",
+    /** 这份 dash 里能选的其它档位；空就不显示画质按钮（抖音直链只有一档） */
+    variants: List<com.yanchi.music.data.model.MvVariant> = emptyList(),
     loading: Boolean,
     onClose: () -> Unit,
+    onPickQuality: (com.yanchi.music.data.model.MvVariant) -> Unit = {},
+    /** 切档后这条播不动：交回 VM 退回上一档，别让画面停在黑屏 */
+    onQualityFailed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var player by remember(mv.id) { mutableStateOf<ExoPlayer?>(null) }
     var playWhenReady by remember(mv.id) { mutableStateOf(true) }
     var positionTick by remember(mv.id) { mutableIntStateOf(0) }
+    var qualitySheet by remember(mv.id) { mutableStateOf(false) }
 
     LaunchedEffect(mv.id, url, audioUrl) {
         if (url == null) return@LaunchedEffect
+        // 切画质会把 url 换掉、这条 effect 重跑，先把旧的放掉并记住播放位置，否则从 0 重来还漏一个实例
+        val resumeMs = player?.currentPosition ?: 0L
+        player?.release()
+        player = null
         val mediaFactory = DefaultMediaSourceFactory(context).setDataSourceFactory(
             DefaultDataSource.Factory(context, PlaybackHeaders.createHttpFactory())
         )
@@ -107,7 +121,21 @@ fun MvPlayerScreen(
                 setMediaSource(source)
                 prepare()
                 playWhenReady = true
+                play()
+                if (resumeMs > 0) seekTo(resumeMs)
             }
+        exo.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                // 外部（缓冲、系统打断）改了播放态，图标跟着走，别和真实状态对不上
+                playWhenReady = isPlaying
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                YLog.w("mv", "解码/取流失败 ${error.errorCodeName}: ${error.message}")
+                // 换档失败要退回原来那档；初始就失败由 VM 判断有没有可退的
+                onQualityFailed()
+            }
+        })
         player = exo
         YLog.i("mv", "视频页开播 ${mv.id} 视频+${if (audioUrl.isNullOrBlank()) "单路" else "音轨合流"}")
     }
@@ -188,6 +216,41 @@ fun MvPlayerScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (variants.size > 1) {
+                Box {
+                    Text(
+                        text = quality.ifBlank { "画质" },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0x33FFFFFF))
+                            .clickable { qualitySheet = true }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                    DropdownMenu(
+                        expanded = qualitySheet,
+                        onDismissRequest = { qualitySheet = false },
+                    ) {
+                        variants.forEach { v ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        v.label + if (v.label == quality) " · 当前" else "",
+                                        fontSize = 13.sp,
+                                    )
+                                },
+                                onClick = {
+                                    qualitySheet = false
+                                    if (v.label != quality) onPickQuality(v)
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
             }
             IconButton(
                 onClick = {

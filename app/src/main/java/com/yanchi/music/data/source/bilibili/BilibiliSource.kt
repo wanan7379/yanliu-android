@@ -321,8 +321,7 @@ class BilibiliSource : MusicSource {
                 val videoUrl = bestVideo?.get("baseUrl")?.jsonPrimitive?.contentOrNull
                     ?: bestVideo?.get("base_url")?.jsonPrimitive?.contentOrNull
                 if (videoUrl != null) {
-                    val qid = bestVideo?.get("id")?.jsonPrimitive?.intOrNull ?: 0
-                    val label = when (qid) {
+                    fun qnLabel(qn: Int): String = when (qn) {
                         127, 126, 125 -> "8K"
                         120 -> "4K"
                         116 -> "1080P60"
@@ -332,8 +331,30 @@ class BilibiliSource : MusicSource {
                         64 -> "720P"
                         32 -> "480P"
                         16 -> "360P"
-                        else -> "${qid}P"
+                        else -> "${qn}P"
                     }
+                    val qid = bestVideo?.get("id")?.jsonPrimitive?.intOrNull ?: 0
+                    val label = qnLabel(qid)
+                    // 同一份 dash 里其实把这些档位都给了，按 codec 分类后每档取一条，
+                    // 播放页的画质切换就读这里，不用再发一次 playurl
+                    val avcList = videos.filter {
+                        (it["codecs"]?.jsonPrimitive?.contentOrNull ?: "").startsWith("avc1")
+                    }.ifEmpty { videos }
+                    val variantList = avcList
+                        .groupBy { it["id"]?.jsonPrimitive?.intOrNull ?: 0 }
+                        .toSortedMap(compareByDescending { it })
+                        .mapNotNull { (qnId, group) ->
+                            val v = group.first()
+                            val u = v["baseUrl"]?.jsonPrimitive?.contentOrNull
+                                ?: v["base_url"]?.jsonPrimitive?.contentOrNull
+                                ?: return@mapNotNull null
+                            com.yanchi.music.data.model.MvVariant(
+                                label = qnLabel(qnId),
+                                videoUrl = u,
+                                audioUrl = bestAudio?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+                                    ?: bestAudio?.get("base_url")?.jsonPrimitive?.contentOrNull,
+                            )
+                        }
                     com.yanchi.music.core.log.YLog.i(
                         id,
                         "MV dash $bvid -> video=${videos.size} 路最高 $label，audio=${audios.size} 路",
@@ -344,6 +365,7 @@ class BilibiliSource : MusicSource {
                             ?: bestAudio?.get("base_url")?.jsonPrimitive?.contentOrNull,
                         label = label,
                         headers = playHeaders(),
+                        variants = variantList,
                     )
                 }
             }
