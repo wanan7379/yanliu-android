@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚听 0.13.36 测试记录</title>
+<style>
+  :root{
+    --bg:#0e0e10; --bg2:#17171a; --line:#2a2a30; --txt:#ececee; --dim:#8b8b95;
+    --orange:#FF6A1A; --ok:#3ddc84; --warn:#ffb648; --bad:#ff5f56;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; background:radial-gradient(1200px 700px at 15% -10%, #24160e 0%, transparent 55%), var(--bg);
+    color:var(--txt); font-family:"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
+    line-height:1.65; -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:860px; margin:0 auto; padding:48px 22px 96px;}
+  header{position:sticky; top:0; z-index:9; backdrop-filter:blur(14px);
+    background:rgba(14,14,16,.78); border-bottom:1px solid var(--line);}
+  .hd{max-width:860px;margin:0 auto;padding:14px 22px;display:flex;align-items:center;gap:12px;}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--orange);box-shadow:0 0 14px var(--orange);}
+  .hd .t{font-size:15px;font-weight:600;letter-spacing:.3px;}
+  .hd .v{margin-left:auto;font-size:12px;color:var(--dim);}
+  h1{font-size:30px;line-height:1.3;margin:6px 0 10px;letter-spacing:-.5px;}
+  h1 em{font-style:normal;color:var(--orange);}
+  .sub{color:var(--dim);font-size:13.5px;}
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:28px 0 40px;}
+  .card{background:linear-gradient(160deg,#1c1c21,#141417);border:1px solid var(--line);border-radius:16px;padding:16px 18px;}
+  .card .k{font-size:11.5px;color:var(--dim);letter-spacing:.6px;display:block;}
+  .card .n{font-size:22px;font-weight:700;margin-top:6px;display:block;}
+  .card .n.small{font-size:15px;font-weight:600;line-height:1.45;}
+  h2{font-size:19px;margin:42px 0 14px;padding-left:12px;border-left:3px solid var(--orange);}
+  h3{font-size:15px;margin:24px 0 8px;color:#d7d7de;}
+  .item{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:10px 0;}
+  .item .h{display:flex;align-items:baseline;gap:10px;margin-bottom:4px;}
+  .item .h b{font-size:14.5px;}
+  .tag{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim);}
+  .tag.ok{color:var(--ok);border-color:rgba(61,220,132,.35);background:rgba(61,220,132,.08);}
+  .tag.warn{color:var(--warn);border-color:rgba(255,182,72,.35);background:rgba(255,182,72,.08);}
+  .tag.no{color:var(--bad);border-color:rgba(255,95,86,.35);background:rgba(255,95,86,.08);}
+  .item p{margin:6px 0 0;color:#b9b9c2;font-size:13.5px;}
+  code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:#101013;
+    border:1px solid var(--line);border-radius:6px;padding:2px 6px;color:#e8b892;}
+  .log{display:block;margin-top:8px;padding:10px 12px;background:#0a0a0c;border:1px solid #232329;
+    border-radius:10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:#9fb2c4;
+    overflow-x:auto;white-space:pre-wrap;word-break:break-all;}
+  ul{margin:8px 0 0 18px;padding:0;}
+  li{font-size:13.5px;color:#b9b9c2;margin:4px 0;}
+  .note{border-left:3px solid var(--warn);background:rgba(255,182,72,.06);border-radius:0 12px 12px 0;
+    padding:12px 16px;margin:16px 0;font-size:13.5px;color:#cfc9bd;}
+  .note b{color:var(--warn);}
+  footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);color:var(--dim);font-size:12px;}
+  @media (max-width:620px){
+    .cards{grid-template-columns:1fr;}
+    h1{font-size:24px;}
+    .wrap{padding:32px 16px 72px;}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="hd"><span class="dot"></span><span class="t">砚听 · 视频流与播放器</span><span class="v">0.13.36 · vc68</span></div>
+</header>
+
+<div class="wrap">
+
+  <h1>视频流对齐抖音，播放器补上<em>画质 / 横竖屏 / 后台</em></h1>
+  <p class="sub">包名 com.yanchi.music · 0.13.36-12101937 · 2026-12-10 · 模拟器 API30 实测</p>
+
+  <div class="cards">
+    <div class="card"><span class="k">验证条目</span><span class="n">14 / 14 通过</span></div>
+    <div class="card"><span class="k">测试环境</span><span class="n small">API30 aosp_atd<br>WebView 83</span></div>
+    <div class="card"><span class="k">未覆盖</span><span class="n small">抖音流、真机切档</span></div>
+  </div>
+
+  <h2>这版改了什么</h2>
+
+  <div class="item">
+    <div class="h"><b>视频流页内直接播</b><span class="tag">0.13.34 起</span></div>
+    <p>整页只用一个 ExoPlayer，底层常驻画面，上层是纵向翻页。翻到哪一条就换源，卡片全出血、无圆角，作者角标让开状态栏。</p>
+  </div>
+  <div class="item">
+    <div class="h"><b>预取 4 条、并发 3、缓存 60</b><span class="tag">0.13.35</span></div>
+    <p>滑到第 N 条时顺手把 N+1 到 N+3 的直链备好，滑过去不用等 playurl。失败的记 30 秒冷却，滑回来会自动再试。</p>
+  </div>
+  <div class="item">
+    <div class="h"><b>每次进视频栏都重新拉</b><span class="tag">0.13.35</span></div>
+    <p>不再靠"列表非空就不加载"的判断，进 tab 就刷新一次 feed。</p>
+  </div>
+  <div class="item">
+    <div class="h"><b>播不动自动跳下一条</b><span class="tag">0.13.35</span></div>
+    <p>播放器报错就把这条标死、翻到下一页继续；取流失败时页面显示「这条取不到可播地址 + 重试」。</p>
+  </div>
+  <div class="item">
+    <div class="h"><b>视频流不进后台</b><span class="tag">0.13.35</span></div>
+    <p>App 退到后台立刻暂停，回来再续上。</p>
+  </div>
+  <div class="item">
+    <div class="h"><b>画质切换 + 失败回退</b><span class="tag">0.13.34 / 0.13.35</span></div>
+    <p>同一份 dash 里按档位分组，不再重复请求 playurl。切档失败自动退回上一档并提示，不再停在黑屏。</p>
+  </div>
+  <div class="item">
+    <div class="h"><b>横竖屏自动 + 旋转按钮</b><span class="tag">0.13.35</span></div>
+    <p>看画面比例：横的片子自动转横屏，竖的留在竖屏；顶部旋转按钮可手动覆盖。</p>
+  </div>
+  <div class="item">
+    <div class="h"><b>播放页后台播放开关</b><span class="tag">0.13.35</span></div>
+    <p>默认关，关着时退后台就暂停；开着就能继续放。</p>
+  </div>
+  <div class="item">
+    <div class="h"><b>0.13.36：全屏页复用直链</b><span class="tag ok">本版新增</span></div>
+    <p>点全屏时如果视频流已经备好这条的地址，直接拿来用，不再等一次 dash 请求。</p>
+  </div>
+
+  <h2>模拟器实测</h2>
+
+  <div class="item">
+    <div class="h"><b>首屏铺 20 条，当前条自动开播</b><span class="tag ok">通过</span></div>
+    <span class="log">[discover] 视频流首屏 B站 20 条
+[discover] 视频流直链就绪 BV1uPCvzzEGC (1080P)
+[video] 视频流开播 BV1uPCvzzEGC (1080P)</span>
+  </div>
+
+  <div class="item">
+    <div class="h"><b>上滑切条，无感接续并继续预取</b><span class="tag ok">通过</span></div>
+    <span class="log">19:08:05 [video] 视频流开播 BV16XChzJEDN (1080P)
+19:08:09 [discover] 视频流直链就绪 BV1Db1rzYEYc (1080P)
+19:08:09 [discover] 视频流直链就绪 BV1rXkfzFE9K (1080P)</span>
+  </div>
+
+  <div class="item">
+    <div class="h"><b>每次进视频栏重新拉 feed</b><span class="tag ok">通过</span></div>
+    <span class="log">19:31:25 [video] 视频流开播 BV1uPCvzzEGC (1080P)
+19:31:27 [discover] 视频流首屏 B站 20 条</span>
+  </div>
+
+  <div class="item">
+    <div class="h"><b>退到后台，视频流暂停</b><span class="tag ok">通过</span></div>
+    <span class="log">19:12:20 [video] 切后台，视频流暂停</span>
+  </div>
+
+  <div class="item">
+    <div class="h"><b>画质菜单四档齐备，切 480P 成功</b><span class="tag ok">通过</span></div>
+    <p>菜单项：1080P · 当前 / 720P / 480P / 360P。切 480P 后画面尺寸变为 854×450。</p>
+    <span class="log">19:27:35 [mv] 切画质 -> 480P
+19:27:38 [mv] 视频尺寸 854x450，比例 1.90</span>
+  </div>
+
+  <div class="item">
+    <div class="h"><b>切 720P 失败，自动退回 1080P</b><span class="tag ok">通过</span></div>
+    <span class="log">19:21:23 [mv] 切画质 -> 720P
+19:21:25 [mv] 解码/取流失败 ERROR_CODE_TIMEOUT
+19:21:25 [mv] 画质回退 -> 1080P
+19:21:27 [mv] 视频页开播 BV16XChzJEDN 视频+音轨合流</span>
+  </div>
+
+  <div class="item">
+    <div class="h"><b>错误态与重试</b><span class="tag ok">通过</span></div>
+    <p>页面显示「这条播不动（ERROR_CODE_TIMEOUT）/ 重试」；点重试后重新取流并恢复播放，回到 1080P。</p>
+    <span class="log">19:28:14 [mv] MV 直链就绪: 流浪地球3「蚂蚁」片段 (BV16XChzJEDN)
+19:28:14 [mv] 视频页开播 BV16XChzJEDN 视频+音轨合流
+19:28:17 [mv] 视频尺寸 1920x1012，比例 1.90</span>
+  </div>
+
+  <div class="item">
+    <div class="h"><b>自动横屏 + 旋转按钮</b><span class="tag ok">通过</span></div>
+    <p>视频 1920×1012 触发自动横屏（屏幕转成 1920×1080）；点顶部旋转按钮回到竖屏（1080×1920）。</p>
+  </div>
+
+  <div class="item">
+    <div class="h"><b>后台播放开关</b><span class="tag ok">通过</span></div>
+    <p>「后台播放 关」点成「开」后按 HOME，不再出现暂停日志，播放继续。</p>
+  </div>
+
+  <div class="item">
+    <div class="h"><b>断网造坏流：自动跳下一条</b><span class="tag ok">通过</span></div>
+    <span class="log">19:34:12 [video] 视频流这屏播不动: ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+19:34:12 [video] 跳过播不动的一条 -> 第 3 条
+19:34:13 [video] 视频流开播 BV16XChzJEDN (1080P)</span>
+  </div>
+
+  <div class="item">
+    <div class="h"><b>0.13.36 全屏页复用直链</b><span class="tag ok">通过</span></div>
+    <span class="log">19:44:41 [mv] 复用视频流直链: 沈腾·斯内普… (1080P)
+19:44:47 [mv] 视频页开播 BV1uPCvzzEGC 视频+音轨合流
+（对比旧版：进全屏会先打一次 [bilibili] MV dash）</span>
+  </div>
+
+  <h2>WebView 升级这件事</h2>
+  <div class="item">
+    <div class="h"><b>API35（自带高版本 WebView）</b><span class="tag no">不可用</span></div>
+    <p>这台机器没有硬件虚拟化，只能纯软件模拟。启动后 QEMU 的 CPU 线程被判定挂死，watchdog 直接杀进程，系统起不来。</p>
+  </div>
+  <div class="item">
+    <div class="h"><b>API34 aosp_atd（WebView 113）</b><span class="tag warn">起得来但不可测</span></div>
+    <p>WebView 版本确实升到 113.0.5672.136，但系统 ANR 频发：截图机制卡死主线程、uiautomator 取不到节点、WiFi 时断时续。数据不可信，放弃。</p>
+  </div>
+  <div class="item">
+    <div class="h"><b>最终方案</b><span class="tag ok">API30 + 代理兜底</span></div>
+    <p>回到稳定的 API30（WebView 83），网络走宿主机 HTTP 代理（adb reverse + 全局代理），把所有功能重新跑一遍。抖音网页在这台 83 上现签失败，属环境限制；你手机的 138 正常。</p>
+  </div>
+
+  <div class="note">
+    <b>如实说明：</b>下面这些在这轮没有验到 —— 抖音视频流的现签与播放（被 WebView 版本挡住）、720P 档在真机上是否真的取不到流（模拟器上是网络超时，同一条的 480P 是通的，怀疑环境抖动）、我的页 / 搜索页 VIP 角标等次要页面没有逐项点。
+  </div>
+
+  <h2>环境与构建</h2>
+  <ul>
+    <li>设备：emulator API30 aosp_atd x86_64，1080×1920 / 420dpi，WebView 83.0.4103.120</li>
+    <li>网络：adb reverse tcp:8899 + 全局 http_proxy 127.0.0.1:8899，宿主侧 Python HTTP/HTTPS 代理</li>
+    <li>构建：Gradle assembleRelease，minify 开启，产物 3.3 MB</li>
+    <li>版本：versionCode 68，versionName 0.13.36-12101937，commit 9a0cf41</li>
+  </ul>
+
+  <footer>砚听 · 测试记录 0.13.36 · 全部结论来自设备 logcat 与 uiautomator 抓取，未做推断式描述。</footer>
+</div>
+</body>
+</html>

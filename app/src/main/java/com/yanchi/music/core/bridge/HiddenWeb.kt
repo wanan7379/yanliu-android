@@ -190,13 +190,57 @@ object HiddenWeb {
     suspend fun douyinFeedJson(count: Int = 20): String? = withContext(Dispatchers.Main) {
         val box = host()
         val ctx = box.context.applicationContext
-        withTimeoutOrNull(70_000) {
+        withTimeoutOrNull(75_000) {
             suspendCancellableCoroutine<String?> { cont ->
                 val web = makeWeb(ctx, UA_DESKTOP)
                 var done = false
                 goneHook = {
                     if (!done && cont.isActive) { done = true; cont.resume(null) }
                 }
+                // 不自拼请求（抖音会挂住外来 fetch），改成包一层它自己的 fetch/XHR，
+                // 等页面自己发 tab/feed 时把响应截下来。签名仍旧是页面自己算的。
+                val hookJs = """
+                    (function(){
+                      if (window.__yt_hooked) return 'already';
+                      window.__yt_hooked = 1;
+                      window.__yt_feeds = [];
+                      var push = function(t){ if (t && t.length > 2000) window.__yt_feeds.push(t); };
+                      try {
+                        var of = window.fetch;
+                        window.fetch = function(){
+                          var self = this, args = arguments;
+                          var p = of.apply(self, args);
+                          try {
+                            var u = (args[0] && args[0].url) || String(args[0] || '');
+                            if (u.indexOf('tab/feed') >= 0) {
+                              p.then(function(r){
+                                if (!r || !r.clone) return;
+                                r.clone().text().then(push).catch(function(){});
+                              }).catch(function(){});
+                            }
+                          } catch (e) {}
+                          return p;
+                        };
+                      } catch (e) {}
+                      try {
+                        var ox = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
+                        XMLHttpRequest.prototype.open = function(m, u){ this.__yt_u = u; return ox.apply(this, arguments); };
+                        XMLHttpRequest.prototype.send = function(){
+                          var xhr = this;
+                          try {
+                            if (String(xhr.__yt_u || '').indexOf('tab/feed') >= 0) {
+                              xhr.addEventListener('load', function(){
+                                try { if (xhr.responseText) push(xhr.responseText); } catch (e) {}
+                              });
+                            }
+                          } catch (e) {}
+                          return os.apply(this, arguments);
+                        };
+                      } catch (e) {}
+                      return 'hooked';
+                    })()
+                """.trimIndent()
+                var scrollTick = 0
                 web.webViewClient = object : WebViewClient() {
                     override fun onRenderProcessGone(
                         view: WebView,
@@ -216,60 +260,57 @@ object HiddenWeb {
                     }
                     override fun onPageFinished(view: WebView, url: String) {
                         if (done) return
-                        YLog.i("douyin", "页面完成 $url，5s 后注入 fetch")
+                        YLog.i("douyin", "页面完成 $url，装 hook")
                         main.postDelayed({
-                            val js = """
-                                window.__yt_feed = null;
-                                fetch('/aweme/v1/web/tab/feed/?device_platform=webapp&aid=6383&channel=channel_pc_web' +
-                                      '&pc_client_type=1&version_code=170400&version_name=17.4.0&cookie_enabled=true' +
-                                      '&screen_width=1100&screen_height=800&browser_language=zh-CN&browser_platform=Win32' +
-                                      '&browser_name=Chrome&browser_version=134.0.0.0&count=$count&fresh_type=4',
-                                      {credentials:'include'})
-                                  .then(function(r){ return r.text(); })
-                                  .then(function(t){
-                                      if (!t || t.length < 200) { window.__yt_feed = 'ERR:short ' + t; return; }
-                                      window.__yt_feed = t;
-                                  })
-                                  .catch(function(e){ window.__yt_feed = 'ERR:' + e; });
-                                'started';
-                            """.trimIndent()
-                            view.evaluateJavascript(js) { r -> YLog.i("douyin", "注入结果 $r") }
-                        }, 5000)
+                            view.evaluateJavascript(hookJs) { r -> YLog.i("douyin", "hook -> $r") }
+                            // 页面自己不请求时靠滚动触发；抖音首页是瀑布流，滚一下才继续取
+                            val tick = object : Runnable {
+                                override fun run() {
+                                    if (done || scrollTick++ > 8) return
+                                    view.evaluateJavascript(
+                                        "window.scrollBy(0,1600);(window.__yt_feeds||[]).length"
+                                    ) { r -> YLog.i("douyin", "轻推 $scrollTick -> 已经截到 $r 组") }
+                                    main.postDelayed(this, 4000)
+                                }
+                            }
+                            main.postDelayed(tick, 2500)
+                        }, 2500)
                     }
                 }
                 cont.invokeOnCancellation { cleanup(web) }
                 injectCookies("www.douyin.com")
+                val ck = runCatching { CookieManager.getInstance().getCookie("https://www.douyin.com/")?.length ?: 0 }.getOrDefault(0)
+                YLog.i("douyin", "Cookie 已写入 $ck 字符")
                 box.addView(web, FrameLayout.LayoutParams(1080, 1920))
                 web.loadUrl("https://www.douyin.com/?recommend=1")
 
-                // 轮询全局变量，拿到就回传（evaluateJavascript 本身不支持 Promise 回调）
+                // 轮询全局数组，拿到一整份 JSON 就回传
                 main.post(object : Runnable {
                     private var ticks = 0
                     override fun run() {
                         if (done) return
-                        if (ticks++ > 50) {
+                        if (ticks++ > 55) {
                             done = true
+                            YLog.w("douyin", "超时：没等到页面自己发出的 tab/feed 响应")
                             if (cont.isActive) cont.resume(null)
                             cleanup(web)
                             return
                         }
-                        web.evaluateJavascript("window.__yt_feed||''") { raw ->
+                        web.evaluateJavascript("(window.__yt_feeds||[])[0]||''") { raw ->
                             val s = runCatching {
                                 org.json.JSONTokener(raw ?: "null").nextValue() as? String
                             }.getOrNull()
-                            if (!s.isNullOrBlank() && s.startsWith("ERR:")) {
-                                if (ticks % 10 == 0) YLog.w("douyin", "fetch 失败: ${s.take(120)}")
-                            } else if (!s.isNullOrBlank() && s != "null" && s.length > 2000) {
+                            if (!s.isNullOrBlank() && s.length > 2000) {
                                 done = true
                                 YLog.i("douyin", "feed 拿到 ${s.length} 字节")
                                 if (cont.isActive) cont.resume(s)
                                 cleanup(web)
                             }
                         }
-                        if (!done) main.postDelayed(this, 800)
+                        if (!done) main.postDelayed(this, 1200)
                         else goneHook = null
                     }
-                }.also { main.postDelayed(it, 1000) })
+                }.also { main.postDelayed(it, 1500) })
             }
         }
     }
