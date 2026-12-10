@@ -3,6 +3,7 @@ package com.yanchi.music.data.source.bilibili
 import com.yanchi.music.core.auth.AuthHeaders
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.MvItem
+import com.yanchi.music.data.model.MvStream
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -10,6 +11,7 @@ import com.yanchi.music.data.source.MusicSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -184,17 +186,64 @@ class BilibiliSource : MusicSource {
         }
 
     /**
-     * MV 播放地址：pagelist 拿 cid → playurl 用 fnval=1（durl，音视频合一的 mp4）。
+     * 发现页「MV」分类的列表。
      *
-     * 实测 fnval=1 / fnval=0 都返回 durl（quality=16，360p），fnval=16 才是 dash 分离流。
-     * CDN 认 Referer/UA/Cookie，所以 headers 必须跟着这首 MV 一起交给播放器。
+     * 实测 2026-12-10（免登录仅 buvid3）：
+     *  - page=0 走音乐区排行榜 `x/web-interface/ranking/v2?rid=3`，一次给 97 条，按播放量排，
+     *    拿不到分页参数，所以首页就吃这一份；
+     *  - page>=1 走分区最新 `x/web-interface/newlist?rid=3&ps=&pn=`（20/页，可一直翻，count 恒为 0 不可信，
+     *    以「返回空」作为到底），用来续接懒加载。
+     * 两条都要 `Cookie: buvid3=` + Referer，否则 412。
      */
-    suspend fun mvStream(bvid: String): StreamInfo? = withContext(Dispatchers.IO) {
+    suspend fun mvFeed(page: Int, size: Int = 20): List<MvItem> = withContext(Dispatchers.IO) {
+        val url = if (page <= 0) {
+            "https://api.bilibili.com/x/web-interface/ranking/v2?rid=3&type=all"
+        } else {
+            "https://api.bilibili.com/x/web-interface/newlist?rid=3&ps=$size&pn=$page"
+        }
+        val req = Request.Builder().url(url).get().apply {
+            searchHeaders().forEach { (k, v) -> header(k, v) }
+        }.build()
+        Http.rawClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@withContext emptyList()
+            val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
+                .getOrNull() ?: return@withContext emptyList()
+            if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@withContext emptyList()
+            val data = root["data"]?.jsonObject ?: return@withContext emptyList()
+            val arr = (data["list"] as? JsonArray) ?: (data["archives"] as? JsonArray) ?: return@withContext emptyList()
+            arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
+                val bvid = o["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val seconds = o["duration"]?.jsonPrimitive?.intOrNull ?: 0
+                MvItem(
+                    id = bvid,
+                    title = cleanTitle(o["title"]?.jsonPrimitive?.contentOrNull.orEmpty()),
+                    author = (o["owner"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    coverUrl = o["pic"]?.jsonPrimitive?.contentOrNull,
+                    durationMs = seconds.toLong() * 1000,
+                    playCount = ((o["stat"] as? JsonObject)?.get("view")?.jsonPrimitive?.longOrNull) ?: 0L,
+                    sourceId = id,
+                )
+            }
+        }
+    }
+
+    /**
+     * MV 播放地址：pagelist 拿 cid → playurl 用 fnval=16（dash）。
+     *
+     * 实测（2026-12-10）：
+     *  - `fnval=1`/`0` 返回 durl，音视频合一，但**最高只到 360p**（quality=16），
+     *    这就是「B 站登录了还是 360p」的真因 —— 拿的是只给 360p 的那条接口。
+     *  - `fnval=16` 返回 dash：video 是 [{id:80,64,32,16}]、audio 是 [{id:30280,30232,30216}]，
+     *    分成两路，必须自己合流。免登录只放 16/32（360p/480p）；带 SESSDATA 才出现 64/80。
+     * 所以画质取决于两件事：本地有没有 SESSDATA，以及播放器会不会合流（这里交给播放页做）。
+     */
+    suspend fun mvStream(bvid: String): MvStream? = withContext(Dispatchers.IO) {
         val cid = fetchCid(bvid) ?: return@withContext null
         val url = "https://api.bilibili.com/x/player/playurl".toHttpUrl().newBuilder()
             .addQueryParameter("bvid", bvid)
             .addQueryParameter("cid", cid.toString())
-            .addQueryParameter("fnval", "1")
+            .addQueryParameter("fnval", "16")
+            .addQueryParameter("fourk", "1")
             .build()
         val req = Request.Builder().url(url).get().apply {
             searchHeaders().forEach { (k, v) -> header(k, v) }
@@ -207,16 +256,67 @@ class BilibiliSource : MusicSource {
                 com.yanchi.music.core.log.YLog.w(id, "MV playurl code=${root["code"]} ${root["message"]}")
                 return@withContext null
             }
-            val durl = root["data"]?.jsonObject?.get("durl")?.jsonArray
-                ?: return@withContext null
-            val playUrl = durl.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
-                ?: return@withContext null
-            com.yanchi.music.core.log.YLog.i(id, "MV 直链 $bvid -> ${playUrl.take(70)}…")
-            StreamInfo(
-                url = playUrl,
-                quality = Quality.STANDARD,
-                sizeBytes = 0L,
-                format = "mp4",
+            val data = root["data"]?.jsonObject ?: return@withContext null
+
+            // 有 dash 就走合流；老视频只给 durl 时退回单文件（那档天然只有 360p）
+            val dash = data["dash"]?.jsonObject
+            if (dash != null) {
+                val videos = dash["video"]?.jsonArray?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                    .orEmpty()
+                val audios = dash["audio"]?.jsonArray?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                    .orEmpty()
+                // 同一档画质会同时给 avc1(H.264) 和 hev1(H.265) 两条，直接按 id 取会拿到 HEVC，
+                // 部分机型解不了就是黑屏。所以：先只留 avc1，再按 id 取最高档。
+                fun pickVideo(): kotlinx.serialization.json.JsonObject? {
+                    val avc = videos.filter {
+                        (it["codecs"]?.jsonPrimitive?.contentOrNull ?: "").startsWith("avc1")
+                    }
+                    return (avc.ifEmpty { videos })
+                        .maxByOrNull { it["id"]?.jsonPrimitive?.intOrNull ?: 0 }
+                }
+                fun pickAudio(): kotlinx.serialization.json.JsonObject? =
+                    audios.maxByOrNull { it["id"]?.jsonPrimitive?.intOrNull ?: 0 }
+                val bestVideo = pickVideo()
+                val bestAudio = pickAudio()
+                val videoUrl = bestVideo?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+                    ?: bestVideo?.get("base_url")?.jsonPrimitive?.contentOrNull
+                if (videoUrl != null) {
+                    val qid = bestVideo?.get("id")?.jsonPrimitive?.intOrNull ?: 0
+                    val label = when (qid) {
+                        127, 126, 125 -> "8K"
+                        120 -> "4K"
+                        116 -> "1080P60"
+                        112 -> "1080P+"
+                        80 -> "1080P"
+                        74 -> "720P60"
+                        64 -> "720P"
+                        32 -> "480P"
+                        16 -> "360P"
+                        else -> "${qid}P"
+                    }
+                    com.yanchi.music.core.log.YLog.i(
+                        id,
+                        "MV dash $bvid -> video=${videos.size} 路最高 $label，audio=${audios.size} 路",
+                    )
+                    return@withContext MvStream(
+                        videoUrl = videoUrl,
+                        audioUrl = bestAudio?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+                            ?: bestAudio?.get("base_url")?.jsonPrimitive?.contentOrNull,
+                        label = label,
+                        headers = playHeaders(),
+                    )
+                }
+            }
+
+            // 退回 durl（音视频合一的老格式）
+            val durl = data["durl"]?.jsonArray?.firstOrNull()?.jsonObject
+                ?.get("url")?.jsonPrimitive?.contentOrNull ?: return@withContext null
+            val q = data["quality"]?.jsonPrimitive?.intOrNull ?: 16
+            com.yanchi.music.core.log.YLog.i(id, "MV durl $bvid -> quality=$q")
+            MvStream(
+                videoUrl = durl,
+                audioUrl = null,
+                label = if (q == 16) "360P" else "${q}P",
                 headers = playHeaders(),
             )
         }

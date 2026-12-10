@@ -38,6 +38,12 @@ class LizhiSource : MusicSource {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** 主播流轮换用的词，都是站内真实高频词（搜出来的都是主播/节目） */
+    private val HOST_WORDS = listOf(
+        "粤语", "情感", "夜听", "音乐", "故事", "新闻",
+        "脱口秀", "国风", "播客", "评书", "读书", "相声",
+    )
+
     private val mobileUa =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) " +
             "Chrome/142.0.0.0 Mobile Safari/537.36"
@@ -107,6 +113,26 @@ class LizhiSource : MusicSource {
             return resp.body.string()
         }
     }
+
+    /**
+     * 发现页「电台」分类：主播列表。
+     *
+     * 荔枝没有「全站主播榜」接口（/vodapi/search/user、recommend/user、voice/hot 全是 404 或 4000），
+     * 能用的只有 `search/voice` 里每条结果附带的 userInfo。所以这里用一批真实热门词轮流搜索、
+     * 把 userInfo 去重拼成主播流：page 决定取哪两个词，往下滑就换词，等于「换一批主播」。
+     */
+    suspend fun hostFeed(page: Int, limit: Int = 12): List<AlbumHit> =
+        withContext(Dispatchers.IO) {
+            val words = HOST_WORDS
+            val idx = (page * 2) % words.size
+            val batch = listOf(words[idx], words[(idx + 1) % words.size])
+            val out = LinkedHashMap<String, AlbumHit>()
+            batch.forEach { w ->
+                searchHosts(w, limit).forEach { if (out[it.id] == null) out[it.id] = it }
+            }
+            YLog.i(id, "主播流 page=$page 词=${batch.joinToString("/")} -> ${out.size} 个")
+            out.values.toList()
+        }
 
     /**
      * 主播卡：电台 tab 顶部的「电台专辑」。

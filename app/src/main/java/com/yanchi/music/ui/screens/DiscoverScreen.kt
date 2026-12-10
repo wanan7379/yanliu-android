@@ -58,6 +58,12 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import com.yanchi.music.data.model.Song
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.derivedStateOf
+import com.yanchi.music.data.model.AlbumHit
+import com.yanchi.music.data.model.MvItem
+import com.yanchi.music.ui.DiscoverTab
+import java.util.Locale
 import com.yanchi.music.data.source.SourceRegistry
 
 /**
@@ -71,6 +77,20 @@ fun DiscoverScreen(
     onOpenSearch: () -> Unit,
     onPickWord: (String) -> Unit,
     onPlay: (Song) -> Unit,
+    // 顶部导航条：MV / 听书 / 电台。数据由 ViewModel 按分类拉，页面只管摆
+    tab: DiscoverTab = DiscoverTab.MV,
+    mv: List<MvItem> = emptyList(),
+    books: List<AlbumHit> = emptyList(),
+    bookSections: List<Pair<String, List<AlbumHit>>> = emptyList(),
+    hosts: List<AlbumHit> = emptyList(),
+    tabLoading: Boolean = false,
+    tabHasMore: Boolean = true,
+    tabError: String? = null,
+    onTab: (DiscoverTab) -> Unit = {},
+    onRefreshTab: () -> Unit = {},
+    onLoadMore: () -> Unit = {},
+    onOpenMv: (MvItem) -> Unit = {},
+    onOpenAlbum: (AlbumHit) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -118,7 +138,10 @@ fun DiscoverScreen(
         isRefreshing = refreshing,
         onRefresh = {
             refreshing = true
-            scope.launch {
+            // 非推荐栏：下拉就是重拉这一栏（转圈由 ViewModel 的 refreshing 收尾）
+            if (tab != DiscoverTab.RECOMMEND) {
+                onRefreshTab()
+            } else scope.launch {
                 val live = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     com.yanchi.music.data.discover.HotRecommend.load()
                 }
@@ -133,7 +156,24 @@ fun DiscoverScreen(
         },
         modifier = Modifier.fillMaxSize(),
     ) {
+    // 首次进发现页就把当前分类拉起来（ViewModel 里有 loadedFor 判断，来回切不会重复打）
+    LaunchedEffect(tab) { if (tab != DiscoverTab.RECOMMEND) onTab(tab) }
+
+    val listState = rememberLazyListState()
+    // 触底自动续页：最后 3 个条目进入视口就请求下一页
+    val nearBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 3
+        }
+    }
+    LaunchedEffect(nearBottom) { if (nearBottom) onLoadMore() }
+    // ViewModel 那边拉完了就把下拉转圈收掉
+    LaunchedEffect(tabLoading) { if (!tabLoading) refreshing = false }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
@@ -171,6 +211,108 @@ fun DiscoverScreen(
             }
         }
 
+        // 导航条：三段切换。选中态用橙色实底，未选是低对比描边，和底部胶囊同一套语汇
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DiscoverTab.entries.forEach { t ->
+                    val on = t == tab
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                if (on) Palette.Amber.copy(alpha = 0.88f)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            )
+                            .clickable { onTab(t) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = t.label,
+                            fontSize = 13.sp,
+                            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                            color = if (on) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (tabLoading && mv.isEmpty() && books.isEmpty() && hosts.isEmpty()) {
+            item { TabLoading("正在取${tab.label}…") }
+        }
+        if (tabError != null && mv.isEmpty() && books.isEmpty() && hosts.isEmpty()) {
+            item { TabEmpty(tabError) }
+        }
+
+        when (tab) {
+            // 推荐栏的内容在下面那块（原发现页），这里不摆东西
+            DiscoverTab.RECOMMEND -> Unit
+            DiscoverTab.MV -> {
+                items(mv, key = { "mv:" + it.id }) { item ->
+                    MvRow(item, onClick = { onOpenMv(item) })
+                }
+            }
+            DiscoverTab.BOOK -> {
+                // 热榜 + 分类推荐：蜻蜓一次只给 30 条热销 + 8 组分类各 5 条，所以没有「加载更多」
+                books.forEachIndexed { idx, b ->
+                    item(key = "bk:" + b.id + idx) {
+                        AlbumRow(b, badge = if (idx < 3) "TOP${idx + 1}" else null, onClick = { onOpenAlbum(b) })
+                    }
+                }
+                bookSections.forEach { (name, list) ->
+                    item(key = "sec:" + name) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = name,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                    items(list, key = { "sec:" + name + ":" + it.id }) { b ->
+                        AlbumRow(b, badge = null, onClick = { onOpenAlbum(b) })
+                    }
+                }
+            }
+            DiscoverTab.RADIO -> {
+                hosts.chunked(3).forEachIndexed { rowIdx, trio ->
+                    item(key = "host:" + rowIdx) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            trio.forEach { h ->
+                                HostCell(h, onClick = { onOpenAlbum(h) }, modifier = Modifier.weight(1f))
+                            }
+                            repeat(3 - trio.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (tabHasMore && (tab == DiscoverTab.MV || tab == DiscoverTab.RADIO) &&
+            (mv.isNotEmpty() || hosts.isNotEmpty())
+        ) {
+            item(key = "more") {
+                Box(Modifier.fillMaxWidth().height(46.dp), contentAlignment = Alignment.Center) {
+                    if (tabLoading) {
+                        CircularProgressIndicator(
+                            color = Palette.Amber,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Text("上滑继续加载", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+
+        // 推荐栏 = 原来这一屏：今日推荐卡 + 最近播放
+        if (tab == DiscoverTab.RECOMMEND) {
         item {
             Spacer(Modifier.height(8.dp))
             Text(
@@ -266,6 +408,7 @@ fun DiscoverScreen(
                     }
                 }
             }
+        }
         }
 
     }
@@ -429,4 +572,207 @@ private fun HistoryCard(song: Song, onClick: () -> Unit) {
             )
         }
     }
+}
+
+@Composable
+private fun TabLoading(text: String) {
+    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(color = Palette.Amber, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.height(8.dp))
+            Text(text, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun TabEmpty(text: String) {
+    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(text, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            Text("下拉刷新一次", fontSize = 12.sp, color = Palette.Amber)
+        }
+    }
+}
+
+/** MV 行：16:9 大封面 + 标题 + UP 主 + 播放量/时长 */
+@Composable
+private fun MvRow(mv: MvItem, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(178.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            AsyncImage(
+                model = mv.coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.62f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text(formatMvDuration(mv.durationMs), fontSize = 10.sp, color = Color.White)
+            }
+            if (mv.playCount > 0) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text("${formatCount(mv.playCount)} 播放", fontSize = 10.sp, color = Color.White)
+                }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Palette.Amber.copy(alpha = 0.9f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text("MV", fontSize = 10.sp, color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = mv.title,
+            fontSize = 14.sp,
+            lineHeight = 19.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = mv.author,
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+/** 听书行：小封面 + 标题 + 播放量与集数 */
+@Composable
+private fun AlbumRow(hit: AlbumHit, badge: String?, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(64.dp).clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            AsyncImage(
+                model = hit.coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (badge != null) {
+                Box(
+                    Modifier.align(Alignment.TopStart)
+                        .clip(RoundedCornerShape(bottomEnd = 8.dp))
+                        .background(Palette.Amber)
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                ) {
+                    Text(badge, fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = hit.name,
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (hit.artist.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = hit.artist,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.Rounded.GraphicEq,
+            contentDescription = null,
+            tint = Palette.Amber.copy(alpha = 0.8f),
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+/** 电台主播方格：圆形头像 + 名字 + 粉丝数 */
+@Composable
+private fun HostCell(hit: AlbumHit, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        AsyncImage(
+            model = hit.coverUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(72.dp).clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = hit.name,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (hit.artist.isNotBlank()) {
+            Text(
+                text = hit.artist,
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+private fun formatCount(n: Long): String = when {
+    n >= 100_000_000 -> String.format(Locale.US, "%.1f亿", n / 100_000_000.0)
+    n >= 10_000 -> String.format(Locale.US, "%.1f万", n / 10_000.0)
+    else -> n.toString()
+}
+
+private fun formatMvDuration(ms: Long): String {
+    val total = (ms / 1000).toInt()
+    val m = total / 60
+    val s = total % 60
+    return "%d:%02d".format(m, s)
 }

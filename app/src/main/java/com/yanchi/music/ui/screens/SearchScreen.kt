@@ -61,10 +61,12 @@ import com.yanchi.music.ui.components.SearchField
 import com.yanchi.music.ui.components.SongRow
 
 /**
- * 搜索分类。MV 单列一栏，同时在「综合」里以横卡出现；
- * MV 只有 B 站一条线（它免登录就给音视频合一的 mp4），别的站拿不到可播地址。
+ * 搜索分类：综合 / 歌曲 / MV / 听书 / 电台。
+ *
+ * 音乐人、专辑不再单开一栏 —— 它们在「综合」里已经是横卡（点进去就是独立页），
+ * 再留两个 tab 只是把同一批数据换个排版。听书含听书专辑卡，电台含主播/频道卡。
  */
-private val SEARCH_TABS = listOf("综合", "歌曲", "音乐人", "专辑", "MV", "听书", "电台")
+private val SEARCH_TABS = listOf("综合", "歌曲", "MV", "听书", "电台")
 
 @Composable
 fun SearchScreen(

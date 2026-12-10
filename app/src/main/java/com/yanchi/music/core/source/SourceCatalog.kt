@@ -22,7 +22,7 @@ object SourceCatalog {
         Entry("QQMusicClient", "QQ音乐", "平台", "https://y.qq.com"),
         Entry("KugouMusicClient", "酷狗", "平台", "https://www.kugou.com"),
         Entry("BilibiliMusicClient", "B站", "平台", "https://www.bilibili.com"),
-        Entry("SodaMusicClient", "汽水(抖音)", "平台", "https://www.douyin.com"),
+        Entry("SodaMusicClient", "抖音", "平台", "https://www.douyin.com"),
         Entry("AudiusMusicClient", "Audius", "平台", "https://audius.co"),
         Entry("FiveSingMusicClient", "5sing", "平台", "https://5sing.kugou.com"),
         Entry("QianqianMusicClient", "千千音乐", "平台", "https://music.taihe.com"),

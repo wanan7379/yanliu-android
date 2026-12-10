@@ -47,8 +47,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.player.PlaybackHeaders
 
@@ -59,14 +61,18 @@ import com.yanchi.music.player.PlaybackHeaders
  * 视频画面传不进单独的 ExoPlayer 实例里；而且 MV 是一次性的，退出就该释放。
  * 所以这一页自己 new 一个 ExoPlayer + PlayerView，请求头沿用 PlaybackHeaders 的快照（B 站 CDN 认 Referer/UA）。
  *
- * 直链来源：B 站 playurl 的 fnval=1（durl，音视频合一的 mp4，免登录 360p），
- * 不是 fnval=16 的 dash 分离流 —— 那种要在播放器里手动合流才出得了声画。
+ * 直链来源：B 站 playurl 的 fnval=16（dash）。高清档（720P/1080P）在这里是**音视频两路**，
+ * 所以这一页用 MergingMediaSource 把 video + audio 合成一条；只有老视频退化成 durl 单文件时才单路。
+ * 之前只用 fnval=1 的 durl，音视频虽合一但最高 360P —— 这是"登录了还是 360p"的真因，不是登录没生效。
  */
 @OptIn(UnstableApi::class)
 @Composable
 fun MvPlayerScreen(
     mv: MvItem,
     url: String?,
+    /** dash 的音轨；非空就要和视频合流 */
+    audioUrl: String? = null,
+    quality: String = "",
     loading: Boolean,
     onClose: () -> Unit,
 ) {
@@ -75,14 +81,20 @@ fun MvPlayerScreen(
     var playWhenReady by remember(mv.id) { mutableStateOf(true) }
     var positionTick by remember(mv.id) { mutableIntStateOf(0) }
 
-    LaunchedEffect(mv.id, url) {
+    LaunchedEffect(mv.id, url, audioUrl) {
         if (url == null) return@LaunchedEffect
+        val mediaFactory = DefaultMediaSourceFactory(context).setDataSourceFactory(
+            DefaultDataSource.Factory(context, PlaybackHeaders.createHttpFactory())
+        )
+        val videoSource = mediaFactory.createMediaSource(MediaItem.fromUri(url))
+        // dash 的音轨必须一起喂进去，否则合流出来的视频是静音的
+        val source = if (audioUrl.isNullOrBlank()) {
+            videoSource
+        } else {
+            MergingMediaSource(videoSource, mediaFactory.createMediaSource(MediaItem.fromUri(audioUrl)))
+        }
         val exo = ExoPlayer.Builder(context)
-            .setMediaSourceFactory(
-                DefaultMediaSourceFactory(context).setDataSourceFactory(
-                    DefaultDataSource.Factory(context, PlaybackHeaders.createHttpFactory())
-                )
-            )
+            .setMediaSourceFactory(mediaFactory)
             .build()
             .apply {
                 setAudioAttributes(
@@ -92,11 +104,12 @@ fun MvPlayerScreen(
                         .build(),
                     true,
                 )
-                setMediaItem(MediaItem.fromUri(url))
+                setMediaSource(source)
                 prepare()
                 playWhenReady = true
             }
         player = exo
+        YLog.i("mv", "视频页开播 ${mv.id} 视频+${if (audioUrl.isNullOrBlank()) "单路" else "音轨合流"}")
     }
 
     DisposableEffect(mv.id) {
@@ -169,7 +182,7 @@ fun MvPlayerScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = mv.author + " · B 站 360p",
+                    text = mv.author + " · " + quality.ifBlank { "B 站" },
                     fontSize = 11.sp,
                     color = Color.White.copy(alpha = 0.65f),
                     maxLines = 1,

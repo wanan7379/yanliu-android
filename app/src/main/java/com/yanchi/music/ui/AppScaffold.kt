@@ -19,16 +19,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.zIndex
+import com.yanchi.music.core.auth.LoginGate
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.data.local.Favorites
 import com.yanchi.music.data.local.PlayHistory
 import com.yanchi.music.data.model.Song
+import kotlinx.coroutines.launch
 import com.yanchi.music.ui.components.AppTab
 import com.yanchi.music.ui.components.BottomNav
 import com.yanchi.music.ui.components.MiniPlayer
@@ -111,14 +114,33 @@ fun AppScaffold(
     /** 进音乐页时铺热歌榜并开播 */
     onEnsureHotQueue: () -> Unit = {},
     onLoadHot: () -> Unit = {},
+    /** 发现页导航条切换 / 下拉刷新该栏 / 触底续页 */
+    onDiscoverTab: (DiscoverTab) -> Unit = {},
+    onDiscoverRefresh: () -> Unit = {},
+    onDiscoverMore: () -> Unit = {},
     /** 调试直达：启动就把某源的登录页推上来（adbutil --es yanting_login migu） */
     initialLogin: String? = null,
 ) {
     val context = LocalContext.current
-    var tab by rememberSaveable { mutableStateOf(AppTab.Discover) }
+    // 启动落在「音乐」页（用户要求）：进来就能看播放台和热歌榜，发现页退回第二入口
+    var tab by rememberSaveable { mutableStateOf(AppTab.Music) }
     // 搜索页是「替换内容区」而不是覆盖层：它没有底部导航，但要保留迷你播放条
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var overlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
+
+    val loginScope = rememberCoroutineScope()
+
+    /**
+     * 打开登录入口：先探一次「账号还在不在」。
+     * 懒人这类站的登录页不自带跳转，登录着也永远停在表单上 —— 由这里决定开首页还是开登录页。
+     */
+    fun openLogin(spec: LoginSpec) {
+        loginScope.launch {
+            val resolved = LoginGate.resolve(context, spec)
+            overlays = overlays + Overlay.Login(resolved)
+        }
+    }
+
     // 调试直达登录页：启动和 onNewIntent 都能触发，同一个 id 只推一次
     var openedDirectLogin by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(initialLogin) {
@@ -132,8 +154,7 @@ fun AppScaffold(
         }
         if (id != null && id != openedDirectLogin) {
             openedDirectLogin = id
-            com.yanchi.music.core.auth.LoginSpecs.byId(id)
-                ?.let { overlays = overlays + Overlay.Login(it) }
+            com.yanchi.music.core.auth.LoginSpecs.byId(id)?.let { openLogin(it) }
         }
     }
     var sourcesVersion by remember { mutableIntStateOf(0) }
@@ -266,6 +287,19 @@ fun AppScaffold(
                             searchOpen = true
                         },
                         onPlay = onPlay,
+                        tab = state.discoverTab,
+                        mv = state.discoverMv,
+                        books = state.discoverBooks,
+                        bookSections = state.discoverBookSections,
+                        hosts = state.discoverHosts,
+                        tabLoading = state.discoverLoading || state.discoverRefreshing,
+                        tabHasMore = state.discoverHasMore,
+                        tabError = state.discoverError,
+                        onTab = onDiscoverTab,
+                        onRefreshTab = onDiscoverRefresh,
+                        onLoadMore = onDiscoverMore,
+                        onOpenMv = onOpenMv,
+                        onOpenAlbum = { hit -> onOpenAlbum(hit.id, hit.sourceId) },
                     )
 
                     tab == AppTab.Music -> MusicScreen(
@@ -360,7 +394,7 @@ fun AppScaffold(
                 SourcesScreen(
                     version = sourcesVersion,
                     onBack = { pop() },
-                    onOpenLogin = { push(Overlay.Login(it)) },
+                    onOpenLogin = { openLogin(it) },
                 )
             }
 
@@ -467,6 +501,8 @@ fun AppScaffold(
                 MvPlayerScreen(
                     mv = mv,
                     url = if (state.mvUrl.isNullOrBlank()) null else state.mvUrl,
+                    audioUrl = state.mvAudioUrl,
+                    quality = state.mvQuality,
                     loading = state.mvLoading,
                     onClose = onCloseMv,
                 )

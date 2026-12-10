@@ -11,6 +11,8 @@ import com.yanchi.music.data.source.MusicSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -131,6 +133,68 @@ class QingtingSource : MusicSource {
      * search/keyword 返回的 `channels.data` 就是频道项：{id, title, podcaster, cover, description, playcount}，
      * 免登录直接可用，不需要额外请求。
      */
+    /**
+     * 发现页「听书」分类：蜻蜓的热销榜。
+     *
+     * 实测 2026-12-10：`GET https://webapi.qingting.fm/api/mobile/rank/hotSaleWeekly`
+     * → {"rankinglist":[{title,imgUrl,desc,programCount,playCount,clout,type:"channel",urlScheme:"/vchannels/440290"}]}
+     * 一次 30 条，`?page=2` 返回同一份（没有分页参数），所以这一栏是「一次拉完」的热榜。
+     */
+    suspend fun hotBooks(limit: Int = 30): List<AlbumHit> = withContext(Dispatchers.IO) {
+        val body = runCatching { get("https://webapi.qingting.fm/api/mobile/rank/hotSaleWeekly") }.getOrElse {
+            YLog.w(id, "热销榜拉取失败: ${it.message}")
+            return@withContext emptyList()
+        }
+        val arr = runCatching {
+            json.parseToJsonElement(body).jsonObject["rankinglist"] as? JsonArray
+        }.getOrNull() ?: return@withContext emptyList()
+        arr.mapNotNull { it as? JsonObject }.mapNotNull { o -> o.toAlbumHit() }.take(limit)
+    }
+
+    /**
+     * 发现页「听书」的续接内容：首页推荐按分类切开。
+     *
+     * `GET https://webapi.qingting.fm/api/mobile/homepage/new`
+     * → {rankinglist:[6 条频道], sections:[{name:"小说", urlScheme:"/categories/521/", data:[{title,imgUrl,desc,programCount,playCount,type:"channel",urlScheme:"/vchannels/278..."}]}]}
+     * 8 个分类各 5 条，没有分页，正好当热榜后面的「分类推荐」块。
+     */
+    suspend fun homeSections(): List<Pair<String, List<AlbumHit>>> = withContext(Dispatchers.IO) {
+        val body = runCatching { get("https://webapi.qingting.fm/api/mobile/homepage/new") }.getOrElse {
+            YLog.w(id, "首页推荐拉取失败: ${it.message}")
+            return@withContext emptyList()
+        }
+        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: return@withContext emptyList()
+        val sections = root["sections"] as? JsonArray ?: return@withContext emptyList()
+        sections.mapNotNull { it as? JsonObject }.mapNotNull { sec ->
+            val name = sec["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val list = (sec["data"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+                ?.mapNotNull { it.toAlbumHit() }.orEmpty()
+            if (list.isEmpty()) null else name to list
+        }
+    }
+
+    private fun JsonObject.toAlbumHit(): AlbumHit? {
+        val scheme = this["urlScheme"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val chId = scheme.substringAfter("/vchannels/", "").substringBefore('/').ifBlank {
+            scheme.substringAfter("/channels/", "").substringBefore('/')
+        }
+        if (chId.isBlank()) return null
+        val title = this["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (title.isBlank()) return null
+        val plays = this["playCount"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val count = this["programCount"]?.jsonPrimitive?.longOrNull ?: 0L
+        return AlbumHit(
+            id = chId,
+            name = title,
+            coverUrl = this["imgUrl"]?.jsonPrimitive?.contentOrNull,
+            artist = listOf(plays, if (count > 0) "$count 集" else "").filter { it.isNotBlank() }.joinToString(" · "),
+            size = count,
+            sourceId = id,
+            kind = "audiobook",
+        )
+    }
+
     suspend fun searchChannels(keyword: String, size: Int = 6): List<AlbumHit> =
         withContext(Dispatchers.IO) {
             val url = "https://webapi.qingting.fm/api/mobile/search/keyword/"

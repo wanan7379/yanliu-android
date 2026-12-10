@@ -36,6 +36,14 @@ data class LoginSpec(
      */
     val scaleToFit: Boolean = false,
     /**
+     * 已登录时要打开的页（通常是首页）。配合 [probePath] 使用：
+     * 懒人这类站的登录页不会自己检测登录态，永远停在那儿不跳转，
+     * 所以由 App 先用 Cookie 打一次探针，登录了就开首页，没登录才开登录页。
+     */
+    val homeUrl: String? = null,
+    /** 登录态探针的相对路径（GET [cookieHost] + 这个路径，响应里出现 nickname/userId 即视为已登录） */
+    val probePath: String? = null,
+    /**
      * true = 账号先登、解析器后接。夸克网盘属于这种：登录入口现在就要能用，
      * Cookie 先落地，解析链路接上就有数据。
      */
@@ -56,7 +64,7 @@ object LoginSpecs {
         ),
         LoginSpec(
             sourceId = "soda",
-            displayName = "汽水音乐",
+            displayName = "抖音",
             loginUrl = "https://www.douyin.com/",
             cookieHost = "https://www.douyin.com",
             requiredKeys = listOf("sessionid", "sessionid_ss", "sid_tt"),
@@ -68,6 +76,10 @@ object LoginSpecs {
             // m.lrts.me/login 实测 200，标题「登录 - 懒人听书官网」，手机号验证码登录
             loginUrl = "https://m.lrts.me/login",
             cookieHost = "https://m.lrts.me",
+            // 站点那边登录页永远不跳转（没有"已登录就回首页"的逻辑），所以这里自己判断：
+            // getUserInfo 回 nickname 就开首页，否则开登录页
+            homeUrl = "https://m.lrts.me/",
+            probePath = "ajax/getUserInfo",
             // 0.13.28 真机登录后落地的真实键名：Cookie 273 字符 3 个键 —— TDC_itoken / token / token.sig
             // 判登录只认 token + token.sig（TDC_itoken 是腾讯验证码的 itoken，游客态也可能有）
             requiredKeys = listOf("token", "token.sig"),
