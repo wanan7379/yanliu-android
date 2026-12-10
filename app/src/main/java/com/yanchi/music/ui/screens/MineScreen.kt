@@ -257,7 +257,7 @@ fun MineScreen(
             )
             Spacer(Modifier.height(10.dp))
             PlaylistCard(
-                title = "最近播放",
+                title = "历史",
                 count = "${history.size} 首",
                 colors = listOf(Color(0xFF1E1E22), Color(0xFF161618)),
                 onClick = onOpenRecent,

@@ -14,13 +14,56 @@ object PlayHistory {
     private const val KEY = "songs"
     private const val MAX = 60
 
-    fun add(context: Context, song: Song) {
-        val existing = list(context).filterNot { it.sourceId == song.sourceId && it.id == song.id }
-        val next = (listOf(song) + existing).take(MAX)
-        write(context, next)
+    /** 历史条目：歌 + 类型（song / audiobook / radio），历史页按类型分栏 */
+    data class Entry(val song: Song, val kind: String = "song")
+
+    fun add(context: Context, song: Song, kind: String = "song") {
+        val existing = entries(context).filterNot { it.song.sourceId == song.sourceId && it.song.id == song.id }
+        val next = (listOf(Entry(song, kind)) + existing).take(MAX)
+        writeEntries(context, next)
     }
 
-    fun list(context: Context): List<Song> {
+    fun entries(context: Context): List<Entry> {
+        val raw = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY, null)
+            ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    val title = o.optString("title")
+                    if (id.isBlank() || title.isBlank()) continue
+                    add(
+                        Entry(
+                            song = Song(
+                                id = id,
+                                sourceId = o.optString("sourceId"),
+                                title = title,
+                                artist = o.optString("artist"),
+                                album = o.optString("album"),
+                                coverUrl = o.optString("coverUrl").takeIf { it.isNotBlank() },
+                                durationMs = o.optLong("durationMs"),
+                                extra = o.optString("extra"),
+                            ),
+                            kind = o.optString("kind").ifBlank {
+                                // 老数据没有 kind，就按源推
+                                when (o.optString("sourceId")) {
+                                    "lizhi" -> "radio"
+                                    "lrts", "ximalaya", "qingting" -> "audiobook"
+                                    else -> "song"
+                                }
+                            },
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun list(context: Context): List<Song> = entries(context).map { it.song }
+
+    fun listOld(context: Context): List<Song> {
         val raw = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY, null)
             ?: return emptyList()
         return runCatching {
@@ -54,17 +97,39 @@ object PlayHistory {
      */
     fun updateCover(context: Context, sourceId: String, id: String, coverUrl: String) {
         if (coverUrl.isBlank()) return
-        val current = list(context)
-        val idx = current.indexOfFirst { it.sourceId == sourceId && it.id == id }
+        val current = entries(context)
+        val idx = current.indexOfFirst { it.song.sourceId == sourceId && it.song.id == id }
         if (idx < 0) return
-        if (current[idx].coverUrl == coverUrl) return
+        if (current[idx].song.coverUrl == coverUrl) return
         val next = current.toMutableList()
-        next[idx] = next[idx].copy(coverUrl = coverUrl)
-        write(context, next)
+        next[idx] = current[idx].copy(song = current[idx].song.copy(coverUrl = coverUrl))
+        writeEntries(context, next)
     }
 
     fun clear(context: Context) {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().remove(KEY).apply()
+    }
+
+    private fun writeEntries(context: Context, list: List<Entry>) {
+        val arr = JSONArray()
+        list.forEach { e ->
+            val s = e.song
+            arr.put(
+                JSONObject().apply {
+                    put("id", s.id)
+                    put("sourceId", s.sourceId)
+                    put("title", s.title)
+                    put("artist", s.artist)
+                    put("album", s.album)
+                    put("coverUrl", s.coverUrl ?: "")
+                    put("durationMs", s.durationMs)
+                    put("extra", s.extra)
+                    put("kind", e.kind)
+                }
+            )
+        }
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit().putString(KEY, arr.toString()).apply()
     }
 
     private fun write(context: Context, songs: List<Song>) {

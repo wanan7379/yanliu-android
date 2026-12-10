@@ -37,6 +37,7 @@ import com.yanchi.music.ui.components.BottomNav
 import com.yanchi.music.ui.components.MiniPlayer
 import com.yanchi.music.ui.screens.CacheScreen
 import com.yanchi.music.ui.screens.DiscoverScreen
+import com.yanchi.music.ui.screens.HistoryScreen
 import com.yanchi.music.ui.screens.LocalScreen
 import com.yanchi.music.ui.screens.LogScreen
 import com.yanchi.music.ui.screens.LoginWebViewScreen
@@ -106,6 +107,7 @@ fun AppScaffold(
     onPlayAll: (List<Song>, String?, String?) -> Unit = { _, _, _ -> },
     onShuffleAll: (List<Song>, String?, String?) -> Unit = { _, _, _ -> },
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
+    onMarkQueueKind: (String) -> Unit = {},
     onCloseAlbum: () -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
     onCloseArtist: () -> Unit = {},
@@ -118,6 +120,9 @@ fun AppScaffold(
     onDiscoverTab: (DiscoverTab) -> Unit = {},
     onDiscoverRefresh: () -> Unit = {},
     onDiscoverMore: () -> Unit = {},
+    onDiscoverMvCat: (String) -> Unit = {},
+    onDiscoverBookCat: (String) -> Unit = {},
+    onDiscoverRadioRegion: (String) -> Unit = {},
     /** 调试直达：启动就把某源的登录页推上来（adbutil --es yanting_login migu） */
     initialLogin: String? = null,
 ) {
@@ -161,6 +166,7 @@ fun AppScaffold(
     var playlistVersion by remember { mutableIntStateOf(0) }
     var queueOpen by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(PlayHistory.list(context)) }
+    var mvHistory by remember { mutableStateOf(com.yanchi.music.data.local.MvHistory.list(context)) }
 
     fun push(overlay: Overlay) {
         overlays = overlays + overlay
@@ -176,7 +182,7 @@ fun AppScaffold(
     // 每次切到新歌就落一条历史，这个列表同时供发现页横滑和我的页统计用
     LaunchedEffect(state.current?.sourceId, state.current?.id) {
         val song = state.current ?: return@LaunchedEffect
-        PlayHistory.add(context, song)
+        PlayHistory.add(context, song, state.queueKind)
         history = PlayHistory.list(context)
     }
 
@@ -271,7 +277,11 @@ fun AppScaffold(
                         onOpenArtist = onOpenArtist,
                         onOpenAlbum = onOpenAlbum,
                         onMvMode = onMvMode,
-                        onOpenMv = onOpenMv,
+                        onOpenMv = { mv ->
+                            com.yanchi.music.data.local.MvHistory.add(context, mv)
+                            mvHistory = com.yanchi.music.data.local.MvHistory.list(context)
+                            onOpenMv(mv)
+                        },
                     )
 
                     tab == AppTab.Discover -> DiscoverScreen(
@@ -288,18 +298,34 @@ fun AppScaffold(
                         },
                         onPlay = onPlay,
                         tab = state.discoverTab,
+                        video = state.discoverVideo,
                         mv = state.discoverMv,
-                        books = state.discoverBooks,
-                        bookSections = state.discoverBookSections,
+                        mvCat = state.discoverMvCat,
+                        mvCats = com.yanchi.music.data.source.bilibili.BilibiliSource.MV_CATS,
+                        bookCat = state.discoverBookCat,
+                        bookCats = com.yanchi.music.data.source.qingting.QingtingSource.BOOK_CATS,
+                        bookModules = state.discoverBookModules,
                         hosts = state.discoverHosts,
+                        radios = state.discoverRadios,
+                        radioRegions = state.discoverRadioRegions,
+                        radioRegion = state.discoverRadioRegion,
                         tabLoading = state.discoverLoading || state.discoverRefreshing,
                         tabHasMore = state.discoverHasMore,
                         tabError = state.discoverError,
                         onTab = onDiscoverTab,
-                        onRefreshTab = onDiscoverRefresh,
+                        onMvCat = onDiscoverMvCat,
+                        onBookCat = onDiscoverBookCat,
+                        onRadioRegion = onDiscoverRadioRegion,
                         onLoadMore = onDiscoverMore,
-                        onOpenMv = onOpenMv,
-                        onOpenAlbum = { hit -> onOpenAlbum(hit.id, hit.sourceId) },
+                        onOpenMv = { mv ->
+                            com.yanchi.music.data.local.MvHistory.add(context, mv)
+                            mvHistory = com.yanchi.music.data.local.MvHistory.list(context)
+                            onOpenMv(mv)
+                        },
+                        onOpenAlbum = { hit ->
+                            onMarkQueueKind(hit.kind)
+                            onOpenAlbum(hit.id, hit.sourceId)
+                        },
                     )
 
                     tab == AppTab.Music -> MusicScreen(
@@ -423,7 +449,29 @@ fun AppScaffold(
                 )
             }
 
-            is Overlay.Playlist -> {
+            is Overlay.Playlist -> if (topOverlay.kind == "recent") {
+                OverlaySurface(zIndex = 2f, background = MaterialTheme.colorScheme.background) {
+                    HistoryScreen(
+                        entries = PlayHistory.entries(context),
+                        mvs = mvHistory,
+                        currentKey = state.current?.let { it.sourceId + "|" + it.id },
+                        isFavorite = { (it.sourceId + "|" + it.id) in state.favorites },
+                        onPlay = { song -> overlays = emptyList(); onPlay(song) },
+                        onPlayFrom = { songs, song ->
+                            overlays = emptyList()
+                            onPlayFrom(songs, song, "历史", null)
+                        },
+                        onOpenMv = { mv -> overlays = emptyList(); onOpenMv(mv) },
+                        onClear = {
+                            PlayHistory.clear(context)
+                            com.yanchi.music.data.local.MvHistory.clear(context)
+                            history = emptyList()
+                            mvHistory = emptyList()
+                        },
+                        onBack = { pop() },
+                    )
+                }
+            } else {
                 val kind = topOverlay.kind
                 val list = remember(kind, playlistVersion) {
                     if (kind == "favorites") Favorites.songs() else history

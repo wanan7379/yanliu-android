@@ -133,6 +133,139 @@ class QingtingSource : MusicSource {
      * search/keyword 返回的 `channels.data` 就是频道项：{id, title, podcaster, cover, description, playcount}，
      * 免登录直接可用，不需要额外请求。
      */
+    /** 听书的子分类：id 全部来自首页 sections 的真实分类（小说/儿童故事/文化/情感故事/教育/历史/脱口秀/评书） */
+    companion object {
+        val BOOK_CATS = listOf(
+            "小说" to "521",
+            "儿童故事" to "1599",
+            "文化" to "3613",
+            "情感故事" to "529",
+            "教育" to "537",
+            "历史" to "531",
+            "脱口秀" to "3251",
+            "评书" to "3496",
+        )
+    }
+
+    /**
+     * 听书子分类的完整内容。
+     *
+     * 实测 2026-12-10：`GET https://webapi.qingting.fm/api/mobile/categories/new/<catId>?sex=female`
+     * → {banner, recommend:[10 个模块]}，每个模块 data = {title:"今日必听"/"更多小说"…, layout, data:[6 条或 200 条]}
+     * 每条：{title, recWords, imgUrl, playCnt, programCnt, link:{type:"Channel", content:"424082"}}，
+     * link.content 就是频道 id，可直接进频道详情。
+     * 体积不小（小说分类 181KB），所以按需拉：切到哪个子分类才请求哪个。
+     */
+    suspend fun categoryContent(catId: String, sex: String = "female"): List<Pair<String, List<AlbumHit>>> =
+        withContext(Dispatchers.IO) {
+            val body = runCatching {
+                get("https://webapi.qingting.fm/api/mobile/categories/new/$catId?sex=$sex")
+            }.getOrElse {
+                YLog.w(id, "分类内容拉取失败 $catId: ${it.message}")
+                return@withContext emptyList()
+            }
+            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                ?: return@withContext emptyList()
+            val rec = root["recommend"] as? JsonArray ?: return@withContext emptyList()
+            rec.mapNotNull { it as? JsonObject }.mapNotNull { m ->
+                val data = m["data"] as? JsonObject ?: return@mapNotNull null
+                val title = data["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val items = (data["data"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+                    ?.mapNotNull { it.toCatChannel() }.orEmpty()
+                if (items.isEmpty()) null else title to items
+            }.also { YLog.i(id, "分类内容 $catId -> ${it.size} 组，共 ${it.sumOf { p -> p.second.size }} 条") }
+        }
+
+    private fun JsonObject.toCatChannel(): AlbumHit? {
+        val ch = ((this["link"] as? JsonObject)?.get("content")?.jsonPrimitive?.contentOrNull)
+            ?: return null
+        val title = this["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (title.isBlank()) return null
+        val plays = this["playCnt"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val cnt = this["programCnt"]?.jsonPrimitive?.longOrNull ?: 0L
+        return AlbumHit(
+            id = ch,
+            name = title,
+            coverUrl = this["imgUrl"]?.jsonPrimitive?.contentOrNull,
+            artist = listOf(plays, if (cnt > 0) "$cnt 集" else "").filter { it.isNotBlank() }.joinToString(" · "),
+            size = cnt,
+            sourceId = id,
+            kind = "audiobook",
+        )
+    }
+
+    /**
+     * 电台列表：`GET https://webapi.qingting.fm/api/mobile/radio`
+     * → {title:"热门电台", attrs:[本地台3/省市台-1/网络台407], channels:[{id,cover,name,desc}]}，10 个热门台。
+     * 项里没有节目数，desc 是频率介绍，直接当副标题。
+     */
+    suspend fun hotRadio(): List<AlbumHit> = withContext(Dispatchers.IO) {
+        val body = runCatching { get("https://webapi.qingting.fm/api/mobile/radio") }.getOrElse {
+            YLog.w(id, "热门电台拉取失败: ${it.message}")
+            return@withContext emptyList()
+        }
+        val arr = runCatching {
+            json.parseToJsonElement(body).jsonObject["channels"] as? JsonArray
+        }.getOrNull() ?: return@withContext emptyList()
+        arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
+            val rid = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val name = o["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (name.isBlank()) return@mapNotNull null
+            AlbumHit(
+                id = rid,
+                name = name,
+                coverUrl = o["cover"]?.jsonPrimitive?.contentOrNull,
+                artist = o["desc"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                sourceId = id,
+                kind = "radio",
+            )
+        }
+    }
+
+    /** 电台地区/网络台：`GET .../api/mobile/radio/filter` → {regionsRes:[{id:407,title:"网络台"},{id:3,title:"北京"}…]} */
+    suspend fun radioRegions(): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+        val body = runCatching { get("https://webapi.qingting.fm/api/mobile/radio/filter") }.getOrElse {
+            return@withContext emptyList()
+        }
+        val arr = runCatching {
+            json.parseToJsonElement(body).jsonObject["regionsRes"] as? JsonArray
+        }.getOrNull() ?: return@withContext emptyList()
+        arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
+            val rid = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val title = o["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            title to rid
+        }
+    }
+
+    /**
+     * 某个地区/网络台的电台列表：`GET .../api/mobile/radiopage/list/<regionId>`
+     * → {radioList:[{content_id:339, content_type:"channel", cover, title, description}]}，一次 10 个（实测无分页参数）。
+     */
+    suspend fun radioByRegion(regionId: String): List<AlbumHit> = withContext(Dispatchers.IO) {
+        val body = runCatching {
+            get("https://webapi.qingting.fm/api/mobile/radiopage/list/$regionId")
+        }.getOrElse {
+            YLog.w(id, "电台列表拉取失败 $regionId: ${it.message}")
+            return@withContext emptyList()
+        }
+        val arr = runCatching {
+            json.parseToJsonElement(body).jsonObject["radioList"] as? JsonArray
+        }.getOrNull() ?: return@withContext emptyList()
+        arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
+            val rid = o["content_id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val title = o["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (title.isBlank()) return@mapNotNull null
+            AlbumHit(
+                id = rid,
+                name = title,
+                coverUrl = o["cover"]?.jsonPrimitive?.contentOrNull,
+                artist = o["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                sourceId = id,
+                kind = "radio",
+            )
+        }
+    }
+
     /**
      * 发现页「听书」分类：蜻蜓的热销榜。
      *

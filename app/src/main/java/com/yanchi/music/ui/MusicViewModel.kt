@@ -55,6 +55,8 @@ import kotlinx.coroutines.withContext
 enum class DiscoverTab(val label: String) {
     /** 原来发现页那一屏（今日推荐卡 + 最近播放），挪进导航条的第一个分类 */
     RECOMMEND("推荐"),
+    /** 上下滑视频流：B 站综合热门为主，抖音同款 id 去重后并入 */
+    VIDEO("视频"),
     MV("MV"),
     BOOK("听书"),
     RADIO("电台"),
@@ -83,6 +85,8 @@ data class UiState(
     /** 队列来自哪张专辑/歌单：播放页和迷你条优先显示它的封面，而不是单曲封面 */
     val queueTitle: String? = null,
     val queueCover: String? = null,
+    /** 当前队列的出处类型：song / audiobook / radio / video。历史页按这个分栏 */
+    val queueKind: String = "song",
     /** 0=顺序播放 1=单曲循环 2=随机播放 */
     val repeatMode: Int = 0,
     val lyrics: List<LyricLine> = emptyList(),
@@ -118,11 +122,26 @@ data class UiState(
     val discoverTab: DiscoverTab = DiscoverTab.RECOMMEND,
     /** 已经为哪个分类拉过首页数据，用来避免来回切 tab 就重打接口 */
     val discoverLoadedFor: DiscoverTab? = null,
+
+    /** 视频栏（上下滑）：B 站热门流，抖音的进来后按 id/标题去重合并 */
+    val discoverVideo: List<MvItem> = emptyList(),
+    val discoverVideoPage: Int = 0,
+
+    /** MV 栏：当前子分类（推荐=音乐区排行榜，其余关键词走站内搜索） */
+    val discoverMvCat: String = "推荐",
     val discoverMv: List<MvItem> = emptyList(),
-    val discoverBooks: List<AlbumHit> = emptyList(),
-    /** 蜻蜓首页按分类切开的推荐块（听书栏的续接内容） */
-    val discoverBookSections: List<Pair<String, List<AlbumHit>>> = emptyList(),
+
+    /** 听书栏：当前子分类（"hot"=热销榜，其余是蜻蜓的真实分类 id） */
+    val discoverBookCat: String = "hot",
+    /** 听书内容按模块分组：{模块标题 -> 频道列表} */
+    val discoverBookModules: List<Pair<String, List<AlbumHit>>> = emptyList(),
+
+    /** 电台栏：主播（荔枝，横向两行）+ 电台列表（蜻蜓，按地区/网络台切） */
     val discoverHosts: List<AlbumHit> = emptyList(),
+    val discoverRadios: List<AlbumHit> = emptyList(),
+    val discoverRadioRegions: List<Pair<String, String>> = emptyList(),
+    val discoverRadioRegion: String = "hot",
+
     val discoverLoading: Boolean = false,
     val discoverRefreshing: Boolean = false,
     val discoverHasMore: Boolean = true,
@@ -185,6 +204,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     private var controller: MediaController? = null
     private var ticker: Job? = null
     private var lyricJob: Job? = null
+
+    /** 从发现页点进某个专辑/电台前，先把它的类型记下来，播放历史按类型分栏 */
+    fun markQueueKind(kind: String) {
+        if (kind.isBlank()) return
+        update { it.copy(queueKind = kind) }
+    }
 
     /** 点专辑进专辑页：不重新走搜索，直接按源拿专辑曲目 */
     fun openAlbum(albumId: String, sourceId: String) {
@@ -305,12 +330,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ===================== 发现页三个分类 =====================
+    // ===================== 发现页：导航条 + 子分类 =====================
 
     /** 切分类：没拉过就拉首页 */
     fun setDiscoverTab(tab: DiscoverTab) {
         if (_state.value.discoverTab == tab && _state.value.discoverLoadedFor == tab) return
-        // 推荐栏的数据在页面自己那边（HotRecommend），ViewModel 不用管
         if (tab == DiscoverTab.RECOMMEND) {
             update { it.copy(discoverTab = tab, discoverLoadedFor = tab) }
             return
@@ -319,29 +343,126 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         loadDiscover(refresh = false)
     }
 
-    /**
-     * 拉当前分类的首页数据。
-     * - MV：B 站音乐区排行榜（97 条一次给完）
-     * - 听书：蜻蜓热销榜 30 条 + 首页按分类的 8 个推荐块
-     * - 电台：荔枝主播流（热门词轮流搜、按 userId 去重）
-     */
-    fun loadDiscover(refresh: Boolean) {
-        val tab = _state.value.discoverTab
+    /** MV 子分类：推荐 = 音乐区排行榜；其余是站内搜索词（652 号结论见 BilibiliSource.MV_CATS） */
+    fun setMvCategory(cat: String) {
+        if (_state.value.discoverMvCat == cat) return
         update {
             it.copy(
-                discoverLoading = !refresh,
-                discoverRefreshing = refresh,
+                discoverMvCat = cat,
+                discoverMv = emptyList(),
+                discoverMvPage = 0,
+                discoverHasMore = true,
+                discoverLoading = true,
                 discoverError = null,
             )
         }
         viewModelScope.launch {
-            when (tab) {
-                DiscoverTab.RECOMMEND -> update {
-                    it.copy(discoverLoading = false, discoverRefreshing = false)
+            val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
+            val list = bili?.let {
+                runCatching {
+                    if (cat == BilibiliSource.MV_RECOMMEND) it.mvFeed(0)
+                    else it.searchMvs(cat, page = 1, limit = 30, appendMvSuffix = false)
+                }.getOrNull()
+            }.orEmpty()
+            update {
+                it.copy(
+                    discoverMv = list,
+                    discoverMvPage = 0,
+                    discoverLoadedFor = DiscoverTab.MV,
+                    discoverHasMore = list.isNotEmpty(),
+                    discoverLoading = false,
+                    discoverRefreshing = false,
+                    discoverError = if (list.isEmpty()) "「$cat」没取到，下拉再试" else null,
+                )
+            }
+            YLog.i("discover", "MV 子分类 $cat -> ${list.size} 条")
+        }
+    }
+
+    /** 听书子分类：hot = 蜻蜓热销榜，其余传真实分类 id（521 小说 / 531 历史 …） */
+    fun setBookCategory(catId: String) {
+        if (_state.value.discoverBookCat == catId) return
+        update {
+            it.copy(
+                discoverBookCat = catId,
+                discoverBookModules = emptyList(),
+                discoverLoading = true,
+                discoverHasMore = false,
+                discoverError = null,
+            )
+        }
+        viewModelScope.launch {
+            val qt = sources.firstOrNull { it.id == "qingting" }
+                as? com.yanchi.music.data.source.qingting.QingtingSource
+            val modules = qt?.let { src ->
+                runCatching {
+                    if (catId == "hot") listOf("热销榜" to src.hotBooks())
+                    else src.categoryContent(catId)
+                }.getOrNull()
+            }.orEmpty()
+            update {
+                it.copy(
+                    discoverBookModules = modules,
+                    discoverLoadedFor = DiscoverTab.BOOK,
+                    discoverLoading = false,
+                    discoverRefreshing = false,
+                    discoverError = if (modules.isEmpty()) "这个分类没取到内容，下拉再试" else null,
+                )
+            }
+            YLog.i("discover", "听书子分类 $catId -> ${modules.size} 组")
+        }
+    }
+
+    /** 电台地区/网络台：hot = 热门电台，其余是 radio/filter 里真实的 regionId */
+    fun setRadioRegion(regionId: String) {
+        if (_state.value.discoverRadioRegion == regionId) return
+        update { it.copy(discoverRadioRegion = regionId, discoverRadios = emptyList(), discoverLoading = true) }
+        viewModelScope.launch {
+            val qt = sources.firstOrNull { it.id == "qingting" }
+                as? com.yanchi.music.data.source.qingting.QingtingSource
+            val list = qt?.let { src ->
+                runCatching {
+                    if (regionId == "hot") src.hotRadio() else src.radioByRegion(regionId)
+                }.getOrNull()
+            }.orEmpty()
+            update { it.copy(discoverRadios = list, discoverLoading = false, discoverRefreshing = false) }
+            YLog.i("discover", "电台 $regionId -> ${list.size} 个")
+        }
+    }
+
+    /** 拉当前分类的首页数据（刷新也走这里，会保留当前子分类） */
+    fun loadDiscover(refresh: Boolean) {
+        val st = _state.value
+        update { it.copy(discoverLoading = !refresh, discoverRefreshing = refresh, discoverError = null) }
+        viewModelScope.launch {
+            when (st.discoverTab) {
+                DiscoverTab.RECOMMEND -> update { it.copy(discoverLoading = false, discoverRefreshing = false) }
+
+                DiscoverTab.VIDEO -> {
+                    val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
+                    val list = bili?.let { runCatching { it.videoFeed(0, size = 20) }.getOrNull() }.orEmpty()
+                    update {
+                        it.copy(
+                            discoverVideo = dedupVideo(list),
+                            discoverVideoPage = 0,
+                            discoverLoadedFor = DiscoverTab.VIDEO,
+                            discoverHasMore = list.isNotEmpty(),
+                            discoverLoading = false,
+                            discoverRefreshing = false,
+                            discoverError = if (list.isEmpty()) "视频流没取到（B 站可能被风控，下拉再试）" else null,
+                        )
+                    }
+                    YLog.i("discover", "视频流首屏 ${list.size} 条")
                 }
+
                 DiscoverTab.MV -> {
                     val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
-                    val list = bili?.let { runCatching { it.mvFeed(0) }.getOrNull() }.orEmpty()
+                    val list = bili?.let {
+                        runCatching {
+                            if (st.discoverMvCat == BilibiliSource.MV_RECOMMEND) it.mvFeed(0)
+                            else it.searchMvs(st.discoverMvCat, page = 1, limit = 30, appendMvSuffix = false)
+                        }.getOrNull()
+                    }.orEmpty()
                     update {
                         it.copy(
                             discoverMv = list,
@@ -350,69 +471,82 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                             discoverHasMore = list.isNotEmpty(),
                             discoverLoading = false,
                             discoverRefreshing = false,
-                            discoverError = if (list.isEmpty()) "B 站音乐区没取到（可能被风控了，下拉再试）" else null,
+                            discoverError = if (list.isEmpty()) "B 站没取到（可能被风控，下拉再试）" else null,
                         )
                     }
-                    YLog.i("discover", "MV 首屏 ${list.size} 条")
+                    YLog.i("discover", "MV ${st.discoverMvCat} 首屏 ${list.size} 条")
                 }
+
                 DiscoverTab.BOOK -> {
                     val qt = sources.firstOrNull { it.id == "qingting" }
                         as? com.yanchi.music.data.source.qingting.QingtingSource
-                    val hot = qt?.let { runCatching { it.hotBooks() }.getOrNull() }.orEmpty()
-                    val sections = qt?.let { runCatching { it.homeSections() }.getOrNull() }.orEmpty()
+                    val modules = qt?.let { src ->
+                        runCatching {
+                            if (st.discoverBookCat == "hot") listOf("热销榜" to src.hotBooks())
+                            else src.categoryContent(st.discoverBookCat)
+                        }.getOrNull()
+                    }.orEmpty()
                     update {
                         it.copy(
-                            discoverBooks = hot,
-                            discoverBookSections = sections,
+                            discoverBookModules = modules,
                             discoverLoadedFor = DiscoverTab.BOOK,
-                            discoverHasMore = false,
                             discoverLoading = false,
                             discoverRefreshing = false,
-                            discoverError = if (hot.isEmpty() && sections.isEmpty()) "蜻蜓的榜单没取到，下拉再试" else null,
+                            discoverError = if (modules.isEmpty()) "蜻蜓这个分类没取到，下拉再试" else null,
                         )
                     }
-                    YLog.i("discover", "听书 热榜 ${hot.size} 条 / 分类 ${sections.size} 组")
+                    YLog.i("discover", "听书 ${st.discoverBookCat} -> ${modules.size} 组")
                 }
+
                 DiscoverTab.RADIO -> {
                     val lz = sources.firstOrNull { it.id == "lizhi" }
                         as? com.yanchi.music.data.source.lizhi.LizhiSource
-                    val list = lz?.let { runCatching { it.hostFeed(0) }.getOrNull() }.orEmpty()
+                    val qt = sources.firstOrNull { it.id == "qingting" }
+                        as? com.yanchi.music.data.source.qingting.QingtingSource
+                    val hosts = lz?.let { runCatching { it.hostFeed(0, limit = 12) }.getOrNull() }.orEmpty()
+                    val regions = qt?.let { runCatching { it.radioRegions() }.getOrNull() }.orEmpty()
+                    val radios = qt?.let { runCatching { it.hotRadio() }.getOrNull() }.orEmpty()
                     update {
                         it.copy(
-                            discoverHosts = list,
-                            discoverHostPage = 0,
+                            discoverHosts = hosts,
+                            discoverRadios = radios,
+                            discoverRadioRegions = regions,
                             discoverLoadedFor = DiscoverTab.RADIO,
-                            discoverHasMore = list.isNotEmpty(),
+                            discoverHasMore = hosts.isNotEmpty(),
                             discoverLoading = false,
                             discoverRefreshing = false,
-                            discoverError = if (list.isEmpty()) "荔枝主播没取到，下拉再试" else null,
+                            discoverError = if (hosts.isEmpty() && radios.isEmpty()) "电台没取到，下拉再试" else null,
                         )
                     }
-                    YLog.i("discover", "电台主播首屏 ${list.size} 个")
+                    YLog.i("discover", "电台：主播 ${hosts.size} / 电台 ${radios.size} / 地区 ${regions.size}")
                 }
             }
         }
     }
 
-    /**
-     * 滑到底继续加载。
-     * MV 用 B 站分区最新续接，主播流换下一批热词；听书是一次性榜单，没有更多。
-     */
+    /** 滑到底继续加载：MV 续页 / 电台换一批主播。听书的分类内容一次给满 200 条，不续 */
     fun loadMoreDiscover() {
         val s = _state.value
         if (s.discoverLoading || s.discoverRefreshing || !s.discoverHasMore) return
-        val tab = s.discoverTab
-        if (tab == DiscoverTab.BOOK) {
-            update { it.copy(discoverHasMore = false) }
-            return
+        when (s.discoverTab) {
+            DiscoverTab.BOOK, DiscoverTab.RECOMMEND, DiscoverTab.MV -> {
+                update { it.copy(discoverHasMore = false) }
+                return
+            }
+            else -> {}
         }
         update { it.copy(discoverLoading = true) }
         viewModelScope.launch {
-            when (tab) {
+            when (s.discoverTab) {
                 DiscoverTab.MV -> {
                     val nextPage = s.discoverMvPage + 1
                     val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
-                    val more = bili?.let { runCatching { it.mvFeed(nextPage) }.getOrNull() }.orEmpty()
+                    val more = bili?.let {
+                        runCatching {
+                            if (s.discoverMvCat == BilibiliSource.MV_RECOMMEND) it.mvFeed(nextPage)
+                            else it.searchMvs(s.discoverMvCat, page = nextPage + 1, limit = 30, appendMvSuffix = false)
+                        }.getOrNull()
+                    }.orEmpty()
                     val fresh = more.filter { m -> s.discoverMv.none { it.id == m.id } }
                     update {
                         it.copy(
@@ -422,13 +556,30 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                             discoverLoading = false,
                         )
                     }
-                    YLog.i("discover", "MV 第 $nextPage 页 +${fresh.size}（原名 ${more.size}）")
+                    YLog.i("discover", "MV ${s.discoverMvCat} 第 $nextPage 页 +${fresh.size}（原名 ${more.size}）")
                 }
+
+                DiscoverTab.VIDEO -> {
+                    val nextPage = s.discoverVideoPage + 1
+                    val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
+                    val more = bili?.let { runCatching { it.videoFeed(nextPage, size = 20) }.getOrNull() }.orEmpty()
+                    update {
+                        val merged = dedupVideo(it.discoverVideo + more)
+                        it.copy(
+                            discoverVideo = merged,
+                            discoverVideoPage = nextPage,
+                            discoverHasMore = merged.size > it.discoverVideo.size,
+                            discoverLoading = false,
+                        )
+                    }
+                    YLog.i("discover", "视频流第 $nextPage 页 +${more.size}")
+                }
+
                 DiscoverTab.RADIO -> {
                     val nextPage = s.discoverHostPage + 1
                     val lz = sources.firstOrNull { it.id == "lizhi" }
                         as? com.yanchi.music.data.source.lizhi.LizhiSource
-                    val more = lz?.let { runCatching { it.hostFeed(nextPage) }.getOrNull() }.orEmpty()
+                    val more = lz?.let { runCatching { it.hostFeed(nextPage, limit = 12) }.getOrNull() }.orEmpty()
                     val fresh = more.filter { h -> s.discoverHosts.none { it.id == h.id } }
                     update {
                         it.copy(
@@ -438,10 +589,23 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                             discoverLoading = false,
                         )
                     }
-                    YLog.i("discover", "主播流第 $nextPage 批 +${fresh.size}（原名 ${more.size}）")
+                    YLog.i("discover", "主播第 $nextPage 批 +${fresh.size}")
                 }
+
                 else -> {}
             }
+        }
+    }
+
+    /** 视频流去重：同一个视频（id 相同）或同作者同标题，都只留一条 */
+    private fun dedupVideo(list: List<MvItem>): List<MvItem> {
+        val seenId = HashSet<String>()
+        val seenTitle = HashSet<String>()
+        return list.filter { m ->
+            val t = (m.title.trim() + "|" + m.author.trim()).lowercase()
+            if (!seenId.add(m.id)) return@filter false
+            if (!seenTitle.add(t)) return@filter false
+            true
         }
     }
 
@@ -749,6 +913,14 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 搜索结果即播放队列，点哪首从哪首开始，上一首/下一首在队列内走 */
     fun play(song: Song) {
+        // 从搜索/榜单点播时按源补一个类型，蜻蜓这种既听书又电台的保持当前上下文
+        val kind = when (song.sourceId) {
+            "lrts", "ximalaya" -> "audiobook"
+            "lizhi" -> "radio"
+            "bilibili", "douyin" -> "video"
+            else -> _state.value.queueKind
+        }
+        update { it.copy(queueKind = kind) }
         val list = _state.value.results.takeIf { it.isNotEmpty() } ?: listOf(song)
         val idx = list.indexOfFirst { it.id == song.id }.takeIf { it >= 0 } ?: 0
         // 从搜索结果点播就不再是「某张专辑在播」，封面回到单曲自己

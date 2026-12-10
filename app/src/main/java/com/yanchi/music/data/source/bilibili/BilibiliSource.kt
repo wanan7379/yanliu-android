@@ -148,13 +148,20 @@ class BilibiliSource : MusicSource {
      *
      * 实测 2026-12-10：带 buvid3 才能过 412 风控；结果里 title 带 <em> 高亮标签、pic 是 // 开头。
      */
-    suspend fun searchMvs(keyword: String, limit: Int = 12): List<MvItem> =
+    suspend fun searchMvs(
+        keyword: String,
+        page: Int = 1,
+        limit: Int = 12,
+        /** 发现页的子分类自己就是关键词（"翻唱"/"演奏"），不需要再补 "MV" */
+        appendMvSuffix: Boolean = true,
+    ): List<MvItem> =
         withContext(Dispatchers.IO) {
             val url = "https://api.bilibili.com/x/web-interface/search/type"
                 .toHttpUrl().newBuilder()
                 .addQueryParameter("search_type", "video")
-                .addQueryParameter("keyword", "$keyword MV")
-                .addQueryParameter("page", "1")
+                .addQueryParameter("keyword", if (appendMvSuffix) "$keyword MV" else keyword)
+                .addQueryParameter("page", page.toString())
+                .addQueryParameter("page_size", limit.toString())
                 .build()
             val req = Request.Builder().url(url).get().apply {
                 searchHeaders().forEach { (k, v) -> header(k, v) }
@@ -211,6 +218,39 @@ class BilibiliSource : MusicSource {
             if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@withContext emptyList()
             val data = root["data"]?.jsonObject ?: return@withContext emptyList()
             val arr = (data["list"] as? JsonArray) ?: (data["archives"] as? JsonArray) ?: return@withContext emptyList()
+            arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
+                val bvid = o["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val seconds = o["duration"]?.jsonPrimitive?.intOrNull ?: 0
+                MvItem(
+                    id = bvid,
+                    title = cleanTitle(o["title"]?.jsonPrimitive?.contentOrNull.orEmpty()),
+                    author = (o["owner"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    coverUrl = o["pic"]?.jsonPrimitive?.contentOrNull,
+                    durationMs = seconds.toLong() * 1000,
+                    playCount = ((o["stat"] as? JsonObject)?.get("view")?.jsonPrimitive?.longOrNull) ?: 0L,
+                    sourceId = id,
+                )
+            }
+        }
+    }
+
+    /**
+     * 视频流（发现页「视频」栏，上下滑那种）用的综合热门。
+     *
+     * 实测用的 `x/web-interface/popular?ps=&pn=`，返回 data.list（bvid/title/owner/pic/duration/stat.view），
+     * 和 mvFeed 的字段一致，所以共用一套解析。pn 从 1 开始，返回空即到底。
+     */
+    suspend fun videoFeed(page: Int, size: Int = 20): List<MvItem> = withContext(Dispatchers.IO) {
+        val url = "https://api.bilibili.com/x/web-interface/popular?ps=$size&pn=${page + 1}"
+        val req = Request.Builder().url(url).get().apply {
+            searchHeaders().forEach { (k, v) -> header(k, v) }
+        }.build()
+        Http.rawClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@withContext emptyList()
+            val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
+                .getOrNull() ?: return@withContext emptyList()
+            if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@withContext emptyList()
+            val arr = (root["data"]?.jsonObject?.get("list") as? JsonArray) ?: return@withContext emptyList()
             arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
                 val bvid = o["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                 val seconds = o["duration"]?.jsonPrimitive?.intOrNull ?: 0
@@ -365,5 +405,16 @@ class BilibiliSource : MusicSource {
     companion object {
         private const val UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+
+        /**
+         * 发现页 MV 的子分类。
+         *
+         * 实测 2026-12-10：B 站的子分区（原创音乐 28 / 翻唱 31 / 演奏 59 …）在新接口里已经废了 ——
+         * `ranking/v2?rid=28` 全回 -400，`newlist?rid=28` archives 为空，`ranking/region?rid=28` 只有 4 个空 section。
+         * 稳定出数据的只有主分区 rid=3（音乐区排行榜 97 条）。
+         * 所以除「推荐」外，子分类都走站内搜索（search/type，词就是分类名），这条实测可用且能翻页。
+         */
+        val MV_CATS = listOf("推荐", "MV", "翻唱", "演奏", "说唱", "电音", "舞蹈", "现场")
+        const val MV_RECOMMEND = "推荐"
     }
 }
