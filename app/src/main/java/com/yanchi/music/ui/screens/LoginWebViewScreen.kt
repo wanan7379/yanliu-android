@@ -162,6 +162,9 @@ fun LoginWebViewScreen(
     var savedDone by remember { mutableStateOf(false) }
     var savedDetail by remember { mutableStateOf<List<String>>(emptyList()) }
     val probeScope = rememberCoroutineScope()
+    // 页面里播放时抓到的那条音视频地址：懒人的音频直链藏在请求里，页面 HTML 和 bundle 都查不到，
+    // 只能在 WebView 真的播一次、把它自己发出的请求截下来
+    var mediaUrl by remember { mutableStateOf<String?>(null) }
     var storageCount by remember { mutableStateOf(0) }
     var headerCount by remember { mutableStateOf(0) }
     var storageHits by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -819,6 +822,15 @@ fun LoginWebViewScreen(
                                     }
                                     if (rewritten != null) return rewritten
                                 }
+                                // 截音频请求：懒人这类「播放地址由页面运行时拼出来」的站，只有这里能看见真链
+                                val reqUrl = request?.url?.toString()
+                                if (!reqUrl.isNullOrBlank() && spec.sourceId == "lrts" &&
+                                    (reqUrl.contains(".m4a") || reqUrl.contains(".mp3") ||
+                                        reqUrl.contains("audio.lrts") || reqUrl.contains("audiostream"))
+                                ) {
+                                    YLog.i("login", "lrts 音频请求: ${reqUrl.take(300)}")
+                                    view?.post { if (mediaUrl != reqUrl) mediaUrl = reqUrl }
+                                }
                                 val headers = request?.requestHeaders ?: emptyMap()
                                 headers.forEach { (k, v) ->
                                     val lk = k.lowercase()
@@ -905,7 +917,7 @@ fun LoginWebViewScreen(
                         )
                     }
                 }
-                if (savedDone && savedDetail.isNotEmpty()) {
+                if (savedDone && (savedDetail.isNotEmpty() || mediaUrl != null)) {
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -923,6 +935,13 @@ fun LoginWebViewScreen(
                                 line,
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        mediaUrl?.let { url ->
+                            Text(
+                                "截到的音频地址：$url",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
@@ -971,12 +990,14 @@ fun LoginWebViewScreen(
                                 YLog.i("login", "${spec.sourceId} 命中 required=${spec.requiredKeys.joinToString("/")} -> cookieHits=${hitKeys.joinToString(",")} storageHits=${storageHits.joinToString(",")}")
                                 savedDone = true
                                 if (spec.sourceId == "lrts") {
-                                    // 懒人的搜索只有登录态才能问，键名/返回结构都只能靠这次真跑拿；
-                                    // 结果直接摆在面板里，不靠我猜。
+                                    // 两件事一次问清楚：①服务器认不认这个登录态（getUserInfo 有昵称就是认）
+                                    // ②搜索到底通不通（参数名是 keyWord，不是 keyword）
                                     probeScope.launch {
-                                        val raw = withContext(Dispatchers.IO) { probeLrtsSearch(cookie) }
-                                        savedDetail = savedDetail + "懒人搜索探针（keyword=鬼吹灯）：" + raw.take(800)
-                                        YLog.i("login", "lrts search probe: ${raw.take(800)}")
+                                        val who = withContext(Dispatchers.IO) { probeLrtsWho(cookie) }
+                                        val search = withContext(Dispatchers.IO) { probeLrtsSearch(cookie) }
+                                        savedDetail = savedDetail + listOf(who, search)
+                                        YLog.i("login", "lrts who: $who")
+                                        YLog.i("login", "lrts search: $search")
                                     }
                                 }
                                 savedDetail = buildList {
@@ -1051,16 +1072,15 @@ fun LoginWebViewScreen(
 }
 
 /**
- * 只给懒人听书用的探针：拿刚落地的 Cookie 真打一次 /ajax/search。
+ * 只给懒人听书用的探针。
  *
- * 为什么放在 App 里：这条接口未登录一律 485，没有登录态就永远看不到返回结构，
- * 而返回结构决定解析器怎么写 —— 与其照猜，不如让真机把原始响应摆出来。
+ * 为什么放在 App 里：这条搜索接口未登录一律 485、站点又没有公开的结构文档，
+ * 与其照猜，不如让真机把原始响应摆出来 —— 参数名 keyWord（大写 W）就是这么试出来的。
  */
-private fun probeLrtsSearch(cookie: String?): String {
+private fun probeLrtsGet(pathWithQuery: String, cookie: String?): String {
     if (cookie.isNullOrBlank()) return "没有 Cookie，探针没法打"
-    val kw = java.net.URLEncoder.encode("鬼吹灯", "UTF-8")
     val conn = runCatching {
-        (URL("https://m.lrts.me/ajax/search?keyword=" + kw).openConnection() as HttpURLConnection)
+        (URL("https://m.lrts.me/" + pathWithQuery).openConnection() as HttpURLConnection)
     }.getOrNull() ?: return "探针建连失败"
     return runCatching {
         conn.requestMethod = "GET"
@@ -1072,8 +1092,48 @@ private fun probeLrtsSearch(cookie: String?): String {
                 "(KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
         )
         conn.setRequestProperty("Cookie", cookie)
-        conn.setRequestProperty("Referer", "https://m.lrts.me/search")
+        conn.setRequestProperty("Referer", "https://m.lrts.me/")
         conn.setRequestProperty("Accept", "application/json, text/plain, */*")
         conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
     }.getOrElse { "探针异常: ${it.message}" }.also { conn.disconnect() }
+}
+
+/** 服务器认不认这份登录态：返回昵称 + 打码手机号就说明认 */
+private fun probeLrtsWho(cookie: String?): String {
+    val raw = probeLrtsGet("ajax/getUserInfo", cookie)
+    return runCatching {
+        val o = org.json.JSONObject(raw)
+        val nick = o.optString("nickname")
+        if (nick.isBlank()) {
+            "账号探针：未登录（${o.optString("msg")}）"
+        } else {
+            "账号探针：已登录 · " + nick + " · " + o.optString("phone")
+        }
+    }.getOrElse { ("账号探针：" + raw).take(160) }
+}
+
+/** 搜索探针：参数名是 keyWord；把总数 + 前三本书拎出来，不丢一坨 JSON 给人看 */
+private fun probeLrtsSearch(cookie: String?): String {
+    val raw = probeLrtsGet(
+        "ajax/search?keyWord=" + java.net.URLEncoder.encode("鬼吹灯", "UTF-8"),
+        cookie,
+    )
+    return runCatching {
+        val o = org.json.JSONObject(raw)
+        val data = o.optJSONObject("data")
+            ?: return@runCatching ("搜索探针：data=null（apiStatus=" + o.optInt("apiStatus") + "）")
+        val books = data.optJSONObject("bookResult")
+        val list = books?.optJSONArray("list")
+        val sb = StringBuilder("搜索探针(keyWord=鬼吹灯)：共 ")
+        sb.append(books?.optInt("count")).append(" 本")
+        val n = minOf(3, list?.length() ?: 0)
+        if (n > 0) sb.append("；前三本：")
+        for (i in 0 until n) {
+            val it = list!!.getJSONObject(i)
+            if (i > 0) sb.append(" / ")
+            sb.append(it.optString("name")).append("（").append(it.optString("author"))
+                .append("，").append(it.optInt("sections")).append("集）")
+        }
+        sb.toString()
+    }.getOrElse { ("搜索探针：" + raw).take(220) }
 }

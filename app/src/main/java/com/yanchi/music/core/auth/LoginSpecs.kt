@@ -71,8 +71,9 @@ object LoginSpecs {
             // 0.13.28 真机登录后落地的真实键名：Cookie 273 字符 3 个键 —— TDC_itoken / token / token.sig
             // 判登录只认 token + token.sig（TDC_itoken 是腾讯验证码的 itoken，游客态也可能有）
             requiredKeys = listOf("token", "token.sig"),
-            note = "账号先登、解析器后接。/ajax/search 未登录一律 485「你好，需要登录才能继续使用此功能」。" +
-                "登录后 Cookie 是 TDC_itoken / token / token.sig 三键；保存时会自动拿它试一次真实搜索，返回结构直接显示在下面",
+            note = "账号先登、解析器后接。/ajax/search 未登录一律 485「你好，需要登录才能继续使用此功能」；" +
+                "搜索参数名是 keyWord（大写 W），实测登录后能返回书名/作者/集数。" +
+                "这个入口打开的就是登录页，不代表掉线 —— 点保存后看「账号探针」那行，有昵称就是真登录",
             standalone = true,
             optional = true,
         ),
