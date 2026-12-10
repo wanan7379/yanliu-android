@@ -361,6 +361,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     mvVariants = stream.variants,
                     mvHeaders = stream.headers,
                     mvLoading = false,
+                    // 顺便塞回视频流缓存，滑回去不用再解析
+                    videoStreams = if (it.videoStreams.containsKey(mv.id)) it.videoStreams
+                    else (it.videoStreams + (mv.id to stream)).let { m ->
+                        if (m.size <= 60) m else m.entries.drop(m.size - 60).associate { e -> e.key to e.value }
+                    },
                 )
             }
             YLog.i("mv", "MV 直链就绪: ${mv.title} (${mv.id})")
@@ -394,11 +399,18 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             } else {
-                val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
-                bili?.let { src ->
-                    runCatching { src.mvStream(mv.id) }.getOrElse {
-                        YLog.w("mv", "MV 解析失败 ${mv.title}: ${it.message}")
-                        null
+                // 视频流里已经备好的直链直接用，点进全屏就不用再等一次 playurl
+                val hit = if (resign) null else _state.value.videoStreams[mv.id]
+                if (hit != null) {
+                    YLog.i("mv", "复用视频流直链: ${mv.title} (${hit.label})")
+                    hit
+                } else {
+                    val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
+                    bili?.let { src ->
+                        runCatching { src.mvStream(mv.id) }.getOrElse {
+                            YLog.w("mv", "MV 解析失败 ${mv.title}: ${it.message}")
+                            null
+                        }
                     }
                 }
             }
