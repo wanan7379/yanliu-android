@@ -104,11 +104,11 @@ fun DiscoverScreen(
     tabLoading: Boolean = false,
     tabHasMore: Boolean = true,
     tabError: String? = null,
+    onLoadMore: () -> Unit = {},
     onTab: (DiscoverTab) -> Unit = {},
     onMvCat: (String) -> Unit = {},
     onBookCat: (String) -> Unit = {},
     onRadioRegion: (String) -> Unit = {},
-    onLoadMore: () -> Unit = {},
     onOpenMv: (MvItem) -> Unit = {},
     onOpenAlbum: (AlbumHit) -> Unit = {},
 ) {
@@ -163,7 +163,7 @@ fun DiscoverScreen(
             info.totalItemsCount > 0 && last >= info.totalItemsCount - 3
         }
     }
-    LaunchedEffect(nearBottom) { if (nearBottom && tab != DiscoverTab.VIDEO) onLoadMore() }
+    LaunchedEffect(nearBottom) { if (nearBottom) onLoadMore() }
     val showToTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 4 } }
 
     Column(
@@ -226,16 +226,7 @@ fun DiscoverScreen(
         Spacer(Modifier.height(10.dp))
 
         Box(Modifier.fillMaxSize()) {
-            if (tab == DiscoverTab.VIDEO) {
-                VideoFeed(
-                    video = video,
-                    loading = tabLoading,
-                    error = tabError,
-                    onOpen = onOpenMv,
-                    onLoadMore = onLoadMore,
-                )
-            } else {
-                PullToRefreshBox(
+                            PullToRefreshBox(
                     isRefreshing = refreshing,
                     onRefresh = {
                         refreshing = true
@@ -271,7 +262,7 @@ fun DiscoverScreen(
                         }
 
                         when (tab) {
-                            DiscoverTab.RECOMMEND, DiscoverTab.VIDEO -> Unit
+                            DiscoverTab.RECOMMEND -> Unit
 
                             DiscoverTab.MV -> {
                                 item(key = "mv:cats") {
@@ -448,9 +439,9 @@ fun DiscoverScreen(
                         }
                     }
                 }
-            }
+            
 
-            if (showToTop && tab != DiscoverTab.VIDEO) {
+            if (showToTop) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -473,104 +464,6 @@ fun DiscoverScreen(
     }
 }
 
-/**
- * 上下滑的视频流。每屏一大张封面 + 标题/作者/播放量，滑到倒数第二条自动续页。
- * 现在数据是 B 站综合热门；抖音那一路的签名得在页面里现算，接口补上后在这里按 id 去重合并。
- */
-@Composable
-private fun VideoFeed(
-    video: List<MvItem>,
-    loading: Boolean,
-    error: String?,
-    onOpen: (MvItem) -> Unit,
-    onLoadMore: () -> Unit,
-) {
-    if (video.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (loading) {
-                CircularProgressIndicator(color = Palette.Amber, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
-            } else {
-                Text(
-                    error ?: "视频流还没取到，下拉再试",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        return
-    }
-    val pagerState = rememberPagerState(pageCount = { video.size })
-    LaunchedEffect(pagerState.currentPage, video.size) {
-        if (pagerState.currentPage >= video.size - 2) onLoadMore()
-    }
-    VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { index ->
-        val item = video[index]
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(vertical = 4.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color.Black)
-                .clickable { onOpen(item) },
-        ) {
-            AsyncImage(
-                model = item.coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.12f), Color.Transparent, Color.Black.copy(alpha = 0.86f))
-                    )
-                )
-            )
-            Text(
-                text = item.author.ifBlank { "B 站" },
-                fontSize = 10.sp,
-                color = Color.White,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(14.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
-            )
-            if (item.paid) {
-                PaidBadge(modifier = Modifier.align(Alignment.TopEnd).padding(14.dp))
-            }
-            Column(Modifier.align(Alignment.BottomStart).padding(16.dp).fillMaxWidth(0.8f)) {
-                Text(
-                    text = item.title,
-                    fontSize = 16.sp,
-                    lineHeight = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "${formatCount(item.playCount)} 播放 · ${formatMvDuration(item.durationMs)}",
-                    fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.66f),
-                )
-            }
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 18.dp)
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(Palette.Amber.copy(alpha = 0.9f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(26.dp))
-            }
-        }
-    }
-}
 
 /** 一横排可点选的分类 chips */
 @Composable

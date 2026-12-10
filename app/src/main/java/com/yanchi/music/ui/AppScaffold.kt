@@ -25,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -55,6 +56,7 @@ import com.yanchi.music.ui.screens.ArtistScreen
 import com.yanchi.music.ui.screens.SearchScreen
 import com.yanchi.music.ui.screens.SettingsScreen
 import com.yanchi.music.ui.screens.SourcesScreen
+import com.yanchi.music.ui.screens.VideoScreen
 
 /**
  * 覆盖层页面。页面之间的关系只有一条：越靠后进入的越在上面。
@@ -100,6 +102,8 @@ fun AppScaffold(
     onLoadMore: () -> Unit = {},
     onMvMode: (Boolean) -> Unit = {},
     onVideoMode: (Boolean) -> Unit = {},
+    onLoadVideo: () -> Unit = {},
+    onLoadMoreVideo: () -> Unit = {},
     onOpenMv: (com.yanchi.music.data.model.MvItem) -> Unit = {},
     /** 关掉 MV 视频页 */
     onCloseMv: () -> Unit = {},
@@ -233,7 +237,8 @@ fun AppScaffold(
             },
             modifier = Modifier
                 .size(androidx.compose.ui.unit.Dp(1f))
-                .offset(x = androidx.compose.ui.unit.Dp(-80f), y = androidx.compose.ui.unit.Dp(-80f)),
+                .graphicsLayer { alpha = 0f }
+                .offset(x = androidx.compose.ui.unit.Dp(-2000f), y = androidx.compose.ui.unit.Dp(-2000f)),
         )
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -299,6 +304,19 @@ fun AppScaffold(
                         },
                     )
 
+                    tab == AppTab.Video -> VideoScreen(
+                        video = state.discoverVideo,
+                        loading = state.discoverLoading,
+                        error = state.discoverError,
+                        onOpen = { mv ->
+                            com.yanchi.music.data.local.MvHistory.add(context, mv)
+                            mvHistory = com.yanchi.music.data.local.MvHistory.list(context)
+                            onOpenMv(mv)
+                        },
+                        onLoad = { if (state.discoverVideo.isEmpty()) onLoadVideo() },
+                        onLoadMore = onLoadMoreVideo,
+                    )
+
                     tab == AppTab.Discover -> DiscoverScreen(
                         history = history,
                         onOpenSearch = {
@@ -313,7 +331,6 @@ fun AppScaffold(
                         },
                         onPlay = onPlay,
                         tab = state.discoverTab,
-                        video = state.discoverVideo,
                         mv = state.discoverMv,
                         mvCat = state.discoverMvCat,
                         mvCats = com.yanchi.music.data.source.bilibili.BilibiliSource.MV_CATS,
@@ -394,7 +411,8 @@ fun AppScaffold(
             val showMiniPlayer = current != null &&
                 !(tab == AppTab.Music && !searchOpen) &&
                 !(tab == AppTab.Discover && !searchOpen) &&
-                !(tab == AppTab.Mine && !searchOpen)
+                !(tab == AppTab.Mine && !searchOpen) &&
+                !(tab == AppTab.Video && !searchOpen)
             // 搜索页也留一条迷你播放条：以前搜索态下没有进播放页的路，点了歌只能听不能看
             if (showMiniPlayer) {
                 MiniPlayer(

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
@@ -35,6 +36,8 @@ import androidx.compose.ui.unit.dp
 /** 底部导航只留图标：选中态给主色底 + 实心图标，未选中灰色 */
 enum class AppTab(val label: String, val icon: ImageVector) {
     Discover("发现", Icons.Rounded.Explore),
+    /** 视频流单独一栏：以前塞在发现页导航条里，点进去还得先切分类，不如直接给个入口 */
+    Video("视频", Icons.Rounded.SmartDisplay),
     Music("音乐", Icons.Rounded.LibraryMusic),
     Mine("我的", Icons.Rounded.Person),
 }

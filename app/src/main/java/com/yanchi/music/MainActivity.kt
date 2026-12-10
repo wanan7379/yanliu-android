@@ -113,6 +113,8 @@ class MainActivity : ComponentActivity() {
                     onRadioMode = vm::setRadioMode,
                     onMvMode = vm::setMvMode,
                     onVideoMode = vm::setVideoMode,
+                    onLoadVideo = { vm.loadVideo(false) },
+                    onLoadMoreVideo = { vm.loadMoreVideo() },
                     onOpenMv = vm::openMv,
                     onCloseMv = vm::closeMv,
         onDiscoverTab = vm::setDiscoverTab,

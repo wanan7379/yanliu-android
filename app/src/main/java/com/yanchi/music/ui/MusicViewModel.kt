@@ -55,8 +55,6 @@ import kotlinx.coroutines.withContext
 enum class DiscoverTab(val label: String) {
     /** 原来发现页那一屏（今日推荐卡 + 最近播放），挪进导航条的第一个分类 */
     RECOMMEND("推荐"),
-    /** 上下滑视频流：B 站综合热门为主，抖音同款 id 去重后并入 */
-    VIDEO("视频"),
     MV("MV"),
     BOOK("听书"),
     RADIO("电台"),
@@ -471,6 +469,66 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 底部导航「视频」这一栏的数据：B 站综合热门先出，抖音那一路在页面里现签 fetch 后并入。
+     * 抖音慢，所以不挡 B 站先渲染；拿不到就只是在日志里记一笔。
+     */
+    fun loadVideo(refresh: Boolean = false) {
+        update { it.copy(discoverLoading = !refresh, discoverRefreshing = refresh, discoverError = null) }
+        viewModelScope.launch {
+            val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
+            val list = bili?.let { runCatching { it.videoFeed(0, size = 20) }.getOrNull() }.orEmpty()
+            update {
+                it.copy(
+                    discoverVideo = dedupVideo(list),
+                    discoverVideoPage = 0,
+                    discoverHasMore = list.isNotEmpty(),
+                    discoverLoading = false,
+                    discoverRefreshing = false,
+                    discoverError = if (list.isEmpty()) "视频流没取到（B 站可能被风控，下拉再试）" else null,
+                )
+            }
+            YLog.i("discover", "视频流首屏 B站 ${list.size} 条")
+
+            val dyRaw = com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20)
+            if (dyRaw != null) {
+                val r = com.yanchi.music.data.source.douyin.DouyinFeed.parse(dyRaw)
+                r.playUrls.forEach { (k, v) -> douyinPlays[k] = v }
+                update {
+                    it.copy(
+                        discoverVideo = dedupVideo(it.discoverVideo + r.items),
+                        discoverHasMore = it.discoverVideo.isNotEmpty(),
+                    )
+                }
+                YLog.i("discover", "抖音并入 ${r.items.size} 条")
+            } else {
+                YLog.w("discover", "抖音 feed 没拿到（WebView 现签失败或没登录）")
+            }
+        }
+    }
+
+    /** 视频流滑到倒数第二条时续页（只有 B 站那一路有翻页） */
+    fun loadMoreVideo() {
+        val s = _state.value
+        if (s.discoverLoading || s.discoverRefreshing || !s.discoverHasMore) return
+        update { it.copy(discoverLoading = true) }
+        viewModelScope.launch {
+            val nextPage = s.discoverVideoPage + 1
+            val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
+            val more = bili?.let { runCatching { it.videoFeed(nextPage, size = 20) }.getOrNull() }.orEmpty()
+            update {
+                val merged = dedupVideo(it.discoverVideo + more)
+                it.copy(
+                    discoverVideo = merged,
+                    discoverVideoPage = nextPage,
+                    discoverHasMore = merged.size > it.discoverVideo.size,
+                    discoverLoading = false,
+                )
+            }
+            YLog.i("discover", "视频流第 $nextPage 页 +${more.size}")
+        }
+    }
+
     /** 拉当前分类的首页数据（刷新也走这里，会保留当前子分类） */
     fun loadDiscover(refresh: Boolean) {
         val st = _state.value
@@ -478,39 +536,6 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             when (st.discoverTab) {
                 DiscoverTab.RECOMMEND -> update { it.copy(discoverLoading = false, discoverRefreshing = false) }
-
-                DiscoverTab.VIDEO -> {
-                    val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
-                    val list = bili?.let { runCatching { it.videoFeed(0, size = 20) }.getOrNull() }.orEmpty()
-                    update {
-                        it.copy(
-                            discoverVideo = dedupVideo(list),
-                            discoverVideoPage = 0,
-                            discoverLoadedFor = DiscoverTab.VIDEO,
-                            discoverHasMore = list.isNotEmpty(),
-                            discoverLoading = false,
-                            discoverRefreshing = false,
-                            discoverError = if (list.isEmpty()) "视频流没取到（B 站可能被风控，下拉再试）" else null,
-                        )
-                    }
-                    YLog.i("discover", "视频流首屏 B站 ${list.size} 条")
-
-                    // 抖音那一路：页面里现签 fetch 推荐流，慢一点，所以不挡 B 站先出来
-                    val dyRaw = com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20)
-                    if (dyRaw != null) {
-                        val r = com.yanchi.music.data.source.douyin.DouyinFeed.parse(dyRaw)
-                        r.playUrls.forEach { (k, v) -> douyinPlays[k] = v }
-                        update {
-                            it.copy(
-                                discoverVideo = dedupVideo(it.discoverVideo + r.items),
-                                discoverHasMore = it.discoverVideo.isNotEmpty(),
-                            )
-                        }
-                        YLog.i("discover", "抖音并入 ${r.items.size} 条")
-                    } else {
-                        YLog.w("discover", "抖音 feed 没拿到（WebView 现签失败或没登录）")
-                    }
-                }
 
                 DiscoverTab.MV -> {
                     val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
@@ -614,22 +639,6 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                     YLog.i("discover", "MV ${s.discoverMvCat} 第 $nextPage 页 +${fresh.size}（原名 ${more.size}）")
-                }
-
-                DiscoverTab.VIDEO -> {
-                    val nextPage = s.discoverVideoPage + 1
-                    val bili = sources.firstOrNull { it.id == "bilibili" } as? BilibiliSource
-                    val more = bili?.let { runCatching { it.videoFeed(nextPage, size = 20) }.getOrNull() }.orEmpty()
-                    update {
-                        val merged = dedupVideo(it.discoverVideo + more)
-                        it.copy(
-                            discoverVideo = merged,
-                            discoverVideoPage = nextPage,
-                            discoverHasMore = merged.size > it.discoverVideo.size,
-                            discoverLoading = false,
-                        )
-                    }
-                    YLog.i("discover", "视频流第 $nextPage 页 +${more.size}")
                 }
 
                 DiscoverTab.RADIO -> {

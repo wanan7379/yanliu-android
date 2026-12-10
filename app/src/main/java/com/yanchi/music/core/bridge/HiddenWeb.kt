@@ -49,7 +49,15 @@ object HiddenWeb {
 
     fun bind(box: FrameLayout) {
         container = box
-        if (!ready.isCompleted) ready.complete(Unit)
+        if (!ready.isCompleted) {
+            ready.complete(Unit)
+            runCatching {
+                val ua = WebSettings.getDefaultUserAgent(box.context)
+                // WebView 的 UA 里 "Version/4.0" 是固定标识，真版本在 Chrome/ 后面
+                val ver = Regex("Chrome/([0-9.]+)").find(ua)?.groupValues?.get(1) ?: "?"
+                YLog.i("web", "系统 WebView 版本 $ver")
+            }
+        }
     }
 
     fun isReady(): Boolean = ready.isCompleted
@@ -58,6 +66,10 @@ object HiddenWeb {
         ready.await()
         return container ?: error("HiddenWeb 容器还没挂上")
     }
+
+    /** 当前任务因 renderer 崩溃提前失败时，由回调置位 */
+    @Volatile
+    private var goneHook: (() -> Unit)? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun makeWeb(ctx: Context, ua: String): WebView {
@@ -107,6 +119,16 @@ object HiddenWeb {
                 val web = makeWeb(ctx, UA_ANDROID)
                 var done = false
                 web.webViewClient = object : WebViewClient() {
+                    override fun onRenderProcessGone(
+                        view: WebView,
+                        detail: android.webkit.RenderProcessGoneDetail,
+                    ): Boolean {
+                        YLog.w("web", "WebView renderer 崩了 didCrash=${detail.didCrash()}（版本太老或页面太重）")
+                        if (!done && cont.isActive) { done = true; cont.resume(null) }
+                        cleanup(view)
+                        return true
+                    }
+
                     override fun shouldInterceptRequest(
                         view: WebView,
                         request: WebResourceRequest,
@@ -168,13 +190,33 @@ object HiddenWeb {
     suspend fun douyinFeedJson(count: Int = 20): String? = withContext(Dispatchers.Main) {
         val box = host()
         val ctx = box.context.applicationContext
-        withTimeoutOrNull(40_000) {
+        withTimeoutOrNull(70_000) {
             suspendCancellableCoroutine<String?> { cont ->
                 val web = makeWeb(ctx, UA_DESKTOP)
                 var done = false
+                goneHook = {
+                    if (!done && cont.isActive) { done = true; cont.resume(null) }
+                }
                 web.webViewClient = object : WebViewClient() {
+                    override fun onRenderProcessGone(
+                        view: WebView,
+                        detail: android.webkit.RenderProcessGoneDetail,
+                    ): Boolean {
+                        YLog.w("web", "WebView renderer 崩了 didCrash=${detail.didCrash()}（版本太老或页面太重）")
+                        if (!done && cont.isActive) { done = true; cont.resume(null) }
+                        cleanup(view)
+                        return true
+                    }
+
+                    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                        YLog.i("douyin", "打开 $url")
+                    }
+                    override fun onReceivedError(view: WebView, code: Int, desc: String, failingUrl: String) {
+                        YLog.w("douyin", "加载失败 $code $desc $failingUrl")
+                    }
                     override fun onPageFinished(view: WebView, url: String) {
                         if (done) return
+                        YLog.i("douyin", "页面完成 $url，5s 后注入 fetch")
                         main.postDelayed({
                             val js = """
                                 window.__yt_feed = null;
@@ -184,12 +226,15 @@ object HiddenWeb {
                                       '&browser_name=Chrome&browser_version=134.0.0.0&count=$count&fresh_type=4',
                                       {credentials:'include'})
                                   .then(function(r){ return r.text(); })
-                                  .then(function(t){ window.__yt_feed = t; })
+                                  .then(function(t){
+                                      if (!t || t.length < 200) { window.__yt_feed = 'ERR:short ' + t; return; }
+                                      window.__yt_feed = t;
+                                  })
                                   .catch(function(e){ window.__yt_feed = 'ERR:' + e; });
                                 'started';
                             """.trimIndent()
-                            view.evaluateJavascript(js, null)
-                        }, 4000)
+                            view.evaluateJavascript(js) { r -> YLog.i("douyin", "注入结果 $r") }
+                        }, 5000)
                     }
                 }
                 cont.invokeOnCancellation { cleanup(web) }
@@ -212,15 +257,17 @@ object HiddenWeb {
                             val s = runCatching {
                                 org.json.JSONTokener(raw ?: "null").nextValue() as? String
                             }.getOrNull()
-                            if (!s.isNullOrBlank() && s != "null" && s.length > 5000) {
+                            if (!s.isNullOrBlank() && s.startsWith("ERR:")) {
+                                if (ticks % 10 == 0) YLog.w("douyin", "fetch 失败: ${s.take(120)}")
+                            } else if (!s.isNullOrBlank() && s != "null" && s.length > 2000) {
                                 done = true
-                                val text = s
-                                YLog.i("douyin", "feed 拿到 ${text.length} 字节")
-                                if (cont.isActive) cont.resume(text)
+                                YLog.i("douyin", "feed 拿到 ${s.length} 字节")
+                                if (cont.isActive) cont.resume(s)
                                 cleanup(web)
                             }
                         }
                         if (!done) main.postDelayed(this, 800)
+                        else goneHook = null
                     }
                 }.also { main.postDelayed(it, 1000) })
             }
