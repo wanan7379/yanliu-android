@@ -25,6 +25,24 @@ internal object Buvid {
     @Volatile private var at = 0L
     private const val TTL_MS = 6L * 3600 * 1000
 
+    /** 已取到且还没过期的真身份（同步读，拼请求头时用）；没有就 null */
+    fun current(): Pair<String, String>? {
+        val c3 = b3 ?: return null
+        val c4 = b4 ?: return null
+        return if (System.currentTimeMillis() - at < TTL_MS) c3 to c4 else null
+    }
+
+    /**
+     * 被判风控（403/412/418/429）时调用：**丢掉时间戳**，下一次 [finger] 会重新去 spi 要。
+     * spaid 那条 `x/frontend/finger/spi` 在 HostGate 里是身份类请求，不进冷却，
+     * 所以这里不会像 0.18.11 之前那样「风控→spi 也被锁→永久 buvid=null」。
+     * 旧值不清空：新的一次要是也失败，至少还能拿旧 buvid 顶一次。
+     */
+    fun onRisk() {
+        if (at > 0L) YLog.w("bilibili", "被风控，丢弃 buvid 有效期，下次重新取（旧值保留兜底）")
+        at = 0L
+    }
+
     /** 返回 (buvid3, buvid4)，拿不到就返回 null（调用方如实报失败，不编） */
     suspend fun finger(headers: Map<String, String>): Pair<String, String>? {
         val now = System.currentTimeMillis()

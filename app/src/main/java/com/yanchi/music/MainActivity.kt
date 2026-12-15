@@ -278,19 +278,29 @@ class MainActivity : ComponentActivity() {
     private fun gateSelfTest() {
         Thread {
             val host = "selftest.yanchi.local"
+            val hit = "https://$host/x/web-interface/view?bvid=SELFTEST"
+            val other = "https://$host/x/player/playurl?bvid=SELFTEST"
+            val identity = "https://$host/x/frontend/finger/spi"
             val t0 = System.currentTimeMillis()
-            repeat(6) { com.yanchi.music.core.network.HostGate.await(host) }
+            repeat(6) { com.yanchi.music.core.network.HostGate.await(hit) }
             val cost = System.currentTimeMillis() - t0
             // 6 次、间隔 120ms，首尾至少 5 个间隔 → 期望 ≥600ms
             YLog.i("rate", "自检 6 次排队耗时 ${cost}ms（期望 ≥600ms）")
-            com.yanchi.music.core.network.HostGate.note(host, 412)
-            val blocked = runCatching { com.yanchi.music.core.network.HostGate.await(host) }
+            com.yanchi.music.core.network.HostGate.note(hit, 412)
+            val blocked = runCatching { com.yanchi.music.core.network.HostGate.await(hit) }
             YLog.i(
                 "rate",
-                if (blocked.isFailure) "自检 412 后请求被拦下：${blocked.exceptionOrNull()?.message}"
-                else "自检 失败：412 之后仍然放行"
+                if (blocked.isFailure) "自检 同族第二条被拦下：${blocked.exceptionOrNull()?.message}"
+                else "自检 失败：412 之后同族仍然放行"
             )
-            YLog.i("rate", "自检 冷却态 cooling=${com.yanchi.music.core.network.HostGate.cooling(host)}")
+            // 0.18.12 新口径：冷却只锁被踩的那一族，别族和身份请求必须照常放行
+            val otherOk = runCatching { com.yanchi.music.core.network.HostGate.await(other) }.isSuccess
+            val idOk = runCatching { com.yanchi.music.core.network.HostGate.await(identity) }.isSuccess
+            YLog.i(
+                "rate",
+                "自检 分族放行：别族=${if (otherOk) "放行" else "被锁(错)"} / 身份=${if (idOk) "放行" else "被锁(错)"}"
+            )
+            YLog.i("rate", "自检 冷却态 cooling=${com.yanchi.music.core.network.HostGate.cooling(hit)}")
         }.start()
     }
 

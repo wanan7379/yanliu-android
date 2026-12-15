@@ -49,13 +49,33 @@ class BilibiliSource : HttpSource() {
     override val kinds: Set<MediaKind> = setOf(MediaKind.VIDEO)
 
 
-    /** 一次进程内固定的指纹，搜索与取流共用，避免两次请求对不上被风控 */
+    /**
+     * 兜底指纹：只在 `Buvid.finger` 还没取到真值时用。
+     *
+     * 0.18.12 之前**所有**请求都用这个自拼的 `UUIDinfoc`——真机上这就是 412 的主因：
+     * `api.bilibili.com` 对 web 接口认 spi 下发的真 `buvid3`，自拼值能过一部分（搜索偶尔成功），
+     * 但取流、弹幕、空间接口踩中的概率明显高。现在真值优先，自拼只做兜底。
+     */
     private val buvid: String = UUID.randomUUID().toString().replace("-", "").uppercase() + "infoc"
+
+    private fun identityCookie(): String {
+        val real = Buvid.current()
+        val raw = if (real != null) "buvid3=${real.first}; buvid4=${real.second}" else "buvid3=$buvid"
+        return AuthHeaders.cookie("https://www.bilibili.com", raw)
+    }
+
+    /** 先把真身份要下来（命中缓存就是一次内存读）；失败不抛，走兜底 */
+    private suspend fun warmIdentity() {
+        val got = runCatching {
+            Buvid.finger(mapOf("User-Agent" to UA, "Referer" to "https://www.bilibili.com/"))
+        }.getOrNull()
+        if (got == null) com.yanchi.music.core.log.YLog.w(id, "真 buvid 没取到，本次请求用兜底指纹")
+    }
 
     private fun searchHeaders() = mapOf(
         "User-Agent" to UA,
         "Referer" to "https://www.bilibili.com/",
-        "Cookie" to AuthHeaders.cookie("https://www.bilibili.com", "buvid3=$buvid"),
+        "Cookie" to identityCookie(),
     )
 
     /** 播放头：CDN 认这一套，和 searchHeaders 保持一致 */
@@ -63,7 +83,7 @@ class BilibiliSource : HttpSource() {
         "User-Agent" to UA,
         "Referer" to "https://www.bilibili.com/",
         "Origin" to "https://www.bilibili.com",
-        "Cookie" to AuthHeaders.cookie("https://www.bilibili.com", "buvid3=$buvid"),
+        "Cookie" to identityCookie(),
     )
 
     override fun supportedQualities(): List<Quality> =
@@ -160,6 +180,7 @@ class BilibiliSource : HttpSource() {
         appendMvSuffix: Boolean = true,
     ): List<MvItem> =
         io {
+            warmIdentity()
             val url = "https://api.bilibili.com/x/web-interface/search/type"
                 .toHttpUrl().newBuilder()
                 .addQueryParameter("search_type", "video")
@@ -208,6 +229,7 @@ class BilibiliSource : HttpSource() {
      * 两条都要 `Cookie: buvid3=` + Referer，否则 412。
      */
     suspend fun mvFeed(page: Int, size: Int = 20): List<MvItem> = io {
+        warmIdentity()
         val url = if (page <= 0) {
             "https://api.bilibili.com/x/web-interface/ranking/v2?rid=3&type=all"
         } else {
@@ -286,6 +308,7 @@ class BilibiliSource : HttpSource() {
      * 和 mvFeed 的字段一致，所以共用一套解析。pn 从 1 开始，返回空即到底。
      */
     suspend fun videoFeed(page: Int, size: Int = 20): List<MvItem> = io {
+        warmIdentity()
         val rnd = kotlin.random.Random(System.currentTimeMillis())
         val rec = runCatching { rcmdFeed(10, rnd) }.getOrDefault(emptyList())
         val hot = runCatching {
@@ -370,6 +393,7 @@ class BilibiliSource : HttpSource() {
      * 所以画质取决于两件事：本地有没有 SESSDATA，以及播放器会不会合流（这里交给播放页做）。
      */
     suspend fun mvStream(bvid: String, cidOverride: Long? = null): MvStream? = io {
+        warmIdentity()
         fun fail(why: String): MvStream? {
             mvErrors[bvid] = why
             com.yanchi.music.core.log.YLog.w(id, "MV 取不到直链 $bvid -> $why")
@@ -586,6 +610,15 @@ class BilibiliSource : HttpSource() {
     }
 
     companion object {
+        init {
+            // B 站被风控就丢掉 buvid 的有效期，下一次 spi 重新要（spi 是身份请求，不带冷却）
+            com.yanchi.music.core.network.RiskSignal.add { host, code ->
+                if (host == "api.bilibili.com" && (code == 403 || code == 412 || code == 418 || code == 429)) {
+                    Buvid.onRisk()
+                }
+            }
+        }
+
         /** 最近一次取直链失败的原因（按 bvid），取到了就清掉；UI 用它区分「风控」和「真空源」 */
         private val mvErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
 
