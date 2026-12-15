@@ -1183,6 +1183,7 @@ fun MvPlayerScreen(
                 onLoadMore = { socialActions.onLoadMoreComments() },
                 onLoadReplies = { socialActions.onLoadReplies(it) },
                 onCollapseReplies = { socialActions.onCollapseReplies(it) },
+                onOpenUser = { socialActions.onOpenUser(it) },
             )
         }
         if (settingsPanel) {

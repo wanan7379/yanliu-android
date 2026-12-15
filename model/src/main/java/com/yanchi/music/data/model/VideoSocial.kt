@@ -35,6 +35,10 @@ data class VideoComment(
     val replyCount: Int = 0,
     /** 取子回复用的 root（就是这条自己的 rpid） */
     val rootId: String = "",
+    /** B 站用户 mid：>0 才能点开 UP 主页 */
+    val userMid: Long = 0L,
+    /** 抖音用户 sec_uid：非空才能点开抖音主页 */
+    val userSecUid: String = "",
     /**
      * 正文里出现过的表情真图：码（`[笑哭]`）→ 图 URL（B 站 `content.emote` 原样带来的）。
      * 只放接口真给的，接口没给就不渲染图，宁可让码留在文字里，也不拿 emoji 假扮。

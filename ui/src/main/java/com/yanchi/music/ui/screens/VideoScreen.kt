@@ -918,12 +918,16 @@ private fun VideoPagerList(
                         .padding(14.dp)
                         .clip(RoundedCornerShape(50))
                         .background(Color.Black.copy(alpha = 0.55f))
-                        .clickable(enabled = item.authorMid > 0L) { onOpenAuthor(item) }
+                        // 抖音没有 mid，只有 sec_uid —— 只判 mid 的话抖音这条永远点不动
+                        .clickable(enabled = item.authorMid > 0L || item.authorSecUid.isNotBlank()) {
+                            onOpenAuthor(item)
+                        }
                         .padding(horizontal = 5.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AsyncImage(
-                        model = item.authorFace,
+                        // 抖音填的是 authorAvatar（avatar_thumb），B 站填 authorFace
+                        model = item.authorAvatar ?: item.authorFace,
                         contentDescription = item.author.ifBlank { "UP 主" },
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -942,7 +946,7 @@ private fun VideoPagerList(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 150.dp),
                     )
-                    if (item.authorMid > 0L) {
+                    if (item.authorMid > 0L || item.authorSecUid.isNotBlank()) {
                         Spacer(Modifier.width(2.dp))
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
@@ -1201,6 +1205,7 @@ private fun VideoPagerList(
                 onLoadMore = { socialActions.onLoadMoreComments() },
                 onLoadReplies = { socialActions.onLoadReplies(it) },
                 onCollapseReplies = { socialActions.onCollapseReplies(it) },
+                onOpenUser = { socialActions.onOpenUser(it) },
             )
         }
     }

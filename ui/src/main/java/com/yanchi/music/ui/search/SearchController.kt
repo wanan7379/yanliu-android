@@ -112,6 +112,18 @@ class SearchController(
                 val videos = vres.getOrDefault(emptyList())
                 val vfail = vres.exceptionOrNull()
                 write { it.copy(artists = emptyList(), albums = emptyList(), videoItems = videos) }
+                if (vfail != null && bili == null) {
+                    // 空列表本身没有信息量：用户看到的是「没有搜到视频」，会以为关键词有问题，
+                    // 其实是这条线只有 B 站一个源，而它在内容源里被关掉了。
+                    write {
+                        it.copy(
+                            notice = Notice(
+                                NoticeKind.SourceOff,
+                                "视频搜索只走 B 站这一条线，它现在在「内容源」里是关着的 —— 打开 B 站再搜就会出视频",
+                            ),
+                        )
+                    }
+                }
                 if (vfail == null) {
                     YLog.i("search", "视频: ${videos.size} 条: $q")
                 } else {
@@ -133,6 +145,16 @@ class SearchController(
                 val mvs = mres.getOrDefault(emptyList())
                 val mfail = mres.exceptionOrNull()
                 write { it.copy(artists = emptyList(), albums = emptyList(), mvItems = mvs) }
+                if (mfail != null && bili == null) {
+                    write {
+                        it.copy(
+                            notice = Notice(
+                                NoticeKind.SourceOff,
+                                "MV 搜索同样只走 B 站，它现在是关着的 —— 打开 B 站再搜就会出 MV",
+                            ),
+                        )
+                    }
+                }
                 if (mfail == null) {
                     YLog.i("search", "MV: ${mvs.size} 支: $q")
                 } else {

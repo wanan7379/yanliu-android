@@ -842,6 +842,7 @@ class BilibiliSource : HttpSource() {
                 id = o["rpid_str"]?.jsonPrimitive?.contentOrNull
                     ?: (o["rpid"]?.jsonPrimitive?.longOrNull?.toString() ?: return@mapNotNull null),
                 user = member?.get("uname")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                userMid = member?.get("mid")?.jsonPrimitive?.longOrNull ?: 0L,
                 avatar = member?.get("avatar")?.jsonPrimitive?.contentOrNull?.let { if (it.startsWith("//")) "https:$it" else it },
                 text = (o["content"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull.orEmpty(),
                 likes = o["like"]?.jsonPrimitive?.intOrNull ?: 0,
@@ -890,6 +891,7 @@ class BilibiliSource : HttpSource() {
             com.yanchi.music.data.model.VideoComment(
                 id = o["rpid_str"]?.jsonPrimitive?.contentOrNull ?: (o["rpid"]?.jsonPrimitive?.longOrNull?.toString() ?: return@mapNotNull null),
                 user = member?.get("uname")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                userMid = member?.get("mid")?.jsonPrimitive?.longOrNull ?: 0L,
                 avatar = member?.get("avatar")?.jsonPrimitive?.contentOrNull?.let { if (it.startsWith("//")) "https:$it" else it },
                 text = (o["content"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull.orEmpty(),
                 likes = o["like"]?.jsonPrimitive?.intOrNull ?: 0,
@@ -935,6 +937,7 @@ class BilibiliSource : HttpSource() {
                 id = o["rpid_str"]?.jsonPrimitive?.contentOrNull
                     ?: (o["rpid"]?.jsonPrimitive?.longOrNull?.toString() ?: return@mapNotNull null),
                 user = member?.get("uname")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                userMid = member?.get("mid")?.jsonPrimitive?.longOrNull ?: 0L,
                 avatar = member?.get("avatar")?.jsonPrimitive?.contentOrNull?.let { if (it.startsWith("//")) "https:$it" else it },
                 text = (o["content"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull.orEmpty(),
                 likes = o["like"]?.jsonPrimitive?.intOrNull ?: 0,

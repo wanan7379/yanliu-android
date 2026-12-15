@@ -209,7 +209,13 @@ fun SearchScreen(
             } else {
                 Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        text = if (state.query.isBlank()) "搜点东西，视频走 B 站那条线" else "没有搜到视频",
+                        text = when {
+                            state.query.isBlank() -> "搜点东西，视频走 B 站那条线"
+                            // 源被关掉和「关键词没命中」是两件事，说清楚，别让用户去改关键词
+                            state.notice?.kind == com.yanchi.music.ui.NoticeKind.SourceOff ->
+                                "B 站现在是关着的，视频搜索没有第二条线"
+                            else -> "没有搜到视频"
+                        },
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -222,7 +228,12 @@ fun SearchScreen(
             } else {
                 Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        text = if (state.query.isBlank()) "搜点东西，MV 走 B 站那条线" else "没有搜到 MV",
+                        text = when {
+                            state.query.isBlank() -> "搜点东西，MV 走 B 站那条线"
+                            state.notice?.kind == com.yanchi.music.ui.NoticeKind.SourceOff ->
+                                "B 站现在是关着的，MV 搜索没有第二条线"
+                            else -> "没有搜到 MV"
+                        },
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

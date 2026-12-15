@@ -392,12 +392,15 @@ fun AppScaffold(
 
                     tab == AppTab.Video -> VideoScreen(
                         onOpenAuthor = { mv ->
+                            // B 站用 mid，抖音按 sec_uid 开（它的主页接口只认 sec_uid，mid 恒为 0）
                             if (mv.authorMid > 0L) {
                                 overlays = overlays + Overlay.AuthorSpace(
                                     mv.authorMid,
                                     mv.author,
                                     mv.authorSecUid,
                                 )
+                            } else if (mv.authorSecUid.isNotBlank()) {
+                                overlays = overlays + Overlay.AuthorSpace(0L, mv.author, mv.authorSecUid)
                             }
                         },
                         video = state.discoverVideo,
@@ -454,6 +457,13 @@ fun AppScaffold(
                             onLoadMoreComments = { onLoadMoreComments() },
                             onLoadReplies = { onLoadReplies(it) },
                             onCollapseReplies = { onCollapseReplies(it) },
+                            onOpenUser = { c ->
+                                if (c.userSecUid.isNotBlank()) {
+                                    overlays = overlays + Overlay.AuthorSpace(0L, c.user, c.userSecUid)
+                                } else if (c.userMid > 0L) {
+                                    overlays = overlays + Overlay.AuthorSpace(c.userMid, c.user)
+                                }
+                            },
                             onToggleDanmaku = { onToggleDanmaku() },
                             onDanmakuOpacity = { onDanmakuOpacity(it) },
                             onDanmakuArea = { onDanmakuArea(it) },
@@ -857,6 +867,13 @@ fun AppScaffold(
                         onLoadMoreComments = { onLoadMoreComments() },
                         onLoadReplies = { onLoadReplies(it) },
                         onCollapseReplies = { onCollapseReplies(it) },
+                        onOpenUser = { c ->
+                            if (c.userSecUid.isNotBlank()) {
+                                overlays = overlays + Overlay.AuthorSpace(0L, c.user, c.userSecUid)
+                            } else if (c.userMid > 0L) {
+                                overlays = overlays + Overlay.AuthorSpace(c.userMid, c.user)
+                            }
+                        },
                         onToggleDanmaku = { onToggleDanmaku() },
                         onDanmakuOpacity = { onDanmakuOpacity(it) },
                         onDanmakuArea = { onDanmakuArea(it) },

@@ -50,9 +50,19 @@ object DouyinSocial {
             "||document.querySelector('[data-e2e=\"video-comment-icon\"]');" +
             "if(b&&n<9){try{b.click()}catch(e){}}if(n>12)clearInterval(t);},1500);return 'arming'})()"
 
+    /** 页面里的「展开 N 条回复」：点开它页面才会去发 comment/list/reply */
+    private const val CLICK_REPLY =
+        "(function(){var n=0;var t=setInterval(function(){n++;" +
+            "var b=document.querySelector('[data-e2e=\"comment-reply-expand\"]')" +
+            "||document.querySelector('[data-e2e=\"comment-reply\"]')" +
+            "||document.querySelector('.reply-expand');" +
+            "if(b&&n<6){try{b.click()}catch(e){}}if(n>10)clearInterval(t);},1200);return 'arming'})()"
+
     private class Signed(val url: String, val at: Long)
 
     private val commentUrls = ConcurrentHashMap<String, Signed>()
+    /** 回复列表的签名 URL 缓存（键 = awemeId:commentId） */
+    private val replyUrls = ConcurrentHashMap<String, Signed>()
     private val postUrls = ConcurrentHashMap<String, Signed>()
     private val profileUrls = ConcurrentHashMap<String, Signed>()
 
@@ -79,6 +89,43 @@ object DouyinSocial {
     }
 
     /** 用户主页资料（`user/profile/other`）：昵称/头像/签名/粉丝/作品数 */
+    /**
+     * 一条评论下的回复：`aweme/v1/web/comment/list/reply/`。
+     *
+     * 和评论同一个签名体系，但页面不一定自己去发这条请求，所以两步走：
+     *  1. 先拿 comment/list 的签名 URL，把路径换成 `comment/list/reply/`、补 `comment_id` 复放 ——
+     *     实测 a_bogus 不参与 cursor/count 的值，路径改写是否同样放行要看 status_code，不认猜；
+     *  2. 第 1 步回非 0 就开页面点「展开 N 条回复」，直接截页面自己发的那条。
+     * 两步都失败就返回 null，界面写「没读到回复」，不编。
+     */
+    suspend fun replies(awemeId: String, commentId: String, cursor: Long = 0L, count: Int = 10): CommentPage? {
+        val body = replyBody(awemeId, commentId, cursor, count)
+        if (body == null) {
+            YLog.w("douyin", "回复 aweme=$awemeId comment=$commentId 没拿到（签名/风控）")
+            return null
+        }
+        val root = runCatching { AppJson.parseToJsonElement(body).jsonObject }.getOrNull()
+        if (root == null) {
+            YLog.w("douyin", "回复 aweme=$awemeId comment=$commentId 返回不是 JSON")
+            return null
+        }
+        val code = root["status_code"]?.jsonPrimitive?.intOrNull ?: -1
+        if (code != 0) {
+            YLog.w("douyin", "回复 aweme=$awemeId comment=$commentId status_code=$code")
+            return null
+        }
+        val list = parseComments(root)
+        val total = root["total"]?.jsonPrimitive?.intOrNull ?: list.size
+        val hasMore = root["has_more"]?.jsonPrimitive?.let { it.contentOrNull == "true" || it.intOrNull == 1 } ?: false
+        YLog.i("douyin", "回复 aweme=$awemeId comment=$commentId cursor=$cursor -> ${list.size} 条 / 共 $total / has_more=$hasMore")
+        return CommentPage(
+            list = list,
+            total = total,
+            next = if (hasMore && list.isNotEmpty()) cursor + list.size else 0L,
+            end = !hasMore || list.isEmpty(),
+        )
+    }
+
     suspend fun profile(secUid: String): SpaceUser? {
         val body = signed(profileUrls, secUid, "https://www.douyin.com/user/$secUid",
             listOf("user/profile/other"))?.second ?: return null
@@ -188,6 +235,62 @@ object DouyinSocial {
         return body
     }
 
+    /**
+     * 回复：先缓存，再「comment/list 派生」，最后「开页面截 comment/list/reply」。
+     * 派生那步必带 status_code 检查，非 0 就当没成，不把错误包当数据。
+     */
+    private suspend fun replyBody(awemeId: String, commentId: String, cursor: Long, count: Int): String? {
+        val key = "$awemeId:$commentId"
+        val hit = replyUrls[key]
+        if (hit != null && System.currentTimeMillis() - hit.at < URL_TTL_MS) {
+            val body = replay(hit.url)
+            if (body != null && statusOf(body) == 0) return body
+            replyUrls.remove(key)
+            YLog.i("douyin", "回复签名 URL 过期或失效，重新取（$key）")
+        }
+        val derived = deriveReplyUrl(awemeId, commentId, cursor, count)
+        if (derived != null) {
+            replyUrls[key] = Signed(derived, System.currentTimeMillis())
+            return replay(derived)
+        }
+        val got = signed(
+            replyUrls, key, "https://www.douyin.com/video/$awemeId",
+            listOf("comment/list/reply", "comment/reply"),
+            clickJs = CLICK_REPLY,
+        )
+        return got?.second
+    }
+
+    /** 从 comment/list 的签名 URL 派生 reply URL；派生后先探一次，非 0 返回 null */
+    private suspend fun deriveReplyUrl(awemeId: String, commentId: String, cursor: Long, count: Int): String? {
+        val (base, _) = signed(
+            commentUrls, awemeId, "https://www.douyin.com/video/$awemeId", listOf("comment/list"),
+            clickJs = CLICK_COMMENT,
+        ) ?: return null
+        if (!base.contains("comment/list")) return null
+        var derived = base.replaceFirst("/comment/list/", "/comment/list/reply/")
+        if (derived == base) return null
+        derived = if (derived.contains("comment_id=")) {
+            derived.replace(Regex("comment_id=[0-9]+"), "comment_id=$commentId")
+        } else {
+            "$derived&comment_id=$commentId"
+        }
+        derived = derived
+            .replace(Regex("cursor=[0-9]+"), "cursor=$cursor")
+            .replace(Regex("count=[0-9]+"), "count=$count")
+        val probe = replay(derived) ?: return null
+        val code = statusOf(probe)
+        if (code != 0) {
+            YLog.w("douyin", "派生 reply URL 复放 status_code=$code（路径改写不放行，改走页面截取）")
+            return null
+        }
+        return derived
+    }
+
+    private fun statusOf(body: String): Int = runCatching {
+        AppJson.parseToJsonElement(body).jsonObject["status_code"]?.jsonPrimitive?.intOrNull
+    }.getOrNull() ?: -1
+
     private suspend fun replay(url: String): String? = runCatching {
         Http.call(
             url,
@@ -217,6 +320,7 @@ object DouyinSocial {
                 likes = o["digg_count"]?.jsonPrimitive?.intOrNull ?: 0,
                 timeSec = o["create_time"]?.jsonPrimitive?.longOrNull ?: 0L,
                 platform = "douyin",
+                userSecUid = user?.get("sec_uid")?.jsonPrimitive?.contentOrNull.orEmpty(),
                 replyCount = o["reply_comment_total"]?.jsonPrimitive?.intOrNull ?: 0,
                 rootId = cid,
             )

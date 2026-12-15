@@ -396,19 +396,39 @@ class VideoController(
         }
     }
 
+    /**
+     * 展开一条评论下的回复。
+     *
+     * 以前这里只认 B 站：`aid <= 0` 直接 return —— 抖音用的是 `mvCommentsAid = -1` 哨兵，
+     * 于是抖音评论区「展开 N 条回复」点了永远没反应（这不是慢，是函数一进门就返回了）。
+     * 现在按平台分路：抖音走 `comment/list/reply` 现签复放，B 站走 `subReplies`。
+     */
     fun loadReplies(c: com.yanchi.music.data.model.VideoComment) {
         val st = read()
-        val aid = st.mvCommentsAid
-        if (aid <= 0L || c.rootId.isBlank()) return
+        if (c.rootId.isBlank()) return
         if (st.mvRepliesLoading.contains(c.rootId)) return
+        val douyin = st.mvCommentsAid < 0L
+        val aid = st.mvCommentsAid
+        if (!douyin && aid <= 0L) return
+        if (douyin && st.mvCommentsFor.isBlank()) return
         write { it.copy(mvRepliesLoading = it.mvRepliesLoading + c.rootId) }
         scope.launch {
-            val src = bili()
-            val page = if (src == null) null else runCatching { src.subReplies(aid, c.rootId, 1, 10) }.getOrNull()
+            val page = if (douyin) {
+                runCatching {
+                    com.yanchi.music.data.source.douyin.DouyinSocial.replies(
+                        st.mvCommentsFor, c.rootId, 0L, 10,
+                    )
+                }.getOrNull()
+            } else {
+                val src = bili()
+                if (src == null) null else runCatching { src.subReplies(aid, c.rootId, 1, 10) }.getOrNull()
+            }
             if (page == null) {
+                YLog.w("douyin", "回复没读到 comment=${c.rootId}（抖音=${douyin}）")
                 write { it.copy(mvRepliesLoading = it.mvRepliesLoading - c.rootId) }
                 return@launch
             }
+            if (page.list.isEmpty()) YLog.w("douyin", "回复 0 条 comment=${c.rootId}")
             write {
                 it.copy(
                     mvReplies = it.mvReplies + (c.rootId to page.list),

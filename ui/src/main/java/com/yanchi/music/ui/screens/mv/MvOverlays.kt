@@ -539,6 +539,8 @@ fun CommentsPanel(
     onLoadMore: () -> Unit = {},
     onLoadReplies: (VideoComment) -> Unit = {},
     onCollapseReplies: (VideoComment) -> Unit = {},
+    /** 点头像/昵称进作者主页（B 站用 mid，抖音用 sec_uid） */
+    onOpenUser: (VideoComment) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     // 滚到倒数第 3 条就静默要下一页；不用「加载更多」按钮，抖音那套手感。
@@ -587,8 +589,10 @@ fun CommentsPanel(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
+                        val tappable = c.userMid > 0L || c.userSecUid.isNotBlank()
                         Box(
-                            Modifier.size(32.dp).clip(CircleShape).background(Color(0xFF26262B)),
+                            Modifier.size(32.dp).clip(CircleShape).background(Color(0xFF26262B))
+                                .clickable(enabled = tappable) { onOpenUser(c) },
                             contentAlignment = Alignment.Center,
                         ) {
                             AsyncImage(
@@ -599,7 +603,12 @@ fun CommentsPanel(
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(c.user, color = Color(0xFF9AA0A6), fontSize = 11.sp)
+                            Text(
+                                c.user,
+                                color = if (tappable) Color(0xFFB9BEC6) else Color(0xFF9AA0A6),
+                                fontSize = 11.sp,
+                                modifier = Modifier.clickable(enabled = tappable) { onOpenUser(c) },
+                            )
                             Spacer(Modifier.height(3.dp))
                             // 表情：有接口真图就画图，没有就留着码（不再用 Unicode 假扮）
                             EmoteText(
@@ -655,7 +664,15 @@ fun CommentsPanel(
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
                                         Row {
-                                            Text("${r.user}：", color = Color(0xFFD6D6DA), fontSize = 12.sp, lineHeight = 18.sp)
+                                            Text(
+                                                "${r.user}：",
+                                                color = Color(0xFFD6D6DA),
+                                                fontSize = 12.sp,
+                                                lineHeight = 18.sp,
+                                                modifier = Modifier.clickable(
+                                                    enabled = r.userMid > 0L || r.userSecUid.isNotBlank(),
+                                                ) { onOpenUser(r) },
+                                            )
                                             EmoteText(
                                                 text = r.text,
                                                 emotes = remember(r.emotes, emoteRev, r.platform) {
@@ -1012,6 +1029,7 @@ data class MvSocialActions(
     val onLoadMoreComments: () -> Unit = {},
     val onLoadReplies: (VideoComment) -> Unit = {},
     val onCollapseReplies: (VideoComment) -> Unit = {},
+    val onOpenUser: (VideoComment) -> Unit = {},
     val onToggleDanmaku: () -> Unit = {},
     val onDanmakuOpacity: (Float) -> Unit = {},
     val onDanmakuArea: (Float) -> Unit = {},
