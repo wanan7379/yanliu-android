@@ -3,7 +3,7 @@ package com.yanchi.music.core.source
 import android.content.Context
 import android.content.SharedPreferences
 
-/** 哪些源参与搜索。默认全开，用户可在「音源中心」关掉慢的/不常用的 */
+/** 哪些源参与搜索。默认全开，用户可在「内容源」关掉慢的/不常用的 */
 object SourceToggle {
     private const val PREFS = "yanting_sources"
     @Volatile private var prefs: SharedPreferences? = null

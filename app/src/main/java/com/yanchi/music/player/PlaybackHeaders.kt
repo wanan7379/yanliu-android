@@ -18,6 +18,12 @@ object PlaybackHeaders {
         current = headers
     }
 
+    /** 当前快照里的 UA，仅用于诊断日志 */
+    fun currentUa(): String = current["User-Agent"]?.take(24) ?: "-"
+
+    /** 当前快照里的 Referer 域，仅用于诊断日志 */
+    fun currentReferer(): String = current["Referer"]?.take(28) ?: "-"
+
     fun createHttpFactory(): HttpDataSource.Factory = object : HttpDataSource.Factory {
         override fun createDataSource(): HttpDataSource {
             val factory = DefaultHttpDataSource.Factory()

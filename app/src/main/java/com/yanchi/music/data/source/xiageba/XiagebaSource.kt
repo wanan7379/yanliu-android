@@ -1,12 +1,13 @@
 package com.yanchi.music.data.source.xiageba
 
+import com.yanchi.music.core.coroutines.io
+
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.core.quark.QuarkShareSource
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -17,6 +18,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
+import com.yanchi.music.core.source.Fails
+import com.yanchi.music.core.source.FailKind
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 下个吧（xiageba.liumingye.cn）：少数直接给 JSON 的站，不用解析 HTML。
@@ -29,38 +34,43 @@ import java.io.IOException
 class XiagebaSource : QuarkShareSource() {
     override val id = "xiageba"
     override val displayName = "下个吧"
+    override val spec = SourceSpec(
+        id = "xiageba",
+        displayName = "下个吧",
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "下个吧 源",
+        musicdlClient = "XiagebaMusicClient",
+        probeUrl = null,
+        login = false,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true }
 
-    private fun getJson(url: String): String {
-        val req = Request.Builder().url(url)
-            .header("User-Agent", Http.UA)
-            .header("Referer", "https://xiageba.liumingye.cn/")
-            .header("Accept", "application/json, text/plain, */*")
-            .build()
-        Http.rawClient.newCall(req).execute().use { resp ->
+    private suspend fun getJson(url: String): String {
+        val headers = mapOf(
+            "User-Agent" to Http.UA,
+            "Referer" to "https://xiageba.liumingye.cn/",
+            "Accept" to "application/json, text/plain, */*",
+        )
+        return Http.call(url, headers, raw = true) { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body.string()
+            resp.body.string()
         }
     }
 
     override fun supportedQualities(): List<Quality> = listOf(Quality.LOSSLESS, Quality.HIGH)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "https://xiageba.liumingye.cn/api/music/search".toHttpUrl().newBuilder()
                 .addQueryParameter("q", keyword)
                 .addQueryParameter("page", (page + 1).toString())
                 .addQueryParameter("pageSize", "20")
                 .build().toString()
-            val body = runCatching { getJson(url) }.getOrElse {
-                YLog.w(id, "搜索失败: ${it.message}")
-                return@withContext emptyList()
-            }
-            val arr = runCatching { json.parseToJsonElement(body).jsonObject["data"] as JsonArray }
+            val body = Fails.guard { getJson(url) }
+            val arr = runCatching { AppJson.parseToJsonElement(body).jsonObject["data"] as JsonArray }
                 .getOrNull() ?: run {
                 YLog.w(id, "返回结构不认识: ${body.take(120)}")
-                return@withContext emptyList()
+                return@io emptyList()
             }
             val out = arr.mapNotNull { it as? JsonObject }.map { o ->
                 val sid = o["id"]?.jsonPrimitive?.contentOrNull ?: return@map null
@@ -82,24 +92,24 @@ class XiagebaSource : QuarkShareSource() {
             out.take(size)
         }
 
-    override suspend fun shareUrl(song: Song): String? = withContext(Dispatchers.IO) {
+    override suspend fun shareUrl(song: Song): String? = io {
         val body = runCatching { getJson("https://so.liumingye.cn/api/music/${song.id}") }
             .getOrElse {
                 YLog.w(id, "详情失败: ${it.message}")
-                return@withContext null
+                return@io null
             }
         val downloads = runCatching {
-            json.parseToJsonElement(body).jsonObject["downloads"] as? JsonArray
+            AppJson.parseToJsonElement(body).jsonObject["downloads"] as? JsonArray
         }.getOrNull() ?: run {
             YLog.w(id, "详情无 downloads: ${body.take(160)}")
-            return@withContext null
+            return@io null
         }
         val quark = downloads.mapNotNull { it as? JsonObject }
             .mapNotNull { it["url"]?.jsonPrimitive?.contentOrNull }
             .firstOrNull { it.startsWith("https://pan.quark.cn/") }
         if (quark.isNullOrBlank()) {
             YLog.w(id, "downloads 里没有夸克项: ${song.title}")
-            return@withContext null
+            return@io null
         }
         YLog.i(id, "取到分享 $quark")
         quark

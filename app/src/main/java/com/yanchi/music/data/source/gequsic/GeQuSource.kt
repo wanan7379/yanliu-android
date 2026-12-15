@@ -1,16 +1,19 @@
 package com.yanchi.music.data.source.gequsic
 
+import com.yanchi.music.core.coroutines.io
+
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.core.quark.QuarkShareSource
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
 import java.util.Base64
+import com.yanchi.music.core.source.Fails
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 歌曲客 / 歌曲海 两站共用一套模板：同一个 CMS，差异只有域名和详情路径。
@@ -28,16 +31,27 @@ open class GeQuSource(
     private val host: String,
     private val searchPath: (String, Int, Boolean) -> String,
     private val detailPath: (String) -> String,
+    /** 对照 musicdl 清单用的类名，让「未接入清单」能自动认出这两个子类 */
+    private val musicdlClient: String? = null,
 ) : QuarkShareSource() {
 
+    override val spec get() = SourceSpec(
+        id = id,
+        displayName = displayName,
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "HTML 站点，列表与详情都要解析页面",
+        musicdlClient = musicdlClient,
+    )
+
+    /** 继承 QuarkShareSource（不继承 HttpSource），仍用自己的 okhttp 客户端，归 B9 的 C 档 */
     private fun get(url: String): String {
-        val req = Request.Builder().url(url)
-            .header("User-Agent", Http.UA)
-            .header("Referer", "$host/")
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header("Accept-Language", "zh-CN,zh;q=0.9")
-            .build()
-        Http.rawClient.newCall(req).execute().use { resp ->
+        val headers = mapOf(
+            "User-Agent" to Http.UA,
+            "Referer" to "$host/",
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "zh-CN,zh;q=0.9",
+        )
+        Http.newCall(url, headers, raw = true).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
             return resp.body.string()
         }
@@ -46,12 +60,9 @@ open class GeQuSource(
     override fun supportedQualities(): List<Quality> = listOf(Quality.LOSSLESS, Quality.HIGH)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = searchPath(keyword, page + 1, page > 0)
-            val html = runCatching { get(url) }.getOrElse {
-                YLog.w(id, "搜索失败: ${it.message}")
-                return@withContext emptyList()
-            }
+            val html = Fails.guard { get(url) }
             parseList(html).take(size)
         }
 
@@ -80,23 +91,23 @@ open class GeQuSource(
         return out
     }
 
-    override suspend fun shareUrl(song: Song): String? = withContext(Dispatchers.IO) {
+    override suspend fun shareUrl(song: Song): String? = io {
         val linked = song.extra.ifBlank { detailPath(song.id) }
         val html = runCatching { get("$host$linked") }.getOrElse {
             YLog.w(id, "详情失败: ${it.message}")
-            return@withContext null
+            return@io null
         }
         val raw = Regex("window\\.mp3_extra_url = '([^']*)'").find(html)?.groupValues?.get(1)
         if (raw.isNullOrBlank()) {
             YLog.w(id, "详情页没有 mp3_extra_url: ${song.title}")
-            return@withContext null
+            return@io null
         }
         val decoded = runCatching {
             String(Base64.getDecoder().decode(raw.replace('#', 'H').replace('%', 'S')), Charsets.UTF_8)
         }.getOrNull()
         if (decoded.isNullOrBlank()) {
             YLog.w(id, "解密失败: $raw")
-            return@withContext null
+            return@io null
         }
         YLog.i(id, "取出分享 $decoded")
         decoded
@@ -114,6 +125,7 @@ class GequkeSource : GeQuSource(
         u.toString()
     },
     detailPath = { "/song/$it" },
+    musicdlClient = "GequkeMusicClient",
 )
 
 /** 歌曲海：搜索入口 /s/{kw}，详情 /play/{id}（中文关键词必须编码好） */
@@ -127,4 +139,5 @@ class GequhaiSource : GeQuSource(
         u.toString()
     },
     detailPath = { "/play/$it" },
+    musicdlClient = "GequhaiMusicClient",
 )

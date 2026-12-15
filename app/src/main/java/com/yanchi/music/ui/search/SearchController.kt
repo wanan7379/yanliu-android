@@ -1,0 +1,317 @@
+package com.yanchi.music.ui.search
+
+import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.local.SearchHistory
+import com.yanchi.music.data.model.Song
+import com.yanchi.music.data.source.MediaKind
+import com.yanchi.music.data.source.MusicSource
+import com.yanchi.music.data.source.SourceRegistry
+import com.yanchi.music.data.source.bilibili.BilibiliSource
+import com.yanchi.music.ui.Notice
+import com.yanchi.music.ui.NoticeKind
+import com.yanchi.music.ui.SearchMode
+import com.yanchi.music.ui.UiState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * 搜索域：一次搜索 + 翻页 + 补时长 + 失败原因归拢。
+ *
+ * 从 MusicViewModel 搬出来时只改了三处接线：状态读写换成 read()/write()、
+ * viewModelScope 换成注入的 scope、「取哪几个源」由 ViewModel 交进来
+ * （源的开关与分类判断还留在 ViewModel，这里不重复一份）。
+ */
+class SearchController(
+    private val scope: CoroutineScope,
+    private val read: () -> UiState,
+    private val write: ((UiState) -> UiState) -> Unit,
+    private val sourcesFor: (UiState) -> List<MusicSource>,
+    private val bili: () -> BilibiliSource?,
+) {
+
+    fun search() {
+        val q = read().query.trim()
+        if (q.isBlank()) return
+        SearchHistory.add(q)
+        write {
+            it.copy(
+                loading = true, notice = null, page = 0, hasMore = true, loadingMore = false,
+                artists = emptyList(), albums = emptyList(),
+            )
+        }
+        scope.launch {
+            // 内容源里被关掉的源不参与搜索。听书模式只让音频站出手，
+            // 否则「鬼吹灯」这种词会把一堆同名歌搜出来，结果里全是歌不是书
+            val active = sourcesFor(read())
+            val outcomes = runCatching {
+                coroutineScope {
+                    active.map { src ->
+                        async(Dispatchers.IO) {
+                            runCatching {
+                                src.search(q, size = if (src.id == "netease") 20 else 12)
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }.getOrNull().orEmpty()
+
+            // 异常不能被吞掉：区分「请求失败」与「确实没搜到」，也把原因写进日志。
+            // 0.13.87：源这边开始抛 SourceFail（登录/风控/接口变/没结果分得开），这里按 kind 归拢
+            val fails = mutableListOf<Pair<String, com.yanchi.music.core.source.SourceFail>>()
+            outcomes.forEachIndexed { i, r ->
+                val srcId = active[i].id
+                val err = r.exceptionOrNull()
+                val n = r.getOrNull()?.size ?: 0
+                if (err != null) {
+                    val fail = com.yanchi.music.core.source.Fails.of(err)
+                    fails += srcId to fail
+                    // 源自己抛的 SourceFail 是预期内的失败，堆栈只会把日志刷成一片；
+                    // 只有认不出的异常才把堆栈留着，方便查是真 bug 还是接口变了
+                    val tr = if (fail.isFromSource) null else err
+                    YLog.w("search", "$srcId 请求失败[${fail.kind.label}]: $q · ${fail.detail}", tr)
+                } else if (n == 0) {
+                    YLog.w("search", "$srcId 无结果: $q")
+                } else {
+                    YLog.i("search", "$srcId -> $n 条: $q")
+                }
+            }
+            val merged = outcomes.mapNotNull { it.getOrNull() }.flatten()
+                // 同名同歌手只留前一个，保持网易云优先
+                .distinctBy { it.title.trim() + "|" + it.artist.trim() }
+
+            write {
+                it.copy(
+                    results = merged,
+                    loading = false,
+                    notice = when {
+                        merged.isNotEmpty() -> null
+                        // 有源是真失败了就按失败原因说，别退回「没有搜到结果」——
+                        // 以前只要还有一个源「成功但 0 条」，整句话就变成没搜到，原因全丢了
+                        fails.isNotEmpty() -> searchFailNotice(fails, active.size)
+                        else -> Notice(NoticeKind.Info, "没有搜到结果")
+                    },
+                )
+            }
+            fillMissingDurations(merged)
+
+            // 综合页分区：音乐走网易云歌手/专辑；听书走喜马拉雅专辑；电台没有歌手/专辑分区
+            if (read().searchMode == SearchMode.VIDEO) {
+                // B 站被关掉就当作没有这个源，别让 MV 列表假装空
+                val bili = bili()
+                // 这里原来是 runCatching{}.getOrDefault(emptyList())，异常被吞成 0 条，
+                // 界面上只剩一句「没有搜到视频」——412 风控和接口改版长得一模一样。现在把原因记出来。
+                val vres = if (bili != null) {
+                    runCatching { bili.searchMvs(q, 18, appendMvSuffix = false) }
+                } else {
+                    Result.failure(IllegalStateException("B 站源被关掉或不可用"))
+                }
+                val videos = vres.getOrDefault(emptyList())
+                val vfail = vres.exceptionOrNull()
+                write { it.copy(artists = emptyList(), albums = emptyList(), videoItems = videos) }
+                if (vfail == null) {
+                    YLog.i("search", "视频: ${videos.size} 条: $q")
+                } else {
+                    val f = com.yanchi.music.core.source.Fails.of(vfail)
+                    YLog.w(
+                        "search",
+                        "视频失败[${f.kind.label}]: $q · ${f.detail}",
+                        if (f.isFromSource) null else vfail,
+                    )
+                }
+            } else if (read().searchMode == SearchMode.MV) {
+                // B 站被关掉就当作没有这个源，别让 MV 列表假装空
+                val bili = bili()
+                val mres = if (bili != null) {
+                    runCatching { bili.searchMvs(q, 12) }
+                } else {
+                    Result.failure(IllegalStateException("B 站源被关掉或不可用"))
+                }
+                val mvs = mres.getOrDefault(emptyList())
+                val mfail = mres.exceptionOrNull()
+                write { it.copy(artists = emptyList(), albums = emptyList(), mvItems = mvs) }
+                if (mfail == null) {
+                    YLog.i("search", "MV: ${mvs.size} 支: $q")
+                } else {
+                    val f = com.yanchi.music.core.source.Fails.of(mfail)
+                    YLog.w(
+                        "search",
+                        "MV 失败[${f.kind.label}]: $q · ${f.detail}",
+                        if (f.isFromSource) null else mfail,
+                    )
+                }
+            } else if (read().searchMode == SearchMode.RADIO) {
+                // 电台卡按「电台类 + 开关」取源，谁有就给谁，不再写死荔枝 + 蜻蜓
+                val radioSrcs = com.yanchi.music.data.source.SourceRegistry.enabled(MediaKind.RADIO)
+                val cards = radioSrcs.mapNotNull { src ->
+                    runCatching { src.albumCards(MediaKind.RADIO, q, 6) }.getOrNull()
+                }.flatten()
+                write { it.copy(artists = emptyList(), albums = cards) }
+                YLog.i("search", "电台卡: ${cards.size} 张（${radioSrcs.joinToString { it.id }}）: $q")
+            } else if (read().searchMode == SearchMode.AUDIOBOOK) {
+                // 听书卡同样按「有声书类 + 开关」取源：喜马拉雅、蜻蜓都在这一类里
+                val bookSrcs = com.yanchi.music.data.source.SourceRegistry.enabled(MediaKind.AUDIOBOOK)
+                val cards = bookSrcs.mapNotNull { src ->
+                    runCatching { src.albumCards(MediaKind.AUDIOBOOK, q, 6) }.getOrNull()
+                }.flatten()
+                write { it.copy(artists = emptyList(), albums = cards) }
+                YLog.i("search", "听书专辑: ${cards.size} 张（${bookSrcs.joinToString { it.id }}）: $q")
+            } else {
+                // 综合分区：音频类源各自交歌手卡/专辑卡，视频类源交 MV，全部按开关过滤
+                coroutineScope {
+                    val audioSrcs = com.yanchi.music.data.source.SourceRegistry.enabled(MediaKind.AUDIO)
+                    val artistsJob = async(Dispatchers.IO) {
+                        audioSrcs.mapNotNull { src ->
+                            runCatching { src.artistCards(q, 6) }.getOrNull()
+                        }.flatten()
+                    }
+                    val albumsJob = async(Dispatchers.IO) {
+                        audioSrcs.mapNotNull { src ->
+                            runCatching { src.albumCards(MediaKind.AUDIO, q, 6) }.getOrNull()
+                        }.flatten()
+                    }
+                    val artists = artistsJob.await()
+                    val albums = albumsJob.await()
+                    val bili = bili()
+                    val mvs = if (bili != null) {
+                        runCatching { bili.searchMvs(q, 6) }.getOrDefault(emptyList())
+                    } else emptyList()
+                    write { it.copy(artists = artists, albums = albums, mvItems = mvs) }
+                    YLog.i("search", "分区: 歌手 ${artists.size} / 专辑 ${albums.size} / MV ${mvs.size}: $q")
+                }
+            }
+        }
+    }
+
+    /** 搜索结果翻页：各源同一关键词的下一页，去重后追加到列表尾部 */
+    fun loadMore() {
+        val st = read()
+        if (st.loading || st.loadingMore || !st.hasMore) return
+        val q = st.query.trim()
+        if (q.isBlank()) return
+        val next = st.page + 1
+        write { it.copy(loadingMore = true) }
+        scope.launch {
+            val active = sourcesFor(st)
+            val outcomes = runCatching {
+                coroutineScope {
+                    active.map { src ->
+                        async(Dispatchers.IO) {
+                            runCatching { src.search(q, page = next, size = 12) }
+                        }
+                    }.awaitAll()
+                }
+            }.getOrNull().orEmpty()
+
+            val got = outcomes.mapNotNull { it.getOrNull() }.flatten()
+            val seen = read().results.map { it.title.trim() + "|" + it.artist.trim() }.toSet()
+            val fresh = got
+                .distinctBy { it.title.trim() + "|" + it.artist.trim() }
+                .filter { (it.title.trim() + "|" + it.artist.trim()) !in seen }
+            val exhausted = got.isEmpty() || fresh.isEmpty()
+            YLog.i("search", "翻到第 ${next + 1} 页: 取回 ${got.size} 条, 新增 ${fresh.size} 条${if (exhausted) "（没有更多了）" else ""}")
+            write {
+                it.copy(
+                    results = it.results + fresh,
+                    loadingMore = false,
+                    page = next,
+                    hasMore = !exhausted,
+                )
+            }
+            if (fresh.isNotEmpty()) fillMissingDurations(fresh)
+        }
+    }
+
+    /**
+     * 咪咕的列表接口不带时长，只能一首一首查详情。这里丢到后台按 4 条并发补，
+     * 补到一条刷一条，列表先出来、时长随后填上，不阻塞搜索。
+     */
+    private fun fillMissingDurations(list: List<Song>) {
+        // 按源配额补：mitu/buguyy 要现解析才能反推时长，全量补会把搜索后的网络占满
+        val missing = list.filter { it.durationMs <= 0L }
+            .groupBy { it.sourceId }
+            .flatMap { (_, songs) -> songs.take(12) }
+        if (missing.isEmpty()) return
+        scope.launch {
+            missing.chunked(4).forEach { chunk ->
+                chunk.map { song ->
+                    async(Dispatchers.IO) {
+                        val source = SourceRegistry.byId(song.sourceId) ?: return@async null
+                        val result = runCatching { source.enrichDuration(song) }
+                        val dur = result.getOrNull()
+                        if (result.isFailure) {
+                            YLog.w("duration", "${song.sourceId}/${song.extra} 补时长失败", result.exceptionOrNull())
+                        } else {
+                            YLog.i("duration", "${song.sourceId}/${song.extra} -> $dur")
+                        }
+                        val ms = result.getOrNull() ?: return@async null
+                        Triple(song.sourceId, song.id, ms)
+                    }
+                }.awaitAll().filterNotNull().forEach { (sourceId, id, ms) ->
+                    write { st ->
+                        st.copy(
+                            results = st.results.map {
+                                if (it.sourceId == sourceId && it.id == id && it.durationMs <= 0L)
+                                    it.copy(durationMs = ms) else it
+                            },
+                            queue = st.queue.map {
+                                if (it.sourceId == sourceId && it.id == id && it.durationMs <= 0L)
+                                    it.copy(durationMs = ms) else it
+                            },
+                            current = st.current?.let {
+                                if (it.sourceId == sourceId && it.id == id && it.durationMs <= 0L)
+                                    it.copy(durationMs = ms) else it
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 搜索全失败时的提示：按 kind 分组说清「是登录、是风控、还是接口变了」。
+     * 以前所有失败都写「网络或接口异常」，403 要登录和 412 风控看起来一模一样。
+     */
+    private fun searchFailNotice(
+        fails: List<Pair<String, com.yanchi.music.core.source.SourceFail>>,
+        totalActive: Int = 0,
+    ): Notice {
+        if (fails.isEmpty()) {
+            return Notice(NoticeKind.Network, "所有源都请求失败了（网络或接口异常）")
+        }
+        val names = SourceRegistry.all().associate { it.id to it.displayName }
+        val groups = fails.groupBy { it.second.kind }.toList()
+            .sortedByDescending { it.second.size }
+        val head = groups.first().first
+        // 名字最多列 3 个，剩下的用「等 N 个」—— 26 个源全列出来会把提示条挤爆，
+        // 真正要读的是「哪一类失败、有几个」，具体名单留给日志
+        val body = groups.take(3).joinToString("；") { (kind, list) ->
+            val top = list.take(3).joinToString("、") { names[it.first] ?: it.first }
+            val more = if (list.size > 3) " 等 ${list.size} 个" else ""
+            "${kind.label} $top$more"
+        }
+        // 登录类给一句「去哪儿登录」的说明（导航在 UI 层，ViewModel 不越界），
+        // 其余给一个真能点的「重试」按钮，点它就是把当前搜索重跑一遍
+        val hint = when (head) {
+            com.yanchi.music.core.source.FailKind.Login -> "，去「内容源」页登录后重搜"
+            com.yanchi.music.core.source.FailKind.Schema -> "，可能是接口改版了"
+            else -> ""
+        }
+        val actionLabel = if (head == com.yanchi.music.core.source.FailKind.Login) null else "重试"
+        val onAction: (() -> Unit)? = if (actionLabel == null) null else ({ search() })
+        val kind = when (head) {
+            com.yanchi.music.core.source.FailKind.Login -> NoticeKind.Login
+            com.yanchi.music.core.source.FailKind.Paid -> NoticeKind.Paid
+            com.yanchi.music.core.source.FailKind.Schema -> NoticeKind.Schema
+            com.yanchi.music.core.source.FailKind.Empty -> NoticeKind.Info
+            com.yanchi.music.core.source.FailKind.Network -> NoticeKind.Network
+        }
+        val who = if (totalActive > 0 && fails.size >= totalActive) "全部 ${fails.size} 个源都没成"
+        else "${fails.size} 个源没成（另有源通了但 0 条）"
+        return Notice(kind, "$who：$body$hint", actionLabel, onAction)
+    }
+}

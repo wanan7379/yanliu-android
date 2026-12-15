@@ -1,5 +1,6 @@
 package com.yanchi.music.data.source.kkws
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.core.quark.QuarkClient
@@ -8,8 +9,6 @@ import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -17,6 +16,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
+import com.yanchi.music.core.source.Fails
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * kkws（开开无损音乐）：夸克系 8 个站里第一个接通的。
@@ -31,12 +33,20 @@ import java.io.IOException
  *
  * 注意：搜索只取列表，不做转存；点播放时才转存一首，播一首目录里就只留一首。
  */
-class KkwsSource : MusicSource {
+class KkwsSource : HttpSource() {
 
     override val id = "kkws"
     override val displayName = "kkws"
+    override val spec = SourceSpec(
+        id = "kkws",
+        displayName = "kkws",
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "kkws 源",
+        musicdlClient = "KKWSMusicClient",
+        probeUrl = null,
+        login = false,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true }
 
     private fun headers(): Map<String, String> = mapOf(
         // 原仓库 kkws 用的是 Chrome/142，照抄，不用项目通用的那串
@@ -46,31 +56,23 @@ class KkwsSource : MusicSource {
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     )
 
-    private fun getHtml(url: String): String {
-        val req = Request.Builder().url(url).apply {
-            headers().forEach { (k, v) -> header(k, v) }
-            header("Accept-Language", "zh-CN,zh;q=0.9")
-        }.build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body.string()
-        }
-    }
+    private suspend fun getHtml(url: String): String = text(
+        url,
+        headers() + mapOf("Accept-Language" to "zh-CN,zh;q=0.9"),
+        raw = true,
+    )
 
     override suspend fun lyric(song: Song): String? = null
 
     override fun supportedQualities(): List<Quality> = listOf(Quality.LOSSLESS, Quality.HIGH, Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "https://www.kkws.cc/search.html".toHttpUrl().newBuilder()
                 .addQueryParameter("key", keyword)
                 .addQueryParameter("page", (page + 1).toString())
                 .build()
-            val html = runCatching { getHtml(url.toString()) }.getOrElse {
-                YLog.w("kkws", "搜索失败: ${it.message}")
-                return@withContext emptyList()
-            }
+            val html = Fails.guard { getHtml(url.toString()) }
             parseList(html).take(size)
         }
 
@@ -119,7 +121,7 @@ class KkwsSource : MusicSource {
     }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
+        io {
             if (QuarkClient.cookie().isNullOrBlank()) {
                 YLog.w("kkws", "没登录夸克，${song.title} 无法转存取流")
                 throw SourceNeedLogin("need-login: kkws 的曲目要先登录夸克网盘才能转存播放")
@@ -127,12 +129,12 @@ class KkwsSource : MusicSource {
             val detailUrl = "https://www.kkws.cc/detail/${song.id}"
             val html = runCatching { getHtml(detailUrl) }.getOrElse {
                 YLog.w("kkws", "详情页失败: ${it.message}")
-                return@withContext null
+                return@io null
             }
             val links = parseQuarkLinks(html)
             if (links.isEmpty()) {
                 YLog.w("kkws", "详情页没有夸克链接: ${song.title}")
-                return@withContext null
+                return@io null
             }
             // 按格式质量从高到低尝试，第一个转存成功的就用
             for (link in links.sortedByDescending { qualityRank(it.slots[3]) }) {
@@ -147,7 +149,7 @@ class KkwsSource : MusicSource {
                     staged.fileName.substringAfterLast('.', "mp3").lowercase()
                 }
                 YLog.i("kkws", "取流成功 ${song.title} [$format] ${staged.fileName}")
-                return@withContext StreamInfo(
+                return@io StreamInfo(
                     url = staged.downloadUrl,
                     quality = quality,
                     sizeBytes = 0L,
@@ -175,7 +177,7 @@ class KkwsSource : MusicSource {
     }
 
     /** getdown 解密：返回 pan.quark.cn 分享链接 */
-    private fun decrypt(link: OpenModel): String? {
+    private suspend fun decrypt(link: OpenModel): String? {
         val url = "https://www.kkws.cc/getdown".toHttpUrl().newBuilder()
             .addQueryParameter("url", link.slots[2])
             .addQueryParameter("j", "1")
@@ -186,7 +188,7 @@ class KkwsSource : MusicSource {
             YLog.w("kkws", "解密失败: ${it.message}")
             return null
         }
-        val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
+        val root = runCatching { AppJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
         val decrypted = root["data"]?.jsonObject?.get("decrypted_url")?.jsonPrimitive?.contentOrNull
         if (decrypted.isNullOrBlank() || !decrypted.contains("pan.quark.cn")) {
             YLog.w("kkws", "解密结果不是夸克链接: ${text.take(80)}")

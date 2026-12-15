@@ -1,5 +1,7 @@
 package com.yanchi.music.ui.screens
 
+import com.yanchi.music.core.coroutines.io
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -66,9 +69,10 @@ import com.yanchi.music.core.source.SourceCatalog
 import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.data.source.SourceRegistry
+import com.yanchi.music.data.source.SourceIndex
 
 /**
- * 音源中心：已接入的源可以单独开关，需登录的源在这儿进内嵌浏览器登录，
+ * 内容源：已接入的源可以单独开关，需登录的源在这儿进内嵌浏览器登录，
  * 登录后 Cookie 落到 CookieStore，源发起请求时按域名取。
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -108,17 +112,20 @@ private fun CatalogChips(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items.forEach { entry ->
-                    val done = entry.client in SourceCatalog.implementedClients
-                    val rid = SourceCatalog.registryIdOf[entry.client]
+                    val done = SourceIndex.isImplemented(entry.client)
+                    val rid = SourceIndex.registryIdOf(entry.client)
                     val state = if (done) rid?.let { implementedProbe[it] } else netProbe[entry.client]
+                    // ✓ 只留给「已接入」：没接入的源就算域名 TCP/HTTP 通，也不能打 ✓，
+                    // 否则用户看到「✓ 抖音」会以为它已经能当源用了（以前就是这样）
                     val mark = when {
-                        state == null -> if (done) "✓ " else "· "
+                        !done -> "· "
+                        state == null -> "✓ "
                         state.startsWith("✓") -> "✓ "
                         state.startsWith("△") -> "△ "
                         else -> "✗ "
                     }
                     val color = when {
-                        state == null && !done -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        !done -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                         state == null -> MaterialTheme.colorScheme.primary
                         state.startsWith("✓") -> MaterialTheme.colorScheme.primary
                         state.startsWith("△") -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -149,6 +156,14 @@ private fun CatalogChips(
                     ) {
                         Text(mark, fontSize = 11.sp, color = color)
                         Text(entry.name, fontSize = 12.sp, color = color)
+                        // 未接入的源把域名探测结论写在名字后面（灰字），不占用 ✓ 的位置
+                        if (!done && state != null) {
+                            Text(
+                                "  " + state.take(30),
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            )
+                        }
                     }
                 }
             }
@@ -176,30 +191,72 @@ private fun CatalogChips(
     }
 }
 
+/** 不同源拿什么词去试：听书站用书名，音源用歌名 */
+private fun probeKeywordFor(id: String): String = when (id) {
+    "lrts", "ximalaya", "qingting", "lizhi" -> "鬼吹灯"
+    else -> "周杰伦 晴天"
+}
+
+/** 每个源的探针预算：要现签/要探多节点的给宽一点 */
+private fun probeBudgetFor(id: String): Long = when (id) {
+    "migu", "kugou", "fivesing", "jbsou", "netease", "soda" -> 18_000L
+    else -> 9_000L
+}
+
 /** 在手机本机对单个源真搜一次，返回给人看的结论 */
 private suspend fun probeSource(src: com.yanchi.music.data.source.MusicSource): String {
+    // 抖音不是搜索源：它的「试一下」等于让页面现签一次 feed，结论看条目数
+    if (src.id == "soda") return probeDouyinFeed()
     val t0 = System.currentTimeMillis()
+    // 9 秒对咪咕/酷狗这类要现签、要探多节点的源根本不够：实测咪咕第一遍超时、第二遍 6.4 秒回来。
+    // 所以按源给预算（快的仍 9 秒，慢的给 18 秒），饿死式超时只在真的连不上时出现。
+    val budget = probeBudgetFor(src.id)
     return try {
-        val list = kotlinx.coroutines.withTimeoutOrNull(9000) { src.search("周杰伦 晴天", 0, 10) }
-            ?: return "✗ 超时"
+        val first = kotlinx.coroutines.withTimeoutOrNull(budget) {
+            src.search(probeKeywordFor(src.id), 0, 10)
+        }
+        // 超时再给一次机会：一次抖动不该在清单里留个「✗ 超时」的假结论
+        val list = first ?: kotlinx.coroutines.withTimeoutOrNull(budget) {
+            src.search(probeKeywordFor(src.id), 0, 10)
+        } ?: return "✗ 超时（${budget / 1000}s × 2）"
         val ms = System.currentTimeMillis() - t0
-        if (list.isEmpty()) "✓ 通但 0 条 · ${ms}ms" else "✓ ${list.size} 条 · ${ms}ms"
+        if (list.isEmpty()) {
+            // 懒人听书未登录时 body 里就是 485，search 按契约返回空；
+            // 这时候写「✓ 通但 0 条」等于骗人，直接说清要登录
+            val spec = com.yanchi.music.core.auth.LoginSpecs.every.firstOrNull { it.sourceId == src.id }
+            if (spec != null && !loggedIn(spec)) "△ 需登录（未登录回 485） · ${ms}ms"
+            else "✓ 通但 0 条 · ${ms}ms"
+        } else "✓ ${list.size} 条 · ${ms}ms"
     } catch (e: Throwable) {
-        "✗ " + (e.message ?: e.javaClass.simpleName).take(40)
+        // 试一下的结果要说清是哪一类失败，别只把异常文案截 40 字贴上来
+        val fail = com.yanchi.music.core.source.Fails.of(e)
+        "✗ ${fail.kind.label} · " + fail.detail.take(40)
     }
+}
+
+/** 抖音：隐藏 WebView 里让页面自己算签名，拿回 tab/feed 的条目数 */
+private suspend fun probeDouyinFeed(): String {
+    val t0 = System.currentTimeMillis()
+    val raw = kotlinx.coroutines.withTimeoutOrNull(25_000) {
+        com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20)
+    } ?: return "✗ 超时（现签要 10–20s）"
+    val ms = System.currentTimeMillis() - t0
+    val r = com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw)
+    return if (r.items.isEmpty()) "✗ feed 0 条（未登录或被风控） · ${ms}ms"
+    else "✓ ${r.items.size} 条 · ${ms}ms"
 }
 
 /**
  * 只在手机本机测「这个站能不能连上」：先解析域名，再按 IPv4 优先逐个地址试 TCP，
  * 通了才发一次 HTTP HEAD 看状态码。不做接口调用，也不让服务器替手机下结论。
  */
-private suspend fun probeHost(url: String): String = withContext(Dispatchers.IO) {
+private suspend fun probeHost(url: String): String = io {
     val u = runCatching { java.net.URL(url) }.getOrNull()
-        ?: return@withContext "✗ 地址不合法"
+        ?: return@io "✗ 地址不合法"
     val host = u.host
     val port = if (u.protocol == "https") 443 else 80
     val addrs = runCatching { java.net.InetAddress.getAllByName(host) }.getOrNull()
-    if (addrs.isNullOrEmpty()) return@withContext "✗ 域名解析不了"
+    if (addrs.isNullOrEmpty()) return@io "✗ 域名解析不了"
     val v4: List<java.net.InetAddress> = addrs.filter { it is java.net.Inet4Address }
     val ordered: List<java.net.InetAddress> = (if (v4.isEmpty()) addrs.toList() else v4).take(2)
     var tcpOk = false
@@ -212,7 +269,7 @@ private suspend fun probeHost(url: String): String = withContext(Dispatchers.IO)
         }.getOrDefault(false)
         if (ok) { tcpOk = true; break }
     }
-    if (!tcpOk) return@withContext "✗ 连不上（${addrs.size} 个地址都拒绝了，TCP 上不去）"
+    if (!tcpOk) return@io "✗ 连不上（${addrs.size} 个地址都拒绝了，TCP 上不去）"
     runCatching {
         val conn = (u.openConnection() as java.net.HttpURLConnection).apply {
             connectTimeout = 6000
@@ -290,15 +347,17 @@ fun SourcesScreen(
     }
 
     Column(
-        Modifier.fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
     ) {
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // 标题固定：31 个源一滚上去，「内容源」和返回键就没了
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(
                 Modifier.size(40.dp).clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -306,11 +365,19 @@ fun SourcesScreen(
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.ArrowBack, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface) }
             Spacer(Modifier.size(14.dp))
-            Text("音源中心", fontSize = 30.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onBackground)
+            Text("内容源", fontSize = 30.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onBackground)
         }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+        ) {
         Spacer(Modifier.height(6.dp))
         Text(
-            "关掉的源不参与搜索；登录类源用内嵌浏览器登录，只取 Cookie，不做模拟登录。" +
+            "关掉的源不参与搜索、视频流、MV 和热歌；登录类源用内嵌浏览器登录，只取 Cookie，不做模拟登录。" +
                 "能不能用一律以这台手机的实测为准，服务端替它下结论没有意义。",
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -384,7 +451,9 @@ fun SourcesScreen(
                             // 不让用户盯着「正在实测」等全部跑完
                             coroutineScope {
                                 val gate = Semaphore(4)
-                                SourceRegistry.online().forEach { src ->
+                                // 抖音那一行要起 WebView 现签（10–20s），批量实测里跳过，
+                                // 留着它自己的「试一下」按需跑
+                                SourceRegistry.online().filter { it.id != "soda" }.forEach { src ->
                                     launch(Dispatchers.IO) {
                                         gate.withPermit {
                                             val res = probeSource(src)
@@ -402,11 +471,53 @@ fun SourcesScreen(
             )
         }
         Spacer(Modifier.height(10.dp))
+        // 筛选：20+ 行平铺时最常问的就是「哪些还要登录」和「哪些能放视频」
+        var srcFilter by remember { mutableStateOf("全部") }
+        val filters = listOf("全部", "仅未登录", "音频", "视频", "有声书", "电台")
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            filters.forEach { f ->
+                val on = srcFilter == f
+                Text(
+                    text = f,
+                    fontSize = 12.sp,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (on) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .clickable { srcFilter = f }
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        // 需要登录但还没登的源：只有它才吃「仅未登录」这个筛子
+        val needsLoginUnlogged = { id: String ->
+            val spec = LoginSpecs.every.firstOrNull { it.sourceId == id }
+            spec != null && !loggedIn(spec)
+        }
+        val shownSources = SourceRegistry.all().filter { src ->
+            when (srcFilter) {
+                "仅未登录" -> needsLoginUnlogged(src.id)
+                "音频" -> com.yanchi.music.data.source.MediaKind.AUDIO in src.kinds
+                "视频" -> com.yanchi.music.data.source.MediaKind.VIDEO in src.kinds
+                "有声书" -> com.yanchi.music.data.source.MediaKind.AUDIOBOOK in src.kinds
+                "电台" -> com.yanchi.music.data.source.MediaKind.RADIO in src.kinds
+                else -> true
+            }
+        }
         val onProbeOne: (String) -> Unit = { rid ->
             val src = SourceRegistry.byId(rid)
             if (src != null && !probing) {
                 scope.launch {
-                    val res = withContext(Dispatchers.IO) { probeSource(src) }
+                    val res = io { probeSource(src) }
                     probeResult = probeResult + (rid to res)
                 }
             }
@@ -415,7 +526,15 @@ fun SourcesScreen(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
                 .background(MaterialTheme.colorScheme.surface),
         ) {
-            SourceRegistry.all().forEachIndexed { index, src ->
+            if (shownSources.isEmpty()) {
+                Text(
+                    "这个筛子下没有源（换个条件看看）",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                )
+            }
+            shownSources.forEachIndexed { index, src ->
                 val on = toggles[src.id] ?: SourceToggle.isEnabled(src.id)
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
@@ -432,12 +551,31 @@ fun SourcesScreen(
                                 append(
                                     when {
                                         src.id == "local" -> "本地文件"
+                                        // 这两个源的「一句话状态」不能套通用模板：
+                                        // 抖音没有关键词搜索、懒人只有登录后才有得搜，
+                                        // 写成「直链实时解析」会让人以为能当普通音源用
+                                        src.id == "soda" -> {
+                                            val spec = com.yanchi.music.core.auth.LoginSpecs.every
+                                                .firstOrNull { it.sourceId == "soda" }
+                                            val logged = spec != null && loggedIn(spec)
+                                            if (logged) "视频推荐流 · 页面内现签（不搜歌）"
+                                            else "视频推荐流 · 未登录，现签可能被挡"
+                                        }
+                                        src.id == "lrts" -> {
+                                            val spec = com.yanchi.music.core.auth.LoginSpecs.every
+                                                .firstOrNull { it.sourceId == "lrts" }
+                                            val logged = spec != null && loggedIn(spec)
+                                            if (logged) "有声书 · 搜索/章节 HTTP，直链网页现签"
+                                            else "有声书 · 需登录才能搜（未登录回 485）"
+                                        }
                                         else -> {
                                             val spec = com.yanchi.music.core.auth.LoginSpecs.every
                                                 .firstOrNull { it.sourceId == src.id }
                                             val logged = spec != null && loggedIn(spec)
                                             when {
-                                                spec == null -> "在线 · 直链实时解析"
+                                                spec == null ->
+                                                    com.yanchi.music.core.auth.LoginSpecs.noLoginNote(src.id)
+                                                        ?: "免登录 · 直链实时解析"
                                                 logged -> "已登录 · 直链实时解析"
                                                 else -> "需登录才能取流 · 未登录"
                                             }
@@ -451,6 +589,35 @@ fun SourcesScreen(
                                 if (it) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                             } ?: MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    // 分类标签：一个源可以同时是「有声书 · 电台」（蜻蜓），所以这里是集合不是单选
+                    if (src.id != "local") {
+                        Text(
+                            src.kinds.sortedBy { it.ordinal }.joinToString("·") { it.label },
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.padding(end = 10.dp),
+                        )
+                    }
+                    // 这一行单独试一次：跑一条固定关键词，绿=搜到几条、红=为什么不行
+                    if (src.id != "local") {
+                        Text(
+                            text = if (probeResult[src.id]?.startsWith("✓") == true) "重试" else "试一下",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                .clickable(enabled = !probing) {
+                                    scope.launch {
+                                        val res = io { probeSource(src) }
+                                        probeResult = probeResult + (src.id to res)
+                                    }
+                                }
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
                     }
                     Switch(
                         checked = on,
@@ -466,7 +633,7 @@ fun SourcesScreen(
                         ),
                     )
                 }
-                if (index != SourceRegistry.all().lastIndex) {
+                if (index != shownSources.lastIndex) {
                     Box(Modifier.padding(start = 16.dp).height(1.dp).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant))
                 }
             }
@@ -491,14 +658,14 @@ fun SourcesScreen(
             onLogoutTick = { logoutTick++ },
         )
         Spacer(Modifier.height(30.dp))
-        val (ready, blocked, rest) = SourceCatalog.stats()
+        val (ready, blocked, rest) = SourceIndex.stats()
         Text("全清单对照 · ${SourceCatalog.all.size} 个", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onBackground)
         Spacer(Modifier.height(4.dp))
         val groupCount = SourceCatalog.all.groupBy { it.group }
             .entries.joinToString(" + ") { "${it.key} ${it.value.size}" }
         Text(
-            "对齐 musicdl 2.14.2：$groupCount。能直接搜能播 $ready 个，" +
+            "对齐 musicdl 2.14.2：$groupCount。已接入 $ready 个（含只出视频流的抖音），" +
                 "另外 $blocked 个每一条都写明了卡在哪：$rest 个待重测。",
             fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -553,6 +720,7 @@ fun SourcesScreen(
             },
             dismissButton = { TextButton(onClick = { showImport = false }) { Text("取消") } },
         )
+    }
     }
 }
 

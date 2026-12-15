@@ -18,12 +18,8 @@ fun AlbumDetailScreen(
     onBack: () -> Unit,
 ) {
     val detail = state.albumDetail
-    val sourceName = when (detail?.sourceId) {
-        "ximalaya" -> "喜马拉雅"
-        "netease" -> "网易云"
-        "lizhi" -> "荔枝FM"
-        else -> detail?.sourceId.orEmpty()
-    }
+    // 源名统一从注册表取，别再这里维护第二份名单（新增源时这里最容易漏）
+    val sourceName = detail?.sourceId?.let { com.yanchi.music.ui.sourceLabel(it) }.orEmpty()
     CollectionScreen(
         headerLabel = when (detail?.kind) {
             "audiobook" -> "听书专辑"

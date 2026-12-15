@@ -1,5 +1,6 @@
 package com.yanchi.music.data.source.netease
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.auth.AuthHeaders
 import com.yanchi.music.core.crypto.EapiCrypto
 import com.yanchi.music.core.log.YLog
@@ -9,11 +10,10 @@ import com.yanchi.music.data.model.ArtistDetail
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.Quality
+import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -26,72 +26,81 @@ import kotlinx.serialization.json.longOrNull
 import okhttp3.FormBody
 import okhttp3.Request
 import kotlin.random.Random
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 网易云源。接口与参数取自 musicdl 的 NeteaseMusicClient：
  * 搜索走官方 cloudsearch/pc，直链走 interface3 的 eapi player/url/v1。
  */
-class NeteaseSource : MusicSource {
+class NeteaseSource : HttpSource() {
     override val id = "netease"
     override val displayName = "网易云"
+    override val spec = SourceSpec(
+        id = "netease",
+        displayName = "网易云",
+        group = SourceSpec.GROUP_PLATFORM,
+        note = "免登录搜索；code≠200 是风控页不是空结果",
+        musicdlClient = "NeteaseMusicClient",
+        probeUrl = "https://music.163.com",
+        login = true,
+    )
+    override suspend fun albumCards(kind: MediaKind, keyword: String, size: Int): List<com.yanchi.music.data.model.AlbumHit> =
+        if (kind == MediaKind.AUDIO) searchAlbums(keyword, size) else emptyList()
 
-    private val json = Json { ignoreUnknownKeys = true }
+    override suspend fun artistCards(keyword: String, size: Int): List<com.yanchi.music.data.model.ArtistHit> =
+        searchArtists(keyword, size)
+
 
     override fun supportedQualities(): List<Quality> = Quality.fallbackChain
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val form = FormBody.Builder()
                 .add("s", keyword)
                 .add("type", "1")
                 .add("limit", size.toString())
                 .add("offset", (page * size).toString())
                 .build()
-            val req = Request.Builder()
-                .url(SEARCH_URL)
-                .header("Referer", "https://music.163.com/")
-                .post(form)
-                .build()
-
-            Http.client.newCall(req).execute().use { resp ->
-                val body = resp.body.string()
-                if (!resp.isSuccessful) {
-                    YLog.w("netease", "search HTTP ${resp.code}: ${body.take(80)}")
-                    return@withContext emptyList()
-                }
-                val root = json.parseToJsonElement(body).jsonObject
-                val code = root["code"]?.jsonPrimitive?.intOrNull
-                if (code != null && code != 200) {
-                    // -462 是风控验证页，不是没搜到，必须分开记
-                    YLog.w("netease", "search code=$code: ${body.take(120)}")
-                }
-                val songs = root["result"]?.jsonObject?.get("songs")?.jsonArray
-                    ?: return@withContext emptyList()
-                songs.mapNotNull { el ->
-                    val o = el.jsonObject
-                    val id = o["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
-                    Song(
-                        id = id.toString(),
-                        sourceId = this@NeteaseSource.id,
-                        title = o["name"]?.jsonPrimitive?.contentOrNull ?: "",
-                        artist = o["ar"]?.jsonArray?.joinToString(", ") {
-                            it.jsonObject["name"]?.jsonPrimitive?.contentOrNull ?: ""
-                        } ?: "",
-                        album = o["al"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull ?: "",
-                        coverUrl = o["al"]?.jsonObject?.get("picUrl")?.jsonPrimitive?.contentOrNull
-                            ?.takeIf { it.startsWith("http") },
-                        durationMs = o["dt"]?.jsonPrimitive?.longOrNull ?: 0L,
-                    )
-                }
+            val r = fetch(SEARCH_URL, mapOf("Referer" to "https://music.163.com/"), body = form)
+            val body = r.body
+            if (!r.ok) {
+                YLog.w("netease", "search HTTP ${r.code}: ${body.take(80)}")
+                throw com.yanchi.music.core.source.Fails.http(id, r.code, body)
+            }
+            val root = AppJson.parseToJsonElement(body).jsonObject
+            val code = root["code"]?.jsonPrimitive?.intOrNull
+            if (code != null && code != 200) {
+                // -462 是风控验证页，不是没搜到，必须分开记；这次往上抛，界面才能说清
+                YLog.w("netease", "search code=$code: ${body.take(120)}")
+                throw com.yanchi.music.core.source.Fails.network("网易云 search code=$code")
+            }
+            val songs = root["result"]?.jsonObject?.get("songs")?.jsonArray
+                ?: return@io emptyList()
+            songs.mapNotNull { el ->
+                val o = el.jsonObject
+                val id = o["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                Song(
+                    id = id.toString(),
+                    sourceId = this@NeteaseSource.id,
+                    title = o["name"]?.jsonPrimitive?.contentOrNull ?: "",
+                    artist = o["ar"]?.jsonArray?.joinToString(", ") {
+                        it.jsonObject["name"]?.jsonPrimitive?.contentOrNull ?: ""
+                    } ?: "",
+                    album = o["al"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull ?: "",
+                    coverUrl = o["al"]?.jsonObject?.get("picUrl")?.jsonPrimitive?.contentOrNull
+                        ?.takeIf { it.startsWith("http") },
+                    durationMs = o["dt"]?.jsonPrimitive?.longOrNull ?: 0L,
+                )
             }
         }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
+        io {
             val chain = Quality.fallbackChain.filter { it.rank <= preferred.rank }
             for (q in chain) {
                 val info = requestStream(song.id, q)
-                if (info != null) return@withContext info
+                if (info != null) return@io info
             }
             null
         }
@@ -103,20 +112,20 @@ class NeteaseSource : MusicSource {
         val params = EapiCrypto.encrypt(PLAYER_URL_PATH, payload)
 
         val form = FormBody.Builder().add("params", params).build()
-        val req = Request.Builder()
-            .url(PLAYER_URL)
-            .header("Cookie", AuthHeaders.cookie(NETEASE_HOST, "os=pc; appver=; osver=; deviceId=pyncm!;"))
-            .header("Referer", "https://music.163.com/")
-            .post(form)
-            .build()
-
-        return Http.client.newCall(req).execute().use { resp ->
+        return Http.newCall(
+            PLAYER_URL,
+            mapOf(
+                "Cookie" to AuthHeaders.cookie(NETEASE_HOST, "os=pc; appver=; osver=; deviceId=pyncm!;"),
+                "Referer" to "https://music.163.com/",
+            ),
+            body = form,
+        ).execute().use { resp ->
             val body = resp.body.string()
             if (!resp.isSuccessful) {
                 YLog.w("netease", "stream HTTP ${resp.code} id=$songId ${quality.name}")
                 return null
             }
-            val root = json.parseToJsonElement(body).jsonObject
+            val root = AppJson.parseToJsonElement(body).jsonObject
             val first = root["data"]?.jsonArray?.firstOrNull()?.jsonObject
             if (first == null) {
                 YLog.w("netease", "stream 无 data id=$songId ${quality.name}: ${body.take(100)}")
@@ -137,37 +146,31 @@ class NeteaseSource : MusicSource {
         }
     }
 
-    override suspend fun lyric(song: Song): String? = withContext(Dispatchers.IO) {
+    override suspend fun lyric(song: Song): String? = io {
         val form = FormBody.Builder()
             .add("id", song.id)
             .add("cp", "false").add("tv", "0").add("lv", "0")
             .add("rv", "0").add("kv", "0")
             .build()
-        val req = Request.Builder()
-            .url(LYRIC_URL)
-            .header("Referer", "https://music.163.com/")
-            .post(form)
-            .build()
-        Http.client.newCall(req).execute().use { resp ->
-            val body = resp.body.string()
-            if (!resp.isSuccessful) {
-                YLog.w("netease", "lyric HTTP ${resp.code} id=${song.id}")
-                return@withContext null
-            }
-            val root = json.parseToJsonElement(body).jsonObject
-            val code = root["code"]?.jsonPrimitive?.intOrNull
-            if (code != null && code != 200) YLog.w("netease", "lyric code=$code id=${song.id}")
-            root["lrc"]?.jsonObject?.get("lyric")?.jsonPrimitive?.contentOrNull
-                ?.takeIf { it.isNotBlank() }
+        val r = fetch(LYRIC_URL, mapOf("Referer" to "https://music.163.com/"), body = form)
+        val body = r.body
+        if (!r.ok) {
+            YLog.w("netease", "lyric HTTP ${r.code} id=${song.id}")
+            return@io null
         }
+        val root = AppJson.parseToJsonElement(body).jsonObject
+        val code = root["code"]?.jsonPrimitive?.intOrNull
+        if (code != null && code != 200) YLog.w("netease", "lyric code=$code id=${song.id}")
+        root["lrc"]?.jsonObject?.get("lyric")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
     }
 
 
     /** 综合页「歌手」分区：同一个 cloudsearch，type=100 */
     suspend fun searchArtists(keyword: String, limit: Int = 6): List<ArtistHit> =
-        withContext(Dispatchers.IO) {
-            val root = postSearch(keyword, "100", limit) ?: return@withContext emptyList()
-            val artists = root["result"]?.jsonObject?.get("artists")?.jsonArray ?: return@withContext emptyList()
+        io {
+            val root = postSearch(keyword, "100", limit) ?: return@io emptyList()
+            val artists = root["result"]?.jsonObject?.get("artists")?.jsonArray ?: return@io emptyList()
             artists.mapNotNull { el ->
                 val o = el.jsonObject
                 val id = o["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
@@ -186,9 +189,9 @@ class NeteaseSource : MusicSource {
 
     /** 综合页「专辑」分区：同一个 cloudsearch，type=10 */
     suspend fun searchAlbums(keyword: String, limit: Int = 6): List<AlbumHit> =
-        withContext(Dispatchers.IO) {
-            val root = postSearch(keyword, "10", limit) ?: return@withContext emptyList()
-            val albums = root["result"]?.jsonObject?.get("albums")?.jsonArray ?: return@withContext emptyList()
+        io {
+            val root = postSearch(keyword, "10", limit) ?: return@io emptyList()
+            val albums = root["result"]?.jsonObject?.get("albums")?.jsonArray ?: return@io emptyList()
             albums.mapNotNull { el ->
                 val o = el.jsonObject
                 val id = o["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
@@ -211,19 +214,14 @@ class NeteaseSource : MusicSource {
             .add("limit", limit.toString())
             .add("offset", "0")
             .build()
-        val req = Request.Builder()
-            .url(SEARCH_URL)
-            .header("Referer", "https://music.163.com/")
-            .post(form)
-            .build()
         return runCatching {
-            Http.client.newCall(req).execute().use { resp ->
+            Http.newCall(SEARCH_URL, mapOf("Referer" to "https://music.163.com/"), body = form).execute().use { resp ->
                 val body = resp.body.string()
                 if (!resp.isSuccessful) {
                     YLog.w("netease", "search type=$type HTTP ${resp.code}: ${body.take(80)}")
                     return null
                 }
-                val root = json.parseToJsonElement(body).jsonObject
+                val root = AppJson.parseToJsonElement(body).jsonObject
                 val code = root["code"]?.jsonPrimitive?.intOrNull
                 if (code != null && code != 200) YLog.w("netease", "search type=$type code=$code")
                 root
@@ -237,19 +235,18 @@ class NeteaseSource : MusicSource {
      * 注意不要用 /api/album/{id}，那个直接 -462 风控。
      */
     /** 音乐人页：热门歌曲 + 简介 + 专辑。接口带登录 Cookie 才过风控，未登录会回 -462 */
-    suspend fun artistDetail(artistId: String): ArtistDetail? = withContext(Dispatchers.IO) {
-        fun fetch(path: String): JsonObject? {
-            val req = Request.Builder().url("${NETEASE_HOST}$path")
-                .header("Referer", "https://music.163.com/")
-                .get().build()
+    suspend fun artistDetail(artistId: String): ArtistDetail? = io {
+        // 局部名原来叫 fetch，和基类新增的 suspend fetch() 撞名——非 suspend 上下文里调基类那个
+        // 会编译不过，改名 load：这里本来就是「GET 一个 path 当 JsonObject」
+        fun load(path: String): JsonObject? {
             val body = runCatching {
-                Http.client.newCall(req).execute().use { resp ->
+                Http.newCall("${NETEASE_HOST}$path", mapOf("Referer" to "https://music.163.com/")).execute().use { resp ->
                     if (!resp.isSuccessful) { YLog.w("netease", "artist $path HTTP ${resp.code}"); null }
                     else resp.body.string()
                 }
             }.getOrNull() ?: return null
             return runCatching {
-                val root = json.parseToJsonElement(body).jsonObject
+                val root = AppJson.parseToJsonElement(body).jsonObject
                 if (root["code"]?.jsonPrimitive?.intOrNull != 200) {
                     YLog.w("netease", "artist $path code=${root["code"]}")
                     null
@@ -257,8 +254,8 @@ class NeteaseSource : MusicSource {
             }.getOrNull()
         }
 
-        val root = fetch("/api/v1/artist/$artistId") ?: return@withContext null
-        val a = root["artist"]?.jsonObject ?: return@withContext null
+        val root = load("/api/v1/artist/$artistId") ?: return@io null
+        val a = root["artist"]?.jsonObject ?: return@io null
         val name = a["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
         val alias = a["alias"]?.jsonArray?.joinToString(" / ") { it.jsonPrimitive.contentOrNull.orEmpty() }.orEmpty()
         val pic = (a["picUrl"] ?: a["img1v1Url"])?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
@@ -279,7 +276,7 @@ class NeteaseSource : MusicSource {
             )
         }.orEmpty()
 
-        val albumsRoot = fetch("/api/artist/albums/$artistId?limit=12&offset=0")
+        val albumsRoot = load("/api/artist/albums/$artistId?limit=12&offset=0")
         val albums = (albumsRoot?.get("hotAlbums") as? JsonArray)?.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val id = o["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
@@ -301,24 +298,19 @@ class NeteaseSource : MusicSource {
         )
     }
 
-    suspend fun albumDetail(albumId: String): AlbumDetail? = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url("${NETEASE_HOST}/api/v1/album/$albumId")
-            .header("Referer", "https://music.163.com/")
-            .get()
-            .build()
+    suspend fun albumDetail(albumId: String): AlbumDetail? = io {
         val body = runCatching {
-            Http.client.newCall(req).execute().use { resp ->
+            Http.newCall("${NETEASE_HOST}/api/v1/album/$albumId", mapOf("Referer" to "https://music.163.com/")).execute().use { resp ->
                 val text = resp.body.string()
                 if (!resp.isSuccessful) {
                     YLog.w("netease", "albumDetail HTTP ${resp.code}: ${text.take(80)}")
                     null
                 } else text
             }
-        }.getOrNull() ?: return@withContext null
+        }.getOrNull() ?: return@io null
 
         runCatching {
-            val root = json.parseToJsonElement(body).jsonObject
+            val root = AppJson.parseToJsonElement(body).jsonObject
             if (root["code"]?.jsonPrimitive?.intOrNull != 200) {
                 YLog.w("netease", "albumDetail code=${root["code"]}")
                 return@runCatching null

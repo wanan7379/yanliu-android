@@ -1,10 +1,11 @@
 package com.yanchi.music.core.quark
 
+import com.yanchi.music.core.coroutines.io
+
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -16,6 +17,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import com.yanchi.music.core.json.AppJson
 
 /**
  * 夸克网盘客户端：分享链接 → 转存到「砚听音乐」目录 → 拿直链。
@@ -53,7 +55,6 @@ class QuarkClient(private val cookie: String) {
         fun cookie(): String? = CookieStore.cookieFor("pan.quark.cn")?.takeIf { it.isNotBlank() }
     }
 
-    private val json = Json { ignoreUnknownKeys = true }
 
     data class Staged(val fid: String, val downloadUrl: String, val fileName: String)
 
@@ -72,21 +73,18 @@ class QuarkClient(private val cookie: String) {
 
     private fun call(url: String, method: String, body: String?, ua: String): JsonObject? {
         val media = JSON.toMediaType()
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", ua)
-            .header("Cookie", cookie)
-            .header("Referer", "https://pan.quark.cn/")
-            .header("Origin", "https://pan.quark.cn")
-            .header("Accept", "application/json, text/plain, */*")
-            .apply {
-                if (method == "POST") post((body ?: "{}").toRequestBody(media)) else get()
-            }
-            .build()
+        val headers = mapOf(
+            "User-Agent" to ua,
+            "Cookie" to cookie,
+            "Referer" to "https://pan.quark.cn/",
+            "Origin" to "https://pan.quark.cn",
+            "Accept" to "application/json, text/plain, */*",
+        )
+        val reqBody = if (method == "POST") (body ?: "{}").toRequestBody(media) else null
         return runCatching {
-            Http.rawClient.newCall(req).execute().use { resp ->
+            Http.newCall(url, headers, body = reqBody, raw = true).execute().use { resp ->
                 val text = resp.body.string()
-                val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                val root = runCatching { AppJson.parseToJsonElement(text).jsonObject }.getOrNull()
                 val code = root?.get("code")?.jsonPrimitive?.intOrNull
                 if (!resp.isSuccessful || (code != null && code != 0)) {
                     YLog.w(
@@ -135,13 +133,13 @@ class QuarkClient(private val cookie: String) {
     }
 
     /** 确保 /砚听音乐 存在，返回它的目录 fid */
-    suspend fun ensureDir(name: String = DIR_NAME): String? = withContext(Dispatchers.IO) {
+    suspend fun ensureDir(name: String = DIR_NAME): String? = io {
         // 顺序反过来了：先列根目录（一次 GET、实测稳定），拿到就返回。
         // 早先是先打 path_list 再重试一次，启动时必定连吃两个 500（code=15000 服务端内部错误），
         // 白等两轮才走兜底，日志里每次启动都挂两条红字，没有必要。
         findInRoot(name)?.let {
             YLog.i("quark", "根目录里已有 /$name ($it)")
-            return@withContext it
+            return@io it
         }
 
         // 根目录里确实没有，才去问路径接口（它的 15000 是间歇性的，不是每次都挂）
@@ -151,7 +149,7 @@ class QuarkClient(private val cookie: String) {
             jsonObjectOf("file_path", "/$name").toString(),
             UA_JSON,
         )?.get("data")?.jsonArray?.firstOrNull()?.jsonObject?.get("fid")?.jsonPrimitive?.contentOrNull
-        if (!viaPathList.isNullOrBlank()) return@withContext viaPathList
+        if (!viaPathList.isNullOrBlank()) return@io viaPathList
 
         // 再建
         val created = call(
@@ -162,7 +160,7 @@ class QuarkClient(private val cookie: String) {
         )?.get("data")?.jsonObject?.get("fid")?.jsonPrimitive?.contentOrNull
         if (!created.isNullOrBlank()) {
             YLog.i("quark", "已创建目录 /$name ($created)")
-            return@withContext created
+            return@io created
         }
         // 23008 同名冲突：说明目录本来就存在，回去找
         val again = findInRoot(name)
@@ -171,20 +169,20 @@ class QuarkClient(private val cookie: String) {
     }
 
     /** 列出目录里的文件（只返回 fid，用于清空） */
-    suspend fun listDir(dirFid: String): List<String> = withContext(Dispatchers.IO) {
+    suspend fun listDir(dirFid: String): List<String> = io {
         val root = call(
             api("$PC/file/sort", mapOf("pdir_fid" to dirFid, "_page" to "1", "_size" to "100", "_fetch_total" to "1")),
             "GET", null, UA_JSON,
-        ) ?: return@withContext emptyList()
+        ) ?: return@io emptyList()
         root["data"]?.jsonObject?.get("list")?.jsonArray?.mapNotNull {
             it.jsonObject["fid"]?.jsonPrimitive?.contentOrNull
         } ?: emptyList()
     }
 
     /** 清空目录，返回删掉的条数 */
-    suspend fun clearDir(dirFid: String): Int = withContext(Dispatchers.IO) {
+    suspend fun clearDir(dirFid: String): Int = io {
         val fids = listDir(dirFid)
-        if (fids.isEmpty()) return@withContext 0
+        if (fids.isEmpty()) return@io 0
         val body = """{"action_type":2,"file_list":[${fids.joinToString(",") { "\"$it\"" }}],"exclude_fids":[],"current_dir_fid":"$dirFid"}"""
         val ok = call(api("$PC/file/delete"), "POST", body, UA_JSON)
             ?.get("code")?.jsonPrimitive?.intOrNull == 0
@@ -194,9 +192,9 @@ class QuarkClient(private val cookie: String) {
     }
 
     /** 分享链接 → 转存到 dirFid → 直链（直链必须带 Cookie 才能下） */
-    suspend fun transfer(shareUrl: String, dirFid: String): Staged? = withContext(Dispatchers.IO) {
+    suspend fun transfer(shareUrl: String, dirFid: String): Staged? = io {
         val pwdId = shareUrl.substringAfterLast('/').substringBefore('?').substringBefore(' ')
-        if (pwdId.isBlank()) return@withContext null
+        if (pwdId.isBlank()) return@io null
 
         // 1. stoken
         val token = call(
@@ -207,7 +205,7 @@ class QuarkClient(private val cookie: String) {
         )?.get("data")?.jsonObject?.get("stoken")?.jsonPrimitive?.contentOrNull
         if (token.isNullOrBlank()) {
             YLog.w("quark", "取 stoken 失败 pwd_id=$pwdId")
-            return@withContext null
+            return@io null
         }
 
         // 2. 分享内容
@@ -225,14 +223,14 @@ class QuarkClient(private val cookie: String) {
         )?.get("data")?.jsonObject?.get("list")?.jsonArray
         if (detail.isNullOrEmpty()) {
             YLog.w("quark", "分享里没有文件 pwd_id=$pwdId")
-            return@withContext null
+            return@io null
         }
         // 取最大的文件（分享里可能夹着封面图之类的小文件）
         val file = detail.mapNotNull { it.jsonObject }.maxByOrNull {
             it["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
-        } ?: return@withContext null
-        val fid = file["fid"]?.jsonPrimitive?.contentOrNull ?: return@withContext null
-        val fidToken = file["share_fid_token"]?.jsonPrimitive?.contentOrNull ?: return@withContext null
+        } ?: return@io null
+        val fid = file["fid"]?.jsonPrimitive?.contentOrNull ?: return@io null
+        val fidToken = file["share_fid_token"]?.jsonPrimitive?.contentOrNull ?: return@io null
         val fileName = file["file_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
 
         // 3. 转存（to_pdir_fid 指向专用目录，不落「来自：分享」）
@@ -245,7 +243,7 @@ class QuarkClient(private val cookie: String) {
         )?.get("data")?.jsonObject?.get("task_id")?.jsonPrimitive?.contentOrNull
         if (taskId.isNullOrBlank()) {
             YLog.w("quark", "转存失败 pwd_id=$pwdId")
-            return@withContext null
+            return@io null
         }
 
         // 4. 等任务完成
@@ -262,7 +260,7 @@ class QuarkClient(private val cookie: String) {
         }
         if (savedFid.isNullOrBlank()) {
             YLog.w("quark", "转存任务没完成 task=$taskId")
-            return@withContext null
+            return@io null
         }
 
         // 5. 直链
@@ -274,7 +272,7 @@ class QuarkClient(private val cookie: String) {
         )?.get("data")?.jsonArray?.firstOrNull()?.jsonObject?.get("download_url")?.jsonPrimitive?.contentOrNull
         if (dl.isNullOrBlank()) {
             YLog.w("quark", "取直链失败 fid=$savedFid")
-            return@withContext null
+            return@io null
         }
         YLog.i("quark", "转存完成 $fileName → $savedFid")
         Staged(savedFid, dl, fileName)
@@ -282,7 +280,7 @@ class QuarkClient(private val cookie: String) {
 
     /** 删掉单个文件（播放失败时顺手清理） */
     suspend fun delete(fid: String, dirFid: String) {
-        withContext(Dispatchers.IO) {
+        io {
             call(
                 api("$PC/file/delete"),
                 "POST",
@@ -293,7 +291,7 @@ class QuarkClient(private val cookie: String) {
     }
 
     private fun jsonObjectOf(key: String, value: String): JsonObject =
-        json.parseToJsonElement("""{"$key":"$value"}""").jsonObject
+        AppJson.parseToJsonElement("""{"$key":"$value"}""").jsonObject
 
     /** 直链播放要带的头：夸克 CDN 会校验登录态 */
     fun downloadHeaders(): Map<String, String> = mapOf(

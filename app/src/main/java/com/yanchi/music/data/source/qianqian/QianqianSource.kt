@@ -1,12 +1,11 @@
 package com.yanchi.music.data.source.qianqian
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -18,6 +17,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
 import java.security.MessageDigest
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 千千音乐（musicdl 的 QianqianMusicClient，接口是太合的 music.91q.com）。
@@ -29,11 +30,19 @@ import java.security.MessageDigest
  *      《少年》拿到了真实直链 audio04.dmhmusic.com；《成都》《时间都去哪儿了》path 为 null
  *      —— 有没有直链取决于该曲在太合有没有授权，所以逐档试、逐曲判断，不预判。
  */
-class QianqianSource : MusicSource {
+class QianqianSource : HttpSource() {
     override val id = "qianqian"
     override val displayName = "千千音乐"
+    override val spec = SourceSpec(
+        id = "qianqian",
+        displayName = "千千音乐",
+        group = SourceSpec.GROUP_PLATFORM,
+        note = "千千音乐 源",
+        musicdlClient = "QianqianMusicClient",
+        probeUrl = "https://music.taihe.com",
+        login = true,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true }
 
     private fun headers(): Map<String, String> = mapOf(
         "User-Agent" to Http.UA,
@@ -41,15 +50,8 @@ class QianqianSource : MusicSource {
         "Accept" to "*/*",
     )
 
-    private fun get(url: String): String {
-        val req = Request.Builder().url(url).apply {
-            headers().forEach { (k, v) -> header(k, v) }
-        }.build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
-        }
-    }
+    /** 手写请求已收口到 HttpSource.text（raw = 自己的客户端与 UA） */
+    private suspend fun get(url: String): String = text(url, headers(), raw = true)
 
     private fun signed(params: MutableMap<String, String>): String {
         params["timestamp"] = (System.currentTimeMillis() / 1000).toString()
@@ -62,7 +64,7 @@ class QianqianSource : MusicSource {
         listOf(Quality.EXHIGH, Quality.HIGH, Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val params = mutableMapOf(
                 "word" to keyword,
                 "type" to "1",
@@ -72,8 +74,8 @@ class QianqianSource : MusicSource {
             )
             val qs = signed(params)
             val url = "https://music.91q.com/v1/search?$qs"
-            val root = json.parseToJsonElement(get(url)).jsonObject
-            val tracks = root["data"]?.jsonObject?.get("typeTrack")?.jsonArray ?: return@withContext emptyList()
+            val root = AppJson.parseToJsonElement(get(url)).jsonObject
+            val tracks = root["data"]?.jsonObject?.get("typeTrack")?.jsonArray ?: return@io emptyList()
             tracks.mapNotNull { el ->
                 val o = el.jsonObject
                 val tsid = o.str("TSID") ?: o.str("id") ?: return@mapNotNull null
@@ -95,7 +97,7 @@ class QianqianSource : MusicSource {
         }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
+        io {
             // rate: 3/2 是较高/高码，1 是标准；逐档试，拿到 path 就停
             val rates = when (preferred.rank) {
                 Quality.EXHIGH.rank, Quality.LOSSLESS.rank, Quality.HIRES.rank,
@@ -112,10 +114,10 @@ class QianqianSource : MusicSource {
                 val qs = signed(params)
                 val text = runCatching { get("https://music.91q.com/v1/song/tracklink?$qs") }.getOrNull() ?: continue
                 val data = runCatching {
-                    json.parseToJsonElement(text).jsonObject["data"]?.jsonObject
+                    AppJson.parseToJsonElement(text).jsonObject["data"]?.jsonObject
                 }.getOrNull() ?: continue
                 val path = data.str("path")?.takeIf { it.startsWith("http") } ?: continue
-                return@withContext StreamInfo(
+                return@io StreamInfo(
                     url = path,
                     quality = q,
                     sizeBytes = 0L,

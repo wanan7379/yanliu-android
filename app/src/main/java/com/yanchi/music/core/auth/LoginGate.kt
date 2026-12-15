@@ -1,9 +1,10 @@
 package com.yanchi.music.core.auth
 
+import com.yanchi.music.core.coroutines.io
+
 import android.content.Context
 import com.yanchi.music.core.log.YLog
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -19,15 +20,15 @@ import java.net.URL
  */
 object LoginGate {
 
-    suspend fun resolve(context: Context, spec: LoginSpec): LoginSpec = withContext(Dispatchers.IO) {
+    suspend fun resolve(context: Context, spec: LoginSpec): LoginSpec = io {
         val home = spec.homeUrl
         val probe = spec.probePath
-        if (home.isNullOrBlank() || probe.isNullOrBlank()) return@withContext spec
+        if (home.isNullOrBlank() || probe.isNullOrBlank()) return@io spec
         CookieStore.init(context)
         val cookie = CookieStore.cookieFor(spec.cookieHost)
         if (cookie.isNullOrBlank()) {
             YLog.i("login", "${spec.sourceId} 还没存过 Cookie，直接开登录页")
-            return@withContext spec
+            return@io spec
         }
         val body = runCatching {
             val base = spec.cookieHost.trimEnd('/')

@@ -1,13 +1,12 @@
 package com.yanchi.music.data.source.jbsou
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -16,7 +15,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.FormBody
 import okhttp3.Request
 import java.io.IOException
-import java.util.concurrent.TimeUnit
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 煎饼搜 jbsou.cn（0.13.26 接入）。这是个「多平台链接解析 + 搜索」站，不是网盘分享站。
@@ -35,12 +35,20 @@ import java.util.concurrent.TimeUnit
  * 签名里带 t=<秒级时间戳>，只在短时间内有效，所以 url 存在 Song.extra 里、每次播放现取，
  * 过期了就用 songid 重新问一次。
  */
-class JbsouSource : MusicSource {
+class JbsouSource : HttpSource() {
 
     override val id = "jbsou"
     override val displayName = "煎饼搜"
+    override val spec = SourceSpec(
+        id = "jbsou",
+        displayName = "煎饼搜",
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "煎饼搜 源",
+        musicdlClient = "JBSouMusicClient",
+        probeUrl = null,
+        login = false,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val ua =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) " +
             "Chrome/142.0.0.0 Mobile Safari/537.36"
@@ -53,20 +61,13 @@ class JbsouSource : MusicSource {
 
     private val host = "https://www.jbsou.cn"
 
-    private fun client() = Http.rawClient.newBuilder()
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    // 30s 读超时的 client 挪到 Http.longClient（0.17.3 收口），这里不再自己 clone
 
     /** mk_visit 有效期 12 小时，这里每 30 分钟主动换一次，失败就当场重取 */
     private fun ensureCookie(): String {
         val now = System.currentTimeMillis()
         cookie?.let { if (now - cookieAt < 30L * 60 * 1000) return it }
-        val req = Request.Builder().url("$host/")
-            .header("User-Agent", ua)
-            .build()
-        client().newCall(req).execute().use { resp ->
+        Http.newCallWith(Http.longClient, "$host/", mapOf("User-Agent" to ua)).execute().use { resp ->
             val body = resp.body.string()
             val m = Regex("""mk_visit=([0-9]+-[0-9a-f]+)""").find(body)
                 ?: throw IOException("没取到 mk_visit（${body.length}B）")
@@ -81,7 +82,7 @@ class JbsouSource : MusicSource {
     override fun supportedQualities(): List<Quality> = listOf(Quality.EXHIGH, Quality.HIGH, Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             // 先问网易云，条数太少再补一轮 QQ；两个平台的结果合并，type 记进 extra
             val wy = query(keyword, type = "netease", page = page)
             val merged = if (wy.size < 4) wy + query(keyword, type = "qq", page = page) else wy
@@ -116,36 +117,36 @@ class JbsouSource : MusicSource {
             .add("type", type)
             .add("page", (page + 1).toString())
             .build()
-        val req = Request.Builder().url("$host/")
-            .header("User-Agent", ua)
-            .header("Referer", "$host/")
-            .header("Cookie", ensureCookie())
-            .header("X-Requested-With", "XMLHttpRequest")
-            .post(body)
-            .build()
-        return client().newCall(req).execute().use { resp ->
+        val headers = mapOf(
+            "User-Agent" to ua,
+            "Referer" to "$host/",
+            "Cookie" to ensureCookie(),
+            "X-Requested-With" to "XMLHttpRequest",
+        )
+        return Http.newCallWith(Http.longClient, "$host/", headers, body = body).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
             val raw = resp.body.string()
-            val arr = json.parseToJsonElement(raw).jsonObject["data"] as? kotlinx.serialization.json.JsonArray
+            val arr = AppJson.parseToJsonElement(raw).jsonObject["data"] as? kotlinx.serialization.json.JsonArray
                 ?: return emptyList()
             arr.mapNotNull { it as? kotlinx.serialization.json.JsonObject }.map { type to it }
         }
     }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
+        io {
             val type = song.extra.substringBefore('|').ifBlank { "netease" }
             var rel = song.extra.substringAfter('|', "")
 
             fun fetch(path: String): String? = runCatching {
-                val req = Request.Builder().url(if (path.startsWith("http")) path else "$host/$path")
-                    .header("User-Agent", ua)
-                    .header("Referer", "$host/")
-                    .header("Cookie", ensureCookie())
-                    // 只要重定向后的真实地址，别把整首歌拖下来
-                    .header("Range", "bytes=0-1")
-                    .build()
-                client().newCall(req).execute().use { resp ->
+                // 只要重定向后的真实地址，别把整首歌拖下来：Range + 跟重定向，读 resp.request.url
+                val headers = mapOf(
+                    "User-Agent" to ua,
+                    "Referer" to "$host/",
+                    "Cookie" to ensureCookie(),
+                    "Range" to "bytes=0-1",
+                )
+                val target = if (path.startsWith("http")) path else "$host/$path"
+                Http.newCallWith(Http.longClient, target, headers).execute().use { resp ->
                     val finalUrl = resp.request.url.toString()
                     if (!finalUrl.contains("jbsou.cn")) finalUrl else null
                 }
@@ -169,7 +170,7 @@ class JbsouSource : MusicSource {
             }
             if (url.isNullOrBlank()) {
                 YLog.w(id, "拿不到可播地址: ${song.title}")
-                return@withContext null
+                return@io null
             }
             StreamInfo(
                 url = url!!.replace("http://", "https://"),

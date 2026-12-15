@@ -1,10 +1,11 @@
 package com.yanchi.music.core.net
 
+import com.yanchi.music.core.coroutines.io
+
 import android.content.Context
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.Request
 import kotlinx.serialization.json.Json
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import com.yanchi.music.core.json.AppJson
 
 /**
  * 封面补全。
@@ -27,16 +29,15 @@ import kotlinx.serialization.json.contentOrNull
  */
 object CoverResolver {
     private const val SEARCH_URL = "https://music.163.com/api/cloudsearch/pc"
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     /** 本次进程内已解析过的（title|artist → 封面或 "" 表示确认没有），避免列表反复请求 */
     private val memo = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     suspend fun resolve(context: Context, title: String, artist: String): String? =
-        withContext(Dispatchers.IO) {
-            if (title.isBlank()) return@withContext null
+        io {
+            if (title.isBlank()) return@io null
             val key = normalize(title) + "|" + normalize(artist)
-            memo[key]?.let { return@withContext it.ifBlank { null } }
+            memo[key]?.let { return@io it.ifBlank { null } }
             val url = query(title, artist)
             memo[key] = url.orEmpty()
             if (url != null) YLog.i("cover", "补到封面 ${title.take(30)} / ${artist.take(20)}")
@@ -76,12 +77,7 @@ object CoverResolver {
                 .add("limit", "6")
                 .add("offset", "0")
                 .build()
-            val req = Request.Builder()
-                .url(SEARCH_URL)
-                .header("Referer", "https://music.163.com/")
-                .post(form)
-                .build()
-            Http.client.newCall(req).execute().use { resp ->
+            Http.newCall(SEARCH_URL, mapOf("Referer" to "https://music.163.com/"), body = form).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     YLog.w("cover", "搜索 HTTP ${resp.code} kw=${keyword.take(24)}")
                     return@use null
@@ -90,7 +86,7 @@ object CoverResolver {
             }
         }.onFailure { YLog.w("cover", "搜索异常 kw=${keyword.take(24)}: ${it.message}") }.getOrNull() ?: return null
 
-        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+        val root = runCatching { AppJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
         val code = root["code"]?.jsonPrimitive?.intOrNull
         if (code != null && code != 200) {
             // -462 = 风控（没登录 Cookie），不是没搜到

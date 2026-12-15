@@ -1,15 +1,15 @@
 package com.yanchi.music.data.source.bilibili
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.auth.AuthHeaders
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.MvStream
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
+import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -22,6 +22,10 @@ import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.util.UUID
+import com.yanchi.music.core.source.Fails
+import com.yanchi.music.core.source.FailKind
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * B 站音频源。
@@ -30,11 +34,20 @@ import java.util.UUID
  * CDN 校验 UA/Referer/Cookie，所以播放头必须与取流请求一致，靠 PlaybackHeaders 带下去。
  * 无歌词（B 站视频没有 LRC，字幕另说），返回 null。
  */
-class BilibiliSource : MusicSource {
+class BilibiliSource : HttpSource() {
     override val id = "bilibili"
     override val displayName = "B站"
+    override val spec = SourceSpec(
+        id = "bilibili",
+        displayName = "B站",
+        group = SourceSpec.GROUP_PLATFORM,
+        note = "搜索 412 要 Cookie（buvid3）+ Referer；MV 走 dash",
+        musicdlClient = "BilibiliMusicClient",
+        probeUrl = "https://www.bilibili.com",
+        login = true,
+    )
+    override val kinds: Set<MediaKind> = setOf(MediaKind.VIDEO)
 
-    private val json = Json { ignoreUnknownKeys = true }
 
     /** 一次进程内固定的指纹，搜索与取流共用，避免两次请求对不上被风控 */
     private val buvid: String = UUID.randomUUID().toString().replace("-", "").uppercase() + "infoc"
@@ -57,7 +70,7 @@ class BilibiliSource : MusicSource {
         listOf(Quality.EXHIGH, Quality.HIGH, Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "https://api.bilibili.com/x/web-interface/search/type"
                 .toHttpUrl().newBuilder()
                 .addQueryParameter("search_type", "video")
@@ -65,17 +78,12 @@ class BilibiliSource : MusicSource {
                 .addQueryParameter("page", (page + 1).toString())
                 .build()
 
-            val req = Request.Builder().url(url).get().apply {
-                searchHeaders().forEach { (k, v) -> header(k, v) }
-            }.build()
-
-            Http.rawClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
-                    .getOrNull() ?: return@withContext emptyList()
-                if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@withContext emptyList()
+            Http.call(url.toString(), searchHeaders(), raw = true) { resp ->
+                if (!resp.isSuccessful) throw Fails.http("bilibili", resp.code)
+                val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(resp.body.string()).jsonObject }
+                if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@call emptyList()
                 val items = root["data"]?.jsonObject?.get("result")?.jsonArray
-                    ?: return@withContext emptyList()
+                    ?: return@call emptyList()
 
                 items.mapNotNull { el ->
                     val o = el.jsonObject
@@ -102,31 +110,27 @@ class BilibiliSource : MusicSource {
         }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
-            val cid = fetchCid(song.id) ?: return@withContext null
+        io {
+            val cid = fetchCid(song.id) ?: return@io null
             val url = "https://api.bilibili.com/x/player/playurl".toHttpUrl().newBuilder()
                 .addQueryParameter("bvid", song.id)
                 .addQueryParameter("cid", cid.toString())
                 .addQueryParameter("fnval", "16")
                 .addQueryParameter("fourk", "1")
                 .build()
-            val req = Request.Builder().url(url).get().apply {
-                searchHeaders().forEach { (k, v) -> header(k, v) }
-            }.build()
-
-            Http.rawClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
-                val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
-                    .getOrNull() ?: return@withContext null
+            Http.call(url.toString(), searchHeaders(), raw = true) { resp ->
+                if (!resp.isSuccessful) return@call null
+                val root = runCatching { AppJson.parseToJsonElement(resp.body.string()).jsonObject }
+                    .getOrNull() ?: return@call null
                 val audios = root["data"]?.jsonObject?.get("dash")?.jsonObject
                     ?.get("audio")?.jsonArray
-                    ?: return@withContext null
+                    ?: return@call null
                 val best = audios.map { it.jsonObject }
                     .maxByOrNull { it["bandwidth"]?.jsonPrimitive?.longOrNull ?: 0L }
-                    ?: return@withContext null
+                    ?: return@call null
                 val streamUrl = best["baseUrl"]?.jsonPrimitive?.contentOrNull
                     ?: best["base_url"]?.jsonPrimitive?.contentOrNull
-                    ?: return@withContext null
+                    ?: return@call null
                 val bandwidth = best["bandwidth"]?.jsonPrimitive?.longOrNull ?: 0L
 
                 StreamInfo(
@@ -155,7 +159,7 @@ class BilibiliSource : MusicSource {
         /** 发现页的子分类自己就是关键词（"翻唱"/"演奏"），不需要再补 "MV" */
         appendMvSuffix: Boolean = true,
     ): List<MvItem> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "https://api.bilibili.com/x/web-interface/search/type"
                 .toHttpUrl().newBuilder()
                 .addQueryParameter("search_type", "video")
@@ -163,16 +167,12 @@ class BilibiliSource : MusicSource {
                 .addQueryParameter("page", page.toString())
                 .addQueryParameter("page_size", limit.toString())
                 .build()
-            val req = Request.Builder().url(url).get().apply {
-                searchHeaders().forEach { (k, v) -> header(k, v) }
-            }.build()
-            Http.rawClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
-                    .getOrNull() ?: return@withContext emptyList()
-                if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@withContext emptyList()
+            Http.call(url.toString(), searchHeaders(), raw = true) { resp ->
+                if (!resp.isSuccessful) throw Fails.http("bilibili", resp.code)
+                val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(resp.body.string()).jsonObject }
+                if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@call emptyList()
                 val items = root["data"]?.jsonObject?.get("result")?.jsonArray
-                    ?: return@withContext emptyList()
+                    ?: return@call emptyList()
                 items.mapNotNull { el ->
                     val o = el.jsonObject
                     val bvid = o["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
@@ -180,12 +180,17 @@ class BilibiliSource : MusicSource {
                     if (title.isBlank()) return@mapNotNull null
                     MvItem(
                         id = bvid,
+                        aid = o["aid"]?.jsonPrimitive?.longOrNull ?: 0L,
                         title = title,
                         author = o["author"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                         coverUrl = o["pic"]?.jsonPrimitive?.contentOrNull
                             ?.let { if (it.startsWith("//")) "https:$it" else it },
                         durationMs = parseDuration(o["duration"]?.jsonPrimitive?.contentOrNull) ?: 0L,
                         playCount = o["play"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        // 搜索结果的字段是平铺的：upic 就是 UP 头像，mid 是 UP 的号
+                        authorFace = o["upic"]?.jsonPrimitive?.contentOrNull
+                            ?.let { if (it.startsWith("//")) "https:$it" else it },
+                        authorMid = o["mid"]?.jsonPrimitive?.longOrNull ?: 0L,
                         sourceId = id,
                     )
                 }.distinctBy { it.id }.take(limit)
@@ -202,29 +207,31 @@ class BilibiliSource : MusicSource {
      *    以「返回空」作为到底），用来续接懒加载。
      * 两条都要 `Cookie: buvid3=` + Referer，否则 412。
      */
-    suspend fun mvFeed(page: Int, size: Int = 20): List<MvItem> = withContext(Dispatchers.IO) {
+    suspend fun mvFeed(page: Int, size: Int = 20): List<MvItem> = io {
         val url = if (page <= 0) {
             "https://api.bilibili.com/x/web-interface/ranking/v2?rid=3&type=all"
         } else {
             "https://api.bilibili.com/x/web-interface/newlist?rid=3&ps=$size&pn=$page"
         }
-        val req = Request.Builder().url(url).get().apply {
-            searchHeaders().forEach { (k, v) -> header(k, v) }
-        }.build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@withContext emptyList()
-            val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
-                .getOrNull() ?: return@withContext emptyList()
-            if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@withContext emptyList()
-            val data = root["data"]?.jsonObject ?: return@withContext emptyList()
-            val arr = (data["list"] as? JsonArray) ?: (data["archives"] as? JsonArray) ?: return@withContext emptyList()
+        Http.call(url.toString(), searchHeaders(), raw = true) { resp ->
+            if (!resp.isSuccessful) throw Fails.http("bilibili", resp.code)
+            val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(resp.body.string()).jsonObject }
+            if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@call emptyList()
+            val data = root["data"]?.jsonObject ?: return@call emptyList()
+            val arr = (data["list"] as? JsonArray) ?: (data["archives"] as? JsonArray) ?: return@call emptyList()
             arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
                 val bvid = o["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                if (!bvid.startsWith("BV")) return@mapNotNull null
                 val seconds = o["duration"]?.jsonPrimitive?.intOrNull ?: 0
                 MvItem(
                     id = bvid,
+                    // 排行榜/热门给 aid，推荐流(rcmd)只有 id 这个数字字段，就是 aid
+                    aid = o["aid"]?.jsonPrimitive?.longOrNull ?: o["id"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    cid = o["cid"]?.jsonPrimitive?.longOrNull ?: 0L,
                     title = cleanTitle(o["title"]?.jsonPrimitive?.contentOrNull.orEmpty()),
                     author = (o["owner"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    authorFace = (o["owner"] as? JsonObject)?.get("face")?.jsonPrimitive?.contentOrNull,
+                    authorMid = (o["owner"] as? JsonObject)?.get("mid")?.jsonPrimitive?.longOrNull ?: 0L,
                     coverUrl = o["pic"]?.jsonPrimitive?.contentOrNull,
                     durationMs = seconds.toLong() * 1000,
                     playCount = ((o["stat"] as? JsonObject)?.get("view")?.jsonPrimitive?.longOrNull) ?: 0L,
@@ -240,7 +247,7 @@ class BilibiliSource : MusicSource {
      * 实测用的 `x/web-interface/popular?ps=&pn=`，返回 data.list（bvid/title/owner/pic/duration/stat.view），
      * 和 mvFeed 的字段一致，所以共用一套解析。pn 从 1 开始，返回空即到底。
      */
-    suspend fun videoFeed(page: Int, size: Int = 20): List<MvItem> = withContext(Dispatchers.IO) {
+    suspend fun videoFeed(page: Int, size: Int = 20): List<MvItem> = io {
         val rnd = kotlin.random.Random(System.currentTimeMillis())
         val rec = runCatching { rcmdFeed(10, rnd) }.getOrDefault(emptyList())
         val hot = runCatching {
@@ -271,33 +278,47 @@ class BilibiliSource : MusicSource {
     ) { d -> (d["item"] as? JsonArray) ?: (d["list"] as? JsonArray) }
 
     private suspend fun fetchList(url: String, pick: (JsonObject) -> JsonArray?): List<MvItem> =
-        withContext(Dispatchers.IO) {
-            val req = Request.Builder().url(url).get().apply {
-                searchHeaders().forEach { (k, v) -> header(k, v) }
-            }.build()
-            Http.rawClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList<MvItem>()
-                val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
-                    .getOrNull() ?: return@withContext emptyList<MvItem>()
-                if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@withContext emptyList<MvItem>()
-                val data = root["data"]?.jsonObject ?: return@withContext emptyList<MvItem>()
-                val arr = pick(data) ?: return@withContext emptyList<MvItem>()
+        io {
+            Http.call(url.toString(), searchHeaders(), raw = true) { resp ->
+                if (!resp.isSuccessful) return@call emptyList<MvItem>()
+                val root = runCatching { AppJson.parseToJsonElement(resp.body.string()).jsonObject }
+                    .getOrNull() ?: return@call emptyList<MvItem>()
+                if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@call emptyList<MvItem>()
+                val data = root["data"]?.jsonObject ?: return@call emptyList<MvItem>()
+                val arr = pick(data) ?: return@call emptyList<MvItem>()
                 arr.mapNotNull { it as? JsonObject }.mapNotNull { toMvItem(it) }
             }
         }
 
     private fun toMvItem(o: JsonObject): MvItem? {
         val bvid = o["bvid"]?.jsonPrimitive?.contentOrNull ?: return null
+        // 特殊卡片（广告位/直播卡）bvid 是空串，放进去就是一条永远取不到流的死条目
+        if (!bvid.startsWith("BV")) return null
         val seconds = o["duration"]?.jsonPrimitive?.intOrNull ?: 0
         return MvItem(
             id = bvid,
+            aid = o["aid"]?.jsonPrimitive?.longOrNull ?: o["id"]?.jsonPrimitive?.longOrNull ?: 0L,
+            cid = o["cid"]?.jsonPrimitive?.longOrNull ?: 0L,
             title = cleanTitle(o["title"]?.jsonPrimitive?.contentOrNull.orEmpty()),
             author = (o["owner"] as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+            authorFace = (o["owner"] as? JsonObject)?.get("face")?.jsonPrimitive?.contentOrNull,
+            authorMid = (o["owner"] as? JsonObject)?.get("mid")?.jsonPrimitive?.longOrNull ?: 0L,
             coverUrl = o["pic"]?.jsonPrimitive?.contentOrNull,
             durationMs = seconds.toLong() * 1000,
             playCount = ((o["stat"] as? JsonObject)?.get("view")?.jsonPrimitive?.longOrNull) ?: 0L,
             sourceId = id,
         )
+    }
+
+    /** dash 里一条流的所有候选地址：baseUrl 先，backupUrl 备用 */
+    private fun candidatesOf(o: JsonObject?): List<String> {
+        o ?: return emptyList()
+        val out = mutableListOf<String>()
+        (o["baseUrl"] ?: o["base_url"])?.jsonPrimitive?.contentOrNull?.let { out += it }
+        ((o["backupUrl"] ?: o["backup_url"]) as? JsonArray)?.forEach { e ->
+            e.jsonPrimitive.contentOrNull?.let { u -> if (u !in out) out += u }
+        }
+        return out
     }
 
     /**
@@ -310,26 +331,54 @@ class BilibiliSource : MusicSource {
      *    分成两路，必须自己合流。免登录只放 16/32（360p/480p）；带 SESSDATA 才出现 64/80。
      * 所以画质取决于两件事：本地有没有 SESSDATA，以及播放器会不会合流（这里交给播放页做）。
      */
-    suspend fun mvStream(bvid: String): MvStream? = withContext(Dispatchers.IO) {
-        val cid = fetchCid(bvid) ?: return@withContext null
+    suspend fun mvStream(bvid: String, cidOverride: Long? = null): MvStream? = io {
+        fun fail(why: String): MvStream? {
+            mvErrors[bvid] = why
+            com.yanchi.music.core.log.YLog.w(id, "MV 取不到直链 $bvid -> $why")
+            return null
+        }
+        val cid = cidOverride ?: fetchCid(bvid) ?: return@io fail("取不到 cid（视频可能已删/私有）")
         val url = "https://api.bilibili.com/x/player/playurl".toHttpUrl().newBuilder()
             .addQueryParameter("bvid", bvid)
             .addQueryParameter("cid", cid.toString())
             .addQueryParameter("fnval", "16")
             .addQueryParameter("fourk", "1")
             .build()
-        val req = Request.Builder().url(url).get().apply {
-            searchHeaders().forEach { (k, v) -> header(k, v) }
-        }.build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@withContext null
-            val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
-                .getOrNull() ?: return@withContext null
-            if (root["code"]?.jsonPrimitive?.intOrNull != 0) {
-                com.yanchi.music.core.log.YLog.w(id, "MV playurl code=${root["code"]} ${root["message"]}")
-                return@withContext null
+        // 局部函数原来是普通 fun；改成 suspend 才能在 lambda 里用 Http.call。
+        // 调用点在 io {} 里，本来就是 suspend 上下文，行为不变。
+        suspend fun fetchOnce(): kotlinx.serialization.json.JsonObject? = runCatching {
+            Http.call(url.toString(), searchHeaders(), raw = true) { resp ->
+                if (!resp.isSuccessful) return@call null
+                runCatching { AppJson.parseToJsonElement(resp.body.string()).jsonObject }.getOrNull()
             }
-            val data = root["data"]?.jsonObject ?: return@withContext null
+        }.getOrNull()
+
+        var root = fetchOnce()
+        // -352 / -412 / -799 是 B 站的频控/风控，多数是瞬时的：隔 700ms 再打一次通常就过。
+        // 以前这里直接 return null，用户看到的就是「经常取不到直链 + 风控提示」。
+        if (root != null) {
+            val code = root["code"]?.jsonPrimitive?.intOrNull ?: 0
+            if (code == -352 || code == -412 || code == -799 || code == -509) {
+                com.yanchi.music.core.log.YLog.w(id, "MV playurl 风控 code=$code ${root["message"]}，700ms 后重试")
+                kotlinx.coroutines.delay(700)
+                root = fetchOnce()
+            }
+        }
+        if (root == null) return@io fail("playurl 返回不是 JSON（多半是登录墙/验证页）")
+        run {
+            if (root["code"]?.jsonPrimitive?.intOrNull != 0) {
+                val code = root["code"]?.jsonPrimitive?.intOrNull
+                val msg = root["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val why = when (code) {
+                    -352, -412, -799 -> "风控（$code），稍后再试或换个画质"
+                    -404 -> "没有版权/已下架"
+                    -403 -> "地区限制"
+                    -10403 -> "大会员专享"
+                    else -> "接口返回 $code"
+                }
+                return@io fail("$why / $msg")
+            }
+            val data = root["data"]?.jsonObject ?: return@io null
 
             // 有 dash 就走合流；老视频只给 durl 时退回单文件（那档天然只有 360p）
             val dash = data["dash"]?.jsonObject
@@ -351,8 +400,17 @@ class BilibiliSource : MusicSource {
                     audios.maxByOrNull { it["id"]?.jsonPrimitive?.intOrNull ?: 0 }
                 val bestVideo = pickVideo()
                 val bestAudio = pickAudio()
-                val videoUrl = bestVideo?.get("baseUrl")?.jsonPrimitive?.contentOrNull
-                    ?: bestVideo?.get("base_url")?.jsonPrimitive?.contentOrNull
+                // 节点先并按一下：B 站 backupUrl 里混着 edge.mountaintoys.cn:4483 这种死节点，
+                // 以前"先拿第一个直接播"撞上它就只能黑屏干等（线上日志里 9 秒才切）。
+                // 这里并发发 `Range: bytes=0-1`，谁先回 200/206 用谁，1.2 秒内全不通就退回第一路。
+                val videoCands = candidatesOf(bestVideo)
+                val audioCands = candidatesOf(bestAudio)
+                val live = com.yanchi.music.core.network.NodeProbe.firstLive(videoCands, playHeaders())
+                val ordered = if (live != null) listOf(live) + videoCands.filter { it != live } else videoCands
+                val videoUrl = ordered.firstOrNull()
+                val audioPick = audioCands.firstOrNull()
+                val videoBackups = ordered.drop(1)
+                val audioBackups = audioCands.drop(1)
                 if (videoUrl != null) {
                     fun qnLabel(qn: Int): String = when (qn) {
                         127, 126, 125 -> "8K"
@@ -384,30 +442,34 @@ class BilibiliSource : MusicSource {
                             com.yanchi.music.data.model.MvVariant(
                                 label = qnLabel(qnId),
                                 videoUrl = u,
-                                audioUrl = bestAudio?.get("baseUrl")?.jsonPrimitive?.contentOrNull
-                                    ?: bestAudio?.get("base_url")?.jsonPrimitive?.contentOrNull,
+                                audioUrl = audioPick,
                             )
                         }
                     com.yanchi.music.core.log.YLog.i(
                         id,
                         "MV dash $bvid -> video=${videos.size} 路最高 $label，audio=${audios.size} 路",
                     )
-                    return@withContext MvStream(
+                    mvErrors.remove(bvid)
+                    return@io MvStream(
                         videoUrl = videoUrl,
-                        audioUrl = bestAudio?.get("baseUrl")?.jsonPrimitive?.contentOrNull
-                            ?: bestAudio?.get("base_url")?.jsonPrimitive?.contentOrNull,
+                        audioUrl = audioPick,
                         label = label,
                         headers = playHeaders(),
                         variants = variantList,
+                        videoBackups = videoBackups,
+                        audioBackups = audioBackups,
+                        pickedByProbe = live != null,
                     )
                 }
             }
 
             // 退回 durl（音视频合一的老格式）
             val durl = data["durl"]?.jsonArray?.firstOrNull()?.jsonObject
-                ?.get("url")?.jsonPrimitive?.contentOrNull ?: return@withContext null
+                ?.get("url")?.jsonPrimitive?.contentOrNull
+                ?: return@io fail("dash 和 durl 都没给播放地址（真空源/该档画质不可用）")
             val q = data["quality"]?.jsonPrimitive?.intOrNull ?: 16
             com.yanchi.music.core.log.YLog.i(id, "MV durl $bvid -> quality=$q")
+            mvErrors.remove(bvid)
             MvStream(
                 videoUrl = durl,
                 audioUrl = null,
@@ -417,21 +479,49 @@ class BilibiliSource : MusicSource {
         }
     }
 
-    private fun fetchCid(bvid: String): Long? {
+    /** 分 P 列表：一次 bvid 只发一次 pagelist，播放页的分 P 面板读这里 */
+    suspend fun pages(bvid: String): List<com.yanchi.music.data.source.bilibili.BiliPage> = io {
+        val arr = fetchPagesArray(bvid) ?: return@io emptyList()
+        arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val cid = o["cid"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+            com.yanchi.music.data.source.bilibili.BiliPage(
+                page = o["page"]?.jsonPrimitive?.intOrNull ?: 1,
+                cid = cid,
+                part = o["part"]?.jsonPrimitive?.contentOrNull ?: "",
+                durationMs = (o["duration"]?.jsonPrimitive?.longOrNull ?: 0L) * 1000L,
+            )
+        }.sortedBy { it.page }
+    }
+
+    private fun fetchPagesArray(bvid: String): JsonArray? {
         val url = "https://api.bilibili.com/x/player/pagelist".toHttpUrl().newBuilder()
             .addQueryParameter("bvid", bvid)
             .build()
-        val req = Request.Builder().url(url).get().apply {
-            searchHeaders().forEach { (k, v) -> header(k, v) }
-        }.build()
-        return Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@use null
-            val root = runCatching { json.parseToJsonElement(resp.body.string()).jsonObject }
+        return Http.newCall(url.toString(), searchHeaders(), raw = true).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                com.yanchi.music.core.log.YLog.w(id, "pagelist $bvid HTTP ${resp.code}")
+                return@use null
+            }
+            val root = runCatching { AppJson.parseToJsonElement(resp.body.string()).jsonObject }
                 .getOrNull() ?: return@use null
-            root["data"]?.jsonArray?.firstOrNull()?.jsonObject
-                ?.get("cid")?.jsonPrimitive?.longOrNull
+            val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+            if (code != 0) {
+                // 视频被删 / 私有 / 番剧或课程不开放：这里以前直接把 data 当数组读，
+                // data 为 null 时会抛 "Element class X is not a JsonArray"，
+                // 日志里就变成一句没头没尾的「MV 解析失败」，看不出真实原因
+                com.yanchi.music.core.log.YLog.w(
+                    id,
+                    "pagelist $bvid code=$code ${root["message"]?.jsonPrimitive?.contentOrNull}",
+                )
+                return@use null
+            }
+            root["data"] as? JsonArray
         }
     }
+
+    private fun fetchCid(bvid: String): Long? =
+        fetchPagesArray(bvid)?.firstOrNull()?.jsonObject?.get("cid")?.jsonPrimitive?.longOrNull
 
     override suspend fun lyric(song: Song): String? = null
 
@@ -458,6 +548,11 @@ class BilibiliSource : MusicSource {
     }
 
     companion object {
+        /** 最近一次取直链失败的原因（按 bvid），取到了就清掉；UI 用它区分「风控」和「真空源」 */
+        private val mvErrors = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        fun mvStreamErrorOf(bvid: String): String? = mvErrors[bvid]
+
         private const val UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
@@ -471,5 +566,366 @@ class BilibiliSource : MusicSource {
          */
         val MV_CATS = listOf("推荐", "MV", "翻唱", "演奏", "说唱", "电音", "舞蹈", "现场")
         const val MV_RECOMMEND = "推荐"
+    }
+    // ===== UP 主主页（真接口，不走 WebView） =====
+
+    /**
+     * UP 主账号信息：`x/space/wbi/acc/info?mid=`（wbi 签名）。
+     *
+     * 不做事先的「有没有登录」判断：未登录也常能读到，读不到就让 code 说话
+     * （-352/-403/-412 一律原样写进日志和 UI，不靠猜补数据）。
+     */
+    suspend fun spaceUser(mid: Long): com.yanchi.music.data.model.SpaceUser? = io {
+        if (mid <= 0L) return@io null
+        val h = spaceHeaders() ?: return@io null
+        val key = Wbi.key(h)
+        val params = spaceFingerprint("mid", mid.toString())
+        val q = Wbi.sign(params, key)
+        val root = runCatching {
+            jsonText(Wbi.url("/x/space/wbi/acc/info", q), h, raw = true).jsonObject
+        }.getOrElse { e ->
+            com.yanchi.music.core.log.YLog.w(id, "空间信息异常 mid=$mid ${e.javaClass.simpleName} ${e.message}")
+            return@io null
+        }
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: 0
+        if (code != 0) {
+            com.yanchi.music.core.log.YLog.w(id, "空间信息 mid=$mid code=$code msg=${root["message"]?.jsonPrimitive?.contentOrNull}")
+            return@io null
+        }
+        val d = root["data"]?.jsonObject ?: return@io null
+        // `acc/info` 的 data 里**没有** stat（实测 keys：mid/name/sex/face/sign/rank/level/…），
+        // 粉丝数要单独问 `x/relation/stat?mid=`；问不到就记 0，界面上少一行，不编数
+        val stat = runCatching {
+            jsonText("https://api.bilibili.com/x/relation/stat?vmid=$mid", h, raw = true).jsonObject
+        }.getOrNull()?.takeIf { it["code"]?.jsonPrimitive?.intOrNull == 0 }?.get("data")?.jsonObject
+        com.yanchi.music.data.model.SpaceUser(
+            mid = mid,
+            name = d["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            face = d["face"]?.jsonPrimitive?.contentOrNull?.let { if (it.startsWith("//")) "https:$it" else it },
+            sign = d["sign"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            follower = stat?.get("follower")?.jsonPrimitive?.longOrNull ?: 0L,
+            following = stat?.get("following")?.jsonPrimitive?.longOrNull ?: 0L,
+        )
+    }
+
+    /**
+     * UP 主投稿：`x/space/wbi/arc/search?mid=&pn=&ps=&order=pubdate`。
+     *
+     * 返回结构与搜索不同（`data.list.vlist`），封面字段叫 `pic`、时长叫 `length`（"12:34" 字符串）。
+     * 分页从 1 开始，和站内其他接口的「从 0 开始」不一样 —— 这里显式 +1。
+     */
+    suspend fun spaceVideos(mid: Long, page: Int = 0, size: Int = 20): List<com.yanchi.music.data.model.MvItem> = io {
+        if (mid <= 0L) return@io emptyList()
+        val h = spaceHeaders() ?: return@io emptyList()
+        val key = Wbi.key(h)
+        val params = spaceFingerprint("mid", mid.toString()).toMutableMap()
+        params["ps"] = size.toString()
+        params["pn"] = (page + 1).toString()
+        params["order"] = "pubdate"
+        val q = Wbi.sign(params, key)
+        val root = runCatching {
+            jsonText(Wbi.url("/x/space/wbi/arc/search", q), h, raw = true).jsonObject
+        }.getOrElse { e ->
+            com.yanchi.music.core.log.YLog.w(id, "空间投稿异常 mid=$mid ${e.javaClass.simpleName} ${e.message}")
+            return@io emptyList()
+        }
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: 0
+        if (code != 0) {
+            com.yanchi.music.core.log.YLog.w(
+                id, "空间投稿 mid=$mid pn=${page + 1} code=$code msg=${root["message"]?.jsonPrimitive?.contentOrNull}",
+            )
+            return@io emptyList()
+        }
+        val vlist = root["data"]?.jsonObject?.get("list")?.jsonObject?.get("vlist")?.jsonArray
+            ?: return@io emptyList()
+        val list = vlist.mapNotNull { el ->
+            val o = el.jsonObject
+            val bvid = o["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val cover = o["pic"]?.jsonPrimitive?.contentOrNull
+                ?.let { if (it.startsWith("//")) "https:$it" else it }
+            com.yanchi.music.data.model.MvItem(
+                id = bvid,
+                aid = o["aid"]?.jsonPrimitive?.longOrNull ?: 0L,
+                cid = 0L,
+                title = o["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                author = o["author"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                coverUrl = cover,
+                durationMs = parseDuration(o["length"]?.jsonPrimitive?.contentOrNull) ?: 0L,
+                playCount = o["play"]?.jsonPrimitive?.longOrNull ?: 0L,
+                authorMid = mid,
+            )
+        }.filter { it.title.isNotBlank() && !it.title.startsWith("已失效视频") }
+        com.yanchi.music.core.log.YLog.i(id, "空间投稿 mid=$mid pn=${page + 1} -> ${list.size} 条")
+        list
+    }
+
+    /**
+     * 空间接口的头。三条都是硬门槛（0.18.7 实测）：
+     * 1. Referer 必须是 `space.bilibili.com/<mid>`（不带直接 -403，随便写别的域名也不行）；
+     * 2. Cookie 必须是 spi 下发的真 `buvid3` + `buvid4`（自己拼的 `UUIDinfoc` 会 -352）；
+     * 3. 查询参数还要带 `dm_img_*` 那组指纹，见 [spaceFingerprint]。
+     * 拿不到 buvid 就返回 null，让调用方报失败，不拿假 Cookie 硬打。
+     */
+    private suspend fun spaceHeaders(): Map<String, String>? {
+        val fp = Buvid.finger(mapOf("User-Agent" to UA, "Referer" to "https://www.bilibili.com/")) ?: return null
+        return mapOf(
+            "User-Agent" to UA,
+            "Referer" to "https://space.bilibili.com/",
+            "Origin" to "https://space.bilibili.com",
+            "Accept" to "application/json, text/plain, */*",
+            "Cookie" to "buvid3=${fp.first}; buvid4=${fp.second}; b_nut=${System.currentTimeMillis() / 1000}",
+        )
+    }
+
+    /**
+     * 空间接口要求的那组「设备指纹」参数。
+     *
+     * 少任何一个都回 -352（风控校验失败）。值本身不用真——实测用固定的
+     * `WebGL 1.0 (OpenGL ES 2.0 Chromium)` 这类串，服务端只校验格式和长度——
+     * 但字段必须齐。`dm_img_inter` 是固定结构 JSON。
+     */
+    private fun spaceFingerprint(midKey: String, mid: String): MutableMap<String, String> = mutableMapOf(
+        midKey to mid,
+        "platform" to "web",
+        "web_location" to "1550101",
+        "dm_img_list" to "[]",
+        "dm_img_str" to "V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ",
+        "dm_cover_img_str" to "QU5HTEUgKE5WSURJQSwgTlZJRElBIEdlRm9yY2UgR1RYIDEwNjAgNkdCIERpcmVjdDNEMTEgdnNfNV8wIHBzXzVfMCwgRDNEMTEpR29vZ2xlIEluYy4gKE5WSURJQS",
+        "dm_img_inter" to "" + "{\"ds\":[],\"wh\":[0,0,0],\"of\":[0,0,0]}",
+    )
+
+    // ===== 视频社交：弹幕 / 评论 =====
+
+    /** 先试裸 deflate（wbits=-15），不行再试 zlib 包头的 deflate */
+    private fun inflate(bytes: ByteArray): ByteArray {
+        for (nowrap in booleanArrayOf(true, false)) {
+            try {
+                val inf = java.util.zip.Inflater(nowrap)
+                inf.setInput(bytes)
+                val out = java.io.ByteArrayOutputStream(bytes.size * 4)
+                val buf = ByteArray(8192)
+                while (!inf.finished()) {
+                    val n = inf.inflate(buf)
+                    if (n == 0) break
+                    out.write(buf, 0, n)
+                }
+                inf.end()
+                val r = out.toByteArray()
+                if (r.isNotEmpty()) return r
+            } catch (_: Exception) {
+                // 换另一种窗口再试
+            }
+        }
+        return bytes
+    }
+
+    /**
+     * 弹幕：`x/v2/dm/web/seg.so?type=1&oid=<cid>&segment_index=<n>`（protobuf）。
+     *
+     * 为什么不用 `x/v1/dm/list.so`（XML）：那条接口里没有 `action` 字段，
+     * 而 B 站现在的表情弹幕（`[前方高能]` 这类）全走 `picture:<url>` 发图片。
+     * 实测（2026-12-15）8 个热门视频 4,515 条：XML 里 `[doge]` 出现 0 次，
+     * seg.so 里字段 10（action）出现 18 次 —— 表情只活在 protobuf 里。
+     *
+     * 坑：**必须带 `type=1`**。不带只回 46 字节空壳（这也是之前误判「接口没了」的原因）。
+     * 分段按 360 秒一段，最多取 6 段（36 分钟），够覆盖一般 MV；更长的视频只取前 6 段。
+     */
+    suspend fun danmaku(cid: Long, durationMs: Long = 0L): List<com.yanchi.music.data.model.DanmakuCue> = io {
+        if (cid <= 0L) return@io emptyList()
+        val segs = if (durationMs <= 0L) 1
+        else ((durationMs + 359_999L) / 360_000L).toInt().coerceIn(1, 6)
+        val out = ArrayList<com.yanchi.music.data.model.DanmakuCue>(2200)
+        var images = 0
+        for (seg in 1..segs) {
+            val bytes = runCatching { fetchDanmakuSeg(cid, seg) }.getOrNull()
+            if (bytes == null || bytes.size < 10) continue
+            val elems = DanmakuProto.parseSegment(bytes)
+            elems.forEach { e ->
+                if (e.imageUrl != null) images++
+                out += com.yanchi.music.data.model.DanmakuCue(e.timeMs, e.text, e.imageUrl)
+            }
+        }
+        com.yanchi.music.core.log.YLog.i(id, "弹幕 seg cid=$cid 段=$segs -> ${out.size} 条（图片弹幕 $images 条）")
+        out.sortedBy { it.timeMs }
+    }
+
+    /** seg.so 回的是裸 protobuf（首字节 0a 5d）；仍兜一层 gzip/deflate，别赌站点编码 */
+    private suspend fun fetchDanmakuSeg(cid: Long, seg: Int): ByteArray = io {
+        val url = "https://api.bilibili.com/x/v2/dm/web/seg.so?type=1&oid=$cid&segment_index=$seg"
+        Http.call(url, playHeaders(), raw = true) { resp ->
+            if (!resp.isSuccessful) throw Fails.http(id, resp.code)
+            val bytes = resp.body.bytes()
+            val enc = resp.header("Content-Encoding")?.lowercase().orEmpty()
+            val plain = when {
+                enc.contains("gzip") || (bytes.size > 2 && bytes[0].toInt() == 0x1f && bytes[1].toInt() == 0x8b) ->
+                    java.util.zip.GZIPInputStream(bytes.inputStream()).readBytes()
+                enc.contains("deflate") -> inflate(bytes)
+                else -> bytes
+            }
+            com.yanchi.music.core.log.YLog.i(id, "弹幕 seg cid=$cid #$seg enc=${enc.ifBlank { "none" }} ${bytes.size}B")
+            plain
+        }
+    }
+
+    /**
+     * 评论：`x/v2/reply?type=1&oid=<aid>&pn=&ps=&sort=2`（sort=2 按热度）。
+     * 只读不写——发评论要登录 Cookie + csrf，这条链路现在没有登录态，不假装能发。
+     */
+    suspend fun comments(aid: Long, page: Int = 1, size: Int = 20): List<com.yanchi.music.data.model.VideoComment> =
+        commentsPage(aid, page, size).list
+
+    /** 按游标翻页（列表下拉到低的懒加载用这个，reply/main 的分页就是 next 游标） */
+    suspend fun commentsCursor(aid: Long, cursor: Long, size: Int = 20): com.yanchi.music.data.model.CommentPage = io {
+        if (aid <= 0L) return@io com.yanchi.music.data.model.CommentPage()
+        val url = "https://api.bilibili.com/x/v2/reply/main".toHttpUrl().newBuilder()
+            .addQueryParameter("type", "1")
+            .addQueryParameter("oid", aid.toString())
+            .addQueryParameter("mode", "2")
+            .addQueryParameter("next", cursor.toString())
+            .addQueryParameter("ps", size.toString())
+            .build()
+        val headers = mapOf("User-Agent" to UA, "Referer" to "https://www.bilibili.com/")
+        val rootJson = jsonText(url.toString(), headers, raw = true).jsonObject
+        if (rootJson["code"]?.jsonPrimitive?.intOrNull != 0) {
+            com.yanchi.music.core.log.YLog.w(id, "评论翻页 cursor=$cursor code=${rootJson["code"]}")
+            return@io com.yanchi.music.data.model.CommentPage()
+        }
+        val data = rootJson["data"]?.jsonObject
+        val cursorObj = data?.get("cursor") as? JsonObject
+        val total = cursorObj?.get("all_count")?.jsonPrimitive?.longOrNull ?: 0L
+        val next = cursorObj?.get("next")?.jsonPrimitive?.longOrNull ?: 0L
+        val end = (cursorObj?.get("is_end")?.jsonPrimitive?.contentOrNull ?: "true").toBooleanStrictOrNull() ?: true
+        val arr = data?.get("replies") as? JsonArray
+            ?: return@io com.yanchi.music.data.model.CommentPage(emptyList(), total.toInt(), next, end)
+        val list = arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val member = o["member"] as? JsonObject
+            com.yanchi.music.data.model.VideoComment(
+                id = o["rpid_str"]?.jsonPrimitive?.contentOrNull
+                    ?: (o["rpid"]?.jsonPrimitive?.longOrNull?.toString() ?: return@mapNotNull null),
+                user = member?.get("uname")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                avatar = member?.get("avatar")?.jsonPrimitive?.contentOrNull?.let { if (it.startsWith("//")) "https:$it" else it },
+                text = (o["content"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                likes = o["like"]?.jsonPrimitive?.intOrNull ?: 0,
+                timeSec = o["ctime"]?.jsonPrimitive?.longOrNull ?: 0L,
+                replyCount = o["rcount"]?.jsonPrimitive?.intOrNull ?: 0,
+                rootId = o["rpid_str"]?.jsonPrimitive?.contentOrNull
+                    ?: (o["rpid"]?.jsonPrimitive?.longOrNull?.toString().orEmpty()),
+                emotes = emotesOf(o),
+            )
+        }.filter { it.text.isNotBlank() }
+        com.yanchi.music.core.log.YLog.i(id, "评论翻页 cursor=$cursor -> ${list.size} 条 / 共 $total")
+        com.yanchi.music.data.model.CommentPage(list, total.toInt(), next, end)
+    }
+
+    /** 评论（首页 + 总数）。`x/v2/reply` 免登录只回 3 条热门，`reply/main&mode=2` 才给整页 + all_count */
+    suspend fun commentsPage(aid: Long, page: Int = 1, size: Int = 20): com.yanchi.music.data.model.CommentPage = io {
+        if (aid <= 0L) return@io com.yanchi.music.data.model.CommentPage(emptyList(), 0, 0L, true)
+        val url = "https://api.bilibili.com/x/v2/reply/main".toHttpUrl().newBuilder()
+            .addQueryParameter("type", "1")
+            .addQueryParameter("oid", aid.toString())
+            .addQueryParameter("mode", "2")
+            .addQueryParameter("next", "0")
+            .addQueryParameter("ps", size.toString())
+            .apply { if (page > 1) addQueryParameter("pn", page.toString()) }
+            .build()
+        // 评论这条不能带 buvid3：实测带 Cookie 只回 3 条「热门」，不带才给一整页（17–19 条）
+        val headers = mapOf(
+            "User-Agent" to UA,
+            "Referer" to "https://www.bilibili.com/",
+        )
+        val root = jsonText(url.toString(), headers, raw = true).jsonObject
+        if (root["code"]?.jsonPrimitive?.intOrNull != 0) {
+            com.yanchi.music.core.log.YLog.w(id, "评论 aid=$aid code=${root["code"]} ${root["message"]?.jsonPrimitive?.contentOrNull}")
+            return@io com.yanchi.music.data.model.CommentPage(emptyList(), 0, 0L, true)
+        }
+        val data = root["data"]?.jsonObject
+        val cursor = data?.get("cursor") as? JsonObject
+        val total = cursor?.get("all_count")?.jsonPrimitive?.longOrNull ?: 0L
+        val next = cursor?.get("next")?.jsonPrimitive?.longOrNull ?: 0L
+        val end = (cursor?.get("is_end")?.jsonPrimitive?.contentOrNull ?: "true").toBooleanStrictOrNull() ?: true
+        com.yanchi.music.core.log.YLog.i(id, "评论游标 next=$next is_end=$end total=$total")
+        val arr = data?.get("replies") as? JsonArray ?: return@io com.yanchi.music.data.model.CommentPage(emptyList(), total.toInt(), next, end)
+        val list = arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val member = o["member"] as? JsonObject
+            com.yanchi.music.data.model.VideoComment(
+                id = o["rpid_str"]?.jsonPrimitive?.contentOrNull ?: (o["rpid"]?.jsonPrimitive?.longOrNull?.toString() ?: return@mapNotNull null),
+                user = member?.get("uname")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                avatar = member?.get("avatar")?.jsonPrimitive?.contentOrNull?.let { if (it.startsWith("//")) "https:$it" else it },
+                text = (o["content"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                likes = o["like"]?.jsonPrimitive?.intOrNull ?: 0,
+                timeSec = o["ctime"]?.jsonPrimitive?.longOrNull ?: 0L,
+                replyCount = o["rcount"]?.jsonPrimitive?.intOrNull ?: 0,
+                rootId = o["rpid_str"]?.jsonPrimitive?.contentOrNull
+                    ?: (o["rpid"]?.jsonPrimitive?.longOrNull?.toString().orEmpty()),
+                emotes = emotesOf(o),
+            )
+        }.filter { it.text.isNotBlank() }
+        com.yanchi.music.core.log.YLog.i(id, "评论 aid=$aid -> ${list.size} 条 / 共 $total")
+        com.yanchi.music.data.model.CommentPage(list, total.toInt(), next, end)
+    }
+
+    /**
+     * 子回复（「展开 N 条回复」那一层）：`x/v2/reply/reply?type=1&oid=<aid>&root=<rpid>&pn=&ps=`。
+     * 实测（2026-12-13 16:2x）免登录可用，返回 code=0 + page.count。
+     */
+    suspend fun subReplies(aid: Long, root: String, page: Int = 1, size: Int = 10): com.yanchi.music.data.model.CommentPage = io {
+        if (aid <= 0L || root.isBlank()) return@io com.yanchi.music.data.model.CommentPage()
+        val url = "https://api.bilibili.com/x/v2/reply/reply".toHttpUrl().newBuilder()
+            .addQueryParameter("type", "1")
+            .addQueryParameter("oid", aid.toString())
+            .addQueryParameter("root", root)
+            .addQueryParameter("pn", page.toString())
+            .addQueryParameter("ps", size.toString())
+            .addQueryParameter("sort", "2")
+            .build()
+        val headers = mapOf("User-Agent" to UA, "Referer" to "https://www.bilibili.com/")
+        val rootJson = jsonText(url.toString(), headers, raw = true).jsonObject
+        if (rootJson["code"]?.jsonPrimitive?.intOrNull != 0) {
+            com.yanchi.music.core.log.YLog.w(id, "子回复 root=$root code=${rootJson["code"]}")
+            return@io com.yanchi.music.data.model.CommentPage()
+        }
+        val data = rootJson["data"]?.jsonObject
+        val total = (data?.get("page") as? JsonObject)?.get("count")?.jsonPrimitive?.intOrNull ?: 0
+        val arr = data?.get("replies") as? JsonArray
+            ?: return@io com.yanchi.music.data.model.CommentPage(emptyList(), total, 0L, true)
+        val list = arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val member = o["member"] as? JsonObject
+            com.yanchi.music.data.model.VideoComment(
+                id = o["rpid_str"]?.jsonPrimitive?.contentOrNull
+                    ?: (o["rpid"]?.jsonPrimitive?.longOrNull?.toString() ?: return@mapNotNull null),
+                user = member?.get("uname")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                avatar = member?.get("avatar")?.jsonPrimitive?.contentOrNull?.let { if (it.startsWith("//")) "https:$it" else it },
+                text = (o["content"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                likes = o["like"]?.jsonPrimitive?.intOrNull ?: 0,
+                timeSec = o["ctime"]?.jsonPrimitive?.longOrNull ?: 0L,
+                replyCount = o["rcount"]?.jsonPrimitive?.intOrNull ?: 0,
+                emotes = emotesOf(o),
+            )
+        }.filter { it.text.isNotBlank() }
+        com.yanchi.music.core.log.YLog.i(id, "子回复 root=$root -> ${list.size} 条 / 共 $total")
+        com.yanchi.music.data.model.CommentPage(list, total, 0L, list.size >= total)
+    }
+
+
+    /**
+     * 正文表情真图：`content.emote` 是个 map，键就是正文里的码（`[笑哭]`），
+     * 值里有 `text` / `url`。只取接口真给的两样，尺寸不要（渲染端按字号算）。
+     * 拿不到就是空表 —— 调用处据此退回「码原样显示」，不许自己编图。
+     */
+    private fun emotesOf(o: JsonObject): Map<String, String> {
+        val content = o["content"] as? JsonObject ?: return emptyMap()
+        val emote = content["emote"] as? JsonObject ?: return emptyMap()
+        if (emote.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for ((k, v) in emote) {
+            val obj = v as? JsonObject ?: continue
+            val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: continue
+            val code = obj["text"]?.jsonPrimitive?.contentOrNull ?: k
+            out[code] = if (url.startsWith("//")) "https:$url" else url
+        }
+        return out
     }
 }

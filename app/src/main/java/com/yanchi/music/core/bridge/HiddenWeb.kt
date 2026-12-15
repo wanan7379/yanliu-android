@@ -8,17 +8,24 @@ import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import java.util.Collections
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.core.network.Http
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayInputStream
 import kotlin.coroutines.resume
@@ -70,6 +77,11 @@ object HiddenWeb {
     /** 当前任务因 renderer 崩溃提前失败时，由回调置位 */
     @Volatile
     private var goneHook: (() -> Unit)? = null
+
+    /** 抖音 feed 同一时刻只开一个 WebView：并发拉就是四个页面抢同一份网络和 CPU */
+    private val dyGate = Mutex()
+    @Volatile
+    private var dyWaiting = 0
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun makeWeb(ctx: Context, ua: String): WebView {
@@ -187,60 +199,35 @@ object HiddenWeb {
      * 抖音推荐流：页面里 fetch `aweme/v1/web/tab/feed/`，签名由页面自己的 webmssdk 算。
      * 返回原始 JSON（交给上层解析），null 表示没拿到（没登录 / 被风控）。
      */
-    suspend fun douyinFeedJson(count: Int = 20): String? = withContext(Dispatchers.Main) {
+    suspend fun douyinFeedJson(count: Int = 20): String? {
+        if (dyGate.isLocked) {
+            dyWaiting++
+            YLog.i("douyin", "已有现签在跑，这次排队等（第 ${dyWaiting} 个）")
+        }
+        return dyGate.withLock {
+            dyWaiting = 0
+            douyinFeedJsonInner(count)
+        }
+    }
+
+    private suspend fun douyinFeedJsonInner(count: Int = 20): String? = withContext(Dispatchers.Main) {
         val box = host()
         val ctx = box.context.applicationContext
         withTimeoutOrNull(75_000) {
             suspendCancellableCoroutine<String?> { cont ->
-                val web = makeWeb(ctx, UA_DESKTOP)
+                val web = makeWeb(ctx, UA_ANDROID)
+                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
                 var done = false
                 goneHook = {
                     if (!done && cont.isActive) { done = true; cont.resume(null) }
                 }
                 // 不自拼请求（抖音会挂住外来 fetch），改成包一层它自己的 fetch/XHR，
                 // 等页面自己发 tab/feed 时把响应截下来。签名仍旧是页面自己算的。
-                val hookJs = """
-                    (function(){
-                      if (window.__yt_hooked) return 'already';
-                      window.__yt_hooked = 1;
-                      window.__yt_feeds = [];
-                      var push = function(t){ if (t && t.length > 2000) window.__yt_feeds.push(t); };
-                      try {
-                        var of = window.fetch;
-                        window.fetch = function(){
-                          var self = this, args = arguments;
-                          var p = of.apply(self, args);
-                          try {
-                            var u = (args[0] && args[0].url) || String(args[0] || '');
-                            if (u.indexOf('tab/feed') >= 0) {
-                              p.then(function(r){
-                                if (!r || !r.clone) return;
-                                r.clone().text().then(push).catch(function(){});
-                              }).catch(function(){});
-                            }
-                          } catch (e) {}
-                          return p;
-                        };
-                      } catch (e) {}
-                      try {
-                        var ox = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
-                        XMLHttpRequest.prototype.open = function(m, u){ this.__yt_u = u; return ox.apply(this, arguments); };
-                        XMLHttpRequest.prototype.send = function(){
-                          var xhr = this;
-                          try {
-                            if (String(xhr.__yt_u || '').indexOf('tab/feed') >= 0) {
-                              xhr.addEventListener('load', function(){
-                                try { if (xhr.responseText) push(xhr.responseText); } catch (e) {}
-                              });
-                            }
-                          } catch (e) {}
-                          return os.apply(this, arguments);
-                        };
-                      } catch (e) {}
-                      return 'hooked';
-                    })()
-                """.trimIndent()
+                val hookJs = com.yanchi.music.data.local.DouyinHook.script(ctx)
                 var scrollTick = 0
+                // 页面从 ?recommend=1 跳到 /jingxuan 会再回调一次 onPageFinished，
+                // 之前每次都重装 hook、重新起一个滚动定时器，于是日志里出现一身多份
+                var installed = false
                 web.webViewClient = object : WebViewClient() {
                     override fun onRenderProcessGone(
                         view: WebView,
@@ -260,6 +247,11 @@ object HiddenWeb {
                     }
                     override fun onPageFinished(view: WebView, url: String) {
                         if (done) return
+                        if (installed) {
+                            YLog.i("douyin", "页面又完成一次 $url（已装过 hook，跳过）")
+                            return
+                        }
+                        installed = true
                         YLog.i("douyin", "页面完成 $url，装 hook")
                         main.postDelayed({
                             view.evaluateJavascript(hookJs) { r -> YLog.i("douyin", "hook -> $r") }
@@ -291,7 +283,7 @@ object HiddenWeb {
                         if (done) return
                         if (ticks++ > 55) {
                             done = true
-                            YLog.w("douyin", "超时：没等到页面自己发出的 tab/feed 响应")
+                            YLog.w("douyin", "超时：没等到页面自己发出的 module/feed 响应")
                             if (cont.isActive) cont.resume(null)
                             cleanup(web)
                             return
@@ -314,6 +306,280 @@ object HiddenWeb {
             }
         }
     }
+
+    /**
+     * 抖音「签名 URL 截取 + 原生复放」。
+     *
+     * 为什么这么做：抖音 web 的每条接口要 `a_bogus`（214 字符，随 query 算，在页面自己的
+     * webmssdk 里），Kotlin 侧不复刻也不调它的内部函数。但 2026-12-15 实测发现一条少走弯路的路：
+     * **页面自己发出的那条 URL 可以被 OkHttp 原样复放**（同 cookie、同 UA、同 Referer），
+     * 复放结果和浏览器里一模一样 —— 而且它只绑 path 和部分参数，`cursor`/`count` 改了照样过。
+     *
+     * 实测（宿主机 curl 复放）：
+     *  - `aweme/v1/web/comment/list`（cursor=0/count=5）→ 200 / 31,963B / total=10196 / 5 条；
+     *  - 把 `cursor=5&count=20` 改掉 → 仍 200 / status=0 / 20 条，首条正好是第 6 条；
+     *  - `aweme/v1/web/aweme/post` → 200 / 2,121,734B / 21 条 / has_more=1；
+     *  - `aweme/v1/web/user/profile/other` → 200 / 13,121B / 粉丝 7,921,542。
+     *
+     * 所以要做的只有一件：**让页面把那条 URL 发出来**，然后我们把响应体拿回来。
+     * [matches] 是 URL 片段（如 `comment/list`），[clickJs] 是页面加载完后补的一次 JS 点击
+     * （抖音的评论要人点一下才请求），[mobileUa] 决定用手机还是桌面 UA。
+     */
+    suspend fun douyinSigned(
+        pageUrl: String,
+        matches: List<String>,
+        waitMs: Long = 70_000,
+        clickJs: String? = null,
+        mobileUa: Boolean = false,
+    ): Pair<String, String>? = withContext(Dispatchers.Main) {
+        val box = host()
+        val ctx = box.context.applicationContext
+        withTimeoutOrNull(waitMs + 30_000) {
+            suspendCancellableCoroutine<Pair<String, String>?> { cont ->
+                val web = makeWeb(ctx, if (mobileUa) UA_ANDROID else UA_DESKTOP)
+                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+                val grabbed = Collections.synchronizedList(ArrayList<String>())
+                val tried = HashSet<String>()
+                var done = false
+                var pages = 0
+                fun finish(v: Pair<String, String>?) {
+                    if (done) return
+                    done = true
+                    if (cont.isActive) cont.resume(v)
+                    cleanup(web)
+                }
+                // 页面自己发出的请求，URL 里已经带齐 a_bogus/msToken/verifyFp
+                val client = object : WebViewClient() {
+                    override fun onRenderProcessGone(
+                        view: WebView,
+                        detail: android.webkit.RenderProcessGoneDetail,
+                    ): Boolean {
+                        YLog.w("douyin", "WebView renderer 崩了 didCrash=${detail.didCrash()}（截取中断）")
+                        finish(null)
+                        return true
+                    }
+                    override fun shouldInterceptRequest(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): WebResourceResponse? {
+                        val u = request.url.toString()
+                        if (matches.any { u.contains(it) }) grabbed.add(u)
+                        return null
+                    }
+                    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                        pages++
+                        YLog.i("douyin", "打开 $url")
+                    }
+                    override fun onReceivedError(view: WebView, code: Int, desc: String, failingUrl: String) {
+                        YLog.w("douyin", "加载失败 $code $desc")
+                    }
+                    override fun onPageFinished(view: WebView, url: String) {
+                        YLog.i("douyin", "页面完成 $url（第 $pages 次）")
+                        if (clickJs != null) {
+                            main.postDelayed({
+                                view.evaluateJavascript(clickJs) { r ->
+                                    YLog.i("douyin", "补点击 -> ${(r ?: "null").take(60)}")
+                                }
+                            }, 2500)
+                        }
+                    }
+                }
+                web.webViewClient = client
+                cont.invokeOnCancellation { cleanup(web) }
+                injectCookies("www.douyin.com")
+                box.addView(web, FrameLayout.LayoutParams(1080, 1920))
+                web.loadUrl(pageUrl)
+
+                val ua = web.settings.userAgentString
+                val ck = runCatching {
+                    android.webkit.CookieManager.getInstance().getCookie("https://www.douyin.com/")
+                }.getOrNull().orEmpty()
+                YLog.i("douyin", "页面就绪，等它自己发 ${matches.joinToString("/")}（cookie ${ck.length} 字符）")
+
+                // 每 1.2s 试一次：抓到的新 URL 逐条复放，谁先给出像样的 JSON 就用谁
+                main.post(object : Runnable {
+                    private var ticks = 0
+                    private var busy = false
+                    override fun run() {
+                        if (done) return
+                        if (ticks++ > (waitMs / 1200)) {
+                            YLog.w("douyin", "超时：页面没发出 ${matches.joinToString("/")} 请求")
+                            finish(null)
+                            return
+                        }
+                        val pending = synchronized(grabbed) { grabbed.toList() }.filter { it !in tried }
+                        if (pending.isEmpty() || busy) {
+                            main.postDelayed(this, 1200)
+                            return
+                        }
+                        val u = pending.first()
+                        tried.add(u)
+                        busy = true
+                        YLog.i("douyin", "截到请求，复放：${u.substringAfter("?").take(60)}")
+                        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                            val body = runCatching {
+                                Http.call(
+                                    u,
+                                    headers = mapOf(
+                                        "User-Agent" to ua,
+                                        "Referer" to "https://www.douyin.com/",
+                                        "Cookie" to ck,
+                                        "Accept" to "application/json, text/plain, */*",
+                                    ),
+                                    raw = true,
+                                ) { resp -> if (resp.isSuccessful) resp.body.string() else null }
+                            }.getOrNull()
+                            busy = false
+                            if (!body.isNullOrBlank() && body.length > 300 && !body.startsWith("{\"status_code\":5")) {
+                                YLog.i("douyin", "复放成功 ${body.length} 字节")
+                                finish(u to body)
+                            } else {
+                                YLog.w("douyin", "这条复放没数据（${body?.length ?: -1} 字节），换下一条")
+                            }
+                        }
+                    }
+                }.also { main.postDelayed(it, 2000) })
+            }
+        }
+    }
+
+    /**
+     * 手动跑一份现签脚本：打开抖音首页 → 注入这段 JS → 每 3.5 秒轻推一次。
+     * 结果不靠 evaluateJavascript 回调带回来（页面忙时它会回 null），而是让页面把
+     * 整段报告写进 document.title，这里隔两秒读 WebView 的 title。Kotlin 只负责搬运。
+     */
+    suspend fun douyinProbe(js: String, seconds: Int = 40, mobileUa: Boolean = false): String =
+        withContext(Dispatchers.Main) {
+            val box = host()
+            val ctx = box.context.applicationContext
+            withTimeoutOrNull(seconds * 1000L + 20_000L) {
+                suspendCancellableCoroutine<String> { cont ->
+                    val web = makeWeb(ctx, if (mobileUa) UA_ANDROID else UA_DESKTOP)
+                    var done = false
+                    var pages = 0
+                    var reply = "未注入"
+                    var push = 0
+                    var ckInfo = "Cookie 未取到"
+                    var head = ""
+                    // 报告走 console 通道（onConsoleMessage），分片发、收齐再拼。
+                    // 不靠 evaluateJavascript 的返回值：页面主线程忙或正在跳转时那边会回 null。
+                    val parts = LinkedHashMap<Int, String>()
+                    var wantParts = 0
+                    fun finish(msg: String) {
+                        if (done) return
+                        done = true
+                        YLog.i("hook", "手动现签: $msg")
+                        if (cont.isActive) cont.resume(msg)
+                        cleanup(web)
+                    }
+                    web.webChromeClient = object : WebChromeClient() {
+                        override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                            val s = m.message() ?: return true
+                            if (!s.startsWith("YT|")) return true
+                            val seg = s.split('|', limit = 4)
+                            if (seg.size == 4) {
+                                val k = seg[1].toIntOrNull() ?: return true
+                                wantParts = seg[2].toIntOrNull() ?: wantParts
+                                parts[k] = seg[3]
+                                if (wantParts > 0 && parts.size >= wantParts) {
+                                    val full = (1..wantParts).mapNotNull { parts[it] }.joinToString("")
+                                    finish(head + full)
+                                }
+                            }
+                            return true
+                        }
+                    }
+                    fun snap(prefix: String) {
+                        if (done) return
+                        head = "$prefix｜页面完成 $pages 次｜$ckInfo｜"
+                        web.evaluateJavascript(
+                            "(function(){var q=window.__yt_reqs||[];" +
+                                "var reqs=q.filter(function(x){return String(x).indexOf('REQ ')===0}).map(function(x){return String(x).slice(4).split('?')[0]});" +
+                                "var fd=reqs.filter(function(x){return x.indexOf('feed')>=0});" +
+                                "var d=q.filter(function(x){return String(x).charAt(0)==='D'});" +
+                                "var r='页面 '+String(location.href)+'|hook '+(window.__yt_hooked?1:0)+" +
+                                "'|组 '+((window.__yt_feeds||[]).length)+'|req '+reqs.length+'|含feed '+fd.length+'：'+fd.slice(0,5).join(' , ')+" +
+                                "'|各类 '+reqs.slice(0,8).join(' , ')+'|diag '+(d[d.length-1]||'-')+" +
+                                "'|vw '+window.innerWidth+'x'+window.innerHeight+'|vis '+String(document.visibilityState);" +
+                                "var n=Math.ceil(r.length/300);" +
+                                "for(var k=0;k<n;k++){console.log('YT|'+(k+1)+'|'+n+'|'+r.slice(k*300,(k+1)*300));}" +
+                                "document.title='YT|'+r;" +
+                                "return 'sent';})()"
+                        ) { r -> YLog.i("hook", "报告发送 -> $r") }
+                        main.postDelayed({
+                            if (!done) {
+                                val t = runCatching { web.title }.getOrNull().orEmpty()
+                                val body = if (t.startsWith("YT|")) t.removePrefix("YT|")
+                                else "读不到报告（console 和 title 都没回来）"
+                                finish(head + body)
+                            }
+                        }, 4000)
+                    }
+                    web.webViewClient = object : WebViewClient() {
+                        override fun onRenderProcessGone(
+                            view: WebView,
+                            detail: android.webkit.RenderProcessGoneDetail,
+                        ): Boolean {
+                            if (!done && cont.isActive) {
+                                done = true
+                                cont.resume("WebView 崩了 didCrash=${detail.didCrash()}（WebView 太老，升级或换机）")
+                            }
+                            cleanup(view)
+                            return true
+                        }
+
+                        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                            pages++
+                        }
+
+                        override fun onReceivedError(view: WebView, code: Int, desc: String, failingUrl: String) {
+                            YLog.w("hook", "页面错误 $code $desc")
+                        }
+
+                        override fun onPageFinished(view: WebView, url: String) {
+                            if (done) return
+                            main.postDelayed({
+                                view.evaluateJavascript(js) { r ->
+                                    reply = (r ?: "null").let { if (it.length > 40) it.take(40) + "…" else it }
+                                }
+                                val tick = object : Runnable {
+                                    override fun run() {
+                                        if (done) return
+                                        if (push++ > seconds / 4) {
+                                            snap("注入 $reply｜${seconds}s 内没截到 feed")
+                                            return
+                                        }
+                                        view.evaluateJavascript(
+                                            "window.scrollBy(0,1600);(window.__yt_feeds||[]).length"
+                                        ) { r ->
+                                            val n = (r ?: "").trim().toIntOrNull() ?: 0
+                                            if (n > 0) snap("注入 $reply｜截到 $n 组")
+                                            else main.postDelayed(this, 3500)
+                                        }
+                                    }
+                                }
+                                main.postDelayed(tick, 2500)
+                            }, 2500)
+                        }
+                    }
+                    cont.invokeOnCancellation { cleanup(web) }
+                    injectCookies("www.douyin.com")
+                    val ckRaw = runCatching {
+                        CookieManager.getInstance().getCookie("https://www.douyin.com/")
+                    }.getOrNull() ?: ""
+                    val loginKeys = listOf("sessionid", "sid_guard", "uid_tt", "passport_csrf_token")
+                    val hit = loginKeys.filter { ckRaw.contains("$it=") }
+                    ckInfo = "Cookie ${ckRaw.length} 字符·登录字段 ${hit.size}/${loginKeys.size}" +
+                        if (hit.isEmpty()) "" else "（${hit.joinToString("/")}）"
+                    YLog.i("hook", "注入后 $ckInfo，UA=${if (mobileUa) "手机" else "桌面"}")
+                    box.addView(web, FrameLayout.LayoutParams(1080, 1920))
+                    web.loadUrl("https://www.douyin.com/?recommend=1")
+                    main.postDelayed({
+                        if (!done) snap("注入 $reply｜超时 ${seconds}s")
+                    }, seconds * 1000L + 5000L)
+                }
+            } ?: "整体超时：WebView 没在限定时间内给结果"
+        }
 
     /**
      * evaluateJavascript 回来的是带转义的 JSON 字符串字面量。

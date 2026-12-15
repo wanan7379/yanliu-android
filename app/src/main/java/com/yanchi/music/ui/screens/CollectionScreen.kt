@@ -92,6 +92,62 @@ fun CollectionScreen(
     // 「更多」不再是死按钮：播放全部 / 随机播放 / 一次收藏没收藏过的
     var moreOpen by remember { mutableStateOf(false) }
 
+    // 横屏：歌单/专辑改成 Coda 式的封面流（带倒影、随距离倾斜），一屏能横着翻
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    if (landscape && songs.isNotEmpty()) {
+        // 整页一个 Box 兜住，返回钮和标题才不会被外层布局摆到屏幕中间
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(bg),
+        ) {
+            com.yanchi.music.ui.components.CoverFlowRow(
+                songs = songs,
+                currentKey = currentKey,
+                onClick = { song -> (onPlayFrom ?: { _, s -> onPlay(s) })(songs, song) },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(top = 50.dp, bottom = 6.dp),
+            )
+            // 左上角留一个返回：横屏没有列表可下滑，别让人退不出去
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = 12.dp, top = 6.dp)
+                    .size(40.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(variant.copy(alpha = 0.7f))
+                    .clickable { onBack() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ArrowBack,
+                    "返回",
+                    tint = onSurface,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Text(
+                title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = onSurface,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = 62.dp, top = 14.dp, end = 200.dp),
+            )
+        }
+        return
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()

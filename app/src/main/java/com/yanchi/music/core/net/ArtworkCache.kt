@@ -1,11 +1,12 @@
 package com.yanchi.music.core.net
 
+import com.yanchi.music.core.coroutines.io
+
 import android.content.Context
 import android.net.Uri
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
@@ -34,15 +35,12 @@ object ArtworkCache {
     }
 
     /** 确保本地有这张图；失败返回 null（通知退回无封面，不影响播放） */
-    suspend fun ensure(context: Context, url: String?): Uri? = withContext(Dispatchers.IO) {
-        if (url.isNullOrBlank() || !url.startsWith("http")) return@withContext null
-        cached(context, url)?.let { return@withContext it }
+    suspend fun ensure(context: Context, url: String?): Uri? = io {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return@io null
+        cached(context, url)?.let { return@io it }
         val f = fileFor(context, url)
         runCatching {
-            val req = Request.Builder().url(url)
-                .header("User-Agent", Http.UA)
-                .build()
-            Http.rawClient.newCall(req).execute().use { resp ->
+            Http.newCall(url, mapOf("User-Agent" to Http.UA), raw = true).execute().use { resp ->
                 if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                 val body = resp.body
                 f.parentFile?.mkdirs()

@@ -1,5 +1,7 @@
 package com.yanchi.music.ui.screens
 
+import com.yanchi.music.core.coroutines.io
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -74,7 +76,7 @@ fun CacheScreen(onBack: () -> Unit) {
     var expanded by remember { mutableStateOf<String?>(null) }
 
     suspend fun measure() {
-        withContext(Dispatchers.IO) {
+        io {
             val cache = context.cacheDir
             val cover = CacheGroup("封面与图片")
             val play = CacheGroup("播放缓存")
@@ -91,10 +93,23 @@ fun CacheScreen(onBack: () -> Unit) {
                 g.bytes += size
                 g.details = g.details + (f.name to size)
             }
+            // 表情包是「小、长期复用」的，放在 filesDir/emote 而不是 cacheDir（系统会清 cache）
+            val emoteRoot = java.io.File(context.filesDir, "emote")
+            val emote = CacheGroup("表情缓存")
+            emoteRoot.listFiles()?.forEach { f ->
+                if (f.isFile) {
+                    emote.details = emote.details + (f.name to f.length())
+                } else {
+                    var n = 0L
+                    f.walkTopDown().forEach { if (it.isFile) n += it.length() }
+                    emote.details = emote.details + ("${f.name}（表情包）" to n)
+                }
+                emote.bytes += if (f.isFile) f.length() else f.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            }
             external = sizeOf(context.externalCacheDir)
             browser = WebViewCache.size(context)
-            groups = listOf(cover, play, other).map { it.copy(details = it.details.sortedByDescending { d -> d.second }) }
-            total = sourceTotal(cache) + external + browser
+            groups = listOf(cover, play, emote, other).map { it.copy(details = it.details.sortedByDescending { d -> d.second }) }
+            total = sourceTotal(cache) + external + browser + emote.bytes
         }
     }
 
@@ -153,6 +168,7 @@ fun CacheScreen(onBack: () -> Unit) {
             CacheRow("浏览器缓存", browser)
             Spacer(Modifier.height(10.dp))
             Text(
+                "表情缓存是评论/弹幕里那些站上表情的原图（按码存 PNG，约 200 多张）；清掉只影响下次要重新下载。" +
                 "浏览器缓存是登录页和网页用掉的磁盘缓存；清它不会让人退出登录，Cookie 和站点存储都保留。" +
                     "点上面每一行能展开，看是哪个目录在占地方。",
                 fontSize = 11.sp,
@@ -196,16 +212,19 @@ fun CacheScreen(onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("清空缓存？") },
-            text = { Text("会删掉封面图、播放缓存和浏览器缓存，下次打开会重新下载。收藏、历史、登录 Cookie 都不受影响。") },
+            text = { Text("会删掉封面图、播放缓存、表情包和浏览器缓存，下次打开会重新下载。收藏、历史、登录 Cookie 都不受影响。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
                     val before = total
                     scope.launch {
-                        withContext(Dispatchers.IO) {
+                        io {
                             clearChildren(context.cacheDir)
                             context.externalCacheDir?.let { clearChildren(it) }
                         }
+                        // 表情包单独清（在 filesDir），清完下次打开评论会重新拉表 + 下图
+                        com.yanchi.music.data.social.EmotePacks.clear(context)
+                        com.yanchi.music.data.social.DouyinEmotes.clear(context)
                         withContext(Dispatchers.Main) { WebViewCache.clear(context) }
                         measure()
                         lastCleared = before

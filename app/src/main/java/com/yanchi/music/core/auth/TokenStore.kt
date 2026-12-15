@@ -31,7 +31,7 @@ object TokenStore {
     fun get(sourceId: String, kind: String, name: String): String? =
         prefs?.getString("$sourceId#$kind#$name", null)
 
-    /** 拿某个源登录后捡到的全部条目，给音源中心展示 */
+    /** 拿某个源登录后捡到的全部条目，给内容源展示 */
     fun entriesOf(sourceId: String): Map<String, String> =
         prefs?.all?.filterKeys { it.startsWith("$sourceId#") }
             ?.mapValues { it.value as? String ?: "" } ?: emptyMap()

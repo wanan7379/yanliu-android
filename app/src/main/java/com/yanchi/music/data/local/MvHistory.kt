@@ -16,14 +16,20 @@ object MvHistory {
     private const val KEY = "mvs"
     private const val MAX = 60
 
+    /** 带时间戳的一条：历史页「全部」要按时间混排，光有顺序不够 */
+    data class Record(val mv: MvItem, val ts: Long = 0L)
+
     fun add(context: Context, mv: MvItem) {
-        val existing = list(context).filterNot { it.sourceId == mv.sourceId && it.id == mv.id }
-        write(context, (listOf(mv) + existing).take(MAX))
+        val existing = records(context).filterNot { it.mv.sourceId == mv.sourceId && it.mv.id == mv.id }
+        write(context, (listOf(Record(mv, System.currentTimeMillis())) + existing).take(MAX))
     }
 
-    fun list(context: Context): List<MvItem> {
+    fun records(context: Context): List<Record> = load(context)
+
+    private fun load(context: Context): List<Record> {
         val raw = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY, null)
             ?: return emptyList()
+        val now = System.currentTimeMillis()
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -32,14 +38,18 @@ object MvHistory {
                     val id = o.optString("id")
                     if (id.isBlank()) continue
                     add(
-                        MvItem(
-                            id = id,
-                            title = o.optString("title"),
-                            author = o.optString("author"),
-                            coverUrl = o.optString("coverUrl").takeIf { it.isNotBlank() },
-                            durationMs = o.optLong("durationMs"),
-                            playCount = o.optLong("playCount"),
-                            sourceId = o.optString("sourceId"),
+                        Record(
+                            MvItem(
+                                id = id,
+                                title = o.optString("title"),
+                                author = o.optString("author"),
+                                coverUrl = o.optString("coverUrl").takeIf { it.isNotBlank() },
+                                durationMs = o.optLong("durationMs"),
+                                playCount = o.optLong("playCount"),
+                                sourceId = o.optString("sourceId"),
+                            ),
+                            // 老数据没 ts：按位置倒推，仍保证"新的在前"
+                            o.optLong("ts").takeIf { it > 0 } ?: (now - i * 600_000L),
                         )
                     )
                 }
@@ -47,13 +57,16 @@ object MvHistory {
         }.getOrDefault(emptyList())
     }
 
+    fun list(context: Context): List<MvItem> = records(context).map { it.mv }
+
     fun clear(context: Context) {
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().remove(KEY).apply()
     }
 
-    private fun write(context: Context, list: List<MvItem>) {
+    private fun write(context: Context, list: List<Record>) {
         val arr = JSONArray()
-        list.forEach { m ->
+        list.forEach { r ->
+            val m = r.mv
             arr.put(
                 JSONObject().apply {
                     put("id", m.id)
@@ -63,6 +76,7 @@ object MvHistory {
                     put("durationMs", m.durationMs)
                     put("playCount", m.playCount)
                     put("sourceId", m.sourceId)
+                    put("ts", r.ts)
                 }
             )
         }

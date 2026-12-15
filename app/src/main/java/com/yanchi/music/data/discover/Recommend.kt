@@ -1,10 +1,11 @@
 package com.yanchi.music.data.discover
 
+import com.yanchi.music.core.coroutines.io
+
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -14,6 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.Request
 import java.io.IOException
+import com.yanchi.music.core.json.AppJson
 
 /**
  * 网易云「推荐新音乐」+ 随机榜单一小截，组成一个会变的补充曲库。
@@ -33,9 +35,8 @@ object Recommend {
     /** 飙升 / 新歌 / 原创 / 热歌，四个榜轮流抽 */
     private val TOP_IDS = listOf(19723756L, 3779629L, 2884035L, 3778678L)
 
-    private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun load(limit: Int = 20): List<Song> = withContext(Dispatchers.IO) {
+    suspend fun load(limit: Int = 20): List<Song> = io {
         val fresh = runCatching { newsong(limit) }.getOrDefault(emptyList())
         val top = runCatching { topSlice() }.getOrDefault(emptyList())
         val all = (fresh + top).distinctBy { it.id }
@@ -43,21 +44,14 @@ object Recommend {
         all
     }
 
-    private fun fetch(url: String): String {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", Http.UA)
-            .header("Referer", "https://music.163.com/")
-            .get()
-            .build()
-        return Http.client.newCall(req).execute().use { resp ->
+    private fun fetch(url: String): String =
+        Http.newCall(url, mapOf("User-Agent" to Http.UA, "Referer" to "https://music.163.com/")).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
             resp.body?.string() ?: throw IOException("empty body")
         }
-    }
 
     private fun newsong(limit: Int): List<Song> {
-        val root = json.parseToJsonElement(fetch(NEWSONG + limit)).jsonObject
+        val root = AppJson.parseToJsonElement(fetch(NEWSONG + limit)).jsonObject
         val arr = root["result"] as? JsonArray ?: return emptyList()
         return arr.mapNotNull { el -> songOf(el as? JsonObject) }
     }
@@ -65,7 +59,7 @@ object Recommend {
     /** 随机挑一个榜，从榜里随机偏移截 30 首：同一个榜每次进来也不完全是同一段 */
     private fun topSlice(): List<Song> {
         val id = TOP_IDS.random()
-        val root = json.parseToJsonElement(fetch(TOP + id)).jsonObject
+        val root = AppJson.parseToJsonElement(fetch(TOP + id)).jsonObject
         val tracks = (root["result"] as? JsonObject)?.get("tracks") as? JsonArray ?: return emptyList()
         if (tracks.isEmpty()) return emptyList()
         val offset = (0 until maxOf(1, tracks.size - 20)).random()

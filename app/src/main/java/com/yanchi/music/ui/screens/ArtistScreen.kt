@@ -89,7 +89,7 @@ fun ArtistScreen(
                 Text("拉不到这个音乐人的资料", fontSize = 16.sp, color = MaterialTheme.colorScheme.onBackground)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "网易云的艺人接口未登录会回 -462 风控，先去「音源中心」登录网易云再来",
+                    "网易云的艺人接口未登录会回 -462 风控，先去「内容源」登录网易云再来",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

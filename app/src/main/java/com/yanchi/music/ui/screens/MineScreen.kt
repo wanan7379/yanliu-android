@@ -1,5 +1,11 @@
 package com.yanchi.music.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +25,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Settings
@@ -43,6 +55,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.yanchi.music.data.local.Favorites
+import com.yanchi.music.data.local.PlaylistStore
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.theme.Palette
@@ -60,6 +73,8 @@ fun MineScreen(
     onOpenRecent: () -> Unit,
     onOpenDiscover: () -> Unit,
     onOpenSettings: () -> Unit,
+    /** 点开某个本机歌单 */
+    onOpenPlaylist: (String) -> Unit = {},
     darkTheme: Boolean = true,
 ) {
     val context = LocalContext.current
@@ -69,6 +84,106 @@ fun MineScreen(
         }.getOrNull() ?: "-"
     }
     val favoriteCount = remember(history.size) { Favorites.count() }
+
+    // ---- 本机歌单：新建 / 导入 / 导出 ----
+    var plTick by remember { mutableStateOf(0) }
+    var showCreate by remember { mutableStateOf(false) }
+    var createName by remember { mutableStateOf("") }
+    var showImport by remember { mutableStateOf(false) }
+    var importText by remember { mutableStateOf("") }
+    val playlists = remember(plTick) { PlaylistStore.all(context) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val json = PlaylistStore.exportJson(context)
+        runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+        }.onSuccess { Toast.makeText(context, "已导出 ${playlists.size} 个歌单", Toast.LENGTH_SHORT).show() }
+            .onFailure { Toast.makeText(context, "写入失败：${it.message}", Toast.LENGTH_LONG).show() }
+        (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+            ?.setPrimaryClip(ClipData.newPlainText("yanting-playlists", json))
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()?.let { importText = it }
+    }
+
+    if (showCreate) {
+        AlertDialog(
+            onDismissRequest = { showCreate = false },
+            title = { Text("新建歌单") },
+            text = {
+                OutlinedTextField(
+                    value = createName,
+                    onValueChange = { createName = it },
+                    label = { Text("歌单名") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    PlaylistStore.create(context, createName)
+                    plTick++
+                    showCreate = false
+                    Toast.makeText(context, "建好了，去搜索页/播放页往里加歌", Toast.LENGTH_SHORT).show()
+                }) { Text("创建") }
+            },
+            dismissButton = { TextButton(onClick = { showCreate = false }) { Text("取消") } },
+        )
+    }
+
+    if (showImport) {
+        AlertDialog(
+            onDismissRequest = { showImport = false },
+            title = { Text("导入歌单") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "贴「导出歌单」得到的 JSON，或从文件选。同名歌单会合并，不覆盖原有内容。",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = importText,
+                        onValueChange = { importText = it },
+                        label = { Text("歌单 JSON") },
+                        modifier = Modifier.fillMaxWidth().height(150.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)?.coerceToText(context)?.toString()
+                            if (!clip.isNullOrBlank()) importText = clip
+                            else Toast.makeText(context, "剪贴板是空的", Toast.LENGTH_SHORT).show()
+                        }) { Text("读剪贴板", fontSize = 12.sp) }
+                        TextButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
+                            Text("从文件选", fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val (ok, msg) = PlaylistStore.importJson(context, importText)
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    if (ok) {
+                        plTick++
+                        showImport = false
+                    }
+                }) { Text("导入") }
+            },
+            dismissButton = { TextButton(onClick = { showImport = false }) { Text("取消") } },
+        )
+    }
     // 只要元数据里有定长的曲目就能估出累计时长，估不出来就不显示，不硬凑
     val totalMinutes = remember(history) {
         history.sumOf { it.durationMs }.takeIf { it > 0 }?.let { (it / 60_000).toInt() }
@@ -154,11 +269,17 @@ fun MineScreen(
                 ),
         )
 
+        // 视口整体让出状态栏。statusBarsPadding 若挂在滚动内容上，滚起来内容就会画到状态栏底下
+        // （实机上表现是「歌单 / 最近听过」这两个小标题和时钟叠在一起）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(bottom = 92.dp)
                 .padding(horizontal = 20.dp),
@@ -234,7 +355,7 @@ fun MineScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                 MiniStat("${history.size}", "播放", Color.White, Color(0xFFFFFFFF).copy(alpha = 0.62f))
                 MiniStat("$favoriteCount", "收藏", Color.White, Color(0xFFFFFFFF).copy(alpha = 0.62f))
-                MiniStat("${SourceRegistry.online().size}", "音源", Color.White, Color(0xFFFFFFFF).copy(alpha = 0.62f))
+                MiniStat("${SourceRegistry.online().size}", "内容源", Color.White, Color(0xFFFFFFFF).copy(alpha = 0.62f))
             }
 
             Spacer(Modifier.height(16.dp))
@@ -262,6 +383,57 @@ fun MineScreen(
                 colors = listOf(Color(0xFF1E1E22), Color(0xFF161618)),
                 onClick = onOpenRecent,
             )
+
+            playlists.forEach { pl ->
+                Spacer(Modifier.height(10.dp))
+                PlaylistCard(
+                    title = pl.name,
+                    count = "${pl.songs.size} 首",
+                    colors = listOf(Color(0xFF15202B), Color(0xFF10161C)),
+                    onClick = { onOpenPlaylist(pl.id) },
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clickable { createName = ""; showCreate = true }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Rounded.Add,
+                    contentDescription = null,
+                    tint = Palette.Amber,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "新建歌单",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "汽水那种加歌单的落点",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TextButton(onClick = { exportLauncher.launch("砚听歌单.json") }) {
+                    Text("导出歌单", fontSize = 12.sp, color = Palette.Amber)
+                }
+                TextButton(onClick = { importText = ""; showImport = true }) {
+                    Text("导入歌单", fontSize = 12.sp, color = Palette.Amber)
+                }
+            }
 
             Spacer(Modifier.height(16.dp))
 
@@ -300,6 +472,7 @@ fun MineScreen(
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.42f),
             )
 
+        }
         }
     }
 
@@ -390,55 +563,42 @@ private fun Hairline() {
 
 @Composable
 private fun HistorySongRow(song: Song, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .size(46.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                Icons.Rounded.MusicNote, null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.size(20.dp),
-            )
-            AsyncImage(
-                model = song.coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)),
-            )
-        }
-        Spacer(Modifier.width(11.dp))
-        Column(modifier = Modifier.weight(1f)) {
+    com.yanchi.music.ui.components.MediaRow(
+        title = song.title,
+        subtitle = song.artist,
+        leading = {
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.MusicNote, null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(20.dp),
+                )
+                AsyncImage(
+                    model = song.coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)),
+                )
+            }
+        },
+        trailing = {
             Text(
-                text = song.title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                text = song.durationLabel,
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = song.artist,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text(
-            text = song.durationLabel,
-            fontSize = 10.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-        )
-    }
+        },
+        onClick = onClick,
+        padH = 12.dp,
+        gap = 11.dp,
+        titleSize = 14.sp,
+        titleBold = true,
+        subtitleSize = 11.sp,
+    )
 }

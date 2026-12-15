@@ -1,5 +1,6 @@
 package com.yanchi.music.data.source.local
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.local.LocalLibrary
 import com.yanchi.music.data.model.Quality
@@ -7,14 +8,22 @@ import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
 import java.io.File
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 本地文件源：曲目来自 MediaStore，播放时直接把 content:// 交给播放器（ExoPlayer 原生支持）。
  * 不参与在线跨源兜底搜索，只用来解析本地曲目。
  */
-class LocalSource : MusicSource {
+class LocalSource : HttpSource() {
     override val id = LocalLibrary.ID
     override val displayName = "本地"
+
+    override val spec = SourceSpec(
+        id = LocalLibrary.ID,
+        displayName = "本地",
+        group = SourceSpec.GROUP_OTHER,
+        note = "手机里的音频文件，不参与在线搜索",
+    )
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> {
         val all = LocalLibrary.cached()

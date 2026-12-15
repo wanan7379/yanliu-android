@@ -38,11 +38,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.yanchi.music.data.local.MvHistory
 import com.yanchi.music.data.local.PlayHistory
 import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.Song
@@ -72,14 +74,29 @@ fun HistoryScreen(
     isFavorite: (Song) -> Boolean,
     onPlay: (Song) -> Unit,
     onPlayFrom: (List<Song>, Song) -> Unit,
-    onOpenMv: (MvItem) -> Unit,
+    /** 点视频：带上上次看到的位置，接上再播 */
+    onOpenMv: (MvItem, Long) -> Unit,
+    startPosOf: (MvItem) -> Long = { 0L },
     onClear: () -> Unit,
     onBack: () -> Unit,
 ) {
     var tab by remember { mutableStateOf("") }
+    val context = LocalContext.current
 
+    // 「全部」要按时间混排：歌曲和历史视频各自都带了 ts，这里合成一条时间线
+    val mixed = remember(entries, mvs) {
+        if (tab.isBlank()) {
+            val mvRecords = MvHistory.records(context)
+            val lines = mutableListOf<Pair<Any, Long>>()
+            mvRecords.forEach { lines += it.mv to it.ts }
+            entries.forEach { lines += it to it.ts }
+            lines.sortedByDescending { it.second }
+        } else emptyList()
+    }
+
+    // 「全部」以前把 songs 直接清空，只剩视频，看起来像歌全被吞了——现在全部两样都要
     val songs = remember(entries, tab) {
-        if (tab.isBlank() || tab == "video") emptyList()
+        if (tab == "video") emptyList()
         else entries.filter { tab == "" || it.kind == tab }.map { it.song }
     }
     val videoList = remember(mvs, tab) {
@@ -171,63 +188,36 @@ fun HistoryScreen(
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            // 视频走一条竖版的卡：16:9 缩略 + 时长 + 作者
-            if (videoList.isNotEmpty() && (tab.isBlank() || tab == "video")) {
-                items(videoList, key = { "mv:" + it.sourceId + it.id }) { mv ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onOpenMv(mv) }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            Modifier.width(126.dp).height(72.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                        ) {
-                            AsyncImage(
-                                model = mv.coverUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            Box(
-                                Modifier.align(Alignment.BottomEnd).padding(4.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f))
-                                    .padding(horizontal = 4.dp, vertical = 1.dp),
-                            ) {
-                                Text(
-                                    "%d:%02d".format((mv.durationMs / 1000 / 60).toInt(), (mv.durationMs / 1000 % 60).toInt()),
-                                    fontSize = 9.sp,
-                                    color = androidx.compose.ui.graphics.Color.White,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                mv.title,
-                                fontSize = 14.sp,
-                                lineHeight = 19.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                "视频 · ${mv.author}",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = Palette.Amber)
+            // 「全部」：视频和歌按真实时间混排，不再分两块
+            if (tab.isBlank()) {
+                items(mixed, key = { (item, _) ->
+                    when (item) {
+                        is MvItem -> "mv:" + item.sourceId + item.id
+                        is PlayHistory.Entry -> "s:" + item.song.sourceId + item.song.id + item.song.title
+                        else -> item.hashCode().toString()
+                    }
+                }) { (item, _) ->
+                    when (item) {
+                        is MvItem -> VideoHistoryRow(item) { onOpenMv(item, startPosOf(item)) }
+                        is PlayHistory.Entry -> SongRow(
+                            song = item.song,
+                            isCurrent = currentKey == item.song.sourceId + "|" + item.song.id,
+                            isResolving = false,
+                            isFavorite = isFavorite(item.song),
+                            onClick = { onPlayFrom(entries.filter { tab == "" || it.kind == tab }.map { it.song }, item.song) },
+                        )
+                        else -> Unit
                     }
                 }
             }
+            // 视频走一条竖版的卡：16:9 缩略 + 时长 + 作者
+            if (videoList.isNotEmpty() && tab == "video") {
+                items(videoList, key = { "mv:" + it.sourceId + it.id }) { mv ->
+                    VideoHistoryRow(mv) { onOpenMv(mv, startPosOf(mv)) }
+                }
+            }
 
-            if (songs.isNotEmpty()) {
+            if (songs.isNotEmpty() && tab != "") {
                 itemsIndexed(songs, key = { _, song -> "s:" + song.sourceId + song.id + song.title }) { _, song ->
                     SongRow(
                         song = song,
@@ -240,4 +230,53 @@ fun HistoryScreen(
             }
         }
     }
+}
+
+/** 视频那条竖版卡：混排和「视频」栏都用它，别再写两份 */
+@Composable
+private fun VideoHistoryRow(mv: MvItem, onClick: () -> Unit) {
+    com.yanchi.music.ui.components.MediaRow(
+        title = mv.title,
+        subtitle = "视频 · ${mv.author}",
+        leading = {
+            Box(
+                Modifier.width(126.dp).height(72.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                AsyncImage(
+                    model = mv.coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    Modifier.align(Alignment.BottomEnd).padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        "%d:%02d".format(
+                            (mv.durationMs / 1000 / 60).toInt(),
+                            (mv.durationMs / 1000 % 60).toInt(),
+                        ),
+                        fontSize = 9.sp,
+                        color = androidx.compose.ui.graphics.Color.White,
+                    )
+                }
+            }
+        },
+        trailing = {
+            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = Palette.Amber)
+        },
+        onClick = onClick,
+        padH = 0.dp,
+        padV = 6.dp,
+        titleSize = 14.sp,
+        titleLineHeight = 19.sp,
+        titleMaxLines = 2,
+        titleWeight = FontWeight.Medium,
+        titleColor = MaterialTheme.colorScheme.onBackground,
+    )
 }

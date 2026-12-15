@@ -1,12 +1,11 @@
 package com.yanchi.music.data.source.yinyueku
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -19,6 +18,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * yinyueku.cn（musicdl 里的 YinyuekuMusicClient）—— 站名「音乐库」。
@@ -33,26 +34,34 @@ import java.io.IOException
  * 直链实测 `206 audio/mpeg`，是网易云 CDN 的临时地址（每次现解析，不能缓存）。
  * sign 是搜索时一起下发的，一条结果一个，必须原样带回，这也是它不能只存 id 的原因。
  */
-class YinyuekuSource : MusicSource {
+class YinyuekuSource : HttpSource() {
     override val id = "yinyueku"
     override val displayName = "音乐库"
+    override val spec = SourceSpec(
+        id = "yinyueku",
+        displayName = "音乐库",
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "音乐库 源",
+        musicdlClient = "YinyuekuMusicClient",
+        probeUrl = null,
+        login = false,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val base = "http://yinyueku.cn/api.php?"
 
     private fun post(fields: List<Pair<String, String>>): String {
         val body = fields.joinToString("&") { (k, v) ->
             k + "=" + java.net.URLEncoder.encode(v, "UTF-8")
         }
-        val req = Request.Builder().url(base)
-            .header("User-Agent", Http.UA)
-            .header("Referer", "http://yinyueku.cn/")
-            .header("Origin", "http://yinyueku.cn")
-            .header("X-Requested-With", "XMLHttpRequest")
-            .header("Accept", "text/javascript, application/javascript, */*; q=0.01")
-            .post(body.toRequestBody("application/x-www-form-urlencoded; charset=UTF-8".toMediaType()))
-            .build()
-        Http.rawClient.newCall(req).execute().use { resp ->
+        val headers = mapOf(
+            "User-Agent" to Http.UA,
+            "Referer" to "http://yinyueku.cn/",
+            "Origin" to "http://yinyueku.cn",
+            "X-Requested-With" to "XMLHttpRequest",
+            "Accept" to "text/javascript, application/javascript, */*; q=0.01",
+        )
+        val media = "application/x-www-form-urlencoded; charset=UTF-8".toMediaType()
+        Http.newCall(base, headers, body = body.toRequestBody(media), raw = true).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
             return resp.body?.string() ?: throw IOException("empty body")
         }
@@ -61,7 +70,7 @@ class YinyuekuSource : MusicSource {
     override fun supportedQualities(): List<Quality> = listOf(Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             runCatching {
                 val raw = post(
                     listOf(
@@ -71,7 +80,7 @@ class YinyuekuSource : MusicSource {
                         "name" to keyword,
                     )
                 )
-                val arr = json.parseToJsonElement(raw).jsonArray
+                val arr = AppJson.parseToJsonElement(raw).jsonArray
                 arr.mapNotNull { el ->
                     val o = el.jsonObject
                     val songId = o.str("id") ?: return@mapNotNull null
@@ -107,9 +116,9 @@ class YinyuekuSource : MusicSource {
         }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
-            val extra = runCatching { json.parseToJsonElement(song.extra).jsonObject }.getOrNull()
-                ?: return@withContext null
+        io {
+            val extra = runCatching { AppJson.parseToJsonElement(song.extra).jsonObject }.getOrNull()
+                ?: return@io null
             val songId = song.id.removePrefix("yinyueku:")
             runCatching {
                 val raw = post(
@@ -120,7 +129,7 @@ class YinyuekuSource : MusicSource {
                         "sign" to extra.str("sign").orEmpty(),
                     )
                 )
-                val url = json.parseToJsonElement(raw).jsonObject.str("url").orEmpty()
+                val url = AppJson.parseToJsonElement(raw).jsonObject.str("url").orEmpty()
                 if (!url.startsWith("http")) return@runCatching null
                 StreamInfo(
                     url = url,
@@ -138,11 +147,11 @@ class YinyuekuSource : MusicSource {
         }
 
     /** 列表不带封面，播放页/通知卡要图时按 pic_id 现取一次 */
-    suspend fun coverOf(song: Song): String? = withContext(Dispatchers.IO) {
-        val extra = runCatching { json.parseToJsonElement(song.extra).jsonObject }.getOrNull()
-            ?: return@withContext null
+    suspend fun coverOf(song: Song): String? = io {
+        val extra = runCatching { AppJson.parseToJsonElement(song.extra).jsonObject }.getOrNull()
+            ?: return@io null
         val picId = extra.str("picId").orEmpty()
-        if (picId.isBlank()) return@withContext null
+        if (picId.isBlank()) return@io null
         runCatching {
             val raw = post(
                 listOf(
@@ -153,15 +162,15 @@ class YinyuekuSource : MusicSource {
                     "sign" to extra.str("sign").orEmpty(),
                 )
             )
-            json.parseToJsonElement(raw).jsonObject.str("url")?.takeIf { it.startsWith("http") }
+            AppJson.parseToJsonElement(raw).jsonObject.str("url")?.takeIf { it.startsWith("http") }
         }.getOrNull()
     }
 
-    override suspend fun lyric(song: Song): String? = withContext(Dispatchers.IO) {
-        val extra = runCatching { json.parseToJsonElement(song.extra).jsonObject }.getOrNull()
-            ?: return@withContext null
+    override suspend fun lyric(song: Song): String? = io {
+        val extra = runCatching { AppJson.parseToJsonElement(song.extra).jsonObject }.getOrNull()
+            ?: return@io null
         val lyricId = extra.str("lyricId").orEmpty()
-        if (lyricId.isBlank()) return@withContext null
+        if (lyricId.isBlank()) return@io null
         runCatching {
             val raw = post(
                 listOf(
@@ -172,7 +181,7 @@ class YinyuekuSource : MusicSource {
                     "sign" to extra.str("sign").orEmpty(),
                 )
             )
-            json.parseToJsonElement(raw).jsonObject.str("lyric")?.takeIf { it.contains("[0") }
+            AppJson.parseToJsonElement(raw).jsonObject.str("lyric")?.takeIf { it.contains("[0") }
         }.getOrNull()
     }
 

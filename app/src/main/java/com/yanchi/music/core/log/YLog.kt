@@ -16,12 +16,13 @@ data class LogEntry(
 
 /**
  * 统一日志：tag 固定 YanTing，info / warn / error 三级。
- * 除了写 logcat，还留一份在内存环形缓冲里（最近 500 条），
+ * 除了写 logcat，还留一份在内存环形缓冲里（最近 5000 条），真机上复现一次毛病要看完整链路，
+ * 500 条连一次进页 + 搜一次 + 播一条都不够（用户 12-13 真机日志就是被截断的）
  * 「我的 - 运行日志」页直接读，真机上不用连 adb 也能看请求失败在哪。
  */
 object YLog {
     const val TAG = "YanTing"
-    private const val CAPACITY = 500
+    private const val CAPACITY = 5000
 
     /** 关掉只影响输出，不影响内存缓冲（用户查问题时需要历史） */
     @Volatile

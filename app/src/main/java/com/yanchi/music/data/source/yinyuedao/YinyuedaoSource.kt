@@ -1,13 +1,12 @@
 package com.yanchi.music.data.source.yinyuedao
 
+import com.yanchi.music.data.source.HttpSource
 import android.util.Base64
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -18,6 +17,8 @@ import org.jsoup.Jsoup
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 音乐岛 1mp3.top（对应 musicdl 的 YinyuedaoMusicClient）——免登录。
@@ -28,11 +29,19 @@ import java.util.concurrent.ConcurrentHashMap
  * 取流：GET /geturl?id=<token>&quality=exhigh&type=json → data.url（酷我 CDN）
  * 实测：晴天 首条 → 206 audio/mpeg，data.quality="高音质 MP3"。
  */
-class YinyuedaoSource : MusicSource {
+class YinyuedaoSource : HttpSource() {
     override val id = "yinyuedao"
     override val displayName = "音乐岛"
+    override val spec = SourceSpec(
+        id = "yinyuedao",
+        displayName = "音乐岛",
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "音乐岛 源",
+        musicdlClient = "YinyuedaoMusicClient",
+        probeUrl = "https://1mp3.top",
+        login = false,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true }
     private val lrcCache = ConcurrentHashMap<String, String>()
     private val home = "https://1mp3.top/"
 
@@ -43,21 +52,13 @@ class YinyuedaoSource : MusicSource {
         "Accept-Language" to "zh-CN,zh;q=0.9",
     )
 
-    private fun get(url: String, extra: Map<String, String> = emptyMap()): String {
-        val req = Request.Builder().url(url).apply {
-            headers().forEach { (k, v) -> header(k, v) }
-            extra.forEach { (k, v) -> header(k, v) }
-        }.build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
-        }
-    }
+    private suspend fun get(url: String, extra: Map<String, String> = emptyMap()): String =
+        text(url, headers() + extra, raw = true)
 
     override fun supportedQualities(): List<Quality> = listOf(Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "https://1mp3.top/search.html?keyword=" + URLEncoder.encode(keyword, "UTF-8")
             val doc = Jsoup.parse(get(url))
             doc.select("a[href^=/mdetail/]").mapNotNull { a ->
@@ -87,7 +88,7 @@ class YinyuedaoSource : MusicSource {
         String(Base64.decode(token, Base64.DEFAULT)).substringBefore('|')
     }.getOrDefault(token)
 
-    private fun fetchDetail(token: String): Detail {
+    private suspend fun fetchDetail(token: String): Detail {
         val html = get("https://1mp3.top/mdetail/$token")
         val doc = Jsoup.parse(html)
         val lyric = doc.selectFirst("section#demo article")
@@ -110,7 +111,7 @@ class YinyuedaoSource : MusicSource {
     }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
+        io {
             val body = get(
                 "https://1mp3.top/geturl?id=${song.extra}&quality=exhigh&type=json",
                 mapOf(
@@ -119,10 +120,10 @@ class YinyuedaoSource : MusicSource {
                     "Referer" to "https://1mp3.top/mdetail/${song.extra}",
                 ),
             )
-            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-                ?: return@withContext null
+            val root = runCatching { AppJson.parseToJsonElement(body).jsonObject }.getOrNull()
+                ?: return@io null
             val streamUrl = root["data"]?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
-                ?.takeIf { it.startsWith("http") } ?: return@withContext null
+                ?.takeIf { it.startsWith("http") } ?: return@io null
             // 取流返回里的歌词顺手缓存
             root["data"]?.jsonObject?.get("lrc")?.jsonPrimitive?.contentOrNull
                 ?.takeIf { it.contains("[00:") }?.let { lrcCache[song.id] = it }
@@ -137,13 +138,13 @@ class YinyuedaoSource : MusicSource {
         }
 
     override suspend fun lyric(song: Song): String? =
-        withContext(Dispatchers.IO) {
+        io {
             lrcCache[song.id] ?: runCatching { fetchDetail(song.extra).lyric }.getOrNull()
                 ?.also { lrcCache[song.id] = it }
         }
 
     override suspend fun enrichDuration(song: Song): Long? =
-        withContext(Dispatchers.IO) {
+        io {
             runCatching { fetchDetail(song.extra).durationMs }.getOrNull()?.takeIf { it > 0 }
         }
 

@@ -1,5 +1,7 @@
 package com.yanchi.music.data.source.fivesong
 
+import com.yanchi.music.core.coroutines.io
+
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.core.network.MemoryCookieJar
@@ -8,7 +10,6 @@ import com.yanchi.music.core.quark.QuarkShareSource
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -19,6 +20,9 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import com.yanchi.music.core.source.Fails
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 5song（5song.xyz）：搜索 → 详情 → POST 下载接口拿夸克分享链接。
@@ -33,8 +37,16 @@ import java.util.concurrent.TimeUnit
 class FivesongSource : QuarkShareSource() {
     override val id = "fivesong_quark"
     override val displayName = "5song"
+    override val spec = SourceSpec(
+        id = "fivesong_quark",
+        displayName = "5song",
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "网盘分享站：搜索能出，取流要夸克 Cookie",
+        musicdlClient = "FiveSongMusicClient",
+        probeUrl = null,
+        login = false,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true }
 
     /** 每个实例一条会话，保证「详情页 → 下载接口」的 Cookie 连续 */
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -46,13 +58,15 @@ class FivesongSource : QuarkShareSource() {
     private val base = "https://www.5song.xyz"
 
     private fun get(path: String): String {
-        val req = Request.Builder().url(if (path.startsWith("http")) path else base + path)
-            .header("User-Agent", Http.UA)
-            .header("Referer", "$base/index.html")
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header("Accept-Language", "zh-CN,zh;q=0.9")
-            .build()
-        client.newCall(req).execute().use { resp ->
+        // client 保留：它带 MemoryCookieJar，要保证「详情页 → 下载接口」的会话连续。
+        // 只是不再自己搭 builder —— 走 Http.newCallWith。
+        val headers = mapOf(
+            "User-Agent" to Http.UA,
+            "Referer" to "$base/index.html",
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "zh-CN,zh;q=0.9",
+        )
+        Http.newCallWith(client, if (path.startsWith("http")) path else base + path, headers).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
             return resp.body.string()
         }
@@ -61,15 +75,12 @@ class FivesongSource : QuarkShareSource() {
     override fun supportedQualities(): List<Quality> = listOf(Quality.LOSSLESS, Quality.HIGH)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "$base/search.html".toHttpUrl().newBuilder()
                 .addQueryParameter("keyword", keyword)
                 .addQueryParameter("page", (page + 1).toString())
                 .build().toString()
-            val html = runCatching { get(url) }.getOrElse {
-                YLog.w(id, "搜索失败: ${it.message}")
-                return@withContext emptyList()
-            }
+            val html = Fails.guard { get(url) }
             parseList(html).take(size)
         }
 
@@ -99,14 +110,14 @@ class FivesongSource : QuarkShareSource() {
         return out
     }
 
-    override suspend fun shareUrl(song: Song): String? = withContext(Dispatchers.IO) {
+    override suspend fun shareUrl(song: Song): String? = io {
         val detail = song.extra.ifBlank { "/index.html" }
         // 先访问详情页：这一步拿到 secure_guest_token / visitor
         val html = runCatching { get(detail) }.getOrElse {
             YLog.w(id, "详情失败（重试一次）: ${it.message}")
             runCatching { get(detail) }.getOrElse {
                 YLog.w(id, "详情仍失败: ${it.message}")
-                return@withContext null
+                return@io null
             }
         }
         val channels = Regex("<li class=\"mobileDown\" data-t=\"([^\"]*)\"").findAll(html)
@@ -115,23 +126,22 @@ class FivesongSource : QuarkShareSource() {
         for (t in channels.ifEmpty { listOf("0", "1") }) {
             val body = """{"id":"${song.id}","terminal":"pc","t":"$t","visitor":""}"""
                 .toRequestBody("application/json;charset=UTF-8".toMediaType())
-            val req = Request.Builder().url("$base/play/songdown.php")
-                .post(body)
-                .header("User-Agent", Http.UA)
-                .header("Referer", if (detail.startsWith("http")) detail else base + detail)
-                .header("Origin", base)
-                .header("X-Requested-With", "XMLHttpRequest")
-                .header("Accept", "application/json, text/plain, */*")
-                .build()
+            val headers = mapOf(
+                "User-Agent" to Http.UA,
+                "Referer" to if (detail.startsWith("http")) detail else base + detail,
+                "Origin" to base,
+                "X-Requested-With" to "XMLHttpRequest",
+                "Accept" to "application/json, text/plain, */*",
+            )
             val text = runCatching {
-                client.newCall(req).execute().use { it.body.string() }
+                Http.newCallWith(client, "$base/play/songdown.php", headers, body = body).execute().use { it.body.string() }
             }.getOrElse { continue }
             val url = runCatching {
-                json.parseToJsonElement(text).jsonObject["url"]?.jsonPrimitive?.content
+                AppJson.parseToJsonElement(text).jsonObject["url"]?.jsonPrimitive?.content
             }.getOrNull()
             if (!url.isNullOrBlank() && url.contains("quark.cn")) {
                 YLog.i(id, "t=$t 取到分享 $url")
-                return@withContext url
+                return@io url
             }
             YLog.w(id, "t=$t 返回不可用: ${text.take(120)}")
         }

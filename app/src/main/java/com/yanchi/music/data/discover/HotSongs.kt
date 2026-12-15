@@ -1,11 +1,12 @@
 package com.yanchi.music.data.discover
 
+import com.yanchi.music.core.coroutines.io
+
 import android.content.Context
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -18,6 +19,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import com.yanchi.music.core.json.AppJson
 
 /**
  * 音乐页的「自动热歌」曲库：进音乐页时如果播放台是空的，拉这份榜单直接开播。
@@ -41,27 +43,19 @@ object HotSongs {
         val songs: List<Song>,
     )
 
-    private val json = Json { ignoreUnknownKeys = true }
 
-    private fun fetch(): String {
-        val req = Request.Builder()
-            .url(URL)
-            .header("User-Agent", Http.UA)
-            .header("Referer", "https://music.163.com/")
-            .get()
-            .build()
-        Http.client.newCall(req).execute().use { resp ->
+    private fun fetch(): String =
+        Http.newCall(URL, mapOf("User-Agent" to Http.UA, "Referer" to "https://music.163.com/")).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
+            resp.body?.string() ?: throw IOException("empty body")
         }
-    }
 
     /**
      * 进音乐页用的曲库：热歌榜 + 网易云推荐新音乐，混合去重后再打散。
      * 只拉热榜的话每次都是同一批歌、同一首开播，掺一批推荐就不会每次撞脸。
      */
-    suspend fun load(context: Context, limit: Int = 40): Hit? = withContext(Dispatchers.IO) {
-        val hot = loadHot(context, limit) ?: return@withContext null
+    suspend fun load(context: Context, limit: Int = 40): Hit? = io {
+        val hot = loadHot(context, limit) ?: return@io null
         val rec = Recommend.load(20)
         val mixed = mix(hot.songs, rec)
         YLog.i("hot", "进页曲库 热榜${hot.songs.size} + 推荐${rec.size} -> ${mixed.size} 首")
@@ -78,9 +72,9 @@ object HotSongs {
     }
 
     /** 拉热歌榜，取前 [limit] 首；失败返回 null（会回退到半小时缓存） */
-    private suspend fun loadHot(context: Context, limit: Int = 40): Hit? = withContext(Dispatchers.IO) {
+    private suspend fun loadHot(context: Context, limit: Int = 40): Hit? = io {
         val hit = runCatching {
-            val root = json.parseToJsonElement(fetch()).jsonObject
+            val root = AppJson.parseToJsonElement(fetch()).jsonObject
             val code = root["code"]?.jsonPrimitive?.contentOrNull
             if (code != null && code != "200") {
                 YLog.w("hot", "热歌榜 code=$code")

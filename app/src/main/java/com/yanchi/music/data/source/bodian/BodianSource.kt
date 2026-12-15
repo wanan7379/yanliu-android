@@ -1,12 +1,11 @@
 package com.yanchi.music.data.source.bodian
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -21,6 +20,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 波点（musicdl 的 BodianMusicClient，接口在酷我旗下 bd-api.kuwo.cn）。
@@ -33,11 +34,19 @@ import java.util.UUID
  * 签名：sign = md5("kuwotest" + 参数里所有字母数字按字典序拼接 + [md5(body+"kuwotest")] + path)
  * 纯 md5，不需要账号。
  */
-class BodianSource : MusicSource {
+class BodianSource : HttpSource() {
     override val id = "bodian"
     override val displayName = "波点"
+    override val spec = SourceSpec(
+        id = "bodian",
+        displayName = "波点",
+        group = SourceSpec.GROUP_PLATFORM,
+        note = "波点 源",
+        musicdlClient = "BodianMusicClient",
+        probeUrl = null,
+        login = false,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true }
     private val deviceId: String = md5hex(UUID.randomUUID().toString())
 
     private fun appHeaders(): Map<String, String> = mapOf(
@@ -54,20 +63,12 @@ class BodianSource : MusicSource {
         "qimei36" to deviceId,
     )
 
-    private fun get(url: String): String {
-        val req = Request.Builder().url(url).apply {
-            appHeaders().forEach { (k, v) -> header(k, v) }
-        }.build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
-        }
-    }
+    private suspend fun get(url: String): String = text(url, appHeaders(), raw = true)
 
     override fun supportedQualities(): List<Quality> = listOf(Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "$BASE/api/search/music/list".toHttpUrl().newBuilder()
                 .addQueryParameter("pn", page.toString())
                 .addQueryParameter("rn", size.toString())
@@ -76,8 +77,8 @@ class BodianSource : MusicSource {
                 .addQueryParameter("uid", "-1")
                 .addQueryParameter("token", "")
                 .build()
-            val root = json.parseToJsonElement(get(url.toString())).jsonObject
-            val list = root["data"]?.jsonObject?.get("resultList")?.jsonArray ?: return@withContext emptyList()
+            val root = AppJson.parseToJsonElement(get(url.toString())).jsonObject
+            val list = root["data"]?.jsonObject?.get("resultList")?.jsonArray ?: return@io emptyList()
             list.mapNotNull { el ->
                 val o = el.jsonObject
                 val sid = o.str("id") ?: return@mapNotNull null
@@ -100,7 +101,7 @@ class BodianSource : MusicSource {
      * 所以这里不假装能拿到——返回的实际档位是 STANDARD，界面会照实显示降级。
      */
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
+        io {
             val musicId = song.id
             val freeSign = song.extra
             val params = linkedMapOf(
@@ -113,20 +114,18 @@ class BodianSource : MusicSource {
             params["sign"] = sign("/api/play/music/v2/checkRight", params, "")
             val body = """{"musicId":$musicId,"freeSign":"$freeSign"}"""
             val url = "$BASE/api/play/music/v2/checkRight?".plus(params.entries.joinToString("&") { "${it.key}=${it.value}" })
-            val req = Request.Builder().url(url).apply {
-                appHeaders().forEach { (k, v) -> header(k, v) }
-                post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            }.build()
-            val text = try {
-                Http.rawClient.newCall(req).execute().use { it.body?.string().orEmpty() }
-            } catch (e: IOException) {
-                throw e
-            }
-            val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return@withContext null
-            val data = root["data"]?.jsonObject ?: return@withContext null
-            val audition = data["audition"]?.jsonObject ?: return@withContext null
-            val url0 = audition.str("car_url") ?: audition.str("url") ?: return@withContext null
-            if (!url0.startsWith("http")) return@withContext null
+            val r = fetch(
+                url,
+                appHeaders(),
+                raw = true,
+                body = body.toRequestBody("application/json; charset=utf-8".toMediaType()),
+            )
+            val text = r.body
+            val root = runCatching { AppJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return@io null
+            val data = root["data"]?.jsonObject ?: return@io null
+            val audition = data["audition"]?.jsonObject ?: return@io null
+            val url0 = audition.str("car_url") ?: audition.str("url") ?: return@io null
+            if (!url0.startsWith("http")) return@io null
             StreamInfo(
                 url = url0,
                 quality = Quality.STANDARD,

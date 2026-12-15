@@ -1,21 +1,20 @@
 package com.yanchi.music.data.source.buguyy
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.Request
-import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * buguyy.top（musicdl 里的 BuguyyMusicClient）——免登录聚合源。
@@ -24,11 +23,19 @@ import java.util.concurrent.ConcurrentHashMap
  * 取流：GET /api/geturl?id= → { url, name, lrc }，实测返回酷我 CDN mp3 直链。
  * 抖取的 id 是 base64，直接回传给 geturl 即可，不要解码。
  */
-class BuguyySource : MusicSource {
+class BuguyySource : HttpSource() {
     override val id = "buguyy"
     override val displayName = "buguyy"
+    override val spec = SourceSpec(
+        id = "buguyy",
+        displayName = "buguyy",
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "buguyy 源",
+        musicdlClient = "BuguyyMusicClient",
+        probeUrl = "https://buguyy.top",
+        login = false,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true }
     private val lrcCache = ConcurrentHashMap<String, String>()
     private val durCache = ConcurrentHashMap<String, Long>()
 
@@ -40,24 +47,18 @@ class BuguyySource : MusicSource {
         "Accept" to "application/json, text/plain, */*",
     )
 
-    private fun get(url: String): String {
-        val req = Request.Builder().url(url).apply { headers().forEach { (k, v) -> header(k, v) } }.build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
-        }
-    }
+    private suspend fun get(url: String): String = text(url, headers(), raw = true)
 
     override fun supportedQualities(): List<Quality> = listOf(Quality.EXHIGH, Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "https://buguyy.top/api/search".toHttpUrl().newBuilder()
                 .addQueryParameter("keyword", keyword)
                 .addQueryParameter("page", (page + 1).toString())
                 .build()
-            val root = json.parseToJsonElement(get(url.toString())).jsonObject
-            val items = root["data"]?.jsonArray ?: return@withContext emptyList()
+            val root = AppJson.parseToJsonElement(get(url.toString())).jsonObject
+            val items = root["data"]?.jsonArray ?: return@io emptyList()
             items.mapNotNull { el ->
                 val o = el.jsonObject
                 val rawId = o["id"]?.jsonPrimitive?.contentOrNull
@@ -86,13 +87,13 @@ class BuguyySource : MusicSource {
         }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "https://buguyy.top/api/geturl".toHttpUrl().newBuilder()
                 .addQueryParameter("id", song.extra)
                 .build()
-            val root = json.parseToJsonElement(get(url.toString())).jsonObject
+            val root = AppJson.parseToJsonElement(get(url.toString())).jsonObject
             val streamUrl = root["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
-                ?: return@withContext null
+                ?: return@io null
             root["lrc"]?.jsonPrimitive?.contentOrNull?.takeIf { it.contains("[00:") }?.let {
                 lrcCache[song.id] = it
                 lastTimeMs(it)?.let { d -> durCache[song.id] = d }
@@ -108,7 +109,7 @@ class BuguyySource : MusicSource {
         }
 
     override suspend fun lyric(song: Song): String? =
-        withContext(Dispatchers.IO) {
+        io {
             lrcCache[song.id]?.takeIf { it.isNotBlank() } ?: run {
                 resolveStream(song)
                 lrcCache[song.id]

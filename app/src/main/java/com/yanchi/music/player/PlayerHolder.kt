@@ -51,6 +51,7 @@ object PlayerHolder {
             .setArtworkUri(artworkUri ?: cover?.takeIf { it.startsWith("file") }?.let { android.net.Uri.parse(it) })
             .build()
         val item = MediaItem.Builder()
+            // 离线数据回放时这里换成 assets 里的样本音频，解析器与队列全不动
             .setUri(url)
             .setMediaMetadata(metadata)
             .build()

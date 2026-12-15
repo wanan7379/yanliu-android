@@ -1,13 +1,12 @@
 package com.yanchi.music.data.source.migu
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.crypto.MiguCrypto
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -16,17 +15,29 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
+import com.yanchi.music.core.source.Fails
+import com.yanchi.music.core.source.FailKind
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 咪咕音乐官方接口（musicdl 的 MiguMusicClient）。
  * 搜索走 c.musicapp.migu.cn 的 search_all.do，直链走 strategy/listen-url/h5/v2.4。
  * 匿名态给的是 MP3 128k/320k，取到什么就标什么，不冒充无损。
  */
-class MiguSource : MusicSource {
+class MiguSource : HttpSource() {
     override val id = "migu"
     override val displayName = "咪咕"
+    override val spec = SourceSpec(
+        id = "migu",
+        displayName = "咪咕",
+        group = SourceSpec.GROUP_PLATFORM,
+        note = "接口要签名头，列表不带时长",
+        musicdlClient = "MiguMusicClient",
+        probeUrl = "https://music.migu.cn",
+        login = true,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true }
 
     private fun headers() = mapOf(
         "User-Agent" to UA,
@@ -43,7 +54,7 @@ class MiguSource : MusicSource {
         listOf(Quality.EXHIGH, Quality.HIGH, Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "https://c.musicapp.migu.cn/v1.0/content/search_all.do".toHttpUrl().newBuilder()
                 .addQueryParameter("text", keyword)
                 .addQueryParameter("pageNo", (page + 1).toString())
@@ -53,17 +64,12 @@ class MiguSource : MusicSource {
                 .addQueryParameter("searchSwitch", SEARCH_SWITCH)
                 .build()
 
-            val req = Request.Builder().url(url).get().apply {
-                headers().forEach { (k, v) -> header(k, v) }
-            }.build()
-
-            Http.rawClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
+            Http.call(url.toString(), headers(), raw = true) { resp ->
+                if (!resp.isSuccessful) throw Fails.http("migu", resp.code)
                 val body = MiguCrypto.decode(resp.body.bytes(), resp.header("signature"))
-                val root = runCatching { json.parseToJsonElement(String(body, Charsets.UTF_8)).jsonObject }
-                    .getOrNull() ?: return@withContext emptyList()
+                val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(String(body, Charsets.UTF_8)).jsonObject }
                 val list = root["songResultData"]?.jsonObject?.get("result")?.jsonArray
-                    ?: return@withContext emptyList()
+                    ?: return@call emptyList()
 
                 list.mapNotNull { el ->
                     val o = el.jsonObject
@@ -100,7 +106,7 @@ class MiguSource : MusicSource {
         }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
+        io {
             val lrcUrl = arrayOfNulls<String>(1)
             requestStream(song.id, song.extra, preferred, lrcUrl)?.also {
                 val url = lrcUrl[0]
@@ -137,18 +143,17 @@ class MiguSource : MusicSource {
                 .addQueryParameter("lowerQualityContentId", contentId)
                 .build()
 
-            val req = Request.Builder().url(url).get().apply {
-                headers().forEach { (k, v) -> header(k, v) }
-                header("Content-Type", "application/json;charset=UTF-8")
-                header("birth", "h5page")
-                header("signature", "1")
-            }.build()
-
             val result = runCatching {
-                Http.rawClient.newCall(req).execute().use { resp ->
+                val extra = headers() + mapOf(
+                    "Content-Type" to "application/json;charset=UTF-8",
+                    "birth" to "h5page",
+                    "signature" to "1",
+                )
+                // requestStream 不是 suspend（被 resolveStream 的 io 调用），这里只能同步执行
+                Http.newCall(url.toString(), extra, raw = true).execute().use { resp ->
                     if (!resp.isSuccessful) return@use null
                     val body = MiguCrypto.decode(resp.body.bytes(), resp.header("signature"))
-                    json.parseToJsonElement(String(body, Charsets.UTF_8)).jsonObject["data"]?.jsonObject
+                    AppJson.parseToJsonElement(String(body, Charsets.UTF_8)).jsonObject["data"]?.jsonObject
                 }
             }.getOrNull() ?: continue
 
@@ -181,21 +186,18 @@ class MiguSource : MusicSource {
      * 列表接口不带时长，详情接口 resourceinfo.do 里才有 `length: "00:04:30"`。
      * 只在缺时长时按需调用，不是每首歌都请求。
      */
-    override suspend fun enrichDuration(song: Song): Long? = withContext(Dispatchers.IO) {
+    override suspend fun enrichDuration(song: Song): Long? = io {
         runCatching {
             val url = "https://c.musicapp.migu.cn/MIGUM2.0/v1.0/content/resourceinfo.do"
                 .toHttpUrl().newBuilder()
                 .addQueryParameter("resourceType", "2")
                 .addQueryParameter("resourceId", song.id)
                 .build()
-            val req = Request.Builder().url(url).get().apply {
-                headers().forEach { (k, v) -> header(k, v) }
-            }.build()
-            Http.rawClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
+            Http.call(url.toString(), headers(), raw = true) { resp ->
+                if (!resp.isSuccessful) return@call null
                 val body = MiguCrypto.decode(resp.body.bytes(), resp.header("signature"))
-                val root = json.parseToJsonElement(String(body, Charsets.UTF_8)).jsonObject
-                val first = root["resource"]?.jsonArray?.firstOrNull()?.jsonObject ?: return@use null
+                val root = AppJson.parseToJsonElement(String(body, Charsets.UTF_8)).jsonObject
+                val first = root["resource"]?.jsonArray?.firstOrNull()?.jsonObject ?: return@call null
                 first["lrcUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                     ?.let { lrcUrls[song.id] = it }
                 parseClock(first["length"]?.jsonPrimitive?.contentOrNull)
@@ -215,14 +217,11 @@ class MiguSource : MusicSource {
         return seconds.takeIf { it > 0 }?.times(1000)
     }
 
-    override suspend fun lyric(song: Song): String? = withContext(Dispatchers.IO) {
-        val lrcUrl = lrcUrls[song.id] ?: return@withContext null
+    override suspend fun lyric(song: Song): String? = io {
+        val lrcUrl = lrcUrls[song.id] ?: return@io null
         runCatching {
-            val req = Request.Builder().url(lrcUrl).get()
-                .header("Referer", "https://y.migu.cn/")
-                .build()
-            Http.rawClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext null
+            Http.call(lrcUrl, mapOf("Referer" to "https://y.migu.cn/"), raw = true) { resp ->
+                if (!resp.isSuccessful) return@call null
                 resp.body.string().takeIf { it.isNotBlank() }
             }
         }.getOrNull()

@@ -1,15 +1,15 @@
 package com.yanchi.music.data.source.ximalaya
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.AlbumDetail
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
+import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -28,6 +28,8 @@ import java.util.zip.CRC32
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 喜马拉雅（musicdl 的 XimalayaMusicClient）。
@@ -43,11 +45,22 @@ import javax.crypto.spec.SecretKeySpec
  *  播放地址 = b64 -> SBOX_O 查表 -> XOR 末16字节iv -> XOR KEY_A(32)
  *  付费专辑解出来的链接带 duration=180，只有 3 分钟
  */
-class XimalayaSource : MusicSource {
+class XimalayaSource : HttpSource() {
     override val id = "ximalaya"
     override val displayName = "喜马拉雅"
+    override val spec = SourceSpec(
+        id = "ximalaya",
+        displayName = "喜马拉雅",
+        group = SourceSpec.GROUP_OTHER,
+        note = "有声书 + 电台，专辑搜索单独接口",
+        musicdlClient = "XimalayaMusicClient",
+        probeUrl = "https://www.ximalaya.com",
+        login = true,
+    )
+    override val kinds: Set<MediaKind> = setOf(MediaKind.AUDIOBOOK)
+    override suspend fun albumCards(kind: MediaKind, keyword: String, size: Int): List<com.yanchi.music.data.model.AlbumHit> =
+        if (kind == MediaKind.AUDIOBOOK) searchAlbums(keyword, size) else emptyList()
 
-    private val json = Json { ignoreUnknownKeys = true }
 
     private fun headers(): Map<String, String> = mapOf(
         "User-Agent" to Http.UA,
@@ -55,23 +68,16 @@ class XimalayaSource : MusicSource {
         "Accept" to "application/json, text/plain, */*",
     )
 
-    private fun get(url: String, extra: Map<String, String> = emptyMap()): String {
-        val req = Request.Builder().url(url).apply {
-            headers().forEach { (k, v) -> header(k, v) }
-            extra.forEach { (k, v) -> header(k, v) }
-            header("Accept-Encoding", "identity")
-            header("Accept-Language", "zh-CN,zh;q=0.9")
-        }.build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
-        }
-    }
+    private suspend fun get(url: String, extra: Map<String, String> = emptyMap()): String = text(
+        url,
+        headers() + extra + mapOf("Accept-Encoding" to "identity", "Accept-Language" to "zh-CN,zh;q=0.9"),
+        raw = true,
+    )
 
     override fun supportedQualities(): List<Quality> = listOf(Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "https://www.ximalaya.com/revision/search".toHttpUrl().newBuilder()
                 .addQueryParameter("core", "track")
                 .addQueryParameter("kw", keyword)
@@ -81,11 +87,22 @@ class XimalayaSource : MusicSource {
                 .addQueryParameter("condition", "relation")
                 .addQueryParameter("device", "web")
                 .build()
-            val root = runCatching { json.parseToJsonElement(get(url.toString())).jsonObject }.getOrNull()
-                ?: return@withContext emptyList()
+            // 拿不到 body 就抛 SourceFail（HTTP 码由 Fails.http 归一），
+            // 不要再把它压成空列表 —— 那样「被墙」和「真没这本有声书」看起来一样
+            val body = try {
+                get(url.toString())
+            } catch (e: Throwable) {
+                throw com.yanchi.music.core.source.Fails.of(e)
+            }
+            val root = try {
+                AppJson.parseToJsonElement(body).jsonObject
+            } catch (e: Throwable) {
+                throw com.yanchi.music.core.source.Fails.schema("喜马拉雅搜索结构变了", e)
+            }
             val docs = root["data"]?.jsonObject?.get("result")?.jsonObject
                 ?.get("response")?.jsonObject?.get("docs")?.jsonArray
-                ?: return@withContext emptyList()
+                ?: throw com.yanchi.music.core.source.Fails.schema("喜马拉雅没有 docs 字段")
+            if (docs.isEmpty()) return@io emptyList()
             docs.mapNotNull { el ->
                 val o = el.jsonObject
                 val tid = o.str("id") ?: return@mapNotNull null
@@ -108,7 +125,7 @@ class XimalayaSource : MusicSource {
 
     /** 听书专辑搜索：core=album，返回的 id 就是 albumId */
     suspend fun searchAlbums(keyword: String, limit: Int = 6): List<AlbumHit> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "https://www.ximalaya.com/revision/search".toHttpUrl().newBuilder()
                 .addQueryParameter("core", "album")
                 .addQueryParameter("kw", keyword)
@@ -118,11 +135,22 @@ class XimalayaSource : MusicSource {
                 .addQueryParameter("spellchecker", "true")
                 .addQueryParameter("condition", "relation")
                 .build()
-            val root = runCatching { json.parseToJsonElement(get(url.toString())).jsonObject }.getOrNull()
-                ?: return@withContext emptyList()
+            // 拿不到 body 就抛 SourceFail（HTTP 码由 Fails.http 归一），
+            // 不要再把它压成空列表 —— 那样「被墙」和「真没这本有声书」看起来一样
+            val body = try {
+                get(url.toString())
+            } catch (e: Throwable) {
+                throw com.yanchi.music.core.source.Fails.of(e)
+            }
+            val root = try {
+                AppJson.parseToJsonElement(body).jsonObject
+            } catch (e: Throwable) {
+                throw com.yanchi.music.core.source.Fails.schema("喜马拉雅搜索结构变了", e)
+            }
             val docs = root["data"]?.jsonObject?.get("result")?.jsonObject
                 ?.get("response")?.jsonObject?.get("docs")?.jsonArray
-                ?: return@withContext emptyList()
+                ?: throw com.yanchi.music.core.source.Fails.schema("喜马拉雅没有 docs 字段")
+            if (docs.isEmpty()) return@io emptyList()
             docs.mapNotNull { el ->
                 val o = el.jsonObject
                 val aid = o.str("id") ?: return@mapNotNull null
@@ -143,24 +171,24 @@ class XimalayaSource : MusicSource {
      * 实测 2026-12-09：免登录能拿 mainInfo + tracksInfo 前 30 集（分页参数无效，
      * getTracksList 直接 401 用户未登录），所以先在页面上讲清楚「只放开前 N 集」。
      */
-    suspend fun albumDetail(albumId: String): AlbumDetail? = withContext(Dispatchers.IO) {
+    suspend fun albumDetail(albumId: String): AlbumDetail? = io {
         val url = "https://www.ximalaya.com/revision/album".toHttpUrl().newBuilder()
             .addQueryParameter("albumId", albumId)
             .build()
-        val root = runCatching { json.parseToJsonElement(get(url.toString())).jsonObject }.getOrNull()
-            ?: return@withContext null
+        val root = runCatching { AppJson.parseToJsonElement(get(url.toString())).jsonObject }.getOrNull()
+            ?: return@io null
         if (root["ret"]?.jsonPrimitive?.intOrNull != 200) {
             YLog.w("ximalaya", "albumDetail ret=${root["ret"]} msg=${root["msg"]}")
-            return@withContext null
+            return@io null
         }
-        val data = root["data"]?.jsonObject ?: return@withContext null
+        val data = root["data"]?.jsonObject ?: return@io null
         val main = data["mainInfo"]?.jsonObject
         val info = data["tracksInfo"]?.jsonObject
         val albumTitle = main?.str("albumTitle").orEmpty()
         val cover = main?.str("cover")?.let { if (it.startsWith("//")) "https:$it" else it }
         val anchor = data["anchorInfo"]?.jsonObject?.str("anchorName").orEmpty()
         val total = info?.get("trackTotalCount")?.jsonPrimitive?.longOrNull ?: 0L
-        val tracks = info?.get("tracks")?.jsonArray ?: return@withContext null
+        val tracks = info?.get("tracks")?.jsonArray ?: return@io null
         val songs = tracks.mapNotNull { el ->
             val o = el.jsonObject
             val tid = o["trackId"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
@@ -189,10 +217,10 @@ class XimalayaSource : MusicSource {
     }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
+        io {
             // 先走 m 站的 tracks/{id}.json：免费内容直接给完整直链，不需要登录也不需要 xm-sign。
             // 付费内容这里 play_path 为 null，再落到官方 baseInfo（只给 180 秒试听）。
-            runCatching { freeStream(song.id) }.getOrNull()?.let { return@withContext it }
+            runCatching { freeStream(song.id) }.getOrNull()?.let { return@io it }
 
             val ms = System.currentTimeMillis()
             val url = "https://www.ximalaya.com/mobile-playpage/track/v3/baseInfo/$ms".toHttpUrl().newBuilder()
@@ -211,9 +239,9 @@ class XimalayaSource : MusicSource {
                     ),
                 )
             }.onFailure { YLog.w("stream", "ximalaya 请求失败 ${song.id}", it) }.getOrNull()
-                ?: return@withContext null
-            val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-                ?: return@withContext null
+                ?: return@io null
+            val root = runCatching { AppJson.parseToJsonElement(text).jsonObject }.getOrNull()
+                ?: return@io null
             val ret = root["ret"]?.jsonPrimitive?.contentOrNull
             val list = root["trackInfo"]?.jsonObject?.get("playUrlList")?.jsonArray
             if (list == null) {
@@ -223,7 +251,7 @@ class XimalayaSource : MusicSource {
                 if (ret == "50" || msg?.contains("登陆") == true || msg?.contains("登录") == true) {
                     throw IOException("need-login: 喜马拉雅")
                 }
-                return@withContext null
+                return@io null
             }
             // 128KMP3 在前；M4A/MP3_64 也能放，但优先质量最好的
             val ordered = list.sortedBy { el -> if (el.jsonObject.str("type") == "128KMP3") 0 else 1 }
@@ -231,7 +259,7 @@ class XimalayaSource : MusicSource {
                 val o = el.jsonObject
                 val enc = o.str("url") ?: continue
                 val decoded = decryptPlayUrl(enc).takeIf { it.startsWith("http") } ?: continue
-                return@withContext StreamInfo(
+                return@io StreamInfo(
                     url = decoded,
                     quality = Quality.STANDARD,
                     sizeBytes = o.str("fileSize")?.toDoubleOrNull()?.toLong() ?: 0L,
@@ -247,7 +275,7 @@ class XimalayaSource : MusicSource {
         }
 
     /** m 站单集详情：无需登录，免费单集直接返回 aod.xmcdn 完整直链 */
-    private fun freeStream(trackId: String): StreamInfo? {
+    private suspend fun freeStream(trackId: String): StreamInfo? {
         val url = "https://m.ximalaya.com/tracks/$trackId.json"
         val text = runCatching {
             get(
@@ -258,7 +286,7 @@ class XimalayaSource : MusicSource {
                 ),
             )
         }.getOrNull() ?: return null
-        val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
+        val root = runCatching { AppJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
         val link = listOf("play_path_64", "play_path_32", "play_path")
             .mapNotNull { root.str(it) }
             .firstOrNull { it.startsWith("http") } ?: return null

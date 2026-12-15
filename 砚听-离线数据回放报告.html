@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>砚听 · 离线数据回放报告</title>
+<style>
+:root{--bg:#0E0E10;--card:#17181B;--line:#26282D;--fg:#ECEDEF;--dim:#9AA0A6;--amber:#FF6A1A}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:880px;margin:0 auto;padding:40px 20px 80px}
+h1{font-size:28px;margin:0 0 6px;font-weight:800}
+.sub{color:var(--dim);font-size:13px;margin-bottom:28px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin:14px 0}
+h2{font-size:17px;margin:26px 0 10px;font-weight:700}
+h2::before{content:"▪";color:var(--amber);margin-right:8px}
+.k{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 2px}
+.pill{background:#20232A;border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px;color:var(--dim)}
+.pill.ok{color:#7BE495;border-color:#243a29}
+.pill.no{color:#FF8C7A;border-color:#3a2724}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:600}
+td.num{text-align:right;color:var(--dim);font-variant-numeric:tabular-nums}
+code{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#D9DBDF}
+.mono{font-family:ui-monospace,Menlo,monospace;background:#121316;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:12px;overflow-x:auto;color:#C9CCD1}
+.note{color:var(--dim);font-size:13px}
+.warn{border-left:3px solid var(--amber);padding-left:12px}
+</style></head><body>
+<div class="card" style="border-color:#FF6A1A"><h2>已废弃（0.13.91）</h2><p>这套离线回放已在 0.13.91 整体移除：<code>:mockdata</code> 模块、两个 flavor、<code>SampleData</code>、<code>FixtureInjector</code>、设置页开关、抓取脚本全部删掉，现在只有 <code>:app</code> 一个 <code>assembleRelease</code> 产物。原因见下：模拟器其实有外网，「没网」是镜像自带代理造成的误判。此文档保留为历史记录。</p></div>
+<div class="wrap">
+<h1>砚听 · 离线数据回放</h1>
+<div class="sub">为「模拟器没有外网」补的一层验收能力 · 抓取时间 2026-12-12 18:17:58 · 报告生成 2026-12-12</div>
+
+<div class="card">
+<h2>为什么做</h2>
+<p>模拟器镜像拉不到网易云、B站、蜻蜓、荔枝任何一个接口，之前只能在模拟器上验「不崩」，页面长得对不对全靠真机肉眼。做法不是造假数据，而是在<b>能联网的机器上真拉一次</b>接口响应，原样塞进 App 的 assets，运行时把对得上的请求由本地响应。</p>
+<div class="k"><span class="pill ok">抓到 18 条真实响应</span><span class="pill">解析器 0 改动</span><span class="pill">没抓到的 URL 照旧联网</span></div>
+</div>
+
+<div class="card">
+<h2>怎么生效</h2>
+<p class="note">请求侧：<code>Http</code> 的 <code>FixtureInjector</code> 按「host + 路径前缀」匹配，命中就直接返回样本 body。<br>
+播放侧：直链都带时效签名、模拟器又没网，所以三条造 MediaItem 的地方统一过 <code>FixtureMode.mediaUriFor()</code>，离线时换成 assets 里 12 秒的样本音/视频。<br>
+开关：设置页「离线数据回放」，副标题会写样本抓取时间。</p>
+</div>
+
+<div class="card">
+<h2>抓了什么（原样保存，未裁剪）</h2>
+<table><tr><th>host</th><th>路径前缀</th><th>文件</th><th class="num">字节</th></tr>
+      <tr><td>music.163.com</td><td><code>/api/playlist/detail</code></td><td>netease_playlist.json</td><td class='num'>574,364</td></tr>
+      <tr><td>music.163.com</td><td><code>/api/personalized/newsong</code></td><td>netease_newsong.json</td><td class='num'>85,070</td></tr>
+      <tr><td>music.163.com</td><td><code>/api/playlist/hottags</code></td><td>netease_hottags.json</td><td class='num'>3,185</td></tr>
+      <tr><td>music.163.com</td><td><code>/api/playlist/list</code></td><td>netease_playlist_list.json</td><td class='num'>3,316</td></tr>
+      <tr><td>music.163.com</td><td><code>/api/cloudsearch/pc</code></td><td>netease_search.json</td><td class='num'>15,630</td></tr>
+      <tr><td>api.bilibili.com</td><td><code>/x/web-interface/popular</code></td><td>bili_popular.json</td><td class='num'>31,972</td></tr>
+      <tr><td>api.bilibili.com</td><td><code>/x/web-interface/ranking/v2</code></td><td>bili_rank.json</td><td class='num'>173,582</td></tr>
+      <tr><td>api.bilibili.com</td><td><code>/x/web-interface/wbi/index/top/feed/rcmd</code></td><td>bili_rcmd.json</td><td class='num'>18,028</td></tr>
+      <tr><td>api.bilibili.com</td><td><code>/x/web-interface/search/type</code></td><td>bili_search.json</td><td class='num'>27,484</td></tr>
+      <tr><td>api.bilibili.com</td><td><code>/x/web-interface/newlist</code></td><td>bili_newlist.json</td><td class='num'>31,663</td></tr>
+      <tr><td>webapi.qingting.fm</td><td><code>/api/mobile/radio</code></td><td>qt_radio.json</td><td class='num'>4,922</td></tr>
+      <tr><td>webapi.qingting.fm</td><td><code>/api/mobile/channels/</code></td><td>qt_channel.json</td><td class='num'>14,616</td></tr>
+      <tr><td>webapi.qingting.fm</td><td><code>/api/mobile/categories/new/</code></td><td>qt_category.json</td><td class='num'>28</td></tr>
+      <tr><td>webapi.qingting.fm</td><td><code>/api/mobile/search/keyword/</code></td><td>qt_search.json</td><td class='num'>85,359</td></tr>
+      <tr><td>api.bilibili.com</td><td><code>/x/player/pagelist</code></td><td>bili_pagelist.json</td><td class='num'>336</td></tr>
+      <tr><td>api.bilibili.com</td><td><code>/x/player/playurl</code></td><td>bili_playurl.json</td><td class='num'>28,085</td></tr>
+      <tr><td>m.lizhi.fm</td><td><code>/vodapi/user/</code></td><td>lizhi_user.json</td><td class='num'>10,344</td></tr>
+      <tr><td>m.lizhi.fm</td><td><code>/vodapi/voice/info/</code></td><td>lizhi_voice.json</td><td class='num'>1,106</td></tr>
+      <tr><td>music.163.com</td><td><code>/api/playlist/list?cat=…</code></td><td>netease_list_cat0–8.json（9 份，按标签各拉一次）</td><td class='num'>9 份</td></tr>
+</table>
+<p class="note">0.13.86 补的一件事：发现页 6 张分类卡原来共用一份 <code>playlist/list</code> 样本，所以 6 张卡的副标题一模一样，看起来像假的。现在按「华语/流行/摇滚/民谣/电子/另类/独立/轻音乐/综艺」九个标签各真拉一次，索引里多一个 <code>query</code> 字段，命中优先级变成「路径 + 查询串都对得上」优先，其次才是只按路径的通用样本。抓取脚本是 <code>tools/capture_tags.py</code>，它只增量合并 index.json，不会像主脚本那样整体重写。</p>
+</div>
+
+<div class="card">
+<h2>模拟器实测（0.13.81 / 0.13.83 / 0.13.86）</h2>
+<p class="note">adb uiautomator dump 取的界面文字，不是截图（该镜像 screencap 全黑）。</p>
+<div class="mono">音乐页：队列 85 首 | 听歌模式 | 失眠 / Suki刘舒妤 / 来自热歌榜 / 3:31
+日志：[hot] 热歌榜 40 首（热歌榜）→ 推荐池 48 首 → 进页曲库 85 首
+日志：[fixture] 离线回放：跳过取流，用本地样本音频 —— 样本音频循环播到 ENDED 自动下一首</div>
+<div class="k"><span class="pill ok">音乐页：通过</span><span class="pill ok">发现页「推荐」卡：0.13.86 通过</span></div>
+<p class="note">0.13.86 在模拟器上从清空数据开始跑：<code>pm clear</code> → 冷启动 → 进发现页，日志连成一条完整链：<code>[discover] 进入推荐栏，先看缓存</code> → <code>推荐卡 tags 8 个: 华语/流行/摇滚/民谣/电子/另类/独立/轻音乐/综艺</code> → <code>推荐卡拼出 6 张</code> → <code>推荐 live=6</code>，界面 6 张卡副标题各不相同（华语「[惯犯]和更多精彩内地男声」、摇滚…、综艺「从[只要有你 (live)]开始重温音综现场」）。下拉再刷一次，live 依旧 6。</p>
+<p class="note warn">要如实说清：0.13.83 那次「推荐没拉下来」<b>没有复现，也没有拿到根因</b>。当时只编译没跑，连 <code>推荐 live=?</code> 那行都没采到；这次跑通只能证明现在的代码路径是好的，不能反推那次是什么问题。额外加了一条 <code>无样本，照旧联网 &lt;url&gt;</code> 日志：以后哪个请求没对上样本会直接点名，不用再猜。</p>
+</div>
+
+<div class="card">
+<h2>顺手发现的三件真事</h2>
+<p>1. 荔枝 <code>m.lizhi.fm/vodapi/voice/info</code>：桌面 Chrome UA 403，iPhone Safari UA 403，Android 13 / Chrome 120 UA 才 200 —— UA 分叉比之前记的更细。<br>
+2. 蜻蜓 <code>categories/new/&lt;id&gt;</code>：实测 11/12/14/15/16/17 六个 id 全返回 <code>{"banner":{},"recommend":[]}</code> 28 字节空壳，「听书」分类页靠它拿不到东西，这不是我们解析的问题。<br>
+3. 日志里反复出现的 <code>Failed to connect to /127.0.0.1:8899</code> 查到了：不是 App 代码问题，是这台 AVD 镜像自带 <code>global http_proxy = 127.0.0.1:8899</code>（<code>adb shell settings get global http_proxy</code> 可复现），OkHttp 走系统代理就会撞这个没人监听的端口。清掉（<code>settings put global http_proxy :0</code>）之后这类失败消失。真机不会这样，记在这里免得下次误判成「没网」。</p>
+</div>
+
+<div class="card">
+<h2>纠正一条旧结论（0.13.90）</h2>
+<p><b>这台模拟器其实有外网。</b>之前所有 <code>Failed to connect to /127.0.0.1:8899</code> 都是镜像自带的 <code>global http_proxy</code> 导致的；把它清成 <code>:0</code> 之后，模拟器上网易云直链、酷我/酷狗/jbsou 搜索都是真联网成功的。所以「模拟器没网」这个前提是错的 —— 离线回放现在的意义是「结果可复现、不依赖当时榜单」，不是「唯一能跑起来的方式」。</p>
+<p class="note">验证方法：<code>adb shell settings put global http_proxy 127.0.0.1:8899</code> 指到死端口，全源都会 <code>ECONNREFUSED</code>；清成 <code>:0</code> 就恢复。搜索层失败分层（0.13.90）正好用这个办法做了端到端验证。</p>
+</div>
+
+<div class="card">
+<h2>边界</h2>
+<p class="note">覆盖的是主链路 5 个源（网易云 / B站 / 蜻蜓 / 荔枝 / 样本音视频）。抖音现签要真机 WebView、酷我 QQ 咪咕 喜马拉雅 懒人没抓，离线模式下仍会走网络并失败——报告里的「未通过」就是这类。样本是 2026-12-12 抓下来的真实数据，榜单会旧，别拿它当最新榜单用。<br>
+样本与回放逻辑从 0.13.84 起整体搬进独立 Gradle 模块 <code>:mockdata</code>，只有 <code>mock</code> 变体依赖它：正式包 <code>standard</code> 里 assets/fixtures 是 0 个文件、体积 3,491,925 B；模拟器包里有 30 个。<br>
+截图这块要更正：<code>adb exec-out screencap -p</code> 在这台 ATD 镜像上确实还是全黑（实测 540×960、518,400 个像素全是 (0,0,0)），但 App 自带一条 CPU 截图通道，能出真图。命令是 <code>adb shell am start -n com.yanchi.music/.MainActivity --es yanting_shot_path x.png</code>，等 ≥15 秒后 <code>adb pull /data/media/0/Android/data/com.yanchi.music/files/shots/x.png</code>。一个坑：发布包不是 debuggable，那个 app 专属目录 shell 读不了，会报 Permission denied，得先 <code>adb root</code>（这台镜像是 userdebug，root 可用）。0.13.91 的三张界面图就是这么截的。</p>
+</div>
+</div></body></html>

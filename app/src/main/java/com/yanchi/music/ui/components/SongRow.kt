@@ -55,47 +55,45 @@ fun SongRow(
     onPlayNext: (() -> Unit)? = null,
     showCover: Boolean = true,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (showCover) {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.surfaceVariant,
-                                MaterialTheme.colorScheme.surface,
+    MediaRow(
+        title = song.title,
+        modifier = modifier.clip(RoundedCornerShape(14.dp)),
+        padH = 14.dp,
+        padV = 10.dp,
+        gap = 12.dp,
+        leading = if (showCover) {
+            {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.surfaceVariant,
+                                    MaterialTheme.colorScheme.surface,
+                                )
                             )
-                        )
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                // 底下垫一个音符：封面为空或加载失败时 AsyncImage 不绘制任何东西，
-                // 露出来的就是占位图标，而不是一块纯黑
-                Icon(
-                    Icons.Rounded.MusicNote, null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.size(22.dp),
-                )
-                AsyncImage(
-                    model = song.coverUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
-                )
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // 底下垫一个音符：封面为空或加载失败时 AsyncImage 不绘制任何东西，
+                    // 露出来的就是占位图标，而不是一块纯黑
+                    Icon(
+                        Icons.Rounded.MusicNote, null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.size(22.dp),
+                    )
+                    AsyncImage(
+                        model = song.coverUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),
+                    )
+                }
             }
-        }
-
-        Column(modifier = Modifier.weight(1f)) {
+        } else null,
+        titleContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = song.title,
@@ -112,53 +110,51 @@ fun SongRow(
                     PaidBadge()
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = buildString {
-                    append(song.artist)
-                    if (song.album.isNotBlank()) append(" · ").append(song.album)
-                    if (!sourceLabel.isNullOrBlank()) append(" · ").append(sourceLabel)
-                },
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        if (isResolving) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        } else {
-            // 「下一首」= 插到当前曲目后面，不打断正在播的这首
-            if (onPlayNext != null) {
-                IconButton(onClick = onPlayNext, modifier = Modifier.size(44.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlaylistAdd,
-                        contentDescription = "下一首播放",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+        },
+        subtitle = buildString {
+            append(song.artist)
+            if (song.album.isNotBlank()) append(" · ").append(song.album)
+            if (!sourceLabel.isNullOrBlank()) append(" · ").append(sourceLabel)
+        },
+        subtitleSize = 12.sp,
+        trailing = {
+            if (isResolving) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 「下一首」= 插到当前曲目后面，不打断正在播的这首
+                    if (onPlayNext != null) {
+                        IconButton(onClick = onPlayNext, modifier = Modifier.size(44.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlaylistAdd,
+                                contentDescription = "下一首播放",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    IconButton(onClick = onToggleFavorite, modifier = Modifier.size(44.dp)) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = if (isFavorite) "取消收藏" else "收藏",
+                            tint = if (isFavorite) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        text = song.durationLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(44.dp)) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = if (isFavorite) "取消收藏" else "收藏",
-                    tint = if (isFavorite) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(Modifier.width(2.dp))
-            Text(
-                text = song.durationLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+        },
+        onClick = onClick,
+    )
 }

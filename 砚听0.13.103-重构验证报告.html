@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚听 0.13.103 重构验证报告</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<style>
+:root{
+  --bg:#0e0e10; --card:#17171a; --line:#26262b; --text:#e8e8ea; --muted:#9aa0a6;
+  --amber:#ff6a1a; --ok:#3ecf8e; --warn:#e8b33c; --bad:#e8573c;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;line-height:1.65}
+header{position:sticky;top:0;z-index:10;background:rgba(14,14,16,.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.wrap{max-width:1000px;margin:0 auto;padding:0 20px}
+head-in{display:flex;align-items:center;gap:14px;height:60px}
+h1{font-size:17px;margin:0;font-weight:700}
+.tag{font-size:12px;color:var(--amber);border:1px solid rgba(255,106,26,.35);border-radius:999px;padding:2px 9px}
+main{padding:28px 0 60px}
+.lede{color:var(--muted);font-size:14px;margin:0 0 22px}
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:0 0 26px}
+.meta div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.meta span{display:block;font-size:11px;color:var(--muted);margin-bottom:3px}
+.meta b{font-size:13px;font-weight:500;font-variant-numeric:tabular-nums}
+h2{font-size:15px;margin:34px 0 12px;padding-left:10px;border-left:3px solid var(--amber)}
+h3{font-size:13px;margin:18px 0 8px;color:#c8c8cc;font-weight:500}
+.table{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500;font-size:12px;background:#131316}
+tr:last-child td{border-bottom:none}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:#202024;padding:1px 5px;border-radius:5px;color:#d7d7dc}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
+.shot{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.shot img{width:100%;display:block}
+.shot figcaption{font-size:12px;color:var(--muted);padding:9px 11px;border-top:1px solid var(--line)}
+ul{padding-left:20px;margin:8px 0}
+li{margin:5px 0;font-size:13.5px}
+.note{background:#1b1416;border:1px solid rgba(232,87,60,.3);border-radius:12px;padding:14px 16px;font-size:13.5px}
+.note b{color:var(--bad)}
+.pill{font-size:11px;border-radius:999px;padding:1px 7px;border:1px solid var(--line);color:var(--muted)}
+footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--line);color:#6f7278;font-size:12px}
+</style>
+</head>
+<body>
+<header><div class="wrap"><head-in><h1>砚听 0.13.103 重构验证报告</h1><span class="tag">vc149</span></head-in></div></header>
+<main class="wrap">
+
+<p class="lede">这一轮没有加新功能，做的是清单里的解耦项：时间格式化收口、<code>BiliPage</code> 下沉、行组件收口。另外把「模拟器没网」这条旧结论纠正掉。</p>
+
+<div class="meta">
+  <div><span>包</span><b>砚听0.13.103-组件收口.apk</b></div>
+  <div><span>大小 / md5</span><b>3,508,309 B · 72de4578…ed5</b></div>
+  <div><span>版本</span><b>0.13.103 / vc149</b></div>
+  <div><span>代码体量</span><b>146 文件 / 28,821 行</b></div>
+</div>
+
+<h2>一、这一版改了什么</h2>
+<div class="table">
+<table>
+<tr><th style="width:88px">项</th><th>改动</th><th style="width:210px">影响文件</th></tr>
+<tr>
+  <td>16.7 时间格式化</td>
+  <td><code>Formats.formatPlayTime()</code> 成为唯一入口；删掉 <code>PlaybackBar.fmtTime</code> 与 <code>AppScaffold.fmtClock</code> 两份私有实现。`formatMvDuration` 保留（0 显示 <code>--:--</code>，语义是「时长未知」，不能合并）。</td>
+  <td>Formats.kt、PlaybackBar.kt、AppScaffold.kt</td>
+</tr>
+<tr>
+  <td>16.8 BiliPage 下沉</td>
+  <td>从 <code>data/model</code> 迁到 <code>data/source/bilibili</code>，公共模型里不再有单源类型；3 处引用同步。</td>
+  <td>新增 BiliPage.kt（bilibili 包）、BilibiliSource、MusicViewModel、MvPlayerScreen</td>
+</tr>
+<tr>
+  <td>16.1 行组件收口</td>
+  <td>新建 <code>MediaRow</code>：leading / title / subtitle / trailing / onClick 五槽，另有 padH、padV、gap、titleSize、titleLineHeight、titleMaxLines、titleWeight 七个版式参数。<code>QueueRow</code>、<code>HistorySongRow</code>、<code>VideoHistoryRow</code>、<code>AlbumRow</code> 四处手写 Row 改为调它，视觉参数按原样搬，没顺手改版式。</td>
+  <td>新增 MediaRow.kt；MusicScreen、MineScreen、HistoryScreen、DiscoverScreen</td>
+</tr>
+</table>
+</div>
+
+<h2>二、模拟器实测（0.13.103 实装）</h2>
+<p class="lede">lite30 / android-30 AOSP ATD，清掉代理后联网，冷启动无 FATAL，音乐正常播放。</p>
+
+<div class="grid">
+  <figure class="shot"><img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/NFhAbw7gtoH6UnxBic0c4hTynLc" alt="音乐页首屏"><figcaption>音乐页首屏：热歌、播放条正常</figcaption></figure>
+  <figure class="shot"><img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/Xvo1byQcDocNgRxgw8Kcj0DxnDc" alt="播放列表"><figcaption>播放列表（QueueRow）：序号 / 当前行 ▍ / 封面 / 歌名 / 歌手 / 时长五列对齐</figcaption></figure>
+  <figure class="shot"><img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/Qe8tbp3gwojXW0xeXdpc6Fg9nOg" alt="我的页"><figcaption>我的页：歌单卡、历史卡、新建入口正常</figcaption></figure>
+  <figure class="shot"><img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/DLdSbyjHYozrgKxhrZUcRVNSnPd" alt="历史歌曲栏"><figcaption>历史·歌曲栏（未迁移的 AudioHistoryRow，用作回归对照）</figcaption></figure>
+  <figure class="shot"><img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/BxaEbBYTqoZNkgxgyf9cymjQnKh" alt="历史视频栏空态"><figcaption>历史·视频栏：新装包历史为空，VideoHistoryRow <b>没验到</b></figcaption></figure>
+</div>
+
+<div class="table" style="margin-top:16px">
+<table>
+<tr><th>页面 / 组件</th><th style="width:110px">结论</th><th>依据</th></tr>
+<tr><td>音乐页首屏</td><td class="ok">通过</td><td>热歌铺上，播放条与歌词预览正常</td></tr>
+<tr><td>QueueRow（播放列表）</td><td class="ok">通过</td><td>五列排布、行高、当前行标记都正常</td></tr>
+<tr><td>我的页</td><td class="ok">通过</td><td>歌单卡 / 历史卡 / 新建歌单入口正常</td></tr>
+<tr><td>历史·歌曲栏</td><td class="ok">通过</td><td>未迁移组件无回归</td></tr>
+<tr><td>VideoHistoryRow</td><td class="warn">未验到</td><td>新装包历史为空，页面显示「这一栏还没有记录」，没有一条视频记录可渲染</td></tr>
+<tr><td>AlbumRow（发现·专辑）</td><td class="warn">未验到</td><td>要在搜索里搜出专辑并进「专辑」分区才出现，这轮没走到</td></tr>
+</table>
+</div>
+
+<h2>三、纠正旧结论：模拟器不是没网</h2>
+<div class="note">
+<b>旧结论作废</b>：「模拟器 B 站 CDN 全不通」是错的。真正的问题是镜像自带一个无效系统代理，清掉之后网络是通的，CDN 域名的 TCP 443 也能连上。
+</div>
+
+<h3>1. 根因</h3>
+<p>镜像自带 <code>global http_proxy=127.0.0.1:8899</code>，那个端口没有服务，所有请求都变 <code>ECONNREFUSED</code>，看起来就像没网。清理：<code>adb shell settings put global http_proxy :0</code>。镜像冷启动后会自己回来，<b>每开一次都要清一次</b>。</p>
+
+<h3>2. 清完之后实测（2026-12-13 12:05）</h3>
+<div class="table">
+<table>
+<tr><th>检查</th><th style="width:96px">结果</th><th>细节</th></tr>
+<tr><td><code>ping baidu.com</code></td><td class="ok">通</td><td>DNS 正常，<code>net.dns1=10.0.2.3</code></td></tr>
+<tr><td><code>ping api.bilibili.com</code></td><td class="ok">通</td><td>RTT 约 10ms</td></tr>
+<tr><td><code>nc api.bilibili.com 443</code></td><td class="ok">TCP_OK</td><td>B 站接口域名可连</td></tr>
+<tr><td><code>nc upos-sz-mirrorhw.bilivideo.com 443</code></td><td class="ok">TCP_OK</td><td>视频 CDN 域名也可连</td></tr>
+</table>
+</div>
+
+<h3>3. 那视频页为什么还是「取不到直链」</h3>
+<ul>
+  <li><code>[bilibili] pagelist code=-400 请求错误</code>：分 P 列表接口拒绝，和 UA / 签名有关，是接口层问题，不是网络。</li>
+  <li><code>[video] 节点探测 3 路 -&gt; 全不通，退回第一路 (2203ms / 2382ms)</code>：1KB Range 探测被拒，不代表整条流不可播，探测逻辑本身要单独查。</li>
+  <li>抖音：<code>WebView 现签失败或没登录</code>，与网络无关。</li>
+</ul>
+<p>以后遇到「模拟器连不上」，顺序是：先看 <code>settings get global http_proxy</code>，再看 DNS / 路由，<b>不要先归因给站点风控或 CDN</b>。</p>
+
+<h2>四、没做 / 没验到的</h2>
+<ul>
+  <li>16.1 只收了 4 行，还剩 <code>SongRow</code>（9 处调用）、<code>RecommendCard</code>、<code>HistoryCard</code>，两套 16:9 横卡归 16.2。</li>
+  <li>16.2 <code>MediaCard</code>、16.3 播放页 <code>PlayerUiModel/PlayerActions</code>、16.4 LoginWebViewScreen（1,176 行）、16.5 DiscoverScreen（821 行）、16.6 SourcesScreen（758 行）、第 10 条拆 MusicViewModel、第 14 条剩下的 59 处 <code>Request.Builder</code>：一条没开工。</li>
+  <li>视频历史行、专辑行只有代码级确认，没有截图证据。</li>
+</ul>
+
+<h2>五、下一轮建议</h2>
+<p>16.1 剩 3 行 → 16.2 横卡 → 16.3 播放页 → 16.4 / 16.5 / 16.6 三个大文件各一轮 → 第 10 条拆 VM（<code>PlaybackController</code> 先行）。</p>
+
+<footer>砚听 · 0.13.103（vc149）· 报告生成于 2026-12-13 · 所有结论以模拟器实测与源码为准，没验到的地方已标注</footer>
+</main>
+</body>
+</html>

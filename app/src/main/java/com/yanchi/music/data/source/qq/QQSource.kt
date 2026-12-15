@@ -1,13 +1,12 @@
 package com.yanchi.music.data.source.qq
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -19,6 +18,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * QQ 音乐（musicdl 里的 QQMusicClient）。
@@ -31,26 +32,26 @@ import java.io.IOException
  *   搜索  GET https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=&n=&w=&format=json   （免登录，实测 code=0）
  *   歌词  GET https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=&format=json&nobase64=1 （免登录）
  *   取流  GET https://u.y.qq.com/cgi-bin/musicu.fcg  module=music.vkey.GetVkeyURL.Play
- *        → 实测无登录态一律 `code=500003, subcode=860100005`，所以**必须先在音源中心登录 QQ 音乐**
+ *        → 实测无登录态一律 `code=500003, subcode=860100005`，所以**必须先在内容源登录 QQ 音乐**
  *          （要 y.qq.com 域下的 qm_keyst / uin），登录后官方才会下发 purl。
  *        拿不到 purl 时按「需登录」如实返回，不伪造链接。
  */
-class QQSource : MusicSource {
+class QQSource : HttpSource() {
     override val id = "qq"
     override val displayName = "QQ音乐"
+    override val spec = SourceSpec(
+        id = "qq",
+        displayName = "QQ音乐",
+        group = SourceSpec.GROUP_PLATFORM,
+        note = "签名接口，部分曲目要登录",
+        musicdlClient = "QQMusicClient",
+        probeUrl = "https://y.qq.com",
+        login = true,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    private fun get(url: String, referer: String = "https://y.qq.com/"): String {
-        val req = Request.Builder().url(url)
-            .header("User-Agent", Http.UA)
-            .header("Referer", referer)
-            .build()
-        Http.client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
-        }
-    }
+    private suspend fun get(url: String, referer: String = "https://y.qq.com/"): String =
+        text(url, mapOf("User-Agent" to Http.UA, "Referer" to referer))
 
     override fun supportedQualities(): List<Quality> =
         listOf(Quality.LOSSLESS, Quality.EXHIGH, Quality.HIGH, Quality.STANDARD)
@@ -62,7 +63,7 @@ class QQSource : MusicSource {
     }
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             runCatching {
                 val url = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp".toHttpUrl().newBuilder()
                     .addQueryParameter("p", (page + 1).toString())
@@ -71,7 +72,7 @@ class QQSource : MusicSource {
                     .addQueryParameter("format", "json")
                     .addQueryParameter("t", "0")
                     .build()
-                val root = json.parseToJsonElement(get(url.toString())).jsonObject
+                val root = AppJson.parseToJsonElement(get(url.toString())).jsonObject
                 if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@runCatching emptyList()
                 val list = root["data"]?.jsonObject?.get("song")?.jsonObject?.get("list")?.jsonArray
                     ?: return@runCatching emptyList()
@@ -110,13 +111,13 @@ class QQSource : MusicSource {
         if (albumMid.isBlank()) null else "https://y.gtimg.cn/music/photo_new/T002R300x300M000$albumMid.jpg"
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
+        io {
             if (!loggedIn()) {
                 com.yanchi.music.core.log.YLog.w("qq", "未登录 QQ 音乐，取流跳过：${song.title}")
-                return@withContext null
+                return@io null
             }
             val mid = song.id.removePrefix("qq:")
-            val extra = runCatching { json.parseToJsonElement(song.extra).jsonObject }.getOrNull()
+            val extra = runCatching { AppJson.parseToJsonElement(song.extra).jsonObject }.getOrNull()
             val mediaMid = extra?.str("mediaMid").orEmpty().ifBlank { mid }
 
             // 官方 vkey 接口：请求体照网页端的 comm 结构，uin 取自登录 Cookie
@@ -131,7 +132,7 @@ class QQSource : MusicSource {
                 .addQueryParameter("data", payload)
                 .build()
             runCatching {
-                val root = json.parseToJsonElement(get(url.toString())).jsonObject
+                val root = AppJson.parseToJsonElement(get(url.toString())).jsonObject
                 val req0 = root["req_0"]?.jsonObject
                 val code = req0?.get("code")?.jsonPrimitive?.intOrNull ?: -1
                 if (code != 0) {
@@ -156,7 +157,7 @@ class QQSource : MusicSource {
             }.getOrNull()
         }
 
-    override suspend fun lyric(song: Song): String? = withContext(Dispatchers.IO) {
+    override suspend fun lyric(song: Song): String? = io {
         runCatching {
             val mid = song.id.removePrefix("qq:")
             val url = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg".toHttpUrl().newBuilder()
@@ -165,7 +166,7 @@ class QQSource : MusicSource {
                 .addQueryParameter("nobase64", "1")
                 .addQueryParameter("g_tk", "5381")
                 .build()
-            val root = json.parseToJsonElement(get(url.toString(), "https://y.qq.com/portal/player.html")).jsonObject
+            val root = AppJson.parseToJsonElement(get(url.toString(), "https://y.qq.com/portal/player.html")).jsonObject
             root.str("lyric")?.takeIf { it.contains("[0") }
         }.getOrNull()
     }

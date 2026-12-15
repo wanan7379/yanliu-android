@@ -1,23 +1,22 @@
 package com.yanchi.music.data.source.fangpi
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.Request
 import org.jsoup.Jsoup
-import java.io.IOException
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 放屁网 fangpiw.com（对应 musicdl 的 FangpiMusicClient）——免登录。
@@ -28,11 +27,19 @@ import java.util.concurrent.ConcurrentHashMap
  * 取流：POST /member/common-play-url，表单 id=play_id&purpose=play → data.url
  * 实测：拿到酷我 CDN 的 mp3 直链，Range 请求 206，时长 04:29 与列表一致。
  */
-class FangpiSource : MusicSource {
+class FangpiSource : HttpSource() {
     override val id = "fangpi"
     override val displayName = "放屁网"
+    override val spec = SourceSpec(
+        id = "fangpi",
+        displayName = "放屁网",
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "放屁网 源",
+        musicdlClient = "FangpiMusicClient",
+        probeUrl = null,
+        login = true,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true }
     private val lrcCache = ConcurrentHashMap<String, String>()
 
     private val home = "https://www.fangpiw.com/"
@@ -43,30 +50,22 @@ class FangpiSource : MusicSource {
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     )
 
-    private fun get(url: String): String {
-        val req = Request.Builder().url(url).apply { headers().forEach { (k, v) -> header(k, v) } }.build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
-        }
-    }
+    private suspend fun get(url: String): String = text(url, headers(), raw = true)
 
-    private fun postForm(url: String, form: Map<String, String>): String {
-        val body = FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()
-        val req = Request.Builder().url(url).apply {
-            headers().forEach { (k, v) -> header(k, v) }
-            header("Accept", "application/json, text/javascript, */*; q=0.01")
-        }.post(body).build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
-        }
-    }
+    private suspend fun postForm(url: String, form: Map<String, String>): String =
+        post(
+            url,
+            form.entries.joinToString("&") { (k, v) ->
+                URLEncoder.encode(k, "UTF-8") + "=" + URLEncoder.encode(v, "UTF-8")
+            },
+            headers() + ("Accept" to "application/json, text/javascript, */*; q=0.01"),
+            raw = true,
+        )
 
     override fun supportedQualities(): List<Quality> = listOf(Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "https://www.fangpiw.com".toHttpUrl().newBuilder()
                 .addPathSegment("s")
                 .addPathSegment(keyword)
@@ -76,7 +75,7 @@ class FangpiSource : MusicSource {
             // 结果卡片：文本含「搜索结果」且有 h1.mark 的那个 div.card
             val card = doc.select("div.card").firstOrNull {
                 it.text().contains("搜索结果") && it.selectFirst("h1.mark") != null
-            } ?: return@withContext emptyList()
+            } ?: return@io emptyList()
 
             card.select("div.row").mapNotNull { row ->
                 val detail = row.selectFirst("a[href^=/music/][title]") ?: return@mapNotNull null
@@ -110,14 +109,14 @@ class FangpiSource : MusicSource {
     private fun detailUrl(id: String) =
         "https://www.fangpiw.com".toHttpUrl().newBuilder().addPathSegment("music").addPathSegment(id).build().toString()
 
-    private fun fetchDetail(id: String): Detail? {
+    private suspend fun fetchDetail(id: String): Detail? {
         val html = get(detailUrl(id))
         val raw = Regex("""window\.appData\s*=\s*JSON\.parse\('([^']*)'\)""", RegexOption.DOT_MATCHES_ALL)
             .find(html)?.groupValues?.get(1) ?: return null
 
         // \u0022 是引号、\/ 是斜杠，其余 \uXXXX 交给 JSON 解析器
         val fixed = raw.replace("\\u0022", "\"")
-        val obj = runCatching { json.parseToJsonElement(fixed).jsonObject }.getOrNull() ?: return null
+        val obj = runCatching { AppJson.parseToJsonElement(fixed).jsonObject }.getOrNull() ?: return null
         val playId = obj["play_id"]?.jsonPrimitive?.contentOrNull ?: return null
 
         // 歌词在 div#content-lrc
@@ -137,17 +136,17 @@ class FangpiSource : MusicSource {
     }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
-            val detail = fetchDetail(song.extra) ?: return@withContext null
+        io {
+            val detail = fetchDetail(song.extra) ?: return@io null
             detail.lyric?.let { lrcCache[song.id] = it }
             val respBody = postForm(
                 "https://www.fangpiw.com/member/common-play-url",
                 mapOf("id" to detail.playId, "purpose" to "play"),
             )
-            val root = runCatching { json.parseToJsonElement(respBody).jsonObject }.getOrNull()
-                ?: return@withContext null
+            val root = runCatching { AppJson.parseToJsonElement(respBody).jsonObject }.getOrNull()
+                ?: return@io null
             val streamUrl = root["data"]?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
-                ?.takeIf { it.startsWith("http") } ?: return@withContext null
+                ?.takeIf { it.startsWith("http") } ?: return@io null
             StreamInfo(
                 url = streamUrl,
                 quality = Quality.STANDARD,
@@ -159,13 +158,13 @@ class FangpiSource : MusicSource {
         }
 
     override suspend fun lyric(song: Song): String? =
-        withContext(Dispatchers.IO) {
+        io {
             lrcCache[song.id] ?: runCatching { fetchDetail(song.extra)?.lyric }.getOrNull()
                 ?.also { lrcCache[song.id] = it }
         }
 
     override suspend fun enrichDuration(song: Song): Long? =
-        withContext(Dispatchers.IO) {
+        io {
             runCatching { fetchDetail(song.extra)?.durationMs }.getOrNull()?.takeIf { it > 0 }
         }
 

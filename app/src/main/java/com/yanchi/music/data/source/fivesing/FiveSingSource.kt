@@ -1,12 +1,11 @@
 package com.yanchi.music.data.source.fivesing
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -17,6 +16,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 5sing（musicdl 的 FiveSingMusicClient）。
@@ -29,11 +30,19 @@ import java.io.IOException
  *      实测下到的文件是 320kbps / 44.1kHz / 立体声 MP3。
  *  歌词 GET newget?songid&songtype&songfields&userfields → data.dynamicWords
  */
-class FiveSingSource : MusicSource {
+class FiveSingSource : HttpSource() {
     override val id = "fivesing"
     override val displayName = "5sing"
+    override val spec = SourceSpec(
+        id = "fivesing",
+        displayName = "5sing",
+        group = SourceSpec.GROUP_PLATFORM,
+        note = "5sing 源",
+        musicdlClient = "FiveSingMusicClient",
+        probeUrl = "https://5sing.kugou.com",
+        login = true,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true }
 
     private fun headers(): Map<String, String> = mapOf(
         "User-Agent" to Http.UA,
@@ -41,15 +50,7 @@ class FiveSingSource : MusicSource {
         "Accept" to "application/json, text/plain, */*",
     )
 
-    private fun get(url: String): String {
-        val req = Request.Builder().url(url).apply {
-            headers().forEach { (k, v) -> header(k, v) }
-        }.build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
-        }
-    }
+    private suspend fun get(url: String): String = text(url, headers(), raw = true)
 
     /** typeEname 跟着 song 走：bz 伴奏 / fc 翻唱 / yc 原创 */
     private fun typeOf(song: Song): String = song.extra.ifBlank { "yc" }
@@ -58,7 +59,7 @@ class FiveSingSource : MusicSource {
         listOf(Quality.EXHIGH, Quality.HIGH, Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "http://search.5sing.kugou.com/home/json".toHttpUrl().newBuilder()
                 .addQueryParameter("keyword", keyword)
                 .addQueryParameter("sort", "1")
@@ -66,8 +67,8 @@ class FiveSingSource : MusicSource {
                 .addQueryParameter("filter", "0")
                 .addQueryParameter("type", "0")
                 .build()
-            val root = json.parseToJsonElement(get(url.toString())).jsonObject
-            val list = root["list"]?.jsonArray ?: return@withContext emptyList()
+            val root = AppJson.parseToJsonElement(get(url.toString())).jsonObject
+            val list = root["list"]?.jsonArray ?: return@io emptyList()
             list.take(size).mapNotNull { el ->
                 val o = el.jsonObject
                 val sid = o.str("songId") ?: o["songId"]?.jsonPrimitive?.intOrNull?.toString()
@@ -86,16 +87,16 @@ class FiveSingSource : MusicSource {
         }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
+        io {
             val type = typeOf(song)
             val url = "http://mobileapi.5sing.kugou.com/song/getSongUrl".toHttpUrl().newBuilder()
                 .addQueryParameter("songid", song.id)
                 .addQueryParameter("songtype", type)
                 .build()
-            val root = runCatching { json.parseToJsonElement(get(url.toString())).jsonObject }.getOrNull()
-                ?: return@withContext null
-            if (root.str("code") != "1000") return@withContext null
-            val data = root["data"]?.jsonObject ?: return@withContext null
+            val root = runCatching { AppJson.parseToJsonElement(get(url.toString())).jsonObject }.getOrNull()
+                ?: return@io null
+            if (root.str("code") != "1000") return@io null
+            val data = root["data"]?.jsonObject ?: return@io null
             // 按请求档位挑：sq=320k、hq=中档、lq=低档
             val order = when (preferred.rank) {
                 Quality.EXHIGH.rank, Quality.LOSSLESS.rank, Quality.HIRES.rank, Quality.JYMASTER.rank,
@@ -105,7 +106,7 @@ class FiveSingSource : MusicSource {
             }
             for ((key, q) in order) {
                 val u = data.str(key)?.takeIf { it.startsWith("http") } ?: continue
-                return@withContext StreamInfo(
+                return@io StreamInfo(
                     url = u,
                     quality = q,
                     sizeBytes = (data.str(key.replace("url", "size"))?.toLongOrNull() ?: 0L),
@@ -119,7 +120,7 @@ class FiveSingSource : MusicSource {
             null
         }
 
-    override suspend fun lyric(song: Song): String? = withContext(Dispatchers.IO) {
+    override suspend fun lyric(song: Song): String? = io {
         runCatching {
             val url = "http://mobileapi.5sing.kugou.com/song/newget".toHttpUrl().newBuilder()
                 .addQueryParameter("songid", song.id)
@@ -127,7 +128,7 @@ class FiveSingSource : MusicSource {
                 .addQueryParameter("songfields", "")
                 .addQueryParameter("userfields", "")
                 .build()
-            val root = json.parseToJsonElement(get(url.toString())).jsonObject
+            val root = AppJson.parseToJsonElement(get(url.toString())).jsonObject
             root["data"]?.jsonObject?.str("dynamicWords")
         }.getOrNull()
     }

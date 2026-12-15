@@ -1,9 +1,10 @@
 package com.yanchi.music.data.search
 
+import com.yanchi.music.core.coroutines.io
+
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -11,6 +12,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
+import com.yanchi.music.core.json.AppJson
 
 /**
  * 搜索页的「热门搜索」。都不写死，两级：
@@ -26,7 +28,6 @@ import java.util.concurrent.TimeUnit
  */
 object HotWords {
 
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     /** 进程内缓存，避免每开一次搜索页打一次网络 */
     @Volatile
@@ -41,20 +42,20 @@ object HotWords {
         val from: String = "",
     )
 
-    suspend fun load(force: Boolean = false): Result = withContext(Dispatchers.IO) {
-        if (!force && cache.isNotEmpty()) return@withContext Result(cache, cacheFrom)
+    suspend fun load(force: Boolean = false): Result = io {
+        if (!force && cache.isNotEmpty()) return@io Result(cache, cacheFrom)
 
         val nc = runCatching { fetchNetease() }.getOrElse {
             YLog.w("hotwords", "网易云热搜没拿到: ${it.message}")
             emptyList()
         }
-        if (nc.size >= 6) return@withContext save(nc, "网易云热搜")
+        if (nc.size >= 6) return@io save(nc, "网易云热搜")
 
         val xmf = runCatching { fetchXmfwav() }.getOrElse {
             YLog.w("hotwords", "小蜜蜂热榜没拿到: ${it.message}")
             emptyList()
         }
-        if (xmf.size >= 6) return@withContext save(xmf, "小蜜蜂热榜")
+        if (xmf.size >= 6) return@io save(xmf, "小蜜蜂热榜")
 
         YLog.w("hotwords", "两个热词来源都没拿到")
         Result(emptyList(), "")
@@ -68,23 +69,20 @@ object HotWords {
     }
 
     private fun get(url: String, referer: String): String {
-        val req = Request.Builder().url(url)
-            .header("User-Agent", Http.UA)
-            .header("Referer", referer)
-            .header("Accept", "text/html,application/json,*/*")
-            .header("Accept-Language", "zh-CN,zh;q=0.9")
-            .build()
-        Http.rawClient.newBuilder()
-            .readTimeout(15, TimeUnit.SECONDS)
-            .build()
-            .newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                return resp.body.string()
-            }
+        val headers = mapOf(
+            "User-Agent" to Http.UA,
+            "Referer" to referer,
+            "Accept" to "text/html,application/json,*/*",
+            "Accept-Language" to "zh-CN,zh;q=0.9",
+        )
+        Http.newCallWith(Http.looseClient, url, headers).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            return resp.body.string()
+        }
     }
 
     private fun fetchNetease(): List<String> {
-        val root = json.parseToJsonElement(
+        val root = AppJson.parseToJsonElement(
             get("https://music.163.com/api/search/hot?type=1", "https://music.163.com/")
         ).jsonObject
         if (root["code"]?.jsonPrimitive?.contentOrNull != "200") error("code=${root["code"]}")

@@ -37,6 +37,8 @@ object CookieStore {
         val host = hostOf(urlOrHost)
         if (host.isBlank() || cookie.isBlank()) return
         prefs?.edit()?.putString(host, cookie)?.apply()
+        // 新登录态写进来，Http 那边的 Cookie 缓存立刻作废，别的源下一个请求就用上
+        com.yanchi.music.core.network.Http.invalidateCookieCache()
     }
 
     fun cookieFor(urlOrHost: String): String? {
@@ -59,8 +61,21 @@ object CookieStore {
         return null
     }
 
-    fun hasKey(urlOrHost: String, key: String): Boolean =
-        cookieFor(urlOrHost)?.split(';')?.any { it.trim().substringBefore('=').trim() == key } == true
+    /**
+     * 某个 Cookie 名是否存在。key 以 `*` 结尾时按前缀匹配——
+     * Laravel 的 remember cookie 叫 `remember_web_<站点 hash>`，hash 是站点 APP_KEY 算出来的，
+     * 站点一换就变，写死会把好好的登录态判成未登录。
+     */
+    fun hasKey(urlOrHost: String, key: String): Boolean {
+        val raw = cookieFor(urlOrHost) ?: return false
+        val names = raw.split(';').map { it.trim().substringBefore('=').trim() }
+        return if (key.endsWith("*")) {
+            val prefix = key.removeSuffix("*")
+            names.any { it.startsWith(prefix) }
+        } else {
+            names.any { it == key }
+        }
+    }
 
     fun clear(urlOrHost: String) {
         prefs?.edit()?.remove(hostOf(urlOrHost))?.apply()
@@ -70,7 +85,7 @@ object CookieStore {
         prefs?.edit()?.clear()?.apply()
     }
 
-    /** 已登录域名列表，给「音源中心」展示用 */
+    /** 已登录域名列表，给「内容源」展示用 */
     fun loggedHosts(): List<String> =
         prefs?.all?.keys?.map { it }?.sorted() ?: emptyList()
 

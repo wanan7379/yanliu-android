@@ -1,5 +1,7 @@
 package com.yanchi.music.ui.screens
 
+import com.yanchi.music.core.coroutines.io
+
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -27,6 +29,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -64,13 +68,14 @@ import android.content.Intent
 import android.net.Uri
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.auth.LoginSpec
+import com.yanchi.music.core.auth.LrtsProbe
 import com.yanchi.music.core.auth.UaPrefs
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.auth.TokenStore
+import com.yanchi.music.ui.screens.login.LoginPageJs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 private const val DESKTOP_UA =
@@ -155,6 +160,19 @@ fun LoginWebViewScreen(
     onCaptured: (String) -> Unit,
 ) {
     val context = LocalContext.current
+
+    // 键盘弹起一律不许改窗口大小：adjustResize 会把窗口一起缩，WebView 视口跟着变矮，
+    // 登录页再按小视口重排/缩放（喜马拉雅那个二维码就是这样被挤到左上角一小块的）。
+    // ADJUST_NOTHING 后键盘盖在页面上，视口不动。
+    DisposableEffect(Unit) {
+        val w = context.findLoginActivity()?.window
+        val old = w?.attributes?.softInputMode
+        w?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        onDispose {
+            if (w != null && old != null) w.setSoftInputMode(old)
+        }
+    }
+
     var webView by remember { mutableStateOf<WebView?>(null) }
     var hitKeys by remember { mutableStateOf<List<String>>(emptyList()) }
     var savedHint by remember { mutableStateOf<String?>(null) }
@@ -247,40 +265,7 @@ fun LoginWebViewScreen(
      */
     fun promoteLoginIframe(view: WebView?) {
         val target = view ?: return
-        target.evaluateJavascript(
-            "(function(){try{" +
-                "var fr=document.querySelector('.login-container #login-content iframe')" +
-                "||document.querySelector('.login-container iframe');" +
-                "if(!fr) return 'no-iframe';" +
-                "var vw=window.innerWidth||980, vh=window.innerHeight||1400;" +
-                "var W=420, H=480;" +
-                "var mask=document.getElementById('yt-login-mask');" +
-                "if(!mask){mask=document.createElement('div');mask.id='yt-login-mask';document.body.appendChild(mask);}" +
-                "var close=document.getElementById('yt-login-close');" +
-                "if(!close){close=document.createElement('div');close.id='yt-login-close';" +
-                "close.textContent='×';document.body.appendChild(close);}" +
-                "mask.style.cssText='position:fixed;left:0;top:0;width:'+vw+'px;height:'+vh+'px;" +
-                "background:rgba(0,0,0,0.55);z-index:99990;';" +
-                "close.style.cssText='position:fixed;left:'+((vw-W)/2+W-14)+'px;top:'+((vh-H)/2-18)+'px;" +
-                "width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,0.75);color:#fff;" +
-                "font:26px/34px sans-serif;text-align:center;z-index:99992;';" +
-                // 只在第一次（或在站点把它搬回去之后）才真的挪一次，避免每 2.5 秒重建
-                "var atTop = fr.parentElement===document.body && fr.style.position==='fixed';" +
-                "if(!atTop){" +
-                "document.body.appendChild(fr);" +
-                "fr.style.cssText='position:fixed;left:'+((vw-W)/2)+'px;top:'+((vh-H)/2)+'px;" +
-                "width:'+W+'px;height:'+H+'px;border:0;background:#fff;z-index:99991;" +
-                "border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,0.35);';}" +
-                "if(!close.__yt){close.__yt=1;close.addEventListener('click',function(){" +
-                "var f=document.querySelector('.login-container #login-content iframe')" +
-                "||(document.body.getElementsByTagName('iframe')[0]);" +
-                "if(f)f.parentNode.removeChild(f);" +
-                "var m=document.getElementById('yt-login-mask');if(m)m.parentNode.removeChild(m);" +
-                "close.parentNode.removeChild(close);});}" +
-                "var r=fr.getBoundingClientRect();" +
-                "return 'w='+Math.round(r.width)+' h='+Math.round(r.height)+' at='+Math.round(r.left)+','+Math.round(r.top);" +
-                "}catch(e){return 'ERR '+e;}})()",
-        ) { v ->
+        target.evaluateJavascript(LoginPageJs.PROMOTE_IFRAME) { v ->
             val msg = v?.removeSurrounding("\"") ?: "?"
             // 每 2.5 秒探一次，尺寸没变就别刷日志
             if (msg != promotedInfo && msg != "\"no-iframe\"") {
@@ -295,34 +280,7 @@ fun LoginWebViewScreen(
         // 除了「是不是登录页」，这次把版面本身也量出来：
         // 视口尺寸、页面总高、body 底色、有没有盖满屏幕的 fixed 层。
         // 黑屏到底是「页面被压扁」「盖了一层遮罩」还是「真没画」，靠这几个数字分。
-        target.evaluateJavascript(
-            "(function(){try{var t=(document.title||'').slice(0,40);" +
-                "var pwd=document.querySelectorAll('input[type=password]').length;" +
-                "var txt=(document.body&&document.body.innerText||'').slice(0,400);" +
-                "var hasLogin=/登录|登陆|sign in|log in|scan|扫码/i.test(txt);" +
-                "var w=window.innerWidth,h=window.innerHeight;" +
-                "var sh=document.documentElement.scrollHeight;" +
-                "var sw=document.documentElement.scrollWidth;" +
-                "var bg=getComputedStyle(document.body).backgroundColor;" +
-                "var ov=0;document.querySelectorAll('div,section,header').forEach(function(e){" +
-                "var s=getComputedStyle(e);if((s.position==='fixed'||s.position==='absolute')" +
-                "&&e.offsetWidth>w*0.85&&e.offsetHeight>h*0.5)ov++;});" +
-                "var sheets=document.styleSheets.length;" +
-                "var rules=0;try{for(var i=0;i<sheets;i++){rules+=document.styleSheets[i].cssRules.length;}}catch(e){}" +
-                "var links=document.querySelectorAll('link[rel=\"stylesheet\"]');" +
-                "var dead=0;links.forEach(function(l){if(!l.sheet)dead++;});" +
-                "var appKids=(document.querySelector('#app')&&document.querySelector('#app').childElementCount)||0;" +
-                "var col=getComputedStyle(document.body).color;" +
-                "var app=document.querySelector('#app')||document.body.firstElementChild;" +
-                "var appBox=app?(app.offsetWidth+'x'+app.offsetHeight):'无';" +
-                // 这里必须用数组 join 拼结果：以前是逐段 '+\'|\'+' 相接，
-                // 跨 Kotlin 字符串拼接时多出一个 +，JS 里成了 sw++'|' 这种语法错，
-                // 脚本每次注入都报 Uncaught SyntaxError，诊断数据一直拿不到
-                "return [t,pwd,(hasLogin?1:0),w+'x'+h,sh,bg,ov," +
-                "txt.replace(/\\s+/g,' ').slice(0,60),sheets,rules,col,appBox,sw," +
-                "links.length,dead,appKids].join('|');" +
-                "}catch(e){return 'ERR '+e;}})()"
-        ) { raw ->
+        target.evaluateJavascript(LoginPageJs.PROBE_PAGE) { raw ->
             val clean = raw?.removeSurrounding("\"")
                 ?.replace("\\n", " ")?.replace("\\\"", "'")?.replace("\\\\", "\\")
                 ?: return@evaluateJavascript
@@ -355,7 +313,8 @@ fun LoginWebViewScreen(
                     YLog.i("login", line)
                 }
                 // 浮层里一旦挂出登录 iframe 就把它提到顶层摆正（2.5 秒一轮，很便宜）
-                promoteLoginIframe(target)
+                // 只有 spec.promoteIframe 的源才做：别的站没有这种被压扁的跨域 iframe
+                if (spec.promoteIframe) promoteLoginIframe(target)
                 pageInfo = buildString {
                     append(parts[0].ifBlank { "（无标题）" })
                     if (pwd > 0) append(" · 有密码框")
@@ -383,23 +342,7 @@ fun LoginWebViewScreen(
      */
     fun tapPageLogin(view: WebView?) {
         val target = view ?: return
-        target.evaluateJavascript(
-            "(function(){try{" +
-                "var info='';" +
-                "var probe=[document.querySelector('.right-login .login')," +
-                "document.querySelector('div.login'),document.querySelector('.login')];" +
-                "for(var q=0;q<probe.length;q++){var e0=probe[q];" +
-                "info+=q+':'+(e0?('y '+Math.round(e0.getBoundingClientRect().width)+'x'+Math.round(e0.getBoundingClientRect().height)):'n')+' ';}" +
-                "var loginNodes=0;[].forEach.call(document.querySelectorAll('*'),function(e){" +
-                "if(e.children.length===0&&(e.textContent||'').trim().length<=4&&/登录|登陆/.test(e.textContent))loginNodes++;});" +
-                "var head=(document.body.innerText||'').replace(/\\s+/g,' ').slice(0,180);" +
-                "var more='dom['+info+'] loginNodes='+loginNodes+' box='+Math.round(window.innerWidth)+'x'+Math.round(window.innerHeight)+' txt='+head;" +
-                "for(var i=0;i<probe.length;i++){if(probe[i]){probe[i].click();return 'clicked .login || '+more;}}" +
-                "var els=[].slice.call(document.querySelectorAll('a,button,div,span'));" +
-                "for(var j=0;j<els.length;j++){var e=els[j];var t=(e.textContent||'').trim();" +
-                "if((t==='登录'||t==='立即登录'||t==='登陆')&&e.offsetHeight>0){e.click();return 'clicked '+t;}}" +
-                "return '没找到登录按钮 || '+more;}catch(e){return 'ERR '+e;}})()",
-        ) { r ->
+        target.evaluateJavascript(LoginPageJs.TAP_LOGIN) { r ->
             val msg = r?.removeSurrounding("\"")
             YLog.i("login", "页面内登录：${msg ?: "?"}")
             runCatching {
@@ -428,24 +371,7 @@ fun LoginWebViewScreen(
      */
     fun probeLayers(view: WebView?) {
         val target = view ?: return
-        target.evaluateJavascript(
-            "(function(){try{if(!document.body||!document.documentElement)return 'not-ready';" +
-                "var pts=[[180,60],[180,277],[180,450],[40,277],[320,277]];" +
-                "var out=[];pts.forEach(function(p){var e=document.elementFromPoint(p[0],p[1]);" +
-                "if(!e){out.push('null');return;}var s=getComputedStyle(e);" +
-                "out.push((e.tagName||'')+'#'+(e.id||'-')+' op='+s.opacity+' vis='+s.visibility" +
-                "+' bg='+s.backgroundColor+' z='+s.zIndex+' h='+Math.round(e.getBoundingClientRect().height));});" +
-                "var app=document.querySelector('#app');var k='';" +
-                "if(app){var n=Math.min(app.children.length,4);for(var i=0;i<n;i++){" +
-                "var c=app.children[i];var s2=getComputedStyle(c);var r=c.getBoundingClientRect();" +
-                "k+=c.tagName+' h='+Math.round(r.height)+' w='+Math.round(r.width)+' op='+s2.opacity" +
-                "+' dis='+s2.display+' pos='+s2.position+' ov='+s2.overflow+' | ';}}" +
-                "var htmlS=getComputedStyle(document.documentElement);" +
-                "var bodyS=getComputedStyle(document.body);" +
-                "return 'html[hov='+htmlS.overflow+' hh='+htmlS.height+'] body[ov='+bodyS.overflow" +
-                "+' h='+bodyS.height+'] pts['+out.join(' ;; ')+'] kids['+k+']';" +
-                "}catch(e){return 'ERR '+e;}})()",
-        ) { raw ->
+        target.evaluateJavascript(LoginPageJs.PROBE_LAYERS) { raw ->
             val clean = raw?.removeSurrounding("\"")
                 ?.replace("\\n", " ")?.replace("\\\"", "'")?.replace("\\\\", "\\")
                 ?: return@evaluateJavascript
@@ -458,12 +384,7 @@ fun LoginWebViewScreen(
 
     fun scanStorage(view: WebView?) {
         val target = view ?: return
-        target.evaluateJavascript(
-            "(function(){try{var out=[];" +
-                "for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);out.push(k+'='+localStorage.getItem(k));}" +
-                "for(var i=0;i<sessionStorage.length;i++){var k=sessionStorage.key(i);out.push('sess:'+k+'='+sessionStorage.getItem(k));}" +
-                "return out.join('\\n');}catch(e){return '';}})()"
-        ) { raw ->
+        target.evaluateJavascript(LoginPageJs.SCAN_STORAGE) { raw ->
             val clean = raw
                 ?.removePrefix("\"")?.removeSuffix("\"")
                 ?.replace("\\n", "\n")?.replace("\\\"", "\"")?.replace("\\\\", "\\")
@@ -627,8 +548,19 @@ fun LoginWebViewScreen(
                 }
             }
 
+            // 视口高度 = 这一页真正的可用高度（屏幕高减去标题栏、说明区和底部按钮），
+            // 进页面时量一次就钉死。之前用整屏像素当高度，页面比可视区还大，荔枝那个二维码就被推到框外。
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds()
+            ) {
+            val webHeight = remember { maxHeight }
             AndroidView(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(webHeight),
                 factory = { ctx ->
                     WebView(ctx).apply {
                         CookieManager.getInstance().setAcceptCookie(true)
@@ -808,8 +740,9 @@ fun LoginWebViewScreen(
                                 // 现在一律用常量 UA，且整段自己兜住异常，绝不让它冲进 WebView 内部。
                                 // 只对主站删 viewport：passport 登录页靠自己的 viewport 排版，
                                 // 删了它就按 980 宽重排、整页缩成一团
-                                val isMiguMainReq = request?.url?.toString()?.contains("music.migu.cn") == true
-                                if (spec.scaleToFit && request != null && request.isForMainFrame && isMiguMainReq) {
+                                val vpHost = spec.rewriteViewportHost
+                                val hitVpHost = vpHost != null && request?.url?.toString()?.contains(vpHost) == true
+                                if (spec.scaleToFit && request != null && request.isForMainFrame && hitVpHost) {
                                     YLog.i(
                                         "login",
                                         "命中主文档请求 ${request.method} ${request.url}，尝试删 viewport meta",
@@ -824,9 +757,8 @@ fun LoginWebViewScreen(
                                 }
                                 // 截音频请求：懒人这类「播放地址由页面运行时拼出来」的站，只有这里能看见真链
                                 val reqUrl = request?.url?.toString()
-                                if (!reqUrl.isNullOrBlank() && spec.sourceId == "lrts" &&
-                                    (reqUrl.contains(".m4a") || reqUrl.contains(".mp3") ||
-                                        reqUrl.contains("audio.lrts") || reqUrl.contains("audiostream"))
+                                if (!reqUrl.isNullOrBlank() && spec.mediaUrlPatterns.isNotEmpty() &&
+                                    spec.mediaUrlPatterns.any { reqUrl.contains(it) }
                                 ) {
                                     YLog.i("login", "lrts 音频请求: ${reqUrl.take(300)}")
                                     view?.post { if (mediaUrl != reqUrl) mediaUrl = reqUrl }
@@ -848,6 +780,7 @@ fun LoginWebViewScreen(
                     }
                 },
             )
+            }
 
             Column(
                 Modifier.fillMaxWidth().navigationBarsPadding()
@@ -897,7 +830,7 @@ fun LoginWebViewScreen(
                 }
                 // 桌面版式页面被缩放后，「登录」按钮在屏幕上只剩二十来像素，手指踩不准。
                 // 这个入口直接调它自己的 click()，不依赖触摸坐标。
-                if (spec.scaleToFit) {
+                if (spec.tapLoginInPage) {
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -989,15 +922,15 @@ fun LoginWebViewScreen(
                                 YLog.i("login", "${spec.sourceId} storageKeys=${storageKeys.joinToString(",")}")
                                 YLog.i("login", "${spec.sourceId} 命中 required=${spec.requiredKeys.joinToString("/")} -> cookieHits=${hitKeys.joinToString(",")} storageHits=${storageHits.joinToString(",")}")
                                 savedDone = true
-                                if (spec.sourceId == "lrts") {
-                                    // 两件事一次问清楚：①服务器认不认这个登录态（getUserInfo 有昵称就是认）
-                                    // ②搜索到底通不通（参数名是 keyWord，不是 keyword）
+                                if (spec.postSaveAccountProbe) {
+                                    // 两件事一次问清楚：①服务器认不认这个登录态（昵称就是认）
+                                    // ②搜索到底通不通（参数名大小写在站点自己那边）
                                     probeScope.launch {
-                                        val who = withContext(Dispatchers.IO) { probeLrtsWho(cookie) }
-                                        val search = withContext(Dispatchers.IO) { probeLrtsSearch(cookie) }
+                                        val who = io { LrtsProbe.who(cookie) }
+                                        val search = io { LrtsProbe.search(cookie) }
                                         savedDetail = savedDetail + listOf(who, search)
-                                        YLog.i("login", "lrts who: $who")
-                                        YLog.i("login", "lrts search: $search")
+                                        YLog.i("login", "${spec.sourceId} who: $who")
+                                        YLog.i("login", "${spec.sourceId} search: $search")
                                     }
                                 }
                                 savedDetail = buildList {
@@ -1021,7 +954,7 @@ fun LoginWebViewScreen(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        if (savedDone) "已保存 · 返回音源中心" else "抓取 Cookie / Token 并保存",
+                        if (savedDone) "已保存 · 返回内容源" else "抓取 Cookie / Token 并保存",
                         color = Color(0xFF1A0D00), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -1071,69 +1004,12 @@ fun LoginWebViewScreen(
     }
 }
 
-/**
- * 只给懒人听书用的探针。
- *
- * 为什么放在 App 里：这条搜索接口未登录一律 485、站点又没有公开的结构文档，
- * 与其照猜，不如让真机把原始响应摆出来 —— 参数名 keyWord（大写 W）就是这么试出来的。
- */
-private fun probeLrtsGet(pathWithQuery: String, cookie: String?): String {
-    if (cookie.isNullOrBlank()) return "没有 Cookie，探针没法打"
-    val conn = runCatching {
-        (URL("https://m.lrts.me/" + pathWithQuery).openConnection() as HttpURLConnection)
-    }.getOrNull() ?: return "探针建连失败"
-    return runCatching {
-        conn.requestMethod = "GET"
-        conn.connectTimeout = 12000
-        conn.readTimeout = 15000
-        conn.setRequestProperty(
-            "User-Agent",
-            "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
-        )
-        conn.setRequestProperty("Cookie", cookie)
-        conn.setRequestProperty("Referer", "https://m.lrts.me/")
-        conn.setRequestProperty("Accept", "application/json, text/plain, */*")
-        conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-    }.getOrElse { "探针异常: ${it.message}" }.also { conn.disconnect() }
-}
-
-/** 服务器认不认这份登录态：返回昵称 + 打码手机号就说明认 */
-private fun probeLrtsWho(cookie: String?): String {
-    val raw = probeLrtsGet("ajax/getUserInfo", cookie)
-    return runCatching {
-        val o = org.json.JSONObject(raw)
-        val nick = o.optString("nickname")
-        if (nick.isBlank()) {
-            "账号探针：未登录（${o.optString("msg")}）"
-        } else {
-            "账号探针：已登录 · " + nick + " · " + o.optString("phone")
-        }
-    }.getOrElse { ("账号探针：" + raw).take(160) }
-}
-
-/** 搜索探针：参数名是 keyWord；把总数 + 前三本书拎出来，不丢一坨 JSON 给人看 */
-private fun probeLrtsSearch(cookie: String?): String {
-    val raw = probeLrtsGet(
-        "ajax/search?keyWord=" + java.net.URLEncoder.encode("鬼吹灯", "UTF-8"),
-        cookie,
-    )
-    return runCatching {
-        val o = org.json.JSONObject(raw)
-        val data = o.optJSONObject("data")
-            ?: return@runCatching ("搜索探针：data=null（apiStatus=" + o.optInt("apiStatus") + "）")
-        val books = data.optJSONObject("bookResult")
-        val list = books?.optJSONArray("list")
-        val sb = StringBuilder("搜索探针(keyWord=鬼吹灯)：共 ")
-        sb.append(books?.optInt("count")).append(" 本")
-        val n = minOf(3, list?.length() ?: 0)
-        if (n > 0) sb.append("；前三本：")
-        for (i in 0 until n) {
-            val it = list!!.getJSONObject(i)
-            if (i > 0) sb.append(" / ")
-            sb.append(it.optString("name")).append("（").append(it.optString("author"))
-                .append("，").append(it.optInt("sections")).append("集）")
-        }
-        sb.toString()
-    }.getOrElse { ("搜索探针：" + raw).take(220) }
+/** 登录页要改窗口的 softInputMode，得拿到真正的 Activity */
+private fun android.content.Context.findLoginActivity(): android.app.Activity? {
+    var c = this
+    while (c is android.content.ContextWrapper) {
+        if (c is android.app.Activity) return c
+        c = c.baseContext
+    }
+    return null
 }

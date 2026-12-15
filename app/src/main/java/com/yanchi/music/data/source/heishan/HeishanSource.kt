@@ -1,5 +1,7 @@
 package com.yanchi.music.data.source.heishan
 
+import com.yanchi.music.core.coroutines.io
+
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.core.quark.CollectionTag
@@ -7,10 +9,11 @@ import com.yanchi.music.core.quark.QuarkShareSource
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
+import com.yanchi.music.core.source.Fails
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 黑山（163cn.cc）：和 kkws 同一个「搜索 → 详情页 → 夸克分享」形状，但页面结构不同。
@@ -21,11 +24,20 @@ import java.io.IOException
 class HeishanSource : QuarkShareSource() {
     override val id = "heishan"
     override val displayName = "黑山"
+    override val spec = SourceSpec(
+        id = "heishan",
+        displayName = "黑山",
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "黑山 源",
+        musicdlClient = "HeishanMusicClient",
+        probeUrl = null,
+        login = false,
+    )
 
+    /** 继承 QuarkShareSource（不继承 HttpSource），仍用自己的 okhttp 客户端，归 B9 的 C 档 */
     private fun get(url: String): String {
-        val req = Request.Builder().url(url).header("User-Agent", Http.UA)
-            .header("Referer", "https://www.163cn.cc/").build()
-        Http.rawClient.newCall(req).execute().use { resp ->
+        val headers = mapOf("User-Agent" to Http.UA, "Referer" to "https://www.163cn.cc/")
+        Http.newCall(url, headers, raw = true).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
             return resp.body.string()
         }
@@ -34,15 +46,12 @@ class HeishanSource : QuarkShareSource() {
     override fun supportedQualities(): List<Quality> = listOf(Quality.LOSSLESS, Quality.HIGH)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "https://www.163cn.cc/search.html".toHttpUrl().newBuilder()
                 .addQueryParameter("keyword", keyword)
                 .addQueryParameter("page", (page + 1).toString())
                 .build()
-            val html = runCatching { get(url.toString()) }.getOrElse {
-                YLog.w("heishan", "搜索失败: ${it.message}")
-                return@withContext emptyList()
-            }
+            val html = Fails.guard { get(url.toString()) }
             parseList(html).take(size)
         }
 
@@ -70,14 +79,14 @@ class HeishanSource : QuarkShareSource() {
         return out
     }
 
-    override suspend fun shareUrl(song: Song): String? = withContext(Dispatchers.IO) {
+    override suspend fun shareUrl(song: Song): String? = io {
         for (t in listOf(0, 1)) {
             val html = runCatching { get("https://www.163cn.cc/download/${song.id}.html?t=$t") }
                 .getOrElse { continue }
             val quark = Regex("https://pan\\.quark\\.cn/s/[A-Za-z0-9_-]+").find(html)?.value
             if (!quark.isNullOrBlank()) {
                 YLog.i("heishan", "t=$t 取到分享 $quark")
-                return@withContext quark
+                return@io quark
             }
         }
         YLog.w("heishan", "没拿到夸克分享: ${song.title}")

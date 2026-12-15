@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonArray
+import com.yanchi.music.core.json.AppJson
 
 /**
  * 抖音推荐流的解析。
@@ -22,12 +23,29 @@ import kotlinx.serialization.json.jsonArray
  * aweme_type=101 是图文帖，直接丢掉。
  */
 object DouyinFeed {
-    private val json = Json { ignoreUnknownKeys = true }
 
     data class Result(val items: List<MvItem>, val playUrls: Map<String, String>)
 
+    /**
+     * 播放量。抖音把它塞在 `statistics` 里，字段名按端不同：
+     * web 端常是 `play_count`，个别接口给 `video_play_count`；
+     * 也有接口把 statistics 序列化成字符串再塞回来，这里顺手解一层。
+     * 一个都读不到就返回 0 —— 不编数字。
+     */
+    private fun playCountOf(o: JsonObject): Long {
+        val stat = ((o["statistics"] as? JsonObject)
+            ?: (o["aweme_info"] as? JsonObject)?.get("statistics") as? JsonObject
+            ?: (o["stats"] as? JsonObject))
+            ?: return 0L
+        val keys = listOf("play_count", "video_play_count", "play_cnt")
+        for (k in keys) {
+            stat[k]?.jsonPrimitive?.longOrNull?.let { if (it > 0) return it }
+        }
+        return 0L
+    }
+
     fun parse(raw: String): Result {
-        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrElse {
+        val root = runCatching { AppJson.parseToJsonElement(raw).jsonObject }.getOrElse {
             YLog.w("douyin", "feed 不是 JSON: ${raw.take(80)}")
             return Result(emptyList(), emptyMap())
         }
@@ -46,17 +64,31 @@ object DouyinFeed {
                     ?.firstOrNull()?.jsonPrimitive?.contentOrNull
             if (play.isNullOrBlank()) return@forEach
             plays[id] = play
+            val author = o["author"] as? JsonObject
             items += MvItem(
                 id = id,
                 title = o["desc"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "抖音视频" },
-                author = ((o["author"] as? JsonObject)?.get("nickname"))?.jsonPrimitive?.contentOrNull.orEmpty(),
+                author = author?.get("nickname")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                authorSecUid = author?.get("sec_uid")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                authorAvatar = ((author?.get("avatar_thumb") as? JsonObject)?.get("url_list") as? JsonArray)
+                    ?.firstOrNull()?.jsonPrimitive?.contentOrNull, 
                 coverUrl = cover,
                 durationMs = video["duration"]?.jsonPrimitive?.longOrNull ?: 0L,
-                playCount = 0L,
+                playCount = playCountOf(o),
                 sourceId = "douyin",
             )
         }
-        YLog.i("douyin", "feed 解析出 ${items.size} 条（含直链 ${plays.size}）")
+        // 播放量不是每条都稳定给：先看一眼这一批里 statistics 长什么样，
+        // 免得又出现「永远是 0 播放」却没人知道是字段没了还是真没数据
+        val sample = arr.mapNotNull { it as? JsonObject }
+            .firstOrNull { it["statistics"] is JsonObject }
+            ?.let { (it["statistics"] as JsonObject).keys.joinToString(",") }
+        YLog.i(
+            "douyin",
+            "feed 解析出 ${items.size} 条（含直链 ${plays.size}），播放量 " +
+                items.count { it.playCount > 0 } + "/" + items.size +
+                (if (sample != null) "；statistics 字段: $sample" else "；没有 statistics 字段"),
+        )
         return Result(items, plays)
     }
 }

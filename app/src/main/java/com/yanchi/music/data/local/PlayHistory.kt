@@ -15,11 +15,16 @@ object PlayHistory {
     private const val MAX = 60
 
     /** 历史条目：歌 + 类型（song / audiobook / radio），历史页按类型分栏 */
-    data class Entry(val song: Song, val kind: String = "song")
+    data class Entry(
+        val song: Song,
+        val kind: String = "song",
+        /** 什么时候播的（epoch ms）；老数据没有就是 0，历史页按"排在前面的更新"兜底 */
+        val ts: Long = 0L,
+    )
 
     fun add(context: Context, song: Song, kind: String = "song") {
         val existing = entries(context).filterNot { it.song.sourceId == song.sourceId && it.song.id == song.id }
-        val next = (listOf(Entry(song, kind)) + existing).take(MAX)
+        val next = (listOf(Entry(song, kind, System.currentTimeMillis())) + existing).take(MAX)
         writeEntries(context, next)
     }
 
@@ -46,13 +51,10 @@ object PlayHistory {
                                 durationMs = o.optLong("durationMs"),
                                 extra = o.optString("extra"),
                             ),
+                            ts = o.optLong("ts"),
                             kind = o.optString("kind").ifBlank {
                                 // 老数据没有 kind，就按源推
-                                when (o.optString("sourceId")) {
-                                    "lizhi" -> "radio"
-                                    "lrts", "ximalaya", "qingting" -> "audiobook"
-                                    else -> "song"
-                                }
+                                KindOf.source(o.optString("sourceId"))
                             },
                         )
                     )
@@ -125,6 +127,7 @@ object PlayHistory {
                     put("durationMs", s.durationMs)
                     put("extra", s.extra)
                     put("kind", e.kind)
+                    put("ts", e.ts)
                 }
             )
         }

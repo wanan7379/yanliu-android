@@ -1,12 +1,11 @@
 package com.yanchi.music.data.source.leedodo
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -15,6 +14,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
+import com.yanchi.music.core.source.Fails
+import com.yanchi.music.core.source.FailKind
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * music.leedodo.com（musicdl 里的 LeedodoMusicClient）—— WordPress 轻音乐库。
@@ -24,42 +27,41 @@ import java.io.IOException
  * 取流：GET /req/mp3/{id}/ → 302 后 Content-Type audio/mpeg，支持 Range。
  * 列表不带歌手与时长，artist 留空，播放页里有"艺术家"分类但不额外请求。
  */
-class LeedodoSource : MusicSource {
+class LeedodoSource : HttpSource() {
     override val id = "leedodo"
     override val displayName = "乐多多"
+    override val spec = SourceSpec(
+        id = "leedodo",
+        displayName = "乐多多",
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "乐多多 源",
+        musicdlClient = "LeedodoMusicClient",
+        probeUrl = null,
+        login = false,
+    )
 
     private val base = "https://music.leedodo.com"
-    private val json = Json { ignoreUnknownKeys = true }
 
-    private fun get(url: String): String {
-        val req = Request.Builder().url(url)
-            .header("User-Agent", Http.UA)
-            .header("Referer", "$base/")
-            .header("Accept", "application/json")
-            .build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
-        }
-    }
+    private suspend fun get(url: String): String =
+        text(url, mapOf("User-Agent" to Http.UA, "Referer" to "$base/", "Accept" to "application/json"), raw = true)
 
     override fun supportedQualities(): List<Quality> = listOf(Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val whole = searchOnce(keyword, page, size)
             if (whole.isEmpty() && keyword.contains(' ')) searchOnce(keyword.substringBefore(' '), page, size) else whole
         }
 
     private suspend fun searchOnce(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "$base/wp-json/wp/v2/posts".toHttpUrl().newBuilder()
                 .addQueryParameter("search", keyword)
                 .addQueryParameter("per_page", size.coerceIn(1, 20).toString())
                 .addQueryParameter("page", (page + 1).toString())
                 .build()
-            val arr = runCatching { json.parseToJsonElement(get(url.toString())).jsonArray }.getOrNull()
-                ?: return@withContext emptyList()
+            val body = Fails.guard { get(url.toString()) }
+            val arr = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(body).jsonArray }
             arr.mapNotNull { el ->
                 val o = el.jsonObject
                 val postId = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
@@ -81,14 +83,13 @@ class LeedodoSource : MusicSource {
         }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
+        io {
             val streamUrl = "$base/req/mp3/${song.extra}/"
             // 先探一次，404 就当不可用，避免播放器拿到空流
             val ok = runCatching {
-                val req = Request.Builder().url(streamUrl).header("User-Agent", Http.UA).header("Referer", "$base/").build()
-                Http.rawClient.newCall(req).execute().use { it.isSuccessful }
+                fetch(streamUrl, mapOf("User-Agent" to Http.UA, "Referer" to "$base/"), raw = true).ok
             }.getOrDefault(false)
-            if (!ok) return@withContext null
+            if (!ok) return@io null
             StreamInfo(
                 url = streamUrl,
                 quality = Quality.STANDARD,

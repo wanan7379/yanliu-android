@@ -9,6 +9,10 @@ package com.yanchi.music.data.model
  */
 data class MvItem(
     val id: String,
+    /** B 站 aid：读评论要用（`x/v2/reply?oid=<aid>`）；非 B 站来源是 0 */
+    val aid: Long = 0L,
+    /** B 站 cid：读弹幕要用（`x/v1/dm/list.so?oid=<cid>`）。热门/推荐流里本来就带，省一次 pagelist */
+    val cid: Long = 0L,
     val title: String,
     val author: String,
     val coverUrl: String?,
@@ -19,4 +23,14 @@ data class MvItem(
     val sourceId: String = "bilibili",
     /** 付费/会员内容（B 站充电专属、抖音付费短剧等） */
     val paid: Boolean = false,
+    /** UP 主头像（B 站 `owner.face` / 搜索结果 `upic`）。视频流左上角那个圆头像用它 */
+    val authorFace: String? = null,
+    /** UP 主 mid：点头像进主页要用（space.bilibili.com/{mid}）；拿不到就是 0，头像是死的 */
+    val authorMid: Long = 0L,
+    /** 抖音作者 sec_uid：点头像进抖音主页要用（`douyin.com/user/{sec_uid}`）；其他源为空 */
+    val authorSecUid: String = "",
+    /** 抖音作者头像（`author.avatar_thumb`），没填就用 `authorFace` */
+    val authorAvatar: String? = null,
+    /** 已经现签好的可播直链（抖音主页投稿列表自带 `play_addr`，不必再开页面取一次） */
+    val directUrl: String? = null,
 )

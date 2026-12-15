@@ -76,6 +76,17 @@ fun BottomNav(
         ) {
             AppTab.entries.forEach { tab ->
                 val selected = tab == current
+                val iconSize by animateDpAsState(
+                    targetValue = if (selected) 23.dp else 21.dp,
+                    animationSpec = androidx.compose.animation.core.tween(180),
+                    label = "navIcon",
+                )
+                val iconTint by androidx.compose.animation.animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    animationSpec = androidx.compose.animation.core.tween(180),
+                    label = "navTint",
+                )
                 val size by animateDpAsState(
                     targetValue = if (selected) 42.dp else 38.dp,
                     animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
@@ -104,9 +115,8 @@ fun BottomNav(
                         Icon(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
-                            tint = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.size(if (selected) 23.dp else 21.dp),
+                            tint = iconTint,
+                            modifier = Modifier.size(iconSize),
                         )
                     }
                 }

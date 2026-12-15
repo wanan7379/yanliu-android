@@ -1,16 +1,17 @@
 package com.yanchi.music.data.source.lrts
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.bridge.HiddenWeb
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.AlbumDetail
+import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.Quality
+import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -19,8 +20,9 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
-import okhttp3.Request
 import java.net.URLEncoder
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * 懒人听书（有声书）。
@@ -35,43 +37,52 @@ import java.net.URLEncoder
  *    在 WebView 里打开书页 → 点第 N 集 → 劫 `vb.stream.tencentmusic.com/long/...m4a?ttl=86400000`。
  *    抓到的 URL 24 小时有效，缓存起来复用（见 urls map）。
  */
-class LrtsSource : MusicSource {
+class LrtsSource : HttpSource() {
     override val id = "lrts"
     override val displayName = "懒人听书"
+    override val spec = SourceSpec(
+        id = "lrts",
+        displayName = "懒人听书",
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "有声书；搜索/章节走 HTTP，取流走隐藏 WebView 现签",
+        musicdlClient = "LRTSMusicClient",
+        probeUrl = null,
+        login = true,
+    )
+    override val kinds: Set<MediaKind> = setOf(MediaKind.AUDIOBOOK)
 
-    private val json = Json { ignoreUnknownKeys = true }
 
     /** bookId|index -> 直链（含拿到的时刻），ttl 24h 内复用，省一次 WebView */
     private val urls = HashMap<String, Pair<String, Long>>()
 
     private fun ua() = "Mozilla/5.0 (Linux; Android 13; PGT-AN10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
-    private fun api(path: String): JsonObject? {
-        val req = Request.Builder()
-            .url("https://m.lrts.me/ajax/$path")
-            .get()
-            .apply {
-                header("User-Agent", ua())
-                header("Referer", "https://m.lrts.me/")
-                header("X-Requested-With", "XMLHttpRequest")
-                header("Accept", "application/json, text/javascript, */*; q=0.01")
-                CookieStore.cookieFor("m.lrts.me")?.let { header("Cookie", it) }
-            }
-            .build()
-        return runCatching {
-            Http.rawClient.newCall(req).execute().use { resp ->
-                val body = resp.body.string()
-                YLog.i("lrts", "$path -> ${resp.code} ${body.length}B")
-                json.parseToJsonElement(body).jsonObject
-            }
-        }.getOrNull()
+    private suspend fun api(path: String): JsonObject? {
+        val headers = buildMap {
+            put("User-Agent", ua())
+            put("Referer", "https://m.lrts.me/")
+            put("X-Requested-With", "XMLHttpRequest")
+            put("Accept", "application/json, text/javascript, */*; q=0.01")
+            CookieStore.cookieFor("m.lrts.me")?.let { put("Cookie", it) }
+        }
+        val body = runCatching { text("https://m.lrts.me/ajax/$path", headers, raw = true) }
+            .onFailure { YLog.w("lrts", "$path 取数失败：${it.message}") }
+            .getOrNull() ?: return null
+        YLog.i("lrts", "$path -> ${body.length}B")
+        return runCatching { AppJson.parseToJsonElement(body).jsonObject }.getOrNull()
     }
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val kw = URLEncoder.encode(keyword, "utf-8")
-            val root = api("search?keyWord=$kw&page=${page + 1}&type=0") ?: return@withContext emptyList()
-            val data = root["data"]?.jsonObject ?: return@withContext emptyList()
+            val root = api("search?keyWord=$kw&page=${page + 1}&type=0") ?: return@io emptyList()
+            // 懒人把「没登录」也回成 200，只是 body 里 apiStatus=485；不单独认一下，
+            // 上层只会当成「这个源什么都没搜到」
+            if (root["apiStatus"]?.jsonPrimitive?.intOrNull == 485) {
+                YLog.w("lrts", "搜索要登录态（apiStatus=485），先登录懒人听书再搜")
+                return@io emptyList()
+            }
+            val data = root["data"]?.jsonObject ?: return@io emptyList()
             val out = mutableListOf<Song>()
             listOf("bookResult", "albumResult", "readResult").forEach { key ->
                 val arr = (data[key]?.jsonObject?.get("list") as? JsonArray) ?: return@forEach
@@ -94,15 +105,41 @@ class LrtsSource : MusicSource {
                     )
                 }
             }
-            out.distinctBy { it.id }.take(size)
+            val result = out.distinctBy { it.id }.take(size)
+            // 一条日志就能看出「到底解析到没」：200 但 0 条，说明 body 结构变了或回了登录页
+            if (result.isEmpty()) YLog.w("lrts", "搜索 $keyword -> 0 条（bookResult/albumResult/readResult 都没条目）")
+            else YLog.i("lrts", "搜索 $keyword -> ${result.size} 本")
+            result
+        }
+
+    /**
+     * 听书栏里的「书卡」。懒人没有单独的专辑搜索接口，搜索返回的每一条本身就是一本书
+     * （extra="book"），所以直接拿 search 的结果转成 AlbumHit；点进去走 [bookDetail]。
+     * 未登录时 search 必然是 485 → 这里返回空，听书栏就只剩喜马拉雅/蜻蜓的卡。
+     */
+    override suspend fun albumCards(kind: MediaKind, keyword: String, size: Int): List<AlbumHit> =
+        if (kind == MediaKind.AUDIOBOOK) {
+            search(keyword, 0, size).map { s ->
+                AlbumHit(
+                    id = s.id,
+                    name = s.title,
+                    coverUrl = s.coverUrl,
+                    artist = s.artist,
+                    size = 0L,
+                    sourceId = id,
+                    kind = "audiobook",
+                )
+            }
+        } else {
+            emptyList()
         }
 
     /** 书 → 章节列表（进专辑页用） */
-    suspend fun bookDetail(bookId: String): AlbumDetail? = withContext(Dispatchers.IO) {
+    suspend fun bookDetail(bookId: String): AlbumDetail? = io {
         val detail = api("getBookDetail?bookId=$bookId")
             ?.let { it["data"]?.jsonObject?.get("detail")?.jsonObject }
-        val menu = api("getBookMenu?bookId=$bookId") ?: return@withContext null
-        val arr = (menu["list"] as? JsonArray) ?: return@withContext null
+        val menu = api("getBookMenu?bookId=$bookId") ?: return@io null
+        val arr = (menu["list"] as? JsonArray) ?: return@io null
         val songs = arr.mapNotNull { it as? JsonObject }.mapIndexedNotNull { index, o ->
             val sid = o["sectionId"]?.jsonPrimitive?.contentOrNull
                 ?: o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapIndexedNotNull null

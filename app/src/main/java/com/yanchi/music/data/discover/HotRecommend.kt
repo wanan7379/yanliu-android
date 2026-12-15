@@ -1,9 +1,10 @@
 package com.yanchi.music.data.discover
 
+import com.yanchi.music.core.coroutines.io
+
 import android.content.Context
 import com.yanchi.music.core.network.Http
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -16,6 +17,7 @@ import org.json.JSONObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
+import com.yanchi.music.core.json.AppJson
 
 /**
  * 发现页的「分类卡」从网易云现拉，不写死。
@@ -29,7 +31,6 @@ import java.io.IOException
  */
 object HotRecommend {
 
-    private val json = Json { ignoreUnknownKeys = true }
 
     data class Card(
         val title: String,
@@ -40,25 +41,20 @@ object HotRecommend {
         val heat: Long,
     )
 
-    private fun get(url: String): String {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", Http.UA)
-            .header("Referer", "https://music.163.com/")
-            .build()
-        Http.client.newCall(req).execute().use { resp ->
+    private fun get(url: String): String =
+        Http.newCall(url, mapOf("User-Agent" to Http.UA, "Referer" to "https://music.163.com/")).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
+            resp.body?.string() ?: throw IOException("empty body")
         }
-    }
 
     /** 拉 6 张分类卡；整体失败返回 null，由界面退回内置列表 */
-    suspend fun load(): List<Card>? = withContext(Dispatchers.IO) {
+    suspend fun load(): List<Card>? = io {
         runCatching {
             val tagsUrl = "https://music.163.com/api/playlist/hottags"
-            val tagsRoot = json.parseToJsonElement(get(tagsUrl)).jsonObject
+            val tagsRoot = AppJson.parseToJsonElement(get(tagsUrl)).jsonObject
             val tags = tagsRoot["tags"]?.jsonArray?.mapNotNull { it.jsonObject.str("name") }
                 ?.take(8) ?: emptyList()
+            com.yanchi.music.core.log.YLog.i("discover", "推荐卡 tags ${tags.size} 个: ${tags.joinToString("/")}")
             if (tags.isEmpty()) return@runCatching null
 
             tags.mapNotNull { tag ->
@@ -69,7 +65,7 @@ object HotRecommend {
                         .addQueryParameter("limit", "1")
                         .addQueryParameter("offset", "0")
                         .build()
-                    val root = json.parseToJsonElement(get(url.toString())).jsonObject
+                    val root = AppJson.parseToJsonElement(get(url.toString())).jsonObject
                     val p = root["playlists"]?.jsonArray?.firstOrNull()?.jsonObject
                     val name = p?.str("name")
                     val cover = p?.str("coverImgUrl")
@@ -81,8 +77,12 @@ object HotRecommend {
                         coverUrl = cover,
                         heat = heat,
                     )
-                }.getOrNull()
-            }.sortedByDescending { it.heat }.take(6)
+                }.getOrNull().also { c ->
+                    if (c == null) com.yanchi.music.core.log.YLog.w("discover", "推荐卡 [$tag] 解析为空")
+                }
+            }.sortedByDescending { it.heat }.take(6).also {
+                com.yanchi.music.core.log.YLog.i("discover", "推荐卡拼出 ${it.size} 张")
+            }
         }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 

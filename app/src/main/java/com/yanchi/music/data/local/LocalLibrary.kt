@@ -1,5 +1,7 @@
 package com.yanchi.music.data.local
 
+import com.yanchi.music.core.coroutines.io
+
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
@@ -11,7 +13,6 @@ import androidx.core.content.ContextCompat
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * 本机音频库：MediaStore 扫描 + 内存缓存。
@@ -40,7 +41,7 @@ object LocalLibrary {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
 
-    suspend fun scan(ctx: Context): List<Song> = withContext(Dispatchers.IO) {
+    suspend fun scan(ctx: Context): List<Song> = io {
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
@@ -103,7 +104,7 @@ object LocalLibrary {
     }
 
     /** 从外部打开/分享进来的单个音频文件造一个曲目，信息取自文件本身 */
-    suspend fun songFromUri(ctx: Context, uri: Uri): Song? = withContext(Dispatchers.IO) {
+    suspend fun songFromUri(ctx: Context, uri: Uri): Song? = io {
         var title = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "本地音频"
         var artist = ""
         var duration = 0L

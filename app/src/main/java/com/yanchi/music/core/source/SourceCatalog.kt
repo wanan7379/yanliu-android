@@ -52,61 +52,8 @@ object SourceCatalog {
         Entry("LRTSMusicClient", "懒人听书", "其他", null),
     )
 
-    /** 已在本 App 里实现、能直接搜能播的源（对应 REGISTERED_MODULES 里的类名） */
-    val implementedClients: Set<String> = setOf(
-        "NeteaseMusicClient", "KuwoMusicClient", "MiguMusicClient", "BilibiliMusicClient",
-        "MituMusicClient", "BuguyyMusicClient", "AudiusMusicClient", "GequbaoMusicClient",
-        "FangpiMusicClient", "YinyuedaoMusicClient", "ITunesMusicClient",
-        "HTQYYMusicClient", "LeedodoMusicClient",
-        "BodianMusicClient", "FiveSingMusicClient", "QianqianMusicClient", "XimalayaMusicClient",
-        // 夸克网盘系（0.10.0）：搜索只是列表，点播才转存进「砚听音乐」目录
-        "KKWSMusicClient", "HeishanMusicClient", "FiveSongMusicClient",
-        "GequkeMusicClient", "GequhaiMusicClient", "XiagebaMusicClient",
-        // 电台（0.10.0）：荔枝 FM 免登录可用，单独归到「电台」分类
-        "LizhiMusicClient",
-        // 0.13.26：原来判「不可达/要解析器」的两个，按实际结构接回来
-        // xmfwav：搜索页 /src/<词>，详情页 APlayer 里写着 .ogg 直链
-        // JBSou：先取 mk_visit Cookie，再 POST / 搜索，api.php 302 到 mp3
-        "XMFWAVMusicClient", "JBSouMusicClient",
-        // 0.13.27：蜻蜓 FM，webapi 免登录就能搜节目并拿到 audioUrl
-        "QingtingMusicClient",
-        // 0.13.0：原清单里判定「卡住」的三个源，换实测能通的路径接回来
-        "KugouMusicClient", "YinyuekuMusicClient", "QQMusicClient",
-    )
-
-    /** client 名 → SourceRegistry 里的源 id，用来把「全清单」和本机真正注册的源对上 */
-    val registryIdOf: Map<String, String> = mapOf(
-        "NeteaseMusicClient" to "netease",
-        "KuwoMusicClient" to "kuwo",
-        "MiguMusicClient" to "migu",
-        "BilibiliMusicClient" to "bilibili",
-        "MituMusicClient" to "mitu",
-        "BuguyyMusicClient" to "buguyy",
-        "AudiusMusicClient" to "audius",
-        "GequbaoMusicClient" to "gequbao",
-        "FangpiMusicClient" to "fangpi",
-        "YinyuedaoMusicClient" to "yinyuedao",
-        "ITunesMusicClient" to "itunes",
-        "HTQYYMusicClient" to "htqyy",
-        "LeedodoMusicClient" to "leedodo",
-        "BodianMusicClient" to "bodian",
-        "FiveSingMusicClient" to "fivesing",
-        "QianqianMusicClient" to "qianqian",
-        "XimalayaMusicClient" to "ximalaya",
-        "KKWSMusicClient" to "kkws",
-        "HeishanMusicClient" to "heishan",
-        "FiveSongMusicClient" to "fivesong_quark",
-        "GequkeMusicClient" to "gequke",
-        "GequhaiMusicClient" to "gequhai",
-        "XiagebaMusicClient" to "xiageba",
-        "LizhiMusicClient" to "lizhi",
-        "XMFWAVMusicClient" to "xmfwav",
-        "JBSouMusicClient" to "jbsou",
-        "QingtingMusicClient" to "qingting",
-        "KugouMusicClient" to "kugou",
-        "YinyuekuMusicClient" to "yinyueku",
-        "QQMusicClient" to "qq",
-    )
+    // 「本机接了哪些源」不再手写在这里：每个源自己声明 spec.musicdlClient，
+    // 由 data/source/SourceIndex 从注册表反查（加源不用回来改这张表）。
 
     /**
      * 没接入的源，每一个的拦路虎都是实测过的，不是猜的：
@@ -118,14 +65,9 @@ object SourceCatalog {
     val reasonOf: Map<String, String> = mapOf(
         // 网盘分享站：搜索能出，取流要夸克网盘登录后的 Cookie
         // 签名 / 风控 / 必须登录
-        "SodaMusicClient" to "汽水接口要签名，抖音系登录必弹验证码",
-        "LRTSMusicClient" to "有声书；/ajax/search 未登录回 485「需要登录」+ 腾讯验证码。App 里已给登录入口（m.lrts.me/login），登录后接解析",
+        // 0.14.10 删掉两条过期项：抖音（soda）与懒人听书（lrts）都已接进注册表，
+        // 留在 reasonOf 会让「全清单对照」里已接入的源还显示「未接入 + 卡在哪」，
+        // 与内容源里能搜到 10 本、能现签直链的事实互相打架。
     )
 
-    /** 可播 / 需账号 / 实测失效 三档统计 */
-    fun stats(): Triple<Int, Int, Int> {
-        val ready = all.count { it.client in implementedClients }
-        val blocked = all.count { it.client !in implementedClients && reasonOf[it.client] != null }
-        return Triple(ready, blocked, all.size - ready - blocked)
-    }
 }

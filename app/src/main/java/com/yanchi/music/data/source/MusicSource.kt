@@ -1,5 +1,9 @@
 package com.yanchi.music.data.source
 
+import com.yanchi.music.core.log.YLog
+import com.yanchi.music.core.source.SourceToggle
+import com.yanchi.music.data.model.AlbumHit
+import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -10,6 +14,25 @@ import com.yanchi.music.data.model.StreamInfo
 interface MusicSource {
     val id: String
     val displayName: String
+
+    /**
+     * 源的元信息（名字、分组、类别、对照的 musicdl 类名、探测地址、有没有登录项）。
+     * 默认只用 id/displayName/kinds 兜底；认真接的源在实现里覆盖成完整的 [SourceSpec]，
+     * 这样别处（内容源列表、未接入清单、登录对照）不用再各存一份。
+     */
+    val spec: SourceSpec get() = SourceSpec(id = id, displayName = displayName, kinds = kinds)
+
+    /**
+     * 这个源提供哪几类内容。默认只当音频源；
+     * 视频站、听书站、电台站各自在实现里覆盖，调用方不再按 id 硬猜。
+     */
+    val kinds: Set<MediaKind> get() = setOf(MediaKind.AUDIO)
+
+    /** 这个源在该分类下能给的「专辑 / 频道 / 主播」卡；默认没有，不支持的源返回空 */
+    suspend fun albumCards(kind: MediaKind, keyword: String, size: Int = 6): List<AlbumHit> = emptyList()
+
+    /** 歌手卡：只有音频站有，默认没有 */
+    suspend fun artistCards(keyword: String, size: Int = 6): List<ArtistHit> = emptyList()
 
     suspend fun search(keyword: String, page: Int = 0, size: Int = 20): List<Song>
 
@@ -38,6 +61,10 @@ object SourceRegistry {
     private val sources = linkedMapOf<String, MusicSource>()
 
     fun register(source: MusicSource) {
+        val spec = source.spec
+        if (spec.id != source.id || spec.displayName != source.displayName) {
+            YLog.w("registry", "源的 spec 与 id/名字 不一致：${source.id} / ${spec.id} / ${spec.displayName}")
+        }
         sources[source.id] = source
     }
 
@@ -49,4 +76,32 @@ object SourceRegistry {
     fun byId(id: String): MusicSource? = sources[id]
 
     fun default(): MusicSource = sources.values.first()
+
+    /** 全部属于某一类的源（不看开关），本地源不参与 */
+    fun ofKind(kind: MediaKind): List<MusicSource> =
+        sources.values.filter { it.id != "local" && kind in it.kinds }
+
+    /** 属于某一类、并且没被用户在「内容源」里关掉的源 */
+    fun enabled(kind: MediaKind): List<MusicSource> =
+        ofKind(kind).filter { SourceToggle.isEnabled(it.id) }
+
+    /**
+     * 搜索歌曲用的源：音频类，且不是纯听书 / 纯电台站。
+     * 喜马拉雅按「有声书」归，不再混进搜歌结果（以前是靠 id 黑名单排掉的）。
+     */
+    fun enabledSongSources(): List<MusicSource> =
+        enabled(MediaKind.AUDIO).filter { MediaKind.AUDIOBOOK !in it.kinds && MediaKind.RADIO !in it.kinds }
+
+    /**
+     * 解析/取源时的优先顺序：网易云库最全、封面统一，先试；大平台其次；聚合小站最后。
+     * 以前这段顺序散在调用方的 `sortedBy { if (id == "netease") ... }` 里。
+     */
+    fun priority(id: String): Int = when (id) {
+        "netease" -> 0
+        "kuwo", "qq", "migu", "kugou", "qianqian" -> 1
+        else -> 2
+    }
+
+    fun isEnabledKind(id: String, kind: MediaKind): Boolean =
+        byId(id)?.let { SourceToggle.isEnabled(id) && kind in it.kinds } == true
 }

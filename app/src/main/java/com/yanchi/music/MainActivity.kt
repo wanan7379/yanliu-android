@@ -37,11 +37,21 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* 拒绝也不影响播放，仅没有通知卡片 */ }
 
     private var vmRef: MusicViewModel? = null
+    /** 是不是这一次冷启动带着「跑解析回归」的意图：ViewModel 就绪后再触发 */
+    private var pendingRegress = false
+    /** 调试直达搜索：`--es yanting_search "无畏契约赛事"`，启动/onNewIntent 都认 */
+    private var pendingSearch: String? = null
     private var pendingAudioUri: android.net.Uri? = null
     /** 调试直达：onCreate / onNewIntent 都能写，驱动 AppScaffold 直接推登录页 */
     private val loginDirect = mutableStateOf<String?>(null)
+    /** 调试直达：启动直接把某个 UP 主主页推上来（--es yanting_space <mid>） */
+    private val spaceDirect = mutableStateOf<Long?>(null)
+    /** 调试直达：抖音作者主页（`--es yanting_dyspace <sec_uid>`） */
+    private val dySpaceDirect = mutableStateOf<String?>(null)
 
     private var shotTarget: String? = null
+    private var debugTab: com.yanchi.music.ui.components.AppTab? = null
+    private var debugComments = false
 
     /** 读本机音频权限，结果回来就重新扫一次；被拒也只是本地页显示授权引导 */
     private val localAudioPermission =
@@ -65,6 +75,24 @@ class MainActivity : ComponentActivity() {
         pendingAudioUri = intent?.takeAudioUri()
         shotTarget = intent?.getStringExtra(EXTRA_SHOT)
         intent?.getStringExtra(EXTRA_LOGIN)?.let { loginDirect.value = it }
+        intent?.getStringExtra(EXTRA_TAB)?.let { v ->
+            debugTab = when (v.lowercase()) {
+                "video" -> com.yanchi.music.ui.components.AppTab.Video
+                "discover" -> com.yanchi.music.ui.components.AppTab.Discover
+                "mine" -> com.yanchi.music.ui.components.AppTab.Mine
+                else -> com.yanchi.music.ui.components.AppTab.Music
+            }
+        }
+        debugComments = intent?.getStringExtra(EXTRA_PANEL) == "comments"
+        pendingRegress = intent?.getBooleanExtra(EXTRA_REGRESS, false) == true
+        pendingSearch = intent?.getStringExtra(EXTRA_SEARCH)?.takeIf { it.isNotBlank() }
+        intent?.getStringExtra(EXTRA_SPACE)?.toLongOrNull()?.let { spaceDirect.value = it }
+        intent?.getStringExtra(EXTRA_DYSPACE)?.trim()?.takeIf { it.isNotEmpty() }?.let { dySpaceDirect.value = it }
+        // 总线面板（B0）只能在视频域里看，所以顺手把 tab 切到 video
+        if (intent?.getStringExtra(EXTRA_PANEL) == "bus") {
+            com.yanchi.music.ui.screens.mv.BusPanelAutoOpen.request()
+            debugTab = com.yanchi.music.ui.components.AppTab.Video
+        }
 
         // Android 13+ 通知需要运行时授权，否则系统播放卡片不显示
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -74,6 +102,8 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
+        // 带搜索词启动时直接把搜索页打开，便于抓图取证
+        val startSearchOpen = pendingSearch != null
         setContent {
             // 外观：只有两档，默认深色；切换立刻重组成新配色并写本地
             var darkTheme by remember { mutableStateOf(ThemePrefs.isDark()) }
@@ -82,6 +112,19 @@ class MainActivity : ComponentActivity() {
                 vmRef = vm
                 val state by vm.state.collectAsStateWithLifecycle()
                 LaunchedEffect(Unit) {
+                    // B10 回归要在 ViewModel 就绪之后跑，冷启动时由这里触发一次
+                    if (pendingRegress) {
+                        pendingRegress = false
+                        delay(600)
+                        runSourceRegress(intent)
+                    }
+                    pendingSearch?.let { q ->
+                        pendingSearch = null
+                        delay(300)
+                        YLog.i("debug", "按启动参数搜索: $q")
+                        vm.setQuery(q)
+                        vm.search()
+                    }
                     pendingAudioUri?.let {
                         vm.playLocalUri(it)
                         pendingAudioUri = null
@@ -91,9 +134,16 @@ class MainActivity : ComponentActivity() {
                         saveShot(path)
                         shotTarget = null
                     }
+                    if (debugComments) {
+                        delay(1500)
+                        vm.openComments()
+                        YLog.i("debug", "按启动参数打开评论面板")
+                    }
                 }
                 AppScaffold(
                     state = state,
+                    initialSearchOpen = startSearchOpen,
+                    initialTab = debugTab ?: com.yanchi.music.ui.components.AppTab.Music,
                     onQueryChange = vm::setQuery,
                     onSearch = vm::search,
                     onResetSearch = vm::resetSearch,
@@ -109,20 +159,42 @@ class MainActivity : ComponentActivity() {
                     onPrev = vm::prev,
                     onPlayNext = vm::enqueueNext,
                     onLoadMore = vm::loadMore,
-                    onBookMode = vm::setBookMode,
-                    onRadioMode = vm::setRadioMode,
-                    onMvMode = vm::setMvMode,
-                    onVideoMode = vm::setVideoMode,
+                    onSelectMode = vm::setSearchMode,
                     onLoadVideo = { vm.loadVideo(false) },
                     onLoadMoreVideo = { vm.loadMoreVideo() },
-                    onOpenMv = vm::openMv,
+                    onOpenMv = { vm.openMv(it) },
+                    onOpenMvAt = { mv, ms -> vm.openMv(mv, startMs = ms) },
+                    onOpenMvPage = { mv, cid, page -> vm.openMv(mv, cid = cid, page = page) },
+                    onPlayMode = vm::playMode,
+                    onVideoStartPos = vm::videoPosOf,
+                    onSaveVideoPos = vm::saveVideoPos,
+                    videoStartPage = vm.videoPageIndex(),
+                    onSaveVideoPage = vm::saveVideoPageIndex,
                     onCloseMv = vm::closeMv,
                     onPickQuality = vm::switchMvQuality,
                     onNeedVideoStream = vm::requestVideoStream,
+                    onNeedVideoSocial = { mv -> vm.loadVideoSocial(mv, 0L) },
                     onRetryVideoStream = vm::retryVideoStream,
                     onVideoStreamBroken = vm::markVideoStreamDead,
+                    onFailoverVideoStream = vm::failoverVideoStream,
+                    onFailoverMvPlayback = vm::failoverMvPlayback,
+                    onPickMvNode = vm::pickMvNode,
                     onQualityFailed = vm::revertMvQuality,
-                    onToggleBackgroundPlay = vm::toggleMvBackgroundPlay,
+                    onOpenComments = vm::openComments,
+                    onCloseComments = vm::closeComments,
+                    onLoadMoreComments = vm::loadMoreComments,
+                    onLoadReplies = vm::loadReplies,
+                    onCollapseReplies = vm::collapseReplies,
+                    onToggleDanmaku = vm::toggleDanmaku,
+                    onDanmakuOpacity = vm::setDanmakuOpacity,
+                    onDanmakuArea = vm::setDanmakuArea,
+                    onDanmakuSize = vm::setDanmakuSize,
+                    onDanmakuSpeed = vm::setDanmakuSpeed,
+                    onVideoTimer = vm::setVideoTimer,
+                    onEndAction = { n, r, p -> vm.setEndAction(n, r, p) },
+                    onToggleBgAudio = vm::toggleBgAudio,
+                    onAutoRotate = vm::setAutoRotate,
+                    onAutoNextMv = vm::nextMv,
                     onRetryMv = { vm.openMv(it, resign = true) },
         onDiscoverTab = vm::setDiscoverTab,
         onDiscoverRefresh = { vm.loadDiscover(refresh = true) },
@@ -134,6 +206,7 @@ class MainActivity : ComponentActivity() {
                     onPlayAll = { list, title, cover -> vm.playAll(list, title, cover) },
                     onShuffleAll = { list, title, cover -> vm.shuffleAll(list, title, cover) },
                     onOpenAlbum = vm::openAlbum,
+                    onPlayLiveRadio = vm::playLiveRadio,
                     onMarkQueueKind = vm::markQueueKind,
                     onCloseAlbum = vm::closeAlbum,
                     onOpenArtist = vm::openArtist,
@@ -151,6 +224,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onEnsureHotQueue = vm::ensureHotQueue,
                     initialLogin = loginDirect.value,
+                    initialSpace = spaceDirect.value,
+                    initialDouyinSpace = dySpaceDirect.value,
                     onLoadHot = vm::retryHotQueue,
                     onRotate = {
                         val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -170,10 +245,42 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         intent.takeAudioUri()?.let { vmRef?.playLocalUri(it) ?: run { pendingAudioUri = it } }
         intent.getStringExtra(EXTRA_LOGIN)?.let { loginDirect.value = it }
+        intent.getStringExtra(EXTRA_SPACE)?.toLongOrNull()?.let { spaceDirect.value = it }
+        intent.getStringExtra(EXTRA_DYSPACE)?.trim()?.takeIf { it.isNotEmpty() }?.let { dySpaceDirect.value = it }
+        if (intent.getBooleanExtra(EXTRA_GATE_SELFTEST, false)) gateSelfTest()
+        if (intent.getBooleanExtra(EXTRA_REGRESS, false)) runSourceRegress(intent)
+        intent.getStringExtra(EXTRA_SEARCH)?.takeIf { it.isNotBlank() }?.let { q ->
+            YLog.i("debug", "onNewIntent 搜索: $q")
+            vmRef?.setQuery(q)
+            vmRef?.search()
+        }
         intent.getStringExtra(EXTRA_SHOT)?.let { path ->
             // 这台上模拟器的 GPU 合成抓不到帧，只能让 App 自己用 CPU 把界面画进 Bitmap
             window.decorView.postDelayed({ saveShot(path) }, 1200)
         }
+    }
+
+    /**
+     * 限速器自检：在真机上验证「同域名排队」和「412 后冷却」这两条逻辑，
+     * 不依赖任何外网，跑一次 1 秒左右。只在 `--ez yanting_gate_selftest true` 时触发。
+     */
+    private fun gateSelfTest() {
+        Thread {
+            val host = "selftest.yanchi.local"
+            val t0 = System.currentTimeMillis()
+            repeat(6) { com.yanchi.music.core.network.HostGate.await(host) }
+            val cost = System.currentTimeMillis() - t0
+            // 6 次、间隔 120ms，首尾至少 5 个间隔 → 期望 ≥600ms
+            YLog.i("rate", "自检 6 次排队耗时 ${cost}ms（期望 ≥600ms）")
+            com.yanchi.music.core.network.HostGate.note(host, 412)
+            val blocked = runCatching { com.yanchi.music.core.network.HostGate.await(host) }
+            YLog.i(
+                "rate",
+                if (blocked.isFailure) "自检 412 后请求被拦下：${blocked.exceptionOrNull()?.message}"
+                else "自检 失败：412 之后仍然放行"
+            )
+            YLog.i("rate", "自检 冷却态 cooling=${com.yanchi.music.core.network.HostGate.cooling(host)}")
+        }.start()
     }
 
     /** 软件渲染抓图：把 decorView 直接画到 Bitmap，绕过 GPU 合成，供测试报告取证 */
@@ -205,10 +312,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** B10：`--ez yanting_regress true` 触发一次全源解析回归（可选 `--es yanting_regress_query "jay"`） */
+    private fun runSourceRegress(intent: Intent) {
+        val q = intent.getStringExtra(EXTRA_REGRESS_QUERY)?.takeIf { it.isNotBlank() } ?: "jay"
+        val vm = vmRef
+        if (vm == null) {
+            YLog.w("regress", "ViewModel 还没就绪，跳过")
+            return
+        }
+        vm.runSourceRegress(q)
+    }
+
     companion object {
         const val EXTRA_SHOT = "yanting_shot_path"
+        const val EXTRA_REGRESS = "yanting_regress"
+        const val EXTRA_REGRESS_QUERY = "yanting_regress_query"
+        const val EXTRA_GATE_SELFTEST = "yanting_gate_selftest"
         /** 调试直达登录页：值填 sourceId，如 migu / netease */
         const val EXTRA_LOGIN = "yanting_login"
+        const val EXTRA_TAB = "yanting_tab"
+        const val EXTRA_SPACE = "yanting_space"
+        /** 调试直达：抖音作者主页（sec_uid） */
+        const val EXTRA_DYSPACE = "yanting_dyspace"
+        const val EXTRA_PANEL = "yanting_panel"
+        /** 调试直达搜索：`--es yanting_search "关键词"`（会顺便打开搜索页） */
+        const val EXTRA_SEARCH = "yanting_search"
     }
 
     private fun Intent.takeAudioUri(): android.net.Uri? =

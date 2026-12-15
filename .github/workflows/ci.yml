@@ -1,0 +1,40 @@
+name: 砚听 CI
+
+# 只跑不需要设备的检查：编译红线 + 各源接口字段断言。
+# 设备层（真机/模拟器跑回归）不在这条流水线里 —— 它要一台开机装着 App 的机器，
+# runner 上给不了；本地用 `tools/ci.sh --with-device` 跑。
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-regress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 装 Android SDK（只要 platform-tools + 编译用的 platform）
+        uses: android-actions/setup-android@v3
+
+      # 仓库里没有 gradle wrapper（本地一直用系统装的 gradle），所以用官方 action 提供 gradle
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: 编译红线（compileReleaseKotlin）
+        run: |
+          gradle :app:compileReleaseKotlin --no-daemon \
+            -x lint -x lintVitalRelease -x lintReportRelease
+
+      - name: 各源接口字段断言（宿主机层）
+        run: |
+          python3 -m pip install --quiet requests
+          bash tools/regress.sh --host-only

@@ -1,16 +1,16 @@
 package com.yanchi.music.data.source.htqyy
 
+import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import com.yanchi.music.data.source.SourceSpec
 
 /**
  * htqyy.com（musicdl 里的 HTQYYMusicClient）—— 好听音乐网。
@@ -21,36 +21,39 @@ import java.util.concurrent.ConcurrentHashMap
  *       实测拼出 http://s1.htqyy.com/play9/267/mp3/1，Content-Type audio/mpeg、支持 Range。
  * 无时长、无正式歌词，封面取播放页 imgUrl。
  */
-class HtqyySource : MusicSource {
+class HtqyySource : HttpSource() {
     override val id = "htqyy"
     override val displayName = "好听音乐"
+    override val spec = SourceSpec(
+        id = "htqyy",
+        displayName = "好听音乐",
+        group = SourceSpec.GROUP_AGGREGATE,
+        note = "好听音乐 源",
+        musicdlClient = "HTQYYMusicClient",
+        probeUrl = null,
+        login = false,
+    )
 
     private val base = "http://www.htqyy.com"
     private val coverCache = ConcurrentHashMap<String, String>()
 
-    private fun get(url: String, referer: String = "$base/"): String {
-        val req = Request.Builder().url(url)
-            .header("User-Agent", Http.UA)
-            .header("Referer", referer)
-            .header("Accept", "text/html,application/xhtml+xml")
-            .build()
-        Http.rawClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-            return resp.body?.string() ?: throw IOException("empty body")
-        }
-    }
+    private suspend fun get(url: String, referer: String = "$base/"): String = text(
+        url,
+        mapOf("User-Agent" to Http.UA, "Referer" to referer, "Accept" to "text/html,application/xhtml+xml"),
+        raw = true,
+    )
 
     override fun supportedQualities(): List<Quality> = listOf(Quality.STANDARD)
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val whole = searchOnce(keyword, size)
             // 站内是整串匹配：「周杰伦 晴天」一条都搜不到，「周杰伦」却有 10 条，所以空结果时退回首词
             if (whole.isEmpty() && keyword.contains(' ')) searchOnce(keyword.substringBefore(' '), size) else whole
         }
 
     private suspend fun searchOnce(keyword: String, size: Int): List<Song> =
-        withContext(Dispatchers.IO) {
+        io {
             val url = "$base/home/search".toHttpUrl().newBuilder()
                 .addQueryParameter("wd", keyword)
                 .build()
@@ -83,11 +86,11 @@ class HtqyySource : MusicSource {
         }
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        withContext(Dispatchers.IO) {
-            val html = runCatching { get("$base/play/${song.extra}") }.getOrNull() ?: return@withContext null
+        io {
+            val html = runCatching { get("$base/play/${song.extra}") }.getOrNull() ?: return@io null
             val fileHost = Regex("""fileHost\s*=\s*"([^"]*)"""").find(html)?.groupValues?.get(1)
             val mp3Path = Regex("""var\s+mp3\s*=\s*"([^"]*)"""").find(html)?.groupValues?.get(1)
-            if (fileHost.isNullOrBlank() || mp3Path.isNullOrBlank()) return@withContext null
+            if (fileHost.isNullOrBlank() || mp3Path.isNullOrBlank()) return@io null
             Regex("""imgUrl\s*=\s*"([^"]*)"""").find(html)?.groupValues?.get(1)
                 ?.takeIf { it.startsWith("http") }
                 ?.let { coverCache[song.id] = it }
