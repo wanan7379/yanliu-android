@@ -136,7 +136,10 @@ class VideoController(
                     return@io null
                 }
                 if (resign || douyinPlays[mv.id] == null) {
-                    val raw = runCatching { com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20) }.getOrNull()
+                    val raw = runCatching {
+                        // 重签路径要新直链，不吃 90 秒缓存
+                        com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20, force = true)
+                    }.getOrNull()
                     if (raw != null) {
                         val r = com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw)
                         r.playUrls.forEach { (k, v) -> douyinPlays[k] = v }

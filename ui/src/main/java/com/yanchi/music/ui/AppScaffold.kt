@@ -203,6 +203,22 @@ fun AppScaffold(
     var searchOpen by rememberSaveable { mutableStateOf(initialSearchOpen) }
     var overlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
 
+    /**
+     * 视频流「该不该出声」由整个页面的可见性裁决，而不是靠 `VideoScreen` 的 dispose 单点：
+     * 切 tab 时它确实会 dispose，但旧逻辑用 `isPlaying()` 判断，播放器卡在缓冲时是 false，
+     * 于是漏停、页面走了声音还留着（念澄 2026-12-15 真机日志：切到「我的」前 1 秒 isPlaying=true，
+     * 切走后没有任何暂停记录）。实例归属（owner）由 VideoEngine 管，这里只管可见性。
+     */
+    val feedVisible = tab == AppTab.Video && !searchOpen &&
+        state.artistDetail == null && state.playingMv == null
+    LaunchedEffect(feedVisible) {
+        if (feedVisible) {
+            com.yanchi.music.ui.video.FeedGate.back("视频页可见")
+        } else {
+            com.yanchi.music.ui.video.FeedGate.leave("视频页不可见（tab/搜索/歌手/全屏）")
+        }
+    }
+
     val loginScope = rememberCoroutineScope()
 
     /**

@@ -198,16 +198,50 @@ object HiddenWeb {
     /**
      * 抖音推荐流：页面里 fetch `aweme/v1/web/tab/feed/`，签名由页面自己的 webmssdk 算。
      * 返回原始 JSON（交给上层解析），null 表示没拿到（没登录 / 被风控）。
+     *
+     * 2026-12-15 真机日志暴露两个浪费：一次进视频流有 **8 个调用者**各要一份 feed
+     * （`[douyin] feed 拿到 3127533 字节` 打了 8 遍），而且从「Cookie 已写入」到「feed 拿到」
+     * 整整 19 秒。所以这里加 90 秒短缓存 + 排队后二次命中：一次现签只开一个 WebView 抓 3MB，
+     * 其余调用者直接复用。直链有时效，到期才值得重签（`force` 由「重试/重签」路径显式传）。
      */
-    suspend fun douyinFeedJson(count: Int = 20): String? {
+    suspend fun douyinFeedJson(count: Int = 20, force: Boolean = false): String? {
+        if (!force) freshFeed()?.let {
+            YLog.i("douyin", "feed 复用 ${(System.currentTimeMillis() - feedAt) / 1000}s 前的现签（不重抓）")
+            return it
+        }
         if (dyGate.isLocked) {
             dyWaiting++
             YLog.i("douyin", "已有现签在跑，这次排队等（第 ${dyWaiting} 个）")
         }
         return dyGate.withLock {
             dyWaiting = 0
-            douyinFeedJsonInner(count)
+            // 排队期间前一个调用者可能已经抓好，别再开第二个 WebView
+            if (!force) freshFeed()?.let {
+                YLog.i("douyin", "feed 排队结束，直接用前一次的现签")
+                return@withLock it
+            }
+            val t0 = System.currentTimeMillis()
+            val body = douyinFeedJsonInner(count)
+            if (body != null) {
+                feedBody = body
+                feedAt = System.currentTimeMillis()
+            }
+            YLog.i(
+                "douyin",
+                "现签结束：${body?.length ?: 0} 字节，耗时 ${System.currentTimeMillis() - t0}ms",
+            )
+            body
         }
+    }
+
+    /** 现签结果短缓存（90s）。只在主线程/协程里被读，字段不跨线程写就别加锁了 */
+    private const val FEED_TTL_MS = 90_000L
+    private var feedAt = 0L
+    private var feedBody: String? = null
+
+    private fun freshFeed(): String? {
+        val b = feedBody ?: return null
+        return if (System.currentTimeMillis() - feedAt < FEED_TTL_MS) b else null
     }
 
     private suspend fun douyinFeedJsonInner(count: Int = 20): String? = withContext(Dispatchers.Main) {

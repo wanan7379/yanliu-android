@@ -311,24 +311,14 @@ private fun VideoPagerList(
             curForSave.value?.let { onSavePos(it.id, PlaybackHub.position()) }
             onSavePage(pagerState.currentPage)
             // 离开视频页（切到别的 tab、退出这一页）：视频流不做后台播放。
-            // 只有 dispose 能保证执行 —— 切 tab 时 VideoScreen 直接从组合树里摘掉，
-            // active 变 false 的 LaunchedEffect 也一起没了，暂停只能在这里做。
-            if (PlaybackHub.isPlaying() && VideoEngine.ownerOf() == VideoEngine.OWNER_FEED) {
-                PlaybackHub.pause()
-                FeedLeave.paused = true
-                YLog.i("video", "离开视频页 -> 暂停（切 tab / 换页面）")
-            }
+            // 判定交给 FeedGate：缓冲中也算「活的」，否则漏停（真机日志踩过）。
+            com.yanchi.music.ui.video.FeedGate.leave("dispose（切 tab / 换页面）")
         }
     }
 
     // 从别的 tab 切回来时接着放：dispose 里暂停的，回到这一页补上
     LaunchedEffect(Unit) {
-        if (!FeedLeave.paused) return@LaunchedEffect
-        FeedLeave.paused = false
-        if (PlaybackHub.mediaItemCount() > 0 && VideoEngine.ownerOf() == VideoEngine.OWNER_FEED) {
-            PlaybackHub.play()
-            YLog.i("video", "回到视频页（切 tab 回来）-> 接着放")
-        }
+        com.yanchi.music.ui.video.FeedGate.back("切 tab 回来")
     }
 
     // 视频流不做后台播放：切到别的 App 一律停，回到前台且还在这条才接着放
@@ -351,11 +341,9 @@ private fun VideoPagerList(
         wasActive = active
         if (!active) {
             coveredByPlayer = playerOpenNow.value
-            if (PlaybackHub.isPlaying()) {
-                PlaybackHub.pause()
-                autoPaused = true
-                YLog.i("video", "不在视频页上（被播放页/别的页盖住），暂停")
-            }
+            // 用 FeedGate 判，别用 isPlaying()：卡在缓冲时 isPlaying 是 false，那样会漏停
+            autoPaused = true
+            com.yanchi.music.ui.video.FeedGate.leave("被播放页/覆盖层盖住")
             return@LaunchedEffect
         }
         val fromPlayer = coveredByPlayer
@@ -1209,15 +1197,4 @@ private fun VideoPagerList(
             )
         }
     }
-}
-
-/**
- * 视频流「被切走时暂停」的标记。
- *
- * 切 tab 时 VideoScreen 直接从组合树里摘掉，局部状态（autoPaused 那类）跟着没了；
- * 暂停只能在 onDispose 里做，回来时靠这个进程级小标记补一次 play。
- * 只记住「是切走导致停的」一种情况，用户自己按的暂停不算。
- */
-internal object FeedLeave {
-    @Volatile var paused: Boolean = false
 }

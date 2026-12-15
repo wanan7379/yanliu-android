@@ -164,7 +164,10 @@ object DouyinSocial {
                 ?.firstOrNull()?.jsonPrimitive?.contentOrNull
                 ?: o["video"]?.jsonObject?.get("origin_cover")?.jsonObject?.get("url_list")?.jsonArray
                     ?.firstOrNull()?.jsonPrimitive?.contentOrNull
-            val digg = o["statistics"]?.jsonObject?.get("digg_count")?.jsonPrimitive?.longOrNull ?: 0L
+            // 播放量只读 play_count。0.18.12 之前这里拿 digg_count 冒充播放量，
+            // 界面上「X 播放」其实是点赞数 —— 那是编数字，改成读不到就不显示。
+            val statJson = o["statistics"] as? JsonObject
+            val playCount = statJson?.get("play_count")?.jsonPrimitive?.longOrNull ?: 0L
             val play = ((o["video"]?.jsonObject?.get("play_addr_h264") as? JsonObject)?.get("url_list") as? JsonArray)
                 ?.firstOrNull()?.jsonPrimitive?.contentOrNull
                 ?: ((o["video"]?.jsonObject?.get("play_addr") as? JsonObject)?.get("url_list") as? JsonArray)
@@ -175,7 +178,7 @@ object DouyinSocial {
                 author = o["author"]?.jsonObject?.get("nickname")?.jsonPrimitive?.contentOrNull.orEmpty(),
                 coverUrl = cover,
                 durationMs = dur,
-                playCount = digg,
+                playCount = playCount,
                 sourceId = "douyin",
                 authorSecUid = secUid,
                 directUrl = play,

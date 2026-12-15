@@ -35,13 +35,37 @@ object DouyinFeed {
     private fun playCountOf(o: JsonObject): Long {
         val stat = ((o["statistics"] as? JsonObject)
             ?: (o["aweme_info"] as? JsonObject)?.get("statistics") as? JsonObject
-            ?: (o["stats"] as? JsonObject))
-            ?: return 0L
-        val keys = listOf("play_count", "video_play_count", "play_cnt")
+            ?: (o["video"] as? JsonObject)?.get("stats") as? JsonObject
+            ?: (o["stats"] as? JsonObject)
+            ?: return 0L)
+        val keys = listOf("play_count", "video_play_count", "play_cnt", "play_count_str")
         for (k in keys) {
-            stat[k]?.jsonPrimitive?.longOrNull?.let { if (it > 0) return it }
+            stat[k]?.let { v ->
+                // 抖音有的端把数字包成字符串（"1234" 或 "1.2w"），能直解的直解，带万字的不猜
+                val n = v.jsonPrimitive.let { p ->
+                    p.longOrNull ?: p.contentOrNull?.let { c ->
+                        c.toLongOrNull() ?: if (c.endsWith("w") || c.endsWith("W")) {
+                            c.dropLast(1).toDoubleOrNull()?.let { (it * 10_000).toLong() }
+                        } else null
+                    }
+                }
+                if (n != null && n > 0) return n
+            }
         }
         return 0L
+    }
+
+    /**
+     * 诊断一行：把「播放量到底读到了什么」原样记下来。
+     * 2026-12-15 真机日志连续两次都是「播放量 0/20」、而 `statistics` 里明明有 `play_count` 字段，
+     * 说明要么值是 0（web 端不给真播放量），要么类型/层级不是我们以为的那个。不猜，打原始值。
+     */
+    private fun statsProbe(o: JsonObject): String {
+        val stat = (o["statistics"] as? JsonObject)
+            ?: (o["aweme_info"] as? JsonObject)?.get("statistics") as? JsonObject
+        val direct = stat?.get("play_count")?.let { it.toString().take(24) } ?: "缺"
+        val vid = (o["video"] as? JsonObject)?.get("play_count")?.let { it.toString().take(16) } ?: "缺"
+        return "statistics.play_count=$direct / video.play_count=$vid"
     }
 
     fun parse(raw: String): Result {
@@ -80,15 +104,23 @@ object DouyinFeed {
         }
         // 播放量不是每条都稳定给：先看一眼这一批里 statistics 长什么样，
         // 免得又出现「永远是 0 播放」却没人知道是字段没了还是真没数据
+        val first = arr.mapNotNull { it as? JsonObject }.firstOrNull()
         val sample = arr.mapNotNull { it as? JsonObject }
             .firstOrNull { it["statistics"] is JsonObject }
             ?.let { (it["statistics"] as JsonObject).keys.joinToString(",") }
+        val got = items.count { it.playCount > 0 }
         YLog.i(
             "douyin",
-            "feed 解析出 ${items.size} 条（含直链 ${plays.size}），播放量 " +
-                items.count { it.playCount > 0 } + "/" + items.size +
+            "feed 解析出 ${items.size} 条（含直链 ${plays.size}），播放量 $got/" + items.size +
                 (if (sample != null) "；statistics 字段: $sample" else "；没有 statistics 字段"),
         )
+        if (items.isNotEmpty() && got == 0) {
+            YLog.w(
+                "douyin",
+                "这一批播放量全 0，原始值：" + (first?.let { statsProbe(it) } ?: "首条不是对象") +
+                    " —— 若确实是 0，就是 web feed 不给播放量，不是解析错",
+            )
+        }
         return Result(items, plays)
     }
 }
