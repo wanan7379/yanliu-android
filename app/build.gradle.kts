@@ -75,6 +75,12 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":model"))
+    implementation(project(":core"))
+    implementation(project(":data"))
+    implementation(project(":player"))
+    implementation(project(":ui"))
+
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
 

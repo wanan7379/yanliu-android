@@ -16,3 +16,8 @@ dependencyResolutionManagement {
 
 rootProject.name = "YanTing"
 include(":app")
+include(":model")
+include(":core")
+include(":data")
+include(":player")
+include(":ui")
