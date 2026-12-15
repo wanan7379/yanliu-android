@@ -48,6 +48,10 @@ class MainActivity : ComponentActivity() {
     private val spaceDirect = mutableStateOf<Long?>(null)
     /** 调试直达：抖音作者主页（`--es yanting_dyspace <sec_uid>`） */
     private val dySpaceDirect = mutableStateOf<String?>(null)
+    /** 调试直达：启动直接播某条 B 站视频（--es yanting_mv BV1xx…），弹幕取证用 */
+    private val mvDirect = mutableStateOf<String?>(null)
+    /** 配合 mvDirect 的起播位置（毫秒）：图片来源弹幕只集中在某几秒，得能直接坐到那里 */
+    private val mvStartMs = mutableStateOf(24_000L)
 
     private var shotTarget: String? = null
     private var debugTab: com.yanchi.music.ui.components.AppTab? = null
@@ -88,6 +92,8 @@ class MainActivity : ComponentActivity() {
         pendingSearch = intent?.getStringExtra(EXTRA_SEARCH)?.takeIf { it.isNotBlank() }
         intent?.getStringExtra(EXTRA_SPACE)?.toLongOrNull()?.let { spaceDirect.value = it }
         intent?.getStringExtra(EXTRA_DYSPACE)?.trim()?.takeIf { it.isNotEmpty() }?.let { dySpaceDirect.value = it }
+        intent?.getStringExtra(EXTRA_MV)?.trim()?.takeIf { it.startsWith("BV") }?.let { mvDirect.value = it }
+        intent?.getStringExtra(EXTRA_MV_START)?.toLongOrNull()?.takeIf { it >= 0 }?.let { mvStartMs.value = it }
         // 总线面板（B0）只能在视频域里看，所以顺手把 tab 切到 video
         if (intent?.getStringExtra(EXTRA_PANEL) == "bus") {
             com.yanchi.music.ui.screens.mv.BusPanelAutoOpen.request()
@@ -226,6 +232,9 @@ class MainActivity : ComponentActivity() {
                     initialLogin = loginDirect.value,
                     initialSpace = spaceDirect.value,
                     initialDouyinSpace = dySpaceDirect.value,
+                    initialMvBvid = mvDirect.value,
+                    initialMvStartMs = mvStartMs.value,
+                    onOpenMvByBvid = vm::openMvByBvid,
                     onLoadHot = vm::retryHotQueue,
                     onRotate = {
                         val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -247,6 +256,8 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_LOGIN)?.let { loginDirect.value = it }
         intent.getStringExtra(EXTRA_SPACE)?.toLongOrNull()?.let { spaceDirect.value = it }
         intent.getStringExtra(EXTRA_DYSPACE)?.trim()?.takeIf { it.isNotEmpty() }?.let { dySpaceDirect.value = it }
+        intent.getStringExtra(EXTRA_MV)?.trim()?.takeIf { it.startsWith("BV") }?.let { mvDirect.value = it }
+        intent.getStringExtra(EXTRA_MV_START)?.toLongOrNull()?.takeIf { it >= 0 }?.let { mvStartMs.value = it }
         if (intent.getBooleanExtra(EXTRA_GATE_SELFTEST, false)) gateSelfTest()
         if (intent.getBooleanExtra(EXTRA_REGRESS, false)) runSourceRegress(intent)
         intent.getStringExtra(EXTRA_SEARCH)?.takeIf { it.isNotBlank() }?.let { q ->
@@ -332,6 +343,8 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_LOGIN = "yanting_login"
         const val EXTRA_TAB = "yanting_tab"
         const val EXTRA_SPACE = "yanting_space"
+        const val EXTRA_MV = "yanting_mv"
+        const val EXTRA_MV_START = "yanting_mv_start"
         /** 调试直达：抖音作者主页（sec_uid） */
         const val EXTRA_DYSPACE = "yanting_dyspace"
         const val EXTRA_PANEL = "yanting_panel"

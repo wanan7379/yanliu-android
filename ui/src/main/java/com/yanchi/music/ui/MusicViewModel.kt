@@ -135,6 +135,41 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun openMv(mv: MvItem, resign: Boolean = false, startMs: Long = 0L, cid: Long? = null, page: Int = 1) =
         video.openMv(mv, resign, startMs, cid, page)
 
+    /**
+     * 调试直达：按 bvid 直接开 MV 播放页（`--es yanting_mv BV1xx…`）。
+     *
+     * 为什么需要：视频流是上下滑的推荐池，顺序和热门榜不一致，想验一条特定视频的弹幕/图片弹幕
+     * 得滑十几屏。先查 videoFeed 前几页（热门/推荐流本来就在池子里），查不到再走 `view` 直取元数据。
+     * 拿不到就如实打印失败，不编一条假条目出来。
+     */
+    fun openMvByBvid(bvid: String, atMs: Long = 24_000L) {
+        val want = bvid.trim()
+        if (!want.startsWith("BV")) return
+        viewModelScope.launch {
+            val src = biliSource()
+            if (src == null) {
+                com.yanchi.music.core.log.YLog.w("mv", "直达 $want 失败：B 站源没开")
+                return@launch
+            }
+            for (p in 0..2) {
+                val hit = runCatching { src.videoFeed(p) }.getOrNull()
+                    ?.firstOrNull { it.id == want }
+                if (hit != null) {
+                    com.yanchi.music.core.log.YLog.i("mv", "直达 $want：在 videoFeed($p) 命中 -> ${hit.title}")
+                    openMv(hit, startMs = atMs)
+                    return@launch
+                }
+            }
+            val meta = runCatching { src.mvMeta(want) }.getOrNull()
+            if (meta == null) {
+                com.yanchi.music.core.log.YLog.w("mv", "直达 $want 失败：videoFeed 没有、view 也没拿到元数据")
+                return@launch
+            }
+            com.yanchi.music.core.log.YLog.i("mv", "直达 $want：view 直取 -> ${meta.title}")
+            openMv(meta, startMs = atMs)
+        }
+    }
+
     fun requestVideoStream(mv: MvItem) = video.requestVideoStream(mv)
     fun nextMv(current: MvItem) = video.nextMv(current)
     fun loadVideoSocial(mv: MvItem, cid: Long) = video.loadVideoSocial(mv, cid)

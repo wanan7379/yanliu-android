@@ -190,6 +190,11 @@ fun AppScaffold(
     initialSpace: Long? = null,
     /** 调试直达：启动就把某个抖音作者主页推上来（`--es yanting_dyspace <sec_uid>`） */
     initialDouyinSpace: String? = null,
+    /** 调试直达：启动直接播某条 B 站视频（`--es yanting_mv BV1xx…`），给弹幕/图片弹幕取证用 */
+    initialMvBvid: String? = null,
+    /** 配合 `yanting_mv` 的起播位置（`--es yanting_mv_start 270000`），默认 24s */
+    initialMvStartMs: Long = 24_000L,
+    onOpenMvByBvid: (String, Long) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     // 启动落在「音乐」页（用户要求）：进来就能看播放台和热歌榜，发现页退回第二入口
@@ -239,6 +244,15 @@ fun AppScaffold(
     LaunchedEffect(initialDouyinSpace) {
         val sec = initialDouyinSpace?.trim().orEmpty()
         if (sec.isNotEmpty()) overlays = overlays + Overlay.AuthorSpace(0L, "", sec)
+    }
+    // 调试直达某条视频：同一个 bvid 只触发一次
+    var openedDirectMv by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(initialMvBvid, initialMvStartMs) {
+        val bv = initialMvBvid?.trim().orEmpty()
+        if (bv.isNotEmpty() && bv != openedDirectMv) {
+            openedDirectMv = bv
+            onOpenMvByBvid(bv, initialMvStartMs)
+        }
     }
     var sourcesVersion by remember { mutableIntStateOf(0) }
     var playlistVersion by remember { mutableIntStateOf(0) }
@@ -810,6 +824,7 @@ fun AppScaffold(
                     onPickPage = { p -> onOpenMvPage(mv, p.cid, p.page) },
                     // 退出播放页把看到哪儿交回视频流/历史，下次点它才有位置可接
                     onProgress = { ms -> onSaveVideoPos(mv.id, ms) },
+                    onNeedSocial = { onNeedVideoSocial(mv) },
                     social = com.yanchi.music.ui.screens.mv.MvSocialUi(
                         danmaku = state.mvDanmaku,
                         comments = state.mvComments,

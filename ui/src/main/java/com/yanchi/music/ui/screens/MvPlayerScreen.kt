@@ -158,8 +158,18 @@ fun MvPlayerScreen(
     onProgress: (Long) -> Unit = {},
     social: MvSocialUi = MvSocialUi(),
     socialActions: MvSocialActions = MvSocialActions(),
+    /**
+     * 进页面时补拉这条的弹幕/评论。
+     *
+     * 以前只有视频流页会调它 —— 从历史、搜索、`yanting_mv` 直达进来的 MV 页，
+     * 弹幕层一直是空的，日志里连一条 `弹幕 seg` 都不会有。这里补一个入口，空表才拉。
+     */
+    onNeedSocial: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    LaunchedEffect(mv.id) {
+        if (social.danmaku.isEmpty() && social.comments.isEmpty()) onNeedSocial()
+    }
     var player by remember(mv.id) { mutableStateOf<ExoPlayer?>(null) }
     var playWhenReady by remember(mv.id) { mutableStateOf(true) }
     var positionTick by remember(mv.id) { mutableIntStateOf(0) }

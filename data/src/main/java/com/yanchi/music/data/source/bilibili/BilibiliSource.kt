@@ -242,6 +242,44 @@ class BilibiliSource : HttpSource() {
     }
 
     /**
+     * 单条视频的元数据（调试直达 & 视频流的「按 bvid 定位」用）。
+     *
+     * `x/web-interface/view` 不带真 buvid 会回 HTML(412) —— 0.18.9 实测：只带自拼 `UUIDinfoc`
+     * 直接被风控页拦掉，`x/frontend/finger/spi` 拿到的 `b_3`/`b_4` 才 code=0。
+     * 所以这里必须走 [Buvid.finger]。拿不到就返回 null，由调用方如实报失败。
+     */
+    suspend fun mvMeta(bvid: String): MvItem? = io {
+        if (!bvid.startsWith("BV")) return@io null
+        val (b3, b4) = Buvid.finger(mapOf("User-Agent" to UA, "Referer" to "https://www.bilibili.com/"))
+            ?: return@io null
+        val headers = mapOf(
+            "User-Agent" to UA,
+            "Referer" to "https://www.bilibili.com/",
+            "Cookie" to AuthHeaders.cookie("https://www.bilibili.com", "buvid3=$b3; buvid4=$b4"),
+        )
+        Http.call("https://api.bilibili.com/x/web-interface/view?bvid=$bvid", headers, raw = true) { resp ->
+            if (!resp.isSuccessful) return@call null
+            val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(resp.body.string()).jsonObject }
+            if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@call null
+            val d = root["data"]?.jsonObject ?: return@call null
+            val owner = d["owner"] as? JsonObject
+            MvItem(
+                id = bvid,
+                aid = d["aid"]?.jsonPrimitive?.longOrNull ?: 0L,
+                cid = d["cid"]?.jsonPrimitive?.longOrNull ?: 0L,
+                title = cleanTitle(d["title"]?.jsonPrimitive?.contentOrNull.orEmpty()),
+                author = owner?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                authorFace = owner?.get("face")?.jsonPrimitive?.contentOrNull,
+                authorMid = owner?.get("mid")?.jsonPrimitive?.longOrNull ?: 0L,
+                coverUrl = d["pic"]?.jsonPrimitive?.contentOrNull,
+                durationMs = (d["duration"]?.jsonPrimitive?.longOrNull ?: 0L) * 1000,
+                playCount = ((d["stat"] as? JsonObject)?.get("view")?.jsonPrimitive?.longOrNull) ?: 0L,
+                sourceId = id,
+            )
+        }
+    }
+
+    /**
      * 视频流（发现页「视频」栏，上下滑那种）用的综合热门。
      *
      * 实测用的 `x/web-interface/popular?ps=&pn=`，返回 data.list（bvid/title/owner/pic/duration/stat.view），
