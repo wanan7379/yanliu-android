@@ -1,5 +1,6 @@
 package com.yanchi.music.data.source.decl
 
+import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.source.FailKind
@@ -53,6 +54,16 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             .mapValues { (_, v) -> generate(v) }
     }
 
+    /**
+     * 这个源现在有没有登录态。每次现查，不做缓存——
+     * 用户刚登录完，下一次搜索就该看到完整时长，不该等重启。
+     * [CookieStore] 自己有 5 分钟缓存，这里不会多打 prefs。
+     */
+    private fun loggedIn(): Boolean {
+        val host = cfg.loginCookieHost ?: return false
+        return !CookieStore.cookieFor(host).isNullOrBlank()
+    }
+
     // ---------------- 搜索 ----------------
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> = io {
@@ -99,6 +110,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
         fun value(key: String): String? {
             val rule = f[key] ?: return null
+            // 没登录就别取这个字段，退到写死值/兜底值
+            if (rule.requiresLogin && !loggedIn()) return rule.fixed ?: rule.default
             rule.fixed?.let { return it }
             val raw = rawOf(row, rule) ?: return rule.default
             return clean(raw, rule) ?: rule.default
@@ -112,10 +125,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             if (r.required && k != "id" && k != "title" && value(k) == null) return null
         }
 
-        val dur = f["duration"]?.let { r ->
-            r.fixed?.toLongOrNull()?.let { if (r.unit == "sec") it * 1000 else it }
-                ?: rawOf(row, r)?.let { clean(it, r) }?.let { toMillis(it, r.unit) }
-        } ?: 0L
+        val durRule = f["duration"]
+        val dur = durRule?.let { r -> value("duration")?.let { toMillis(it, r.unit) } } ?: 0L
 
         var cover = value("cover")
         if (cover != null && !cover.startsWith("http")) {
@@ -216,11 +227,19 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                     null
                 } ?: continue
 
-            val url = s.match?.let { pat ->
-                runCatching { Regex(pat, RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.getOrNull(1) }
-                    .getOrNull()
-            } ?: s.urlPath?.let { path ->
-                runCatching { JsonPath.text(AppJson.parseToJsonElement(body), path) }.getOrNull()
+            val url = when {
+                s.match.isNotEmpty() -> {
+                    // 多段就要每一段都命中：少一段拼出来的是残缺地址，宁可当失败
+                    val parts = s.match.map { pat ->
+                        runCatching { Regex(pat, RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.getOrNull(1) }
+                            .getOrNull()?.takeIf { it.isNotBlank() }
+                    }
+                    if (parts.any { it == null }) null else parts.joinToString(s.join)
+                }
+                s.urlPath != null -> runCatching {
+                    JsonPath.text(AppJson.parseToJsonElement(body), s.urlPath)
+                }.getOrNull()
+                else -> null
             }
 
             var finalUrl = url
@@ -232,6 +251,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 quality = tier.quality,
                 sizeBytes = 0L,
                 format = if (s.formatFromUrl) formatOf(finalUrl, tier.format) else tier.format,
+                // 播放时的头必须带上：htqyy 的 CDN 没 Referer 直接 403
+                headers = s.playHeaders.mapValues { (_, v) -> fill(v, base) },
             )
         }
         null

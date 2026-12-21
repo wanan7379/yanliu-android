@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "id": "htqyy",
+  "displayName": "好听音乐",
+  "group": "聚合",
+  "note": "好听音乐 源",
+  "musicdlClient": "HTQYYMusicClient",
+  "login": false,
+  "kinds": ["AUDIO"],
+  "qualities": ["STANDARD"],
+
+  "search": {
+    "url": "http://www.htqyy.com/home/search",
+    "method": "GET",
+    "params": {
+      "wd": "${keyword}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "http://www.htqyy.com/",
+      "Accept": "text/html,application/xhtml+xml"
+    },
+    "raw": true,
+    "limit": "${size}",
+    "regex": {
+      "items": "<li class=\"musicItem\">.*?</li>",
+      "dotall": true
+    },
+    "fields": {
+      "id": { "pattern": "sid=\"(\\d+)\"", "prefix": "htqyy:" },
+      "title": { "pattern": "class=\"title\"><a[^>]*?title=\"([^\"]*)\"" },
+      "artist": { "pattern": "class=\"artistName\"><a[^>]*>([^<]*)<" },
+      "album": { "pattern": "class=\"albumName\"><a[^>]*>([^<]*)<" },
+      "extra": { "pattern": "value=\"(\\d+)\"" }
+    }
+  },
+
+  "stream": {
+    "url": "http://www.htqyy.com/play/${extra}",
+    "method": "GET",
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "http://www.htqyy.com/",
+      "Accept": "text/html,application/xhtml+xml"
+    },
+    "raw": true,
+    "match": [
+      "fileHost\\s*=\\s*\"([^\"]*)\"",
+      "var\\s+mp3\\s*=\\s*\"([^\"]*)\""
+    ],
+    "join": "",
+    "playHeaders": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "http://www.htqyy.com/"
+    },
+    "quality": "STANDARD",
+    "format": "mp3"
+  }
+}

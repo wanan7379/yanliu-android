@@ -31,6 +31,8 @@ data class SourceConfig(
     val probeUrl: String?,
     val musicdlClient: String?,
     val login: Boolean,
+    /** 这个源的登录态落在哪个域名上；写了它，字段的 `requiresLogin` 才判得出来 */
+    val loginCookieHost: String?,
     val kinds: Set<MediaKind>,
     val qualities: List<Quality>,
     val vars: Map<String, String>,
@@ -85,6 +87,13 @@ data class FieldRule(
     val fixed: String? = null,
     /** 取不到时用的兜底值 */
     val default: String? = null,
+    /**
+     * 只在拿到登录态时才取这个字段，否则退到 `fixed` / `default`。
+     *
+     * iTunes 是第一个用它的：Search API 的 `trackTimeMillis` 一直是**完整时长**（青花瓷 245880ms），
+     * 但只有 30 秒试听可播，所以没登录时照实显示 30 秒，登录后才用完整时长。
+     */
+    val requiresLogin: Boolean = false,
 )
 
 data class SearchConfig(
@@ -125,7 +134,15 @@ data class StreamConfig(
     val headers: Map<String, String>,
     val raw: Boolean,
     val urlPath: String?,
-    val match: String?,
+    /**
+     * 从响应体里抓直链，写一个就是单段；写数组就是多段按顺序拼。
+     *
+     * htqyy 必须多段：播放页把地址拆成 `fileHost` 和 `mp3` 两半
+     * （`http://s1.htqyy.com/play9/` + `267/mp3/1`），少一段就是个 404。
+     */
+    val match: List<String>,
+    /** 多段 match 的拼接符，默认空串 */
+    val join: String,
     val direct: String?,
     val tiers: List<Tier>,
     /** 非 tiers 模式下给的固定音质/格式 */
@@ -137,6 +154,11 @@ data class StreamConfig(
     val probe: Boolean,
     /** 抓到的直链再做一次字符串替换（xmfwav 的 http→https 混用） */
     val replace: List<Pair<String, String>>,
+    /**
+     * 播放直链时要带的头，不写就用 [headers]。
+     * htqyy 的 CDN 不带 Referer 直接 403，带上就 206 audio/mpeg——实测过。
+     */
+    val playHeaders: Map<String, String>,
 )
 
 data class Tier(
@@ -178,6 +200,7 @@ object SourceConfigParser {
             probeUrl = o.str("probeUrl"),
             musicdlClient = o.str("musicdlClient"),
             login = o.str("login")?.toBooleanStrictOrNull() ?: false,
+            loginCookieHost = o.str("loginCookieHost")?.takeIf { it.isNotBlank() },
             kinds = o.strList("kinds")
                 .mapNotNull { runCatching { MediaKind.valueOf(it.uppercase()) }.getOrNull() }
                 .toSet()
@@ -223,7 +246,8 @@ object SourceConfigParser {
         headers = o.map("headers"),
         raw = o.str("raw")?.toBooleanStrictOrNull() ?: false,
         urlPath = o.str("urlPath"),
-        match = o.str("match"),
+        match = o.strOrList("match"),
+        join = o.str("join").orEmpty(),
         direct = o.str("direct"),
         tiers = o.arr("tiers")?.mapNotNull { el ->
             val t = el as? JsonObject ?: return@mapNotNull null
@@ -239,6 +263,7 @@ object SourceConfigParser {
         formatFromUrl = o.str("formatFromUrl")?.toBooleanStrictOrNull() ?: false,
         probe = o.str("probe")?.toBooleanStrictOrNull() ?: false,
         replace = o.pairs("replace"),
+        playHeaders = o.map("playHeaders").ifEmpty { o.map("headers") },
     )
 
     /** 字段既可写成字符串（= 路径），也可写成对象 */
@@ -262,10 +287,19 @@ object SourceConfigParser {
                     unit = v.str("unit"),
                     fixed = v.str("fixed"),
                     default = v.str("default"),
+                    requiresLogin = v.str("requiresLogin")?.toBooleanStrictOrNull() ?: false,
                 )
                 else -> null
             }
         }.toMap()
+
+    /** 既能写一个字符串，也能写字符串数组 */
+    private fun JsonObject.strOrList(k: String): List<String> =
+        when (val v = this[k]) {
+            is JsonPrimitive -> listOfNotNull(v.contentOrNull?.takeIf { it.isNotBlank() })
+            is JsonArray -> v.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { s -> s.isNotBlank() } }
+            else -> emptyList()
+        }
 
     private fun JsonObject.pairs(k: String): List<Pair<String, String>> =
         arr(k)?.mapNotNull { el ->

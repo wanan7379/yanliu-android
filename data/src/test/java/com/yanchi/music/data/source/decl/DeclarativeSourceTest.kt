@@ -121,4 +121,38 @@ class DeclarativeSourceTest {
             assertTrue("直链必须 https", st.url.startsWith("https://"))
         }
     }
+
+    @Test
+    fun htqyy_正则加多段拼接() = runBlocking {
+        val s = source("htqyy.json")
+        val songs = s.search("青花瓷", 0, 10)
+        dump("htqyy", songs)
+
+        assertTrue("好听音乐应搜到结果", songs.isNotEmpty())
+        songs.forEach {
+            assertTrue("id 要带 htqyy: 前缀：${it.id}", it.id.startsWith("htqyy:"))
+            assertTrue("title 不能为空", it.title.isNotBlank())
+            assertTrue("title 不该带标签：${it.title}", !it.title.contains('<'))
+            assertTrue("extra 应是纯 sid：${it.extra}", it.extra.all { c -> c.isDigit() })
+        }
+
+        val st = s.resolveStream(songs.first(), Quality.STANDARD)!!
+        println("   好听音乐直链 -> ${st.url}")
+        // 多段拼接的验收点：两段合起来才是完整地址
+        assertTrue("直链应是 fileHost + mp3 拼起来的：${st.url}", st.url.startsWith("http") && st.url.contains("/mp3/"))
+        assertTrue("播放必须带 Referer，否则 CDN 403", st.headers.containsKey("Referer"))
+    }
+
+    @Test
+    fun itunes_未登录只显示试听时长() = runBlocking {
+        val s = source("itunes.json")
+        val songs = s.search("青花瓷", 0, 3)
+        dump("itunes(未登录)", songs)
+
+        assertTrue("iTunes 应搜到结果", songs.isNotEmpty())
+        // 没有 music.apple.com 的 Cookie 时，requiresLogin 的字段要退回 fixed
+        songs.forEach {
+            assertEquals("未登录就照实显示 30 秒试听", 30_000L, it.durationMs)
+        }
+    }
 }

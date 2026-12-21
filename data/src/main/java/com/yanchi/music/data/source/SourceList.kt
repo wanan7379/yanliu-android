@@ -36,8 +36,7 @@ object SourceList {
         { com.yanchi.music.data.source.bilibili.BilibiliSource() },
         // 0.14.10：抖音只出视频推荐流（不能搜歌），注册进来是为了「内容源」有它自己的开关
         { com.yanchi.music.data.source.douyin.DouyinSource() },
-        // iTunes / 小蜜蜂 已改走 assets/sources/*.json（正则与直链都能表达），不再有手写实现
-        { com.yanchi.music.data.source.htqyy.HtqyySource() },
+        // iTunes / 小蜜蜂 / 好听音乐 已改走 assets/sources/*.json（正则、多段拼接、登录态字段都能表达）
         { com.yanchi.music.data.source.leedodo.LeedodoSource() },
         { com.yanchi.music.data.source.kkws.KkwsSource() },
         { com.yanchi.music.data.source.heishan.HeishanSource() },

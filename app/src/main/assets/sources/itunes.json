@@ -7,6 +7,7 @@
   "probeUrl": "https://itunes.apple.com",
   "musicdlClient": "ITunesMusicClient",
   "login": true,
+  "loginCookieHost": "https://music.apple.com",
   "kinds": ["AUDIO"],
   "qualities": ["STANDARD"],
 
@@ -28,7 +29,7 @@
       "artist": { "path": "artistName", "default": "未知歌手" },
       "album": "collectionName",
       "cover": { "path": "artworkUrl100", "replace": [["100x100", "600x600"]] },
-      "duration": { "fixed": "30", "unit": "sec" },
+      "duration": { "path": "trackTimeMillis", "unit": "ms", "requiresLogin": true, "fixed": "30000" },
       "extra": { "path": "previewUrl", "required": true }
     }
   },
