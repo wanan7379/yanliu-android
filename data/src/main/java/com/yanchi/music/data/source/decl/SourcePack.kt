@@ -63,6 +63,54 @@ object SourcePack {
     fun ensureDir(ctx: Context): File =
         File(ctx.filesDir, DIR).apply { if (!exists()) mkdirs() }
 
+    /** 导入结果：装到哪一份、叫什么、有没有盖掉同名源 */
+    data class Imported(val id: String, val displayName: String, val replaced: Boolean, val cfg: SourceConfig)
+
+    /**
+     * 从一段 JSON 文本导入一份外置配置。
+     *
+     * 顺序是「先解析 → 再落盘」，坏 JSON 不会在 `filesDir/sources/` 里留半份东西；
+     * 落盘名用 **id** 而不是原名，同一个源重复导入只会覆盖自己，不会攒出一堆副本。
+     * 解析里已经跑过 sign 自检，所以能落盘的基本就是能用的。
+     */
+    fun importText(ctx: Context, text: String): Result<Imported> = runCatching {
+        val cfg = SourceConfigParser.parse(text)
+        val dir = ensureDir(ctx)
+        val target = File(dir, "${cfg.id}.json")
+        val replaced = target.exists() || builtin(ctx, cfg.id) != null
+        // 先写临时文件再 rename：中途断电不会留下半截 JSON 把源弄坏
+        val tmp = File(dir, "${cfg.id}.json.tmp")
+        tmp.writeText(text)
+        if (!tmp.renameTo(target)) {
+            target.writeText(text)
+            tmp.delete()
+        }
+        YLog.i(LOG, "导入外置配置 ${cfg.id}（${cfg.displayName}）→ ${target.name}")
+        Imported(cfg.id, cfg.displayName, replaced, cfg)
+    }
+
+    /** 外置目录里现有的配置 id（用于「已导入」列表和移除） */
+    fun importedIds(ctx: Context): List<String> =
+        File(ctx.filesDir, DIR)
+            .listFiles { f -> f.isFile && f.name.endsWith(".json", ignoreCase = true) }
+            ?.map { it.name.removeSuffix(".json") }
+            ?.sorted()
+            .orEmpty()
+
+    /** 删掉外置那份。返回 true 表示真删了文件（调用方负责决定要不要回退到出厂版本） */
+    fun removeImported(ctx: Context, id: String): Boolean {
+        val f = File(File(ctx.filesDir, DIR), "$id.json")
+        val gone = f.exists() && f.delete()
+        if (gone) YLog.i(LOG, "移除外置配置 $id")
+        return gone
+    }
+
+    /** 出厂版本（assets 里那份），删掉外置后用它回退 */
+    fun builtin(ctx: Context, id: String): SourceConfig? = runCatching {
+        val name = assetNames(ctx).firstOrNull { it.removeSuffix(".json") == id } ?: return null
+        readAsset(ctx, name)
+    }.getOrNull()
+
     private fun assetNames(ctx: Context): List<String> =
         runCatching {
             ctx.assets.list(DIR)?.filter { it.endsWith(".json", ignoreCase = true) }.orEmpty()

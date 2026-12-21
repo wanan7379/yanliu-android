@@ -298,6 +298,7 @@ object SourceConfigParser {
             salt = o.str("salt").orEmpty(),
             saltFirst = o.str("saltFirst")?.toBooleanStrictOrNull() ?: false,
             strip = o.str("strip"),
+            charSort = o.str("charSort")?.toBooleanStrictOrNull() ?: false,
             upper = o.str("upper")?.toBooleanStrictOrNull() ?: false,
             add = o.map("add"),
             selfTest = st,

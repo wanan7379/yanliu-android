@@ -213,6 +213,31 @@ class DeclarativeSourceTest {
         assertTrue("原因要能看懂：${e?.message}", e!!.message!!.contains("自检不通过"))
     }
 
+    /**
+     * 波点：`checkRight` 只吃 GET，签名是「抽字母数字 → 按字符排序 → 前缀 kuwotest → md5」。
+     *
+     * 这条同时压住两件事：`charSort` 生效、空 `freeSign` 也能取流。
+     * 6 首里至少 1 首要有直链——全 null 说明接口又变了（不是配置问题）。
+     */
+    @Test
+    fun bodian_怪签名与取流() = runBlocking {
+        val s = source("bodian.json")
+        val songs = s.search("青花瓷", 0, 10)
+        dump("bodian", songs)
+        assertTrue("波点应搜到结果（0 条多半是签名/头写错了）", songs.isNotEmpty())
+
+        var hit = 0
+        for (song in songs.take(6)) {
+            val st = s.resolveStream(song, Quality.STANDARD)
+            println("   取流 ${song.id} -> ${st?.let { "${it.quality} ${it.format} ${it.url.take(58)}" } ?: "null"}")
+            if (st != null) {
+                assertTrue("直链必须 http 开头", st.url.startsWith("http"))
+                hit++
+            }
+        }
+        assertTrue("6 首里至少 1 首要拿得到直链（全 null = 接口变了）", hit >= 1)
+    }
+
     /** 千千的 `artist` 是数组：多歌手必须用 `、` 拼起来，不能只取第一个 */
     @Test
     fun qianqian_多歌手拼接() = runBlocking {

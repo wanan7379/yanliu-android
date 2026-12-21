@@ -28,6 +28,13 @@ data class SignSpec(
     val saltFirst: Boolean = false,
     /** 摘要前把原文里的非字母数字全部去掉：`"alnum"` */
     val strip: String? = null,
+    /**
+     * 摘要前把原文**按字符**排序（不是按参数名）。
+     *
+     * 波点就是这个怪规则：`query` 里所有字母数字抽出来排成一串，参数顺序反而无所谓。
+     * 只有它这么干，所以单独开一个开关，不去污染 `${paramsSorted}` 的语义。
+     */
+    val charSort: Boolean = false,
     val upper: Boolean = false,
     /** 签名前先补进参数表的项，值可以是模板（`${nowSec}` 之类） */
     val add: Map<String, String> = emptyMap(),
@@ -56,11 +63,18 @@ object Signs {
 
     /** 按 [spec] 算出签名值。[params] 是**已填好模板**的参数表，不含签名参数本身。 */
     fun digest(spec: SignSpec, params: Map<String, String>, path: String): String {
-        var input = spec.input
-            .replace(PARAMS, params.entries.joinToString("&") { "${it.key}=${it.value}" })
-            .replace(SORTED, params.entries.sortedBy { it.key }.joinToString("&") { "${it.key}=${it.value}" })
+        // strip / charSort 只作用在**参数串**上，不作用在模板的其余部分。
+        // 波点就是这规矩：参数抽成字母数字再排序，而路径原样拼在后面（它的斜杠不能被吃掉）。
+        fun prep(joined: String): String {
+            var s = joined
+            if (spec.strip == "alnum") s = s.filter { it.isLetterOrDigit() }
+            if (spec.charSort) s = s.toCharArray().sorted().joinToString("")
+            return s
+        }
+        val input = spec.input
+            .replace(PARAMS, prep(params.entries.joinToString("&") { "${it.key}=${it.value}" }))
+            .replace(SORTED, prep(params.entries.sortedBy { it.key }.joinToString("&") { "${it.key}=${it.value}" }))
             .replace(PATH, path)
-        if (spec.strip == "alnum") input = input.filter { it.isLetterOrDigit() }
         val raw = if (spec.saltFirst) spec.salt + input else input + spec.salt
         val hex = hash(spec.algo, raw)
         return if (spec.upper) hex.uppercase() else hex

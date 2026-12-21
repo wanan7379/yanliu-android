@@ -65,6 +65,7 @@ fi
 
 # 只删锁文件，不删缓存目录。
 # 上一版把 fileHashes / executionHistory 整个删掉，结果每次都要重新哈希整个工程，
+
 # R8 从 5 分钟涨到 10 分钟以上（00:08 那次就是这么被拖死的）。锁文件删掉没有副作用：
 # 前提是 daemon 已经杀干净，没人正握着它。
 LOCK_FILES=(
@@ -80,6 +81,15 @@ LOCK_FILES=(
   "$ROOT/.gradle/9.9.3/executionHistory/executionHistory.lock"
   "$ROOT/.gradle/buildOutputCleanup/buildOutputCleanup.lock"
   "$ROOT/.gradle/configuration-cache/configuration-cache.lock"
+  # 0.18.25 连着死三次都是这一类：进程被 OOM 打死后，锁文件里留着**死 PID**，
+  # 下次构建报 "Timeout waiting to lock fileContent / checksums / Build cache … Owner PID: <死的>"
+  "$HOME/.gradle/caches/9.9.3/fileContent/fileContent.lock"
+  "$HOME/.gradle/caches/9.9.3/checksums/checksums.lock"
+  "$HOME/.gradle/caches/modules-2/modules-2.lock"
+  "$HOME/.gradle/caches/build-cache-1/build-cache-1.lock"
+  "$ROOT/.gradle/9.9.3/checksums/checksums.lock"
+  "$ROOT/.gradle/9.9.3/dependencies-accessors/dependencies-accessors.lock"
+  "$ROOT/.gradle/9.9.3/kotlin-dsl-plugin-entries/kotlin-dsl-plugin-entries.lock"
 )
 
 cleaned=0
