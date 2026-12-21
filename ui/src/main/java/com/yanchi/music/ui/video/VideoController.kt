@@ -645,9 +645,18 @@ class VideoController(
             val next = if (bili == null) emptyList() else runCatching { bili.videoFeed(page, 20) }.getOrDefault(emptyList())
             val douyinOn = com.yanchi.music.core.source.SourceToggle.isEnabled("soda")
             val dyItems = if (douyinOn) {
-                val raw = runCatching { com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20) }.getOrNull()
-                if (raw == null) emptyList() else com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw).items
-                    .also { items -> com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw).playUrls.forEach { (k, v) -> douyinPlays[k] = v } }
+                // fresh = true：签名可以复用，内容不行。不带它拿回来的是 30 分钟前同一批 12 条，
+                // 去重后一条都进不来，界面上就是「滚到底也不加载下一页」。
+                val raw = runCatching {
+                    com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20, fresh = true)
+                }.getOrNull()
+                if (raw == null) {
+                    emptyList()
+                } else {
+                    val dy = com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw)
+                    dy.playUrls.forEach { (k, v) -> douyinPlays[k] = v }
+                    dy.items
+                }
             } else emptyList()
             val added = dedupVideo(next + dyItems).filter { item -> read().discoverVideo.none { it.id == item.id } }
             val total = read().discoverVideo.size + added.size
@@ -656,7 +665,10 @@ class VideoController(
                     discoverVideo = it.discoverVideo + added,
                     discoverVideoPage = page,
                     discoverLoading = false,
-                    discoverHasMore = next.isNotEmpty(),
+                    // 只要还有任意一个源能出，就算还有下一页。
+                    // 原来只判 B 站那一页 —— B 站关着时 next 恒空，hasMore 立刻变 false，
+                    // 抖音还能出也永远不再翻了（用户反馈的"滚到底不加载"就是这个）。
+                    discoverHasMore = next.isNotEmpty() || dyItems.isNotEmpty(),
                 )
             }
             YLog.i("discover", "视频流第 $page 页 +${added.size}，共 $total 条")

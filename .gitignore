@@ -16,3 +16,6 @@ keystore/
 
 keystore.properties
 keystore/
+
+# 各模块编译产物（原来只忽略了根目录与 app）
+build/

@@ -1,6 +1,10 @@
 package com.yanchi.music.data.source
 
+import android.content.Context
+import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.source.SourceCatalog
+import com.yanchi.music.data.source.decl.DeclarativeSource
+import com.yanchi.music.data.source.decl.SourcePack
 
 /**
  * 全部源在这里装配，顺序即优先级（网易云 > 酷我 > 咪咕 > QQMP3 …）。
@@ -53,8 +57,31 @@ object SourceList {
         { com.yanchi.music.data.source.lrts.LrtsSource() },
     )
 
-    fun registerAll() {
+    fun registerAll(ctx: Context? = null) {
         builders.forEach { SourceRegistry.register(it()) }
+
+        // 声明式源：同一个 id 覆盖掉上面注册的内置实现。
+        // 顺序是有意的——先内置、后覆盖。这样外置配置坏了/解析不了时，
+        // 注册表里躺着的是内置那份，等于什么都没发生，绝不会出现「源直接消失」。
+        if (ctx != null) {
+            runCatching { SourcePack.ensureDir(ctx) }
+                .onFailure { YLog.w("registry", "外置配置目录建不出来，只用内置配置：${it.message}") }
+            val configs = runCatching { SourcePack.load(ctx) }
+                .onFailure { YLog.w("registry", "声明式源装载失败，全部走内置：${it.message}") }
+                .getOrDefault(emptyList())
+
+            for (cfg in configs) {
+                runCatching { SourceRegistry.register(DeclarativeSource(cfg)) }
+                    .onFailure {
+                        YLog.w("registry", "声明式源 ${cfg.id} 装配失败，保留内置实现：${it.message}")
+                    }
+            }
+
+            // 把「哪些源现在是配置驱动的」写进日志：出问题第一眼看这行就知道该改 JSON 还是改 Kotlin
+            val decl = SourceRegistry.all().filterIsInstance<DeclarativeSource>().map { it.id }
+            YLog.i("registry", "声明式源生效 ${decl.size} 个：${if (decl.isEmpty()) "无" else decl.joinToString(",")}")
+        }
+
         // 本地源只解析本地曲目，不参与在线搜索，也不出现在「内容源」里
         SourceRegistry.register(com.yanchi.music.data.source.local.LocalSource())
     }

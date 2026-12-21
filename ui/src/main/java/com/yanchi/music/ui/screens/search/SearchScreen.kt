@@ -98,6 +98,8 @@ fun SearchScreen(
     /** 切到 MV 分类：只让 B 站视频这条线出结果 */
     /** 点一支 MV：盖一层视频页把它放出来 */
     onOpenMv: (MvItem) -> Unit = {},
+    /** 视频 / MV 结果滚到底续一页（以前没有，是个死列表） */
+    onLoadMoreMv: () -> Unit = {},
 ) {
     var tab by remember { mutableStateOf("综合") }
     // 热门搜索改吃真实热搜（B 站搜索广场），拉到之前先别装作有榜
@@ -205,7 +207,13 @@ fun SearchScreen(
 
             // 视频：和 MV 同一条 B 站搜索线，只是关键词不补 "MV" —— 出来的是普通视频
             tab == "视频" -> if (state.videoItems.isNotEmpty()) {
-                MvList(state.videoItems) { mv -> onOpenMv(mv) }
+                MvList(
+                    items = state.videoItems,
+                    sourceLabel = if (com.yanchi.music.core.source.SourceToggle.isEnabled("soda")) "B 站 · 抖音" else "B 站",
+                    hasMore = state.videoSearchHasMore,
+                    loadingMore = state.loadingMore,
+                    onLoadMore = onLoadMoreMv,
+                ) { mv -> onOpenMv(mv) }
             } else {
                 Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
                     Text(
@@ -224,7 +232,13 @@ fun SearchScreen(
 
             // MV：只走 B 站视频搜索，别的站拿不到可播地址
             tab == "MV" -> if (state.mvItems.isNotEmpty()) {
-                MvList(state.mvItems) { mv -> onOpenMv(mv) }
+                MvList(
+                    items = state.mvItems,
+                    sourceLabel = if (com.yanchi.music.core.source.SourceToggle.isEnabled("soda")) "B 站 · 抖音" else "B 站",
+                    hasMore = state.mvSearchHasMore,
+                    loadingMore = state.loadingMore,
+                    onLoadMore = onLoadMoreMv,
+                ) { mv -> onOpenMv(mv) }
             } else {
                 Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
                     Text(

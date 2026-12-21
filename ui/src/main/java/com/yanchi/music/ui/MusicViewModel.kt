@@ -204,6 +204,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     fun search() = searchCtl.search()
+
+    /** 视频 / MV 搜索结果翻页（以前这两个 tab 是死列表） */
+    fun loadMoreSearchMv() = searchCtl.loadMoreSearchMv()
     fun loadMore() = searchCtl.loadMore()
 
     // ==== 页面编排（发现页 / 专辑 / 音乐人 / 本地库）====

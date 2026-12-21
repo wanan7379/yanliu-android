@@ -168,6 +168,7 @@ class MainActivity : ComponentActivity() {
                     onSelectMode = vm::setSearchMode,
                     onLoadVideo = { vm.loadVideo(false) },
                     onLoadMoreVideo = { vm.loadMoreVideo() },
+                    onLoadMoreSearchMv = { vm.loadMoreSearchMv() },
                     onOpenMv = { vm.openMv(it) },
                     onOpenMvAt = { mv, ms -> vm.openMv(mv, startMs = ms) },
                     onOpenMvPage = { mv, cid, page -> vm.openMv(mv, cid = cid, page = page) },

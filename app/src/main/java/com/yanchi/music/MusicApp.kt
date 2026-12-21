@@ -15,6 +15,9 @@ import coil3.SingletonImageLoader
 class MusicApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
+        // 全局兜底要最早装：装晚了启动期的崩就捞不到
+        com.yanchi.music.core.log.CrashGuard.install(this)
+        com.yanchi.music.core.log.CrashGuard.reportLastCrash(this)
         CookieStore.init(this)
         SourceToggle.init(this)
         TokenStore.init(this)
@@ -27,7 +30,8 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
         com.yanchi.music.data.local.ProbeCache.init(this)
         SearchHistory.init(this)
         // 全部源只在这里装配一次；加源只改 data/source/SourceList
-        com.yanchi.music.data.source.SourceList.registerAll()
+        // 传 this 是为了装载 assets/sources 与 filesDir/sources 下的声明式配置
+        com.yanchi.music.data.source.SourceList.registerAll(this)
         // 夸克转存：目录记忆 + 启动清空上一次残留（没登录就直接跳过）
         com.yanchi.music.core.quark.QuarkStaging.init(this)
         com.yanchi.music.core.quark.QuarkStaging.clearOnLaunch()

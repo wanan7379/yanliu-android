@@ -84,20 +84,36 @@ internal fun MvStrip(items: List<MvItem>, onOpen: (MvItem) -> Unit) {
     }
 }
 
-/** MV 分类的竖排列表 */
+/**
+ * 视频 / MV 搜索结果列表。滚到接近底部就 [onLoadMore] 续一页 ——
+ * 以前这里是个死列表，B 站开着也翻不动，用户反馈的"滚到底不加载下一页"就是它。
+ */
 @Composable
 internal fun androidx.compose.foundation.layout.ColumnScope.MvList(
     items: List<MvItem>,
+    sourceLabel: String = "B 站",
+    hasMore: Boolean = false,
+    loadingMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
     onOpen: (MvItem) -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState, items.size, hasMore, loadingMore) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .collect { last ->
+                if (hasMore && !loadingMore && items.isNotEmpty() && last >= items.size - 3) onLoadMore()
+            }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "__mv_head") {
             Text(
-                text = "共 ${items.size} 条 · 来自 B 站",
+                text = "共 ${items.size} 条 · 来自 $sourceLabel" +
+                    if (loadingMore) " · 正在加载下一页…" else "",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),

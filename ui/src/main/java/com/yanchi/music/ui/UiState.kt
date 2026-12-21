@@ -120,6 +120,11 @@ data class UiState(
     val mvItems: List<MvItem> = emptyList(),
     /** 搜索页「视频」：和 MV 共用 MvItem，但不补 "MV" 后缀，搜的就是普通视频 */
     val videoItems: List<MvItem> = emptyList(),
+    /** 视频/MV 搜索的游标与「还有没有下一页」（搜索结果以前是死列表，翻不动） */
+    val videoSearchPage: Int = 0,
+    val videoSearchHasMore: Boolean = false,
+    val mvSearchPage: Int = 0,
+    val mvSearchHasMore: Boolean = false,
     /** 正在放的那支 MV；非空时 AppScaffold 会盖一层视频页 */
     val playingMv: MvItem? = null,
     val mvLoading: Boolean = false,

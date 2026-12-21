@@ -9,6 +9,7 @@ import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.SpaceUser
 import com.yanchi.music.data.model.VideoComment
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -37,7 +38,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object DouyinSocial {
 
-    private const val URL_TTL_MS = 20 * 60 * 1000L
+    /** 签名缓存：和应用侧签名池统一 30 分钟（[com.yanchi.music.core.bridge.HiddenWeb.DY_SIGN_TTL_MS]） */
+    private const val URL_TTL_MS = 30 * 60 * 1000L
 
     /**
      * 评论页不会自己弹评论：得点一下那个评论图标（宿主机实测页面有时 12~20s 才自己发，
@@ -58,12 +60,26 @@ object DouyinSocial {
             "||document.querySelector('.reply-expand');" +
             "if(b&&n<6){try{b.click()}catch(e){}}if(n>10)clearInterval(t);},1200);return 'arming'})()"
 
-    private class Signed(val url: String, val at: Long)
+    /** 一条签名 URL + 它的方法（feed 是 POST，其余 GET）+ 截取时间 */
+    private class Signed(val url: String, val method: String, val at: Long)
 
-    private val commentUrls = ConcurrentHashMap<String, Signed>()
+    /**
+     * 评论签名**全局一份**。
+     *
+     * 实测（2026-12-16）：comment/list 的 a_bogus 不绑 aweme_id、不绑 cursor/count、
+     * 甚至能拿去签 feed 的 POST —— 换成别的来源的 a_bogus 也 200，删掉 msToken 也 200。
+     * 所以不再按 awemeId 缓存（那会让「点 20 条视频评论」现签 20 次），改成一个变量。
+     */
+    @Volatile
+    private var commentSign: Signed? = null
+
     /** 回复列表的签名 URL 缓存（键 = awemeId:commentId） */
     private val replyUrls = ConcurrentHashMap<String, Signed>()
+
+    /** 投稿：键 = secUid:cursor（Aweme/post 绑整条 query，翻页必须重新截） */
     private val postUrls = ConcurrentHashMap<String, Signed>()
+
+    /** 主页资料：键 = secUid（a_bogus 与 sec_user_id 绑定，不能跨用户复用） */
     private val profileUrls = ConcurrentHashMap<String, Signed>()
 
     /** 抖音评论一条 = 一个 VideoComment；表情码交给 `DouyinEmotes` 查表 */
@@ -127,8 +143,21 @@ object DouyinSocial {
     }
 
     suspend fun profile(secUid: String): SpaceUser? {
-        val body = signed(profileUrls, secUid, "https://www.douyin.com/user/$secUid",
+        var body = signed(profileUrls, secUid, "https://www.douyin.com/user/$secUid",
             listOf("user/profile/other"))?.second ?: return null
+        // 实测（2026-12-16 单变量）：这条接口的 a_bogus 与 sec_user_id 绑定，对不上时服务端回
+        // **200 + 0 字节**（不是 4xx、也不是总错）。所以空响应不是「没数据」，是「签名不是这个人」，
+        // 必须重截一条 —— 之前把 0 字节当成功，主页就一直是空白。
+        if (body.length < 300) {
+            YLog.w("douyin", "主页签名与 sec_user_id 不匹配（${body.length} 字节），重截一条")
+            profileUrls.remove(secUid)
+            body = signed(profileUrls, secUid, "https://www.douyin.com/user/$secUid",
+                listOf("user/profile/other"))?.second ?: return null
+            if (body.length < 300) {
+                YLog.w("douyin", "主页重截后仍是 ${body.length} 字节，这条不放数据")
+                return null
+            }
+        }
         val root = runCatching { AppJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
         val u = root["user"]?.jsonObject ?: return null
         val name = u["nickname"]?.jsonPrimitive?.contentOrNull ?: return null
@@ -149,43 +178,107 @@ object DouyinSocial {
         )
     }
 
-    /** 用户投稿列表（`aweme/post`）：返回 (作品 JSON 里能直接用的几样, has_more) */
-    suspend fun posts(secUid: String): List<MvItem>? {
-        val body = signed(postUrls, secUid, "https://www.douyin.com/user/$secUid",
-            listOf("aweme/post"))?.second ?: return null
+    /** 一页投稿：条目 + 下一页游标 + 还有没有 */
+    data class DouyinPage(val items: List<MvItem>, val nextCursor: Long, val hasMore: Boolean)
+
+    /**
+     * 用户投稿（`aweme/post`）。这条接口的 a_bogus 绑整条 query，换 `max_cursor` 一个字就 403，
+     * 所以第 2 页起只能让作者页自己滚出来再截（见 `HiddenWeb.douyinCollectPosts`）。
+     * 第一页 URL 池里有就直接复放，没有才开页面；第二页不给开页面 —— 由这里显式调收集器，
+     * 免得一次翻页开两次窗。
+     */
+    suspend fun posts(secUid: String, cursor: Long = 0L): DouyinPage? {
+        var body = postPage(secUid, cursor)
+        if (body == null && cursor != 0L) {
+            val got = HiddenWeb.douyinCollectPosts(secUid) ?: 0
+            if (got > 0) body = postPage(secUid, cursor)
+        }
+        if (body == null) return null
         val root = runCatching { AppJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
         val arr = root["aweme_list"]?.jsonArray ?: return null
-        val out = arr.mapNotNull { el ->
-            val o = el.jsonObject
-            val id = o["aweme_id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            val desc = o["desc"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val dur = o["duration"]?.jsonPrimitive?.longOrNull ?: 0L
-            val cover = o["video"]?.jsonObject?.get("cover")?.jsonObject?.get("url_list")?.jsonArray
-                ?.firstOrNull()?.jsonPrimitive?.contentOrNull
-                ?: o["video"]?.jsonObject?.get("origin_cover")?.jsonObject?.get("url_list")?.jsonArray
-                    ?.firstOrNull()?.jsonPrimitive?.contentOrNull
-            // 播放量只读 play_count。0.18.12 之前这里拿 digg_count 冒充播放量，
-            // 界面上「X 播放」其实是点赞数 —— 那是编数字，改成读不到就不显示。
-            val statJson = o["statistics"] as? JsonObject
-            val playCount = statJson?.get("play_count")?.jsonPrimitive?.longOrNull ?: 0L
-            val play = ((o["video"]?.jsonObject?.get("play_addr_h264") as? JsonObject)?.get("url_list") as? JsonArray)
-                ?.firstOrNull()?.jsonPrimitive?.contentOrNull
-                ?: ((o["video"]?.jsonObject?.get("play_addr") as? JsonObject)?.get("url_list") as? JsonArray)
-                    ?.firstOrNull()?.jsonPrimitive?.contentOrNull
-            MvItem(
-                id = id,
-                title = desc.trim().ifBlank { "抖音视频" },
-                author = o["author"]?.jsonObject?.get("nickname")?.jsonPrimitive?.contentOrNull.orEmpty(),
-                coverUrl = cover,
-                durationMs = dur,
-                playCount = playCount,
-                sourceId = "douyin",
-                authorSecUid = secUid,
-                directUrl = play,
-            )
+        val out = arr.mapNotNull { mapAweme(it, secUid) }
+        // has_more 抖音回的是 1/0，也见过 true/false，两种都认
+        val hasMore = runCatching {
+            root["has_more"]?.jsonPrimitive?.let { if (it.isString) it.content == "1" else it.intOrNull == 1 }
+        }.getOrNull() ?: false
+        val next = root["max_cursor"]?.jsonPrimitive?.longOrNull ?: 0L
+        YLog.i("douyin", "投稿 $secUid(cursor=$cursor) -> ${out.size} 条，has_more=$hasMore next=$next")
+        return DouyinPage(out, next, hasMore)
+    }
+
+    /** 取某一页的响应体：先看池子，池子没有才走「首屏截一条」那条老路（只对 cursor=0 有效） */
+    private suspend fun postPage(secUid: String, cursor: Long): String? {
+        HiddenWeb.dySigned("post:$secUid:$cursor")?.let { s ->
+            replay(s.url, s.method)?.let { return it }
         }
-        YLog.i("douyin", "投稿 $secUid -> ${out.size} 条（has_more=${root["has_more"]?.jsonPrimitive?.intOrNull}）")
-        return out
+        if (cursor != 0L) return null
+        return signed(postUrls, "$secUid:0", "https://www.douyin.com/user/$secUid",
+            listOf("aweme/post"))?.second
+    }
+
+    /**
+     * 一条 aweme JSON → MvItem。投稿、搜索共用同一份字段口径，
+     * 免得两处各写一遍、以后一边改了另一边忘。
+     * 播放量只读 play_count：读不到就当 0，不拿 digg_count 冒充。
+     */
+    private fun mapAweme(el: JsonElement, fallbackSecUid: String?): MvItem? {
+        val o = el as? JsonObject ?: return null
+        val id = o["aweme_id"]?.jsonPrimitive?.contentOrNull ?: return null
+        val desc = o["desc"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val dur = o["duration"]?.jsonPrimitive?.longOrNull ?: 0L
+        val video = o["video"] as? JsonObject
+        val cover = video?.get("cover")?.jsonObject?.get("url_list")?.jsonArray
+            ?.firstOrNull()?.jsonPrimitive?.contentOrNull
+            ?: video?.get("origin_cover")?.jsonObject?.get("url_list")?.jsonArray
+                ?.firstOrNull()?.jsonPrimitive?.contentOrNull
+        val playCount = (o["statistics"] as? JsonObject)
+            ?.get("play_count")?.jsonPrimitive?.longOrNull ?: 0L
+        val play = (video?.get("play_addr_h264") as? JsonObject)?.get("url_list")?.jsonArray
+            ?.firstOrNull()?.jsonPrimitive?.contentOrNull
+            ?: (video?.get("play_addr") as? JsonObject)?.get("url_list")?.jsonArray
+                ?.firstOrNull()?.jsonPrimitive?.contentOrNull
+        val author = o["author"] as? JsonObject
+        return MvItem(
+            id = id,
+            title = desc.trim().ifBlank { "抖音视频" },
+            author = author?.get("nickname")?.jsonPrimitive?.contentOrNull.orEmpty(),
+            coverUrl = cover,
+            durationMs = dur,
+            playCount = playCount,
+            sourceId = "douyin",
+            authorSecUid = author?.get("sec_uid")?.jsonPrimitive?.contentOrNull
+                ?: fallbackSecUid.orEmpty(),
+            directUrl = play,
+        )
+    }
+
+    /**
+     * 抖音搜索（视频）。**签名不可复用**：搜索的 a_bogus 跟 keyword 绑死，换一个词就废，
+     * 所以只能开搜索页让页面自己搜（`HiddenWeb.douyinSearchJson`），读它自己的响应体再解析。
+     * 结构不认识就老老实实返回空 + 把开头一段打进日志，不猜字段。
+     */
+    suspend fun searchVideos(keyword: String, page: Int = 1, size: Int = 12): List<MvItem> {
+        val raw = HiddenWeb.douyinSearchJson(keyword, "video") ?: return emptyList()
+        val root = runCatching { AppJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+        if (root == null) {
+            YLog.w("douyin", "搜索「$keyword」响应不是 JSON：${raw.take(120)}")
+            return emptyList()
+        }
+        val data = root["data"] as? JsonArray
+        if (data == null) {
+            YLog.w(
+                "douyin",
+                "搜索「$keyword」结构不认识（没有 data 数组）：${raw.take(200)}",
+            )
+            return emptyList()
+        }
+        val out = data.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val info = (o["aweme_info"] as? JsonObject) ?: o
+            mapAweme(info, null)
+        }
+        YLog.i("douyin", "搜索「$keyword」-> ${out.size} 条（data ${data.size} 项）")
+        return out.take(size)
     }
 
     // ---- 内部 ----
@@ -200,15 +293,39 @@ object DouyinSocial {
         pageUrl: String,
         matches: List<String>,
         clickJs: String? = null,
-    ): Pair<String, String>? {
+    ): Triple<String, String, String>? {
         val hit = cache[key]
         if (hit != null && System.currentTimeMillis() - hit.at < URL_TTL_MS) {
-            replay(hit.url)?.let { return hit.url to it }
+            replay(hit.url, hit.method)?.let { return Triple(hit.url, it, hit.method) }
             cache.remove(key)
             YLog.i("douyin", "签名 URL 过期或失效，重新截一条（$key）")
         }
         val got = HiddenWeb.douyinSigned(pageUrl, matches, clickJs = clickJs, mobileUa = false) ?: return null
-        cache[key] = Signed(got.first, System.currentTimeMillis())
+        cache[key] = Signed(got.first, got.third, System.currentTimeMillis())
+        return got
+    }
+
+    /**
+     * 评论签名（全局一份）。命中就直接复放，不命中才开一次视频页截。
+     * 这一份同时被 feed 借用（[com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson] 走签名池）。
+     */
+    private suspend fun signedComment(awemeId: String): Triple<String, String, String>? {
+        val hit = commentSign
+        if (hit != null && System.currentTimeMillis() - hit.at < URL_TTL_MS) {
+            replay(hit.url, hit.method)?.let {
+                YLog.i("douyin", "评论复用全局签名（${(System.currentTimeMillis() - hit.at) / 1000}s 前截的，没开页面）")
+                return Triple(hit.url, it, hit.method)
+            }
+            commentSign = null
+            YLog.i("douyin", "评论全局签名失效，重新截一条")
+        }
+        val got = HiddenWeb.douyinSigned(
+            "https://www.douyin.com/video/$awemeId",
+            listOf("comment/list"),
+            clickJs = CLICK_COMMENT,
+            mobileUa = false,
+        ) ?: return null
+        commentSign = Signed(got.first, got.third, System.currentTimeMillis())
         return got
     }
 
@@ -217,22 +334,19 @@ object DouyinSocial {
      * （原样 cursor=0&count=5 与改成 cursor=5&count=20 都 status_code=0，后者首条正好是第 6 条）。
      */
     private suspend fun commentBody(awemeId: String, cursor: Long, count: Int): String? {
-        val (url, firstBody) = signed(
-            commentUrls, awemeId, "https://www.douyin.com/video/$awemeId", listOf("comment/list"),
-            clickJs = CLICK_COMMENT,
-        ) ?: return null
+        val (url, firstBody, method) = signedComment(awemeId) ?: return null
         if (cursor == 0L && count == 5) return firstBody
         val changed = url
             .replace(Regex("cursor=\\d+"), "cursor=$cursor")
             .replace(Regex("count=\\d+"), "count=$count")
         if (changed == url) return firstBody
-        val body = replay(changed) ?: return if (cursor == 0L) firstBody else null
+        val body = replay(changed, method) ?: return if (cursor == 0L) firstBody else null
         val code = runCatching {
             AppJson.parseToJsonElement(body).jsonObject["status_code"]?.jsonPrimitive?.intOrNull
         }.getOrNull() ?: -1
         if (code != 0) {
-            YLog.w("douyin", "评论复放 status_code=$code，签名 URL 作废")
-            commentUrls.remove(awemeId)
+            YLog.w("douyin", "评论复放 status_code=$code，全局签名作废")
+            commentSign = null
             return if (cursor == 0L) firstBody else null
         }
         return body
@@ -246,14 +360,14 @@ object DouyinSocial {
         val key = "$awemeId:$commentId"
         val hit = replyUrls[key]
         if (hit != null && System.currentTimeMillis() - hit.at < URL_TTL_MS) {
-            val body = replay(hit.url)
+            val body = replay(hit.url, hit.method)
             if (body != null && statusOf(body) == 0) return body
             replyUrls.remove(key)
             YLog.i("douyin", "回复签名 URL 过期或失效，重新取（$key）")
         }
         val derived = deriveReplyUrl(awemeId, commentId, cursor, count)
         if (derived != null) {
-            replyUrls[key] = Signed(derived, System.currentTimeMillis())
+            replyUrls[key] = Signed(derived, "GET", System.currentTimeMillis())
             return replay(derived)
         }
         val got = signed(
@@ -266,10 +380,7 @@ object DouyinSocial {
 
     /** 从 comment/list 的签名 URL 派生 reply URL；派生后先探一次，非 0 返回 null */
     private suspend fun deriveReplyUrl(awemeId: String, commentId: String, cursor: Long, count: Int): String? {
-        val (base, _) = signed(
-            commentUrls, awemeId, "https://www.douyin.com/video/$awemeId", listOf("comment/list"),
-            clickJs = CLICK_COMMENT,
-        ) ?: return null
+        val (base, _, _) = signedComment(awemeId) ?: return null
         if (!base.contains("comment/list")) return null
         var derived = base.replaceFirst("/comment/list/", "/comment/list/reply/")
         if (derived == base) return null
@@ -294,17 +405,9 @@ object DouyinSocial {
         AppJson.parseToJsonElement(body).jsonObject["status_code"]?.jsonPrimitive?.intOrNull
     }.getOrNull() ?: -1
 
-    private suspend fun replay(url: String): String? = runCatching {
-        Http.call(
-            url,
-            headers = mapOf(
-                "User-Agent" to Http.UA,
-                "Referer" to "https://www.douyin.com/",
-                "Accept" to "application/json, text/plain, */*",
-            ),
-            raw = true,
-        ) { resp -> if (resp.isSuccessful) resp.body.string() else null }
-    }.getOrNull()?.takeIf { it.length > 300 }
+    /** 原生复放：GET 原样、POST 补 form 头 + 空 body。短于 300 字节算失败，不把风控包当数据 */
+    private suspend fun replay(url: String, method: String = "GET"): String? =
+        HiddenWeb.dyReplay(url, method, ua = Http.UA)?.takeIf { it.length > 300 }
 
     private fun parseComments(root: JsonObject): List<VideoComment> {
         val arr = root["comments"] as? JsonArray ?: return emptyList()

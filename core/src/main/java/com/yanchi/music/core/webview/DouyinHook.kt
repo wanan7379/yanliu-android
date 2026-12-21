@@ -60,6 +60,54 @@ object DouyinHook {
         })()
     """.trimIndent()
 
+    /**
+     * 只截「搜索」响应的那一段，**独立于 feed 那份**：
+     * 用户改过 feed 脚本也不会把搜索弄坏，反过来也一样。
+     * 命中 `/aweme/v1/web/general/search` 与 `/aweme/v1/web/search/item`，响应体存进 `window.__yt_search`。
+     */
+    val SEARCH = """
+        (function(){
+          if (window.__yt_search_hooked) return 'already';
+          window.__yt_search_hooked = 1;
+          window.__yt_search = [];
+          var HIT = function(u){
+            var s = String(u || '');
+            return s.indexOf('/aweme/v1/web/general/search') >= 0
+                || s.indexOf('/aweme/v1/web/search/item') >= 0;
+          };
+          var push = function(t){ if (t && t.length > 200) window.__yt_search.push(t); };
+          try {
+            var of = window.fetch;
+            window.fetch = function(){
+              var p = of.apply(this, arguments);
+              try {
+                var u = (arguments[0] && arguments[0].url) || String(arguments[0] || '');
+                if (HIT(u)) {
+                  p.then(function(r){ if (r && r.clone) r.clone().text().then(push).catch(function(){}); }).catch(function(){});
+                }
+              } catch (e) {}
+              return p;
+            };
+          } catch (e) {}
+          try {
+            var ox = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
+            XMLHttpRequest.prototype.open = function(m, u){ this.__yt_u = u; return ox.apply(this, arguments); };
+            XMLHttpRequest.prototype.send = function(){
+              var x = this;
+              try {
+                if (HIT(x.__yt_u)) {
+                  x.addEventListener('load', function(){
+                    try { if (x.responseText) push(x.responseText); } catch (e) {}
+                  });
+                }
+              } catch (e) {}
+              return os.apply(this, arguments);
+            };
+          } catch (e) {}
+          return 'hooked';
+        })()
+    """.trimIndent()
+
     private fun sp(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
 

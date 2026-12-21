@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,7 +79,10 @@ fun AuthorSpaceScreen(
     var loading by remember(key) { mutableStateOf(true) }
     var error by remember(key) { mutableStateOf<String?>(null) }
     var page by remember(key) { mutableIntStateOf(0) }
-    var loadingMore by remember(mid) { mutableStateOf(false) }
+    // 抖音投稿翻页用的游标与「还有没有下一页」：游标只有抖音侧用得上
+    var dyNextCursor by remember(key) { mutableLongStateOf(0L) }
+    var dyHasMore by remember(key) { mutableStateOf(false) }
+    var loadingMore by remember(key) { mutableStateOf(false) }
     var reloadTick by remember(mid) { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
 
@@ -89,16 +93,21 @@ fun AuthorSpaceScreen(
             // 抖音：资料与投稿都要页面签名的 URL（见 DouyinSocial），两条各截一次
             val ds = com.yanchi.music.data.source.douyin.DouyinSocial
             val u = runCatching { ds.profile(dy) }.getOrNull()
-            val v = runCatching { ds.posts(dy) }.getOrNull().orEmpty()
+            val v = runCatching { ds.posts(dy) }.getOrNull()
             user = u
-            videos = v
+            videos = v?.items.orEmpty()
+            dyNextCursor = v?.nextCursor ?: 0L
+            dyHasMore = v?.hasMore ?: false
             page = 0
             loading = false
-            if (u == null && v.isEmpty()) {
-                error = "抖音主页没读到：签名 URL 没截到（WebView 没跑起来或风控）。已知限制：投稿只能拿第一页，翻页那条签名复放不通"
+            if (u == null && videos.isEmpty()) {
+                error = "抖音主页没读到：签名 URL 没截到（WebView 没跑起来或风控）"
                 YLog.w("space", "douyin sec_uid=$dy 资料与投稿都为空")
             } else if (u == null) {
-                error = "抖音资料没读到（投稿 ${v.size} 条已在下面）"
+                error = "抖音资料没读到（投稿 ${videos.size} 条已在下面）"
+            } else if (videos.isEmpty()) {
+                // 资料读到了、投稿是空：多说明一句到底是有 0 条作品，还是签名没截到
+                error = "抖音主页读到了，但投稿一条都没返回（可能确实 0 作品，也可能那条签名没截到，详见运行日志）"
             }
             return@LaunchedEffect
         }
@@ -117,19 +126,36 @@ fun AuthorSpaceScreen(
     // 滚到接近底部就续一页；接口失败不自动狂重试，只把 loadingMore 关掉
     LaunchedEffect(listState, page, videos.size) {
         if (videos.isEmpty() || loadingMore || loading) return@LaunchedEffect
-        // 抖音投稿翻页要另一条签名 URL（改 max_cursor 复放实测不通），先只给第一页
-        if (dy != null) return@LaunchedEffect
         val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
-        if (last >= listState.layoutInfo.totalItemsCount - 3) {
+        val nearBottom = last >= listState.layoutInfo.totalItemsCount - 3
+        if (dy != null) {
+            // 抖音：第 2 页起靠作者页自己滚出 max_cursor 那条请求（改 query 会 403），
+            // 所以这里会开一次页面；拿不到就停住，别空转
+            if (!dyHasMore || !nearBottom) return@LaunchedEffect
             loadingMore = true
-            val next = page + 1
-            val more = runCatching { src.spaceVideos(mid, next, 20) }.getOrNull().orEmpty()
-            if (more.isNotEmpty()) {
-                videos = videos + more
-                page = next
+            val ds = com.yanchi.music.data.source.douyin.DouyinSocial
+            val more = runCatching { ds.posts(dy, dyNextCursor) }.getOrNull()
+            if (more != null && more.items.isNotEmpty()) {
+                videos = videos + more.items
+                dyNextCursor = more.nextCursor
+                dyHasMore = more.hasMore
+                page = page + 1
+            } else {
+                dyHasMore = false
+                YLog.w("space", "投稿第 ${page + 2} 页没拿到（cursor=$dyNextCursor），停住")
             }
             loadingMore = false
+            return@LaunchedEffect
         }
+        if (!nearBottom) return@LaunchedEffect
+        loadingMore = true
+        val next = page + 1
+        val more = runCatching { src.spaceVideos(mid, next, 20) }.getOrNull().orEmpty()
+        if (more.isNotEmpty()) {
+            videos = videos + more
+            page = next
+        }
+        loadingMore = false
     }
 
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {

@@ -119,6 +119,7 @@ fun AppScaffold(
     videoStartPage: Int = 0,
     onSaveVideoPage: (Int) -> Unit = {},
     onLoadMoreVideo: () -> Unit = {},
+    onLoadMoreSearchMv: () -> Unit = {},
     /** 视频流按关键词拉 */
     /** 设置页保存视频流关键词 */
     onOpenMv: (com.yanchi.music.data.model.MvItem) -> Unit = {},
@@ -395,6 +396,7 @@ fun AppScaffold(
                         onPlayNext = onPlayNext,
                         onToggleFavorite = { onToggleFavorite(it) },
                         onLoadMore = onLoadMore,
+                        onLoadMoreMv = onLoadMoreSearchMv,
                         onSelectMode = onSelectMode,
                         onOpenArtist = onOpenArtist,
                         onOpenAlbum = onOpenAlbum,
