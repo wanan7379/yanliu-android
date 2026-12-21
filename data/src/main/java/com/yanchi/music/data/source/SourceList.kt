@@ -20,7 +20,8 @@ object SourceList {
 
     private val builders: List<() -> MusicSource> = listOf(
         { com.yanchi.music.data.source.netease.NeteaseSource() },
-        { com.yanchi.music.data.source.kuwo.KuwoSource() },
+        // 酷我已改走 assets/sources/kuwo.json（声明式），不再有手写实现。
+        // 它由下面 registerAll 的第二段从配置装配，所以不在这里占位。
         { com.yanchi.music.data.source.migu.MiguSource() },
         { com.yanchi.music.data.source.qianqian.QianqianSource() },
         { com.yanchi.music.data.source.bodian.BodianSource() },
@@ -35,7 +36,7 @@ object SourceList {
         { com.yanchi.music.data.source.bilibili.BilibiliSource() },
         // 0.14.10：抖音只出视频推荐流（不能搜歌），注册进来是为了「内容源」有它自己的开关
         { com.yanchi.music.data.source.douyin.DouyinSource() },
-        { com.yanchi.music.data.source.itunes.ITunesSource() },
+        // iTunes / 小蜜蜂 已改走 assets/sources/*.json（正则与直链都能表达），不再有手写实现
         { com.yanchi.music.data.source.htqyy.HtqyySource() },
         { com.yanchi.music.data.source.leedodo.LeedodoSource() },
         { com.yanchi.music.data.source.kkws.KkwsSource() },
@@ -49,7 +50,6 @@ object SourceList {
         { com.yanchi.music.data.source.yinyueku.YinyuekuSource() },
         { com.yanchi.music.data.source.qq.QQSource() },
         // 0.13.26：两个原来判「不可达 / 要解析器」的站，按实际结构接回来
-        { com.yanchi.music.data.source.xmfwav.XmfwavSource() },
         { com.yanchi.music.data.source.jbsou.JbsouSource() },
         // 0.13.27：蜻蜓 FM（免登录搜索 + 节目直链）
         { com.yanchi.music.data.source.qingting.QingtingSource() },

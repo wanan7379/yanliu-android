@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": "itunes",
+  "displayName": "iTunes",
+  "group": "其他",
+  "note": "海外站，免登录搜索 + 试听直链",
+  "probeUrl": "https://itunes.apple.com",
+  "musicdlClient": "ITunesMusicClient",
+  "login": true,
+  "kinds": ["AUDIO"],
+  "qualities": ["STANDARD"],
+
+  "search": {
+    "url": "https://itunes.apple.com/search",
+    "method": "GET",
+    "params": {
+      "term": "${keyword}",
+      "media": "music",
+      "entity": "song",
+      "limit": "${size}",
+      "offset": "${offset}"
+    },
+    "raw": true,
+    "listPath": "results",
+    "fields": {
+      "id": "trackId",
+      "title": "trackName",
+      "artist": { "path": "artistName", "default": "未知歌手" },
+      "album": "collectionName",
+      "cover": { "path": "artworkUrl100", "replace": [["100x100", "600x600"]] },
+      "duration": { "fixed": "30", "unit": "sec" },
+      "extra": { "path": "previewUrl", "required": true }
+    }
+  },
+
+  "stream": {
+    "direct": "${extra}",
+    "quality": "STANDARD",
+    "format": "30 秒试听"
+  }
+}

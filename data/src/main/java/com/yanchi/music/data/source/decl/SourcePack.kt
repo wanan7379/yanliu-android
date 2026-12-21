@@ -26,7 +26,12 @@ object SourcePack {
     fun load(ctx: Context): List<SourceConfig> {
         val merged = LinkedHashMap<String, SourceConfig>()
 
-        for (name in assetNames(ctx)) {
+        val assets = assetNames(ctx)
+        if (assets.isEmpty()) {
+            // 不是致命错误，但必须留痕：手写的实现已经删了，配置再读不到，这个源就凭空消失
+            YLog.w(LOG, "assets/$DIR 下一个 json 都没读到，声明式源将全部缺失")
+        }
+        for (name in assets) {
             runCatching { readAsset(ctx, name) }
                 .onSuccess { merged[it.id] = it }
                 .onFailure { YLog.w(LOG, "内置 $name 解析失败，跳过：${it.message}") }

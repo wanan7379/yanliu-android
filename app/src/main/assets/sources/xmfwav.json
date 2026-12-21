@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "id": "xmfwav",
+  "displayName": "小蜜蜂",
+  "group": "聚合",
+  "note": "小蜜蜂 源",
+  "musicdlClient": "XMFWAVMusicClient",
+  "login": false,
+  "kinds": ["AUDIO"],
+  "qualities": ["HIGH", "STANDARD"],
+
+  "search": {
+    "url": "https://www.xmfwav.com/src/${keyword}",
+    "method": "GET",
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "Referer": "https://www.xmfwav.com/",
+      "Accept": "text/html,application/xhtml+xml,*/*",
+      "Accept-Language": "zh-CN,zh;q=0.9"
+    },
+    "raw": true,
+    "limit": "${size}",
+    "regex": {
+      "items": "href=\"/song/(\\d+)\"\\s+class=\"srcsong-item\".*?<span class=\"srcsong-name\">(.+?)</span>.*?<span class=\"srcsinger-name\">(.+?)</span>",
+      "dotall": true,
+      "multiline": true
+    },
+    "fields": {
+      "id": { "group": 1 },
+      "title": { "group": 2, "stripTags": true },
+      "artist": { "group": 3, "stripTags": true },
+      "extra": { "group": 1, "prefix": "/song/" }
+    }
+  },
+
+  "stream": {
+    "url": "https://www.xmfwav.com${extra}",
+    "method": "GET",
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "Referer": "https://www.xmfwav.com/",
+      "Accept": "text/html,application/xhtml+xml,*/*",
+      "Accept-Language": "zh-CN,zh;q=0.9"
+    },
+    "raw": true,
+    "match": "url:\\s*'([^']+)'",
+    "replace": [["http://", "https://"]],
+    "quality": "HIGH",
+    "format": "mp3",
+    "formatFromUrl": true
+  }
+}

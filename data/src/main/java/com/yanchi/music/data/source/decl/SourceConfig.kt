@@ -12,16 +12,15 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 
 /**
- * 一个源的**声明式**描述：只写「URL 怎么拼、header 长什么样、字段藏在哪个路径」，
- * 不写一行 Kotlin。
+ * 一个源的**声明式**描述：只写「URL 怎么拼、header 长什么样、字段藏在哪」。
  *
- * 存在的理由只有一个：源失效九成是 URL 变了、参数名变了、JSON 字段挪了。
- * 这部分以前必须改 .kt、重编译、整包重发；现在改一个 JSON，重启就生效
- * （外置配置放在 `filesDir/sources/` 下，同 id 整份替换内置那份）。
+ * 支持三种取数方式，按源的实际形态挑，不要硬套：
+ * - **json**：结果在某个数组里（酷我、Audius、咪咕这类）
+ * - **regex**：整页一个正则 findAll，每个 match 用分组取字段（xmfwav、htqyy 这类老站点）
+ * - **dom**：jsoup 选择器（yinyuedao 这类规整的 HTML）
  *
- * **不试图覆盖全部源**。需要签名的（抖音 a_bogus、B 站 WBI、懒人听书现签）、
- * 要解析 HTML 的、要做多步跳转的，仍旧写 Kotlin —— 硬塞进来只会让配置变成一门
- * 谁都看不懂的 DSL。这里的边界就划在「一次请求 + 一次取字段」。
+ * 硬边界：需要签名/加密的（抖音 a_bogus、B 站 WBI、网易云 eapi、各家 md5 sign）、
+ * 要先换 token 再请求的、`extra` 里塞结构化载荷的（酷狗），一律继续写 Kotlin。
  */
 data class SourceConfig(
     val schema: Int,
@@ -34,7 +33,6 @@ data class SourceConfig(
     val login: Boolean,
     val kinds: Set<MediaKind>,
     val qualities: List<Quality>,
-    /** 配置里声明的变量生成方式，见 [DeclarativeSource] 的 vars 说明 */
     val vars: Map<String, String>,
     val search: SearchConfig,
     val stream: StreamConfig?,
@@ -52,38 +50,93 @@ data class SourceConfig(
 }
 
 /**
- * 搜索一个关键词。只支持「一次 HTTP + 从某个数组里按字段名取列」。
+ * 一个字段怎么取、怎么洗。写法有两种：
  *
- * @param listPath 结果数组的路径，如 `data.resultList`，支持 `a.b[0].c`
- * @param fields   语义字段 → 路径映射。路径可用 `|` 给多个候选，取第一个非空的。
- *                 认的键：id / title / artist / album / cover / duration / extra / paid
- * @param coverBase 封面是相对路径时拼在前面的域名
- * @param durationUnit 时长单位，`s`（默认，会 ×1000）或 `ms`
+ * ```json
+ * "title": "name|songName"                                  // 简写：只给路径
+ * "title": { "path": "name", "stripTags": true, "before": "&" }
+ * ```
+ *
+ * 取值顺序：先取原始串（JSON 路径 / 正则分组 / DOM 选择器），再按
+ * `pattern` → `stripTags` → `before` → `replace` → `trim` → `prefix` 依次加工。
  */
+data class FieldRule(
+    /** JSON 路径，多个候选用 | 分隔 */
+    val path: String? = null,
+    /** regex 模式下取第几个分组（1 起） */
+    val group: Int? = null,
+    /** dom 模式：在 item 元素内再选一层 */
+    val selector: String? = null,
+    /** dom 模式：取属性名；不给就取 text() */
+    val attr: String? = null,
+    /** 对取到的原始串再跑一次正则（regex 模式可不给 group，直接用 pattern 的分组） */
+    val pattern: String? = null,
+    val prefix: String = "",
+    val trim: Boolean = true,
+    val stripTags: Boolean = false,
+    /** 截断到某个分隔符之前，如 `&`（下歌吧把「歌名&歌手」塞在一个字段里） */
+    val before: String? = null,
+    val replace: List<Pair<String, String>> = emptyList(),
+    /** 这个字段为空就丢掉整条；id / title 恒为 true */
+    val required: Boolean = false,
+    /** duration 单位：`sec`（默认）/`ms`/`mmss` */
+    val unit: String? = null,
+    /** 不取值，直接写死。iTunes 只给 30 秒试听，时长就照实写 30000，不拿整曲时长骗进度条 */
+    val fixed: String? = null,
+    /** 取不到时用的兜底值 */
+    val default: String? = null,
+)
+
 data class SearchConfig(
     val url: String,
     val method: String,
     val params: Map<String, String>,
     val headers: Map<String, String>,
     val raw: Boolean,
-    val listPath: String,
-    val fields: Map<String, String>,
+    /** 结果条数上限，模板，通常写 `"${size}"` */
+    val limit: String?,
+    val fields: Map<String, FieldRule>,
     val coverBase: String?,
-    val durationUnit: String,
+
+    // ---- json 模式 ----
+    val listPath: String?,
+
+    // ---- regex 模式 ----
+    val regexItems: String?,
+    val regexDotall: Boolean,
+    val regexMultiLine: Boolean,
+
+    // ---- dom 模式 ----
+    val domItems: String?,
 )
 
 /**
- * 取可播放直链。`tiers` 是按音质从高到低排的降级链，每档可以带自己的参数（酷我的 br）。
- * 解析时按 [Quality.rank] 跳过比用户偏好更高的档位，和手写源里的 `when (preferred.rank)` 等价。
+ * 取可播放直链。三选一：
+ * - **direct**：不发请求，直接按模板拼（Audius 的 `/tracks/{id}/stream`）
+ * - **match**：请求后从响应体里正则抓 URL（xmfwav 的详情页 `url: '...'`）
+ * - **urlPath**：请求后从 JSON 里取路径（酷我、咪咕）
+ *
+ * `tiers` 非空时走多档降级，每档可以自带参数（咪咕的 `level=`、酷我的 `br=`）。
  */
 data class StreamConfig(
-    val url: String,
+    val url: String?,
     val method: String,
     val params: Map<String, String>,
     val headers: Map<String, String>,
     val raw: Boolean,
-    val urlPath: String,
+    val urlPath: String?,
+    val match: String?,
+    val direct: String?,
     val tiers: List<Tier>,
+    /** 非 tiers 模式下给的固定音质/格式 */
+    val quality: Quality,
+    val format: String,
+    /** format 跟着直链后缀走（.ogg/.flac/.mp3） */
+    val formatFromUrl: Boolean,
+    /** 先请求一次，非 2xx 就当不可用，避免把 404 交给播放器 */
+    val probe: Boolean,
+    /** 抓到的直链再做一次字符串替换（xmfwav 的 http→https 混用） */
+    val replace: List<Pair<String, String>>,
 )
 
 data class Tier(
@@ -107,6 +160,15 @@ object SourceConfigParser {
         require(id.all { it.isLetterOrDigit() || it == '_' || it == '-' }) { "id 只允许字母数字下划线：$id" }
         val name = o.str("displayName")?.trim().takeUnless { it.isNullOrEmpty() } ?: id
 
+        val search = o.obj("search") ?: error("缺 search 段")
+        // 判模式要看对象在不在，不能看 str()——regex / dom 是对象，str() 恒为 null
+        val mode = when {
+            search.obj("regex") != null -> "regex"
+            search.obj("dom") != null -> "dom"
+            search.str("listPath") != null -> "json"
+            else -> error("search 必须给 listPath / regex / dom 之一")
+        }
+
         return SourceConfig(
             schema = schema,
             id = id,
@@ -124,48 +186,94 @@ object SourceConfigParser {
                 .mapNotNull { runCatching { Quality.valueOf(it.uppercase()) }.getOrNull() }
                 .ifEmpty { Quality.fallbackChain },
             vars = o.map("vars"),
-            search = parseSearch(o.obj("search") ?: error("缺 search 段")),
+            search = parseSearch(search, mode),
             stream = o.obj("stream")?.let { parseStream(it) },
         )
     }
 
-    private fun parseSearch(o: JsonObject) = SearchConfig(
-        url = o.str("url")?.takeIf { it.isNotBlank() } ?: error("search.url 缺失"),
-        method = (o.str("method") ?: "GET").uppercase(),
-        params = o.map("params"),
-        headers = o.map("headers"),
-        raw = o.str("raw")?.toBooleanStrictOrNull() ?: false,
-        listPath = o.str("listPath")?.takeIf { it.isNotBlank() } ?: error("search.listPath 缺失"),
-        fields = o.map("fields").also {
-            require(it.containsKey("id")) { "search.fields 缺 id" }
-            require(it.containsKey("title")) { "search.fields 缺 title" }
-        },
-        coverBase = o.str("coverBase"),
-        durationUnit = (o.str("durationUnit") ?: "s").lowercase(),
-    )
+    private fun parseSearch(o: JsonObject, mode: String): SearchConfig {
+        val fields = parseFields(o.obj("fields") ?: error("search.fields 缺失"))
+        require(fields.containsKey("id")) { "search.fields 缺 id" }
+        require(fields.containsKey("title")) { "search.fields 缺 title" }
+
+        val regex = o.obj("regex")
+        val dom = o.obj("dom")
+
+        return SearchConfig(
+            url = o.str("url")?.takeIf { it.isNotBlank() } ?: error("search.url 缺失"),
+            method = (o.str("method") ?: "GET").uppercase(),
+            params = o.map("params"),
+            headers = o.map("headers"),
+            raw = o.str("raw")?.toBooleanStrictOrNull() ?: false,
+            limit = o.str("limit"),
+            fields = fields,
+            coverBase = o.str("coverBase"),
+            listPath = if (mode == "json") o.str("listPath") else null,
+            regexItems = regex?.str("items"),
+            regexDotall = regex?.str("dotall")?.toBooleanStrictOrNull() ?: true,
+            regexMultiLine = regex?.str("multiline")?.toBooleanStrictOrNull() ?: true,
+            domItems = dom?.str("items"),
+        )
+    }
 
     private fun parseStream(o: JsonObject) = StreamConfig(
-        url = o.str("url")?.takeIf { it.isNotBlank() } ?: error("stream.url 缺失"),
+        url = o.str("url")?.takeIf { it.isNotBlank() },
         method = (o.str("method") ?: "GET").uppercase(),
         params = o.map("params"),
         headers = o.map("headers"),
         raw = o.str("raw")?.toBooleanStrictOrNull() ?: false,
-        urlPath = o.str("urlPath")?.takeIf { it.isNotBlank() } ?: "data.url",
+        urlPath = o.str("urlPath"),
+        match = o.str("match"),
+        direct = o.str("direct"),
         tiers = o.arr("tiers")?.mapNotNull { el ->
             val t = el as? JsonObject ?: return@mapNotNull null
             val q = t.str("quality")
                 ?.let { runCatching { Quality.valueOf(it.uppercase()) }.getOrNull() }
                 ?: Quality.EXHIGH
-            Tier(
-                params = t.map("params"),
-                quality = q,
-                format = t.str("format") ?: "mp3",
-            )
-        }.orEmpty().ifEmpty {
-            // 没写 tiers 就当「一档、用户要什么给什么」，别让配置因为少写一段就整源失效
-            listOf(Tier(emptyMap(), Quality.EXHIGH, "mp3"))
-        },
+            Tier(t.map("params"), q, t.str("format") ?: "mp3")
+        }.orEmpty(),
+        quality = o.str("quality")
+            ?.let { runCatching { Quality.valueOf(it.uppercase()) }.getOrNull() }
+            ?: Quality.EXHIGH,
+        format = o.str("format") ?: "mp3",
+        formatFromUrl = o.str("formatFromUrl")?.toBooleanStrictOrNull() ?: false,
+        probe = o.str("probe")?.toBooleanStrictOrNull() ?: false,
+        replace = o.pairs("replace"),
     )
+
+    /** 字段既可写成字符串（= 路径），也可写成对象 */
+    private fun parseFields(o: JsonObject): Map<String, FieldRule> =
+        o.entries.mapNotNull { (key, v) ->
+            when (v) {
+                is JsonPrimitive -> v.contentOrNull?.let { key to FieldRule(path = it) }
+                is JsonObject -> key to FieldRule(
+                    path = v.str("path"),
+                    group = v.str("group")?.toIntOrNull(),
+                    selector = v.str("selector"),
+                    attr = v.str("attr"),
+                    pattern = v.str("pattern"),
+                    prefix = v.str("prefix").orEmpty(),
+                    trim = v.str("trim")?.toBooleanStrictOrNull() ?: true,
+                    stripTags = v.str("stripTags")?.toBooleanStrictOrNull() ?: false,
+                    before = v.str("before"),
+                    replace = v.pairs("replace"),
+                    // id / title 恒为必需，避免某个源漏写导致整条脏数据进列表
+                    required = v.str("required")?.toBooleanStrictOrNull() ?: (key == "id" || key == "title"),
+                    unit = v.str("unit"),
+                    fixed = v.str("fixed"),
+                    default = v.str("default"),
+                )
+                else -> null
+            }
+        }.toMap()
+
+    private fun JsonObject.pairs(k: String): List<Pair<String, String>> =
+        arr(k)?.mapNotNull { el ->
+            val a = el as? JsonArray ?: return@mapNotNull null
+            val from = (a.getOrNull(0) as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            val to = (a.getOrNull(1) as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            from to to
+        } ?: emptyList()
 }
 
 /** JSON 里的路径取值。不引第三方库，就这几行。 */

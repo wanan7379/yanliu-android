@@ -9,24 +9,31 @@ import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.HttpSource
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
 import java.security.MessageDigest
 import java.util.UUID
 import kotlin.random.Random
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
- * 用一份 [SourceConfig] 跑起来的通用源。它自己不知道酷我和咪咕有什么区别，
- * 只知道「拼 URL → 发请求 → 按路径取字段」。
+ * 用一份 [SourceConfig] 跑起来的通用源。它不知道酷我和 xmfwav 有什么区别，
+ * 只知道「取一页、切成一堆 row、按规则取值」。
+ *
+ * 三种 row 来源对应三种站点形态：
+ * - [Row.Json]  JSON 数组里的一个元素
+ * - [Row.Regex] 整页正则的一个 match（老站点基本都是这个）
+ * - [Row.Dom]   jsoup 选中的一个元素
  *
  * 三件事它必须自己扛，配置表达不了的：
- * 1) **变量**：`${page}` `${keyword}` `${br}` 这些占位符。声明在 `vars` 里的
- *    （`md5uuid` / `uuid` / `rand:1000-9999`）按需生成；`rand:` 每次请求重算，
- *    其余整个进程只生成一次（酷我的 devid 要跨请求一致）。
- * 2) **音质降级链**：按 [Quality.rank] 跳过比用户偏好更高的档，然后一档一档往下试。
- * 3) **失败分层**：仍走 [Fails]，和手写源落进同一套 UI 文案，不另开一套。
+ * 1) **变量**：`${page}` `${page1}` `${offset}` `${keyword}` `${songId}` `${extra}`，
+ *    外加 `vars` 里声明的 `md5uuid` / `uuid` / `rand:a-b`。
+ * 2) **音质降级链**：按 [Quality.rank] 跳过比偏好更高的档，再一档一档往下试。
+ * 3) **失败分层**：仍走 [Fails]，和手写源落进同一套 UI 文案。
  *
  * 变量缺失直接抛 [FailKind.Schema]——宁可让配置错误在日志里立刻现形，
- * 也不发一个 `${br}` 还在 URL 里的畸形请求，那样排查起来更费时间。
+ * 也不发一个 `${br}` 还留在 URL 里的畸形请求。
  */
 class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
@@ -37,70 +44,249 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     override fun supportedQualities(): List<Quality> = cfg.qualities
 
-    /**
-     * 歌词暂时不进配置：各家歌词接口一半是 LRC 一半是 JSON 数组，还要处理翻译/逐字，
-     * 硬塞进配置只会变成一堆条件分支。需要歌词的源仍旧写 Kotlin 覆盖它。
-     * 酷我本来就没接歌词，行为与手写版一致。
-     */
+    /** 歌词暂时不进配置：各家一半是 LRC 一半是 JSON 数组，还要处理翻译/逐字。需要歌词的源仍写 Kotlin。 */
     override suspend fun lyric(song: Song): String? = null
 
-    /** 稳定变量：整个进程只算一次（devid 这类要做会话标识的） */
     private val stable: Map<String, String> by lazy {
         cfg.vars
             .filterValues { !it.startsWith("rand:") }
             .mapValues { (_, v) -> generate(v) }
     }
 
+    // ---------------- 搜索 ----------------
+
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> = io {
         val s = cfg.search
         val ctx = vars() + mapOf(
             "keyword" to keyword,
             "page" to page.toString(),
+            "page1" to (page + 1).toString(),
+            "offset" to (page * size).toString(),
             "size" to size.toString(),
         )
+
         val body = call(s.url, s.method, s.params, s.headers, s.raw, ctx)
-        val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(body) }
-        val list = JsonPath.pick(root, s.listPath) as? JsonArray
-            ?: return@io emptyList()
-        list.mapNotNull { row -> mapSong(row, s, ctx) }
+
+        val rows: List<Row> = when {
+            s.listPath != null -> {
+                val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(body) }
+                val arr = JsonPath.pick(root, s.listPath) as? JsonArray ?: emptyList()
+                arr.map { Row.Json(it) }
+            }
+            s.regexItems != null -> regexRows(body, s)
+            s.domItems != null -> Jsoup.parse(body).select(s.domItems).map { Row.Dom(it) }
+            else -> emptyList()
+        }
+
+        val songs = rows.mapNotNull { mapSong(it, s) }
+
+        val limit = s.limit?.let { fill(it, ctx).toIntOrNull() }
+        if (limit != null && limit > 0) songs.take(limit) else songs
     }
+
+    private fun regexRows(body: String, s: SearchConfig): List<Row> {
+        val opts = buildSet {
+            if (s.regexDotall) add(RegexOption.DOT_MATCHES_ALL)
+            if (s.regexMultiLine) add(RegexOption.MULTILINE)
+        }
+        val re = runCatching { Regex(s.regexItems!!, opts) }
+            .getOrElse { throw Fails.schema("$id 的 regex.items 写错了：${it.message}") }
+        return re.findAll(body).map { Row.Regex(it) }.toList()
+    }
+
+    private fun mapSong(row: Row, s: SearchConfig): Song? {
+        val f = s.fields
+
+        fun value(key: String): String? {
+            val rule = f[key] ?: return null
+            rule.fixed?.let { return it }
+            val raw = rawOf(row, rule) ?: return rule.default
+            return clean(raw, rule) ?: rule.default
+        }
+
+        val rid = value("id") ?: return null
+        val title = value("title") ?: return null
+
+        // 其余声明了 required 的字段也必须拿得到
+        for ((k, r) in f) {
+            if (r.required && k != "id" && k != "title" && value(k) == null) return null
+        }
+
+        val dur = f["duration"]?.let { r ->
+            r.fixed?.toLongOrNull()?.let { if (r.unit == "sec") it * 1000 else it }
+                ?: rawOf(row, r)?.let { clean(it, r) }?.let { toMillis(it, r.unit) }
+        } ?: 0L
+
+        var cover = value("cover")
+        if (cover != null && !cover.startsWith("http")) {
+            cover = s.coverBase?.takeIf { it.isNotBlank() }
+                ?.let { it.trimEnd('/') + "/" + cover.trimStart('/') }
+        }
+
+        val paidRaw = value("paid")
+
+        return Song(
+            id = rid,
+            sourceId = id,
+            title = title,
+            artist = value("artist").orEmpty(),
+            album = value("album").orEmpty(),
+            coverUrl = cover,
+            durationMs = dur,
+            extra = value("extra").orEmpty(),
+            paid = paidRaw == "1" || paidRaw.equals("true", ignoreCase = true),
+        )
+    }
+
+    private fun rawOf(row: Row, r: FieldRule): String? = when (row) {
+        is Row.Json -> JsonPath.text(row.el, r.path)
+
+        is Row.Regex -> {
+            val g = r.group
+            if (g != null) row.m.groupValues.getOrNull(g) else row.m.value
+        }
+
+        is Row.Dom -> {
+            val scope = if (r.selector != null) row.el.selectFirst(r.selector) ?: return null else row.el
+            if (r.attr != null) scope.attr(r.attr) else scope.text()
+        }
+    }
+
+    /** 取到原始串之后的加工管道：pattern → stripTags → 实体 → before → replace → trim → prefix */
+    private fun clean(raw: String, r: FieldRule): String? {
+        var s = raw
+
+        r.pattern?.let { p ->
+            s = runCatching { Regex(p).find(s)?.groupValues?.getOrNull(1) }
+                .getOrNull() ?: return null
+        }
+        if (r.stripTags) s = s.replace(TAG, "")
+        if (s.contains('&')) s = s.replace(AMP, "&").replace(QUOT, "\"").replace(APOS, "'").replace(NBSP, " ")
+        r.before?.let { b -> s = s.substringBefore(b) }
+        r.replace.forEach { (from, to) -> s = s.replace(from, to) }
+        if (r.trim) s = s.trim()
+        if (s.isEmpty()) return null
+        return r.prefix + s
+    }
+
+    private fun toMillis(v: String, unit: String?): Long = when (unit ?: "sec") {
+        "ms" -> v.toLongOrNull() ?: 0L
+        "mmss" -> mmss(v)
+        else -> ((v.toDoubleOrNull() ?: 0.0) * 1000).toLong()
+    }
+
+    /** "03:45" / "1:02:06" / "225" → 毫秒 */
+    private fun mmss(v: String): Long {
+        val parts = v.trim().split(':')
+        if (parts.size < 2) return ((parts.firstOrNull()?.toDoubleOrNull() ?: 0.0) * 1000).toLong()
+        val h = if (parts.size >= 3) parts[0].toLongOrNull() ?: 0L else 0L
+        val m = (if (parts.size >= 3) parts[1] else parts[0]).toLongOrNull() ?: 0L
+        val sec = (if (parts.size >= 3) parts[2] else parts[1]).toDoubleOrNull() ?: 0.0
+        return (h * 3600 + m * 60) * 1000 + (sec * 1000).toLong()
+    }
+
+    // ---------------- 取流 ----------------
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? = io {
         val s = cfg.stream ?: return@io null
-        val base = vars() + mapOf(
-            "songId" to song.id,
-            "extra" to song.extra,
-        )
+        val base = vars() + mapOf("songId" to song.id, "extra" to song.extra)
 
-        for (tier in orderedTiers(s.tiers, preferred)) {
-            // tier 自己的参数可能引用 base 里的变量；合并后再去填 search.params 里的 ${br}
+        // 1) direct：不发请求，直接按模板拼（Audius 那种 /tracks/{id}/stream）
+        s.direct?.let { tpl ->
+            val url = fill(tpl, base)
+            return@io StreamInfo(
+                url = url,
+                quality = s.quality,
+                sizeBytes = 0L,
+                format = if (s.formatFromUrl) formatOf(url, s.format) else s.format,
+                headers = s.headers.mapValues { (_, v) -> fill(v, base) },
+            )
+        }
+
+        val tpl = s.url ?: throw Fails.schema("$id 的 stream 既没有 direct 也没有 url")
+
+        // 2) tiers / 单档：一档一档往下试
+        val tiers = s.tiers.ifEmpty { listOf(Tier(emptyMap(), s.quality, s.format)) }
+
+        for (tier in orderedTiers(tiers, preferred)) {
             val combined = base + tier.params.mapValues { (_, v) -> fill(v, base) }
-            val body = runCatching { call(s.url, s.method, s.params, s.headers, s.raw, combined) }
+            val body = runCatching { call(tpl, s.method, s.params, s.headers, s.raw, combined, probe = s.probe) }
                 .getOrElse { e ->
                     YLog.w(LOG, "$id 取流 ${tier.params} 失败，降一档：${e.message}")
                     null
                 } ?: continue
 
-            val url = runCatching {
-                val root = AppJson.parseToJsonElement(body)
-                JsonPath.text(root, s.urlPath)
-            }.getOrNull()
+            val url = s.match?.let { pat ->
+                runCatching { Regex(pat, RegexOption.DOT_MATCHES_ALL).find(body)?.groupValues?.getOrNull(1) }
+                    .getOrNull()
+            } ?: s.urlPath?.let { path ->
+                runCatching { JsonPath.text(AppJson.parseToJsonElement(body), path) }.getOrNull()
+            }
 
-            if (url.isNullOrBlank()) continue
+            var finalUrl = url
+            s.replace.forEach { (from, to) -> finalUrl = finalUrl?.replace(from, to) }
+            if (finalUrl.isNullOrBlank() || !finalUrl.startsWith("http")) continue
 
             return@io StreamInfo(
-                url = url,
+                url = finalUrl,
                 quality = tier.quality,
                 sizeBytes = 0L,
-                format = tier.format,
+                format = if (s.formatFromUrl) formatOf(finalUrl, tier.format) else tier.format,
             )
         }
         null
     }
 
-    // ---- 内部 ----
+    private fun formatOf(url: String, fallback: String): String = when {
+        url.contains(".flac") -> "flac"
+        url.contains(".ogg") -> "ogg"
+        url.contains(".m4a") -> "m4a"
+        else -> fallback
+    }
 
-    /** 每次请求的变量表：稳定变量 + 重新掷的随机数 */
+    /** 按 rank 过滤掉比偏好更高的档；配置顺序就是尝试顺序 */
+    private fun orderedTiers(tiers: List<Tier>, preferred: Quality): List<Tier> =
+        tiers.filter { it.quality.rank <= preferred.rank }.ifEmpty { tiers.takeLast(1) }
+
+    // ---------------- 请求 ----------------
+
+    private suspend fun call(
+        urlTpl: String,
+        method: String,
+        params: Map<String, String>,
+        headers: Map<String, String>,
+        raw: Boolean,
+        ctx: Map<String, String>,
+        probe: Boolean = false,
+    ): String {
+        val resp = callRaw(urlTpl, method, params, headers, raw, ctx)
+        if (!resp.ok) throw Fails.http(id, resp.code, resp.body)
+        if (resp.body.isBlank()) throw Fails.schema("$id 返回了空 body")
+        if (probe && resp.code !in 200..299) throw Fails.http(id, resp.code, resp.body)
+        return resp.body
+    }
+
+    private suspend fun callRaw(
+        urlTpl: String,
+        method: String,
+        params: Map<String, String>,
+        headers: Map<String, String>,
+        raw: Boolean,
+        ctx: Map<String, String>,
+    ): Resp {
+        val base = fill(urlTpl, ctx)
+        val builder = base.toHttpUrlOrNull()
+            ?: throw Fails.schema("$id 的 URL 拼不出来：$base")
+        val url = builder.newBuilder().apply {
+            params.forEach { (k, v) -> addQueryParameter(k, fill(v, ctx)) }
+        }.build().toString()
+
+        val hs = headers.mapValues { (_, v) -> fill(v, ctx) }
+        return fetch(url, hs, raw)
+    }
+
+    // ---------------- 变量 ----------------
+
     private fun vars(): Map<String, String> {
         val out = LinkedHashMap(stable)
         cfg.vars.forEach { (k, v) ->
@@ -121,61 +307,6 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         else -> spec
     }
 
-    private suspend fun call(
-        urlTpl: String,
-        method: String,
-        params: Map<String, String>,
-        headers: Map<String, String>,
-        raw: Boolean,
-        ctx: Map<String, String>,
-    ): String {
-        val base = fill(urlTpl, ctx)
-        val builder = base.toHttpUrlOrNull()
-            ?: throw Fails.schema("$id 的 URL 拼不出来：$base")
-        val url = builder.newBuilder().apply {
-            params.forEach { (k, v) -> addQueryParameter(k, fill(v, ctx)) }
-        }.build().toString()
-
-        val hs = headers.mapValues { (_, v) -> fill(v, ctx) }
-        return if (method == "POST") post(url, "", hs, raw = raw) else text(url, hs, raw)
-    }
-
-    private fun mapSong(row: kotlinx.serialization.json.JsonElement, s: SearchConfig, ctx: Map<String, String>): Song? {
-        val f = s.fields
-        val rid = JsonPath.text(row, f["id"]) ?: return null
-        val title = JsonPath.text(row, f["title"]) ?: return null
-
-        val dur = JsonPath.text(row, f["duration"])?.toDoubleOrNull()?.let {
-            if (s.durationUnit == "ms") it.toLong() else (it * 1000).toLong()
-        } ?: 0L
-
-        val rel = JsonPath.text(row, f["cover"])
-        val cover = if (rel != null && !rel.startsWith("http")) {
-            s.coverBase?.takeIf { it.isNotBlank() }
-                ?.let { it.trimEnd('/') + "/" + rel.trimStart('/') }
-        } else {
-            rel
-        }
-
-        val paidRaw = JsonPath.text(row, f["paid"])
-
-        return Song(
-            id = rid,
-            sourceId = id,
-            title = title,
-            artist = JsonPath.text(row, f["artist"]).orEmpty(),
-            album = JsonPath.text(row, f["album"]).orEmpty(),
-            coverUrl = cover,
-            durationMs = dur,
-            extra = JsonPath.text(row, f["extra"]).orEmpty(),
-            paid = paidRaw == "1" || paidRaw.equals("true", ignoreCase = true),
-        )
-    }
-
-    /** 按 rank 过滤掉比偏好更高的档；配置顺序就是尝试顺序 */
-    private fun orderedTiers(tiers: List<Tier>, preferred: Quality): List<Tier> =
-        tiers.filter { it.quality.rank <= preferred.rank }.ifEmpty { tiers.takeLast(1) }
-
     private fun fill(tpl: String, ctx: Map<String, String>): String =
         TPL.replace(tpl) { m ->
             ctx[m.groupValues[1]]
@@ -183,13 +314,25 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         }
 
     private fun md5(s: String): String =
-        MessageDigest.getInstance("MD5").digest(s.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+        MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /** 一行候选数据。三种站点形态收敛到这一层，上面的取值逻辑就不用各写一遍。 */
+    private sealed interface Row {
+        class Json(val el: JsonElement) : Row
+        class Regex(val m: MatchResult) : Row
+        class Dom(val el: Element) : Row
+    }
 
     private companion object {
         const val LOG = "decl"
 
         /** 只认 `${name}`；不认裸 `$name`，免得和 URL 里真实的 $ 打架 */
         val TPL = Regex("""\$\{(\w+)\}""")
+
+        val TAG = Regex("<[^>]+>")
+        const val AMP = "&amp;"
+        const val QUOT = "&quot;"
+        const val APOS = "&#39;"
+        const val NBSP = "&nbsp;"
     }
 }
