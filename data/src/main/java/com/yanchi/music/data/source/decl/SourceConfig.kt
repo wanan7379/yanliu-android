@@ -31,8 +31,6 @@ data class SourceConfig(
     val probeUrl: String?,
     val musicdlClient: String?,
     val login: Boolean,
-    /** 这个源的登录态落在哪个域名上；写了它，字段的 `requiresLogin` 才判得出来 */
-    val loginCookieHost: String?,
     val kinds: Set<MediaKind>,
     val qualities: List<Quality>,
     val vars: Map<String, String>,
@@ -87,13 +85,6 @@ data class FieldRule(
     val fixed: String? = null,
     /** 取不到时用的兜底值 */
     val default: String? = null,
-    /**
-     * 只在拿到登录态时才取这个字段，否则退到 `fixed` / `default`。
-     *
-     * iTunes 是第一个用它的：Search API 的 `trackTimeMillis` 一直是**完整时长**（青花瓷 245880ms），
-     * 但只有 30 秒试听可播，所以没登录时照实显示 30 秒，登录后才用完整时长。
-     */
-    val requiresLogin: Boolean = false,
 )
 
 data class SearchConfig(
@@ -200,7 +191,6 @@ object SourceConfigParser {
             probeUrl = o.str("probeUrl"),
             musicdlClient = o.str("musicdlClient"),
             login = o.str("login")?.toBooleanStrictOrNull() ?: false,
-            loginCookieHost = o.str("loginCookieHost")?.takeIf { it.isNotBlank() },
             kinds = o.strList("kinds")
                 .mapNotNull { runCatching { MediaKind.valueOf(it.uppercase()) }.getOrNull() }
                 .toSet()
@@ -287,7 +277,6 @@ object SourceConfigParser {
                     unit = v.str("unit"),
                     fixed = v.str("fixed"),
                     default = v.str("default"),
-                    requiresLogin = v.str("requiresLogin")?.toBooleanStrictOrNull() ?: false,
                 )
                 else -> null
             }

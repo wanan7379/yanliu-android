@@ -293,20 +293,6 @@ object LoginSpecs {
                 "源码里 ret=50 就是「未登录」——付费/会员音频必须带账号 Cookie 才给",
             optional = true,
         ),
-        LoginSpec(
-            sourceId = "itunes",
-            displayName = "iTunes",
-            // Apple Music 网页登录后 Cookie 里带 media-user-token（Music 用户令牌）。
-            // 但要用它取正式曲目，还得配一个 Apple 签名的 developer JWT —— 那个只能由
-            // Apple Developer 私钥签发，App 内造不出来。所以这里先把令牌落地，取流仍只有试听。
-            loginUrl = "https://music.apple.com/cn/login",
-            cookieHost = "https://music.apple.com",
-            requiredKeys = listOf("media-user-token"),
-            note = "Apple Music 网页登录，取 media-user-token。完整曲目还缺 Apple 签名的 developer token，" +
-                "所以登录后仍以试听为主；令牌先存着，将来有条件再接",
-            scaleToFit = true,
-            optional = true,
-        ),
     )
 
     fun byId(id: String): LoginSpec? = all.firstOrNull { it.sourceId == id }
@@ -317,6 +303,12 @@ object LoginSpecs {
      * 不用一句「免登录」把「站里真没账号」和「站点打不开」混成一回事。
      */
     private val noLoginNotes = mapOf(
+        // 2026-12-21 实测：Search API 的 trackTimeMillis 一直是完整时长（青花瓷 245880ms），
+        // 但 previewUrl 下回来的文件 ffprobe 只有 30.024s —— 元数据是全长、音频永远是 30 秒试听。
+        // 想拿完整曲目要走 amp-api，它无 developer token 直接 401，而 token 只能由 Apple
+        // Developer 私钥签发；即便签了，音频也是 FairPlay 加密的 skd:// 流，第三方解不开。
+        // 所以这里不给登录入口：登录换不来一秒音频，只会把进度条改成 3:21 然后 30 秒停。
+        "itunes" to "免登录 · 只有 30 秒试听，Apple 完整曲目需 developer JWT + FairPlay，第三方取不到",
         "buguyy" to "免登录 · 纯下载站，站内无账号",
         "fivesong_quark" to "免登录 · 5song 站，无账号体系",
         "kkws" to "免登录 · 开开无损，纯下载站，无账号",

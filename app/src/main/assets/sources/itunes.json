@@ -3,11 +3,10 @@
   "id": "itunes",
   "displayName": "iTunes",
   "group": "其他",
-  "note": "海外站，免登录搜索 + 试听直链",
+  "note": "海外站，免登录搜索，只有 30 秒试听",
   "probeUrl": "https://itunes.apple.com",
   "musicdlClient": "ITunesMusicClient",
-  "login": true,
-  "loginCookieHost": "https://music.apple.com",
+  "login": false,
   "kinds": ["AUDIO"],
   "qualities": ["STANDARD"],
 
@@ -29,7 +28,7 @@
       "artist": { "path": "artistName", "default": "未知歌手" },
       "album": "collectionName",
       "cover": { "path": "artworkUrl100", "replace": [["100x100", "600x600"]] },
-      "duration": { "path": "trackTimeMillis", "unit": "ms", "requiresLogin": true, "fixed": "30000" },
+      "duration": { "fixed": "30000", "unit": "ms" },
       "extra": { "path": "previewUrl", "required": true }
     }
   },

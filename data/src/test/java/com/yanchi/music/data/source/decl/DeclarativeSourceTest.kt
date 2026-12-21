@@ -143,16 +143,25 @@ class DeclarativeSourceTest {
         assertTrue("播放必须带 Referer，否则 CDN 403", st.headers.containsKey("Referer"))
     }
 
+    /**
+     * iTunes 的时长必须恒为 30 秒。
+     *
+     * 2026-12-21 实测：`trackTimeMillis` 是完整时长（青花瓷 245880ms / 粤语版 201301ms），
+     * 但 `previewUrl` 下回来的文件 ffprobe 只有 30.024s。元数据和音频对不上，
+     * 所以时长写死 30 秒 —— 进度条跟能播的声音一致，不骗人。
+     */
     @Test
-    fun itunes_未登录只显示试听时长() = runBlocking {
+    fun itunes_时长恒为试听长度() = runBlocking {
         val s = source("itunes.json")
         val songs = s.search("青花瓷", 0, 3)
-        dump("itunes(未登录)", songs)
+        dump("itunes", songs)
 
         assertTrue("iTunes 应搜到结果", songs.isNotEmpty())
-        // 没有 music.apple.com 的 Cookie 时，requiresLogin 的字段要退回 fixed
         songs.forEach {
-            assertEquals("未登录就照实显示 30 秒试听", 30_000L, it.durationMs)
+            assertEquals("时长必须是 30 秒试听，不能拿 trackTimeMillis 的全长", 30_000L, it.durationMs)
         }
+        val st = s.resolveStream(songs.first(), Quality.STANDARD)!!
+        assertTrue("直链应是 mzstatic 的试用片段：${st.url}", st.url.contains("Preview") || st.url.contains("mzstatic"))
+        println("   iTunes 直链 -> ${st.url.take(80)}… format=${st.format}")
     }
 }

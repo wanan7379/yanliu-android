@@ -1,6 +1,5 @@
 package com.yanchi.music.data.source.decl
 
-import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.source.FailKind
@@ -54,16 +53,6 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             .mapValues { (_, v) -> generate(v) }
     }
 
-    /**
-     * 这个源现在有没有登录态。每次现查，不做缓存——
-     * 用户刚登录完，下一次搜索就该看到完整时长，不该等重启。
-     * [CookieStore] 自己有 5 分钟缓存，这里不会多打 prefs。
-     */
-    private fun loggedIn(): Boolean {
-        val host = cfg.loginCookieHost ?: return false
-        return !CookieStore.cookieFor(host).isNullOrBlank()
-    }
-
     // ---------------- 搜索 ----------------
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> = io {
@@ -110,8 +99,6 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
         fun value(key: String): String? {
             val rule = f[key] ?: return null
-            // 没登录就别取这个字段，退到写死值/兜底值
-            if (rule.requiresLogin && !loggedIn()) return rule.fixed ?: rule.default
             rule.fixed?.let { return it }
             val raw = rawOf(row, rule) ?: return rule.default
             return clean(raw, rule) ?: rule.default
