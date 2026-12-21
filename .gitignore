@@ -19,3 +19,7 @@ keystore/
 
 # 各模块编译产物（原来只忽略了根目录与 app）
 build/
+
+# 出包日志与临时 apk（体积大，不进版本库）
+buildlogs/
+*.apk
