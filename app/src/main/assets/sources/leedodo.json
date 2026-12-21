@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "leedodo",
+  "displayName": "乐多多",
+  "group": "聚合",
+  "note": "乐多多 源（WordPress 轻音乐库）：wp-json 搜索 + /req/mp3/{id}/ 302 直链",
+  "probeUrl": null,
+  "musicdlClient": "LeedodoMusicClient",
+  "login": false,
+  "kinds": ["AUDIO"],
+  "qualities": ["STANDARD"],
+
+  "search": {
+    "url": "https://music.leedodo.com/wp-json/wp/v2/posts",
+    "method": "GET",
+    "params": {
+      "search": "${keyword}",
+      "per_page": "${size}",
+      "page": "${page1}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://music.leedodo.com/",
+      "Accept": "application/json"
+    },
+    "raw": true,
+    "retryFirstWord": true,
+    "listPath": "",
+    "fields": {
+      "id": { "path": "id", "prefix": "leedodo:" },
+      "title": {
+        "path": "title.rendered",
+        "stripTags": true,
+        "replace": [["&#8217;", "'"], ["&#8211;", "–"], ["&#8220;", "「"], ["&#8221;", "」"]]
+      },
+      "extra": "id"
+    }
+  },
+
+  "stream": {
+    "direct": "https://music.leedodo.com/req/mp3/${extra}/",
+    "probe": true,
+    "quality": "STANDARD",
+    "format": "mp3",
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://music.leedodo.com/"
+    }
+  }
+}

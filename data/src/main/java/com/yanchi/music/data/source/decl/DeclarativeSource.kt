@@ -59,31 +59,41 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> = io {
         val s = cfg.search
-        val ctx = vars() + mapOf(
-            "keyword" to keyword,
-            "page" to page.toString(),
-            "page1" to (page + 1).toString(),
-            "offset" to (page * size).toString(),
-            "size" to size.toString(),
-        )
 
-        val body = call(s.url, s.method, s.params, s.headers, s.raw, ctx, sign = s.sign)
+        suspend fun once(word: String): List<Song> {
+            val ctx = vars() + mapOf(
+                "keyword" to word,
+                "page" to page.toString(),
+                "page1" to (page + 1).toString(),
+                "offset" to (page * size).toString(),
+                "size" to size.toString(),
+            )
 
-        val rows: List<Row> = when {
-            s.listPath != null -> {
-                val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(body) }
-                val arr = JsonPath.pick(root, s.listPath) as? JsonArray ?: emptyList()
-                arr.map { Row.Json(it) }
+            val body = call(s.url, s.method, s.params, s.headers, s.raw, ctx, sign = s.sign)
+
+            val rows: List<Row> = when {
+                s.listPath != null -> {
+                    val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(body) }
+                    val arr = JsonPath.pick(root, s.listPath) as? JsonArray ?: emptyList()
+                    arr.map { Row.Json(it) }
+                }
+                s.regexItems != null -> regexRows(body, s)
+                s.domItems != null -> Jsoup.parse(body).select(s.domItems).map { Row.Dom(it) }
+                else -> emptyList()
             }
-            s.regexItems != null -> regexRows(body, s)
-            s.domItems != null -> Jsoup.parse(body).select(s.domItems).map { Row.Dom(it) }
-            else -> emptyList()
+
+            val songs = rows.mapNotNull { mapSong(it, s) }
+            val limit = s.limit?.let { fill(it, ctx).toIntOrNull() }
+            return if (limit != null && limit > 0) songs.take(limit) else songs
         }
 
-        val songs = rows.mapNotNull { mapSong(it, s) }
-
-        val limit = s.limit?.let { fill(it, ctx).toIntOrNull() }
-        if (limit != null && limit > 0) songs.take(limit) else songs
+        val first = once(keyword)
+        // 整串搜不到就用第一个词再搜一次（乐多多这种整串匹配的站），多打一次请求换命中率
+        if (first.isEmpty() && s.retryFirstWord && keyword.contains(' ')) {
+            val head = keyword.substringBefore(' ').trim()
+            if (head.isNotEmpty()) return@io once(head)
+        }
+        first
     }
 
     private fun regexRows(body: String, s: SearchConfig): List<Row> {
@@ -212,12 +222,18 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         // 1) direct：不发请求，直接按模板拼（Audius 那种 /tracks/{id}/stream）
         s.direct?.let { tpl ->
             val url = fill(tpl, base)
+            val hs = s.headers.mapValues { (_, v) -> fill(v, base) }
+            // 真探活：地址能不能连，连不上就当这个源没有；不然播放器会拿到一条死链自己转圈
+            if (s.probe && !alive(url, hs, s.raw)) {
+                YLog.w(LOG, "$id 直链探活失败：${url.take(80)}")
+                return@io null
+            }
             return@io StreamInfo(
                 url = url,
                 quality = s.quality,
                 sizeBytes = 0L,
                 format = if (s.formatFromUrl) formatOf(url, s.format) else s.format,
-                headers = s.headers.mapValues { (_, v) -> fill(v, base) },
+                headers = hs,
             )
         }
 
@@ -255,17 +271,36 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             s.replace.forEach { (from, to) -> finalUrl = finalUrl?.replace(from, to) }
             if (finalUrl.isNullOrBlank() || !finalUrl.startsWith("http")) continue
 
+            val playHs = s.playHeaders.mapValues { (_, v) -> fill(v, base) }
+            if (s.probe && !alive(finalUrl, playHs, s.raw)) {
+                YLog.w(LOG, "$id 第 ${tier.quality} 档直链探活失败，降一档：${finalUrl.take(80)}")
+                continue
+            }
+
             return@io StreamInfo(
                 url = finalUrl,
                 quality = tier.quality,
                 sizeBytes = 0L,
                 format = if (s.formatFromUrl) formatOf(finalUrl, tier.format) else tier.format,
                 // 播放时的头必须带上：htqyy 的 CDN 没 Referer 直接 403
-                headers = s.playHeaders.mapValues { (_, v) -> fill(v, base) },
+                headers = playHs,
             )
         }
         null
     }
+
+    /**
+     * 探活：只问「这个地址能不能连」，不把整首读进内存。
+     *
+     * 用 `Range: bytes=0-0` 要一个字节：CDN 回 206 就说明可播；不支持 Range 的回 200 也算活；
+     * 回 416（区间不合法）同样是「地址存在」。404/403 一律算死。
+     * 网络异常吞掉返回 false——探活失败不该让整条降级链抛异常。
+     */
+    private suspend fun alive(url: String, headers: Map<String, String>, raw: Boolean): Boolean =
+        runCatching {
+            val code = fetch(url, headers + mapOf("Range" to "bytes=0-0"), raw).code
+            code in 200..299 || code == 416
+        }.getOrDefault(false)
 
     private fun formatOf(url: String, fallback: String): String = when {
         url.contains(".flac") -> "flac"

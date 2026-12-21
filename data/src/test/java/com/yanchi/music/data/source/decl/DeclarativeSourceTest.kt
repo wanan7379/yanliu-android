@@ -214,6 +214,37 @@ class DeclarativeSourceTest {
     }
 
     /**
+     * 乐多多：整串匹配的 WordPress 搜索 + `/req/mp3/{id}/` 302 直链。
+     *
+     * 这条同时压住两个新能力：`retryFirstWord`（整串搜不到退回首词）
+     * 和真 `probe`（对直链发一次 Range 0-0，2xx 才算可用）。
+     */
+    @Test
+    fun leedodo_首词重搜与探活() = runBlocking {
+        val s = source("leedodo.json")
+        val songs = s.search("钢琴", 0, 10)
+        dump("leedodo", songs)
+        assertTrue("乐多多应搜到结果", songs.isNotEmpty())
+        assertTrue("id 必须带 leedodo: 前缀", songs.first().id.startsWith("leedodo:"))
+
+        var hit = 0
+        for (song in songs.take(4)) {
+            val st = s.resolveStream(song, Quality.STANDARD)
+            println("   取流 ${song.id} -> ${st?.let { "${it.format} ${it.url}" } ?: "null（探活没过或这首没资源）"}")
+            if (st != null) {
+                assertTrue("直链必须 http 开头", st.url.startsWith("http"))
+                hit++
+            }
+        }
+        assertTrue("4 首里至少 1 首要探活成功", hit >= 1)
+
+        // 带空格的整串基本搜不到东西，靠 retryFirstWord 退回首词
+        val spaced = s.search("钢琴 纯音乐", 0, 10)
+        println("   带空格关键词 -> ${spaced.size} 条")
+        assertTrue("retryFirstWord 应该让带空格的词也能出结果", spaced.isNotEmpty())
+    }
+
+    /**
      * 波点：`checkRight` 只吃 GET，签名是「抽字母数字 → 按字符排序 → 前缀 kuwotest → md5」。
      *
      * 这条同时压住两件事：`charSort` 生效、空 `freeSign` 也能取流。

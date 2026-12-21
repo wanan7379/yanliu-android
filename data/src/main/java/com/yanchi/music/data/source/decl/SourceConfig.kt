@@ -116,6 +116,14 @@ data class SearchConfig(
 
     /** 搜索请求的签名（千千：排序拼接 + secret + md5） */
     val sign: SignSpec? = null,
+
+    /**
+     * 带空格的词搜出 0 条时，用第一个词再搜一次（乐多多）。
+     *
+     * 这类站点的搜索是整串匹配，「周杰伦 晴天」等于要求标题里同时有两个词，命中率极低；
+     * 退化成「周杰伦」反而有结果。默认关，别让所有源都偷偷多打一次请求。
+     */
+    val retryFirstWord: Boolean = false,
 )
 
 /**
@@ -250,6 +258,7 @@ object SourceConfigParser {
             regexMultiLine = regex?.str("multiline")?.toBooleanStrictOrNull() ?: true,
             domItems = dom?.str("items"),
             sign = o.obj("sign")?.let { parseSign(it) },
+            retryFirstWord = o.str("retryFirstWord")?.toBooleanStrictOrNull() ?: false,
         )
     }
 
