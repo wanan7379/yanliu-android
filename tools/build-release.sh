@@ -31,6 +31,7 @@ TASK=":app:assembleRelease"
 WITH_LINT=0
 LOCKS_ONLY=0
 KEEP_DAEMON=0
+DEEP=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -38,6 +39,7 @@ while [ $# -gt 0 ]; do
     --task)        TASK="$2"; shift ;;
     --locks-only)  LOCKS_ONLY=1 ;;
     --keep-daemon) KEEP_DAEMON=1 ;;
+    --deep)        DEEP=1 ;;
     -h|--help)     sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "未知参数：$1（--help 看用法）"; exit 2 ;;
   esac
@@ -61,22 +63,36 @@ if [ "$KEEP_DAEMON" -eq 0 ]; then
   fi
 fi
 
-LOCK_PATHS=(
-  "$HOME/.gradle/caches/journal-1"
-  "$HOME/.gradle/caches/journal-1.lock"
-  "$HOME/.gradle/caches/9.9.3/fileHashes"
-  "$HOME/.gradle/daemon/9.9.3/registry.bin"
+# 只删锁文件，不删缓存目录。
+# 上一版把 fileHashes / executionHistory 整个删掉，结果每次都要重新哈希整个工程，
+# R8 从 5 分钟涨到 10 分钟以上（00:08 那次就是这么被拖死的）。锁文件删掉没有副作用：
+# 前提是 daemon 已经杀干净，没人正握着它。
+LOCK_FILES=(
+  "$HOME/.gradle/caches/journal-1/journal-1.lock"
+  # 这个最容易漏：daemon 被 kill 后它一直握着 fileHash 缓存，下一次构建就
+  # "Could not create service of type FileHasher … Timeout waiting to lock"
+  "$HOME/.gradle/caches/9.9.3/fileHashes/fileHashes.lock"
+  "$HOME/.gradle/caches/9.9.3/fileHashes/resourceHashesCache.lock"
+  "$HOME/.gradle/caches/9.9.3/executionHistory/executionHistory.lock"
   "$HOME/.gradle/daemon/9.9.3/registry.bin.lock"
-  "$ROOT/.gradle/9.9.3/fileHashes"
-  "$ROOT/.gradle/9.9.3/fileChanges"
-  "$ROOT/.gradle/9.9.3/executionHistory"
+  "$ROOT/.gradle/9.9.3/fileHashes/fileHashes.lock"
+  "$ROOT/.gradle/9.9.3/fileChanges/fileChanges.lock"
+  "$ROOT/.gradle/9.9.3/executionHistory/executionHistory.lock"
+  "$ROOT/.gradle/buildOutputCleanup/buildOutputCleanup.lock"
+  "$ROOT/.gradle/configuration-cache/configuration-cache.lock"
 )
 
 cleaned=0
-for p in "${LOCK_PATHS[@]}"; do
-  if [ -e "$p" ]; then rm -rf "$p" && cleaned=$((cleaned + 1)); fi
+for f in "${LOCK_FILES[@]}"; do
+  if [ -e "$f" ]; then rm -f "$f" && cleaned=$((cleaned + 1)); fi
 done
-say "清掉 $cleaned 处缓存/锁"
+
+# journal-1 只有内容损坏时才要整个删（表现为 "Unexpected lock protocol found in lock file"）
+if [ "$DEEP" -eq 1 ]; then
+  rm -rf "$HOME/.gradle/caches/journal-1" && cleaned=$((cleaned + 1))
+  say "深清：journal-1 已整个删掉"
+fi
+say "清掉 $cleaned 个锁文件"
 
 # ---------- 2. 内存预检 ----------
 
@@ -96,9 +112,12 @@ LOG="$LOG_DIR/$(date +%m%d-%H%M)-${TASK//[:\/]/_}.log"
 
 ARGS=("$TASK" --console=plain --no-daemon)
 if [ "$WITH_LINT" -eq 0 ]; then
-  # 只有 release 变体有 lintVital；debug 包不受影响
-  for m in app data model player ui core; do
-    ARGS+=("-x" ":$m:lintVitalAnalyzeRelease")
+  # 只有 release 变体有 lintVital；debug 包不受影响。
+  # 三个任务都得排掉：只排 Analyze 的话，lintVitalReportRelease 会自己再分析一遍，
+  # 内存照样被吃满（23:48 那次就是这么又卡住的）。
+  # 用不带模块前缀的任务名：带 :model: 这类前缀会因为该模块没有这个任务而 "Task not found"。
+  for t in lintVitalAnalyzeRelease lintVitalReportRelease lintVitalRelease; do
+    ARGS+=("-x" "$t")
   done
 fi
 
@@ -112,12 +131,20 @@ cd "$ROOT" || exit 1
 "$GRADLE" "${ARGS[@]}" > "$LOG" 2>&1
 RC=$?
 
+# 撞上锁就深清一次再重试；这不是"忽略错误"，是把已知的环境故障处理掉
+if [ $RC -ne 0 ] && grep -q "Timeout waiting to lock\|Cannot create service of type\|lock protocol" "$LOG"; then
+  say "撞上 gradle 锁，深清 journal-1 后重试一次"
+  pkill -f "GradleDaemon" 2>/dev/null
+  rm -rf "$HOME/.gradle/caches/journal-1" "$HOME/.gradle/caches/journal-1.lock"
+  rm -rf "$HOME/.gradle/caches/9.9.3/fileHashes"
+  "$GRADLE" "${ARGS[@]}" > "$LOG.retry" 2>&1
+  RC=$?
+  LOG="$LOG.retry"
+fi
+
 if [ $RC -ne 0 ]; then
   say "构建失败（rc=$RC），最后 25 行："
   tail -25 "$LOG"
-  if grep -q "Timeout waiting to lock\|Cannot create service of type" "$LOG"; then
-    say "看起来又是锁的问题：重新跑一次本脚本即可（它开跑前会清锁）"
-  fi
   exit $RC
 fi
 
