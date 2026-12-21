@@ -1,0 +1,111 @@
+{
+  "schema": 1,
+  "id": "kugou",
+  "displayName": "酷狗音乐",
+  "group": "平台",
+  "note": "酷狗：songsearch 搜索 + m.kugou getSongInfo 取流，三档哈希分开取",
+  "probeUrl": "https://www.kugou.com",
+  "musicdlClient": "KugouMusicClient",
+  "login": true,
+  "kinds": ["AUDIO"],
+  "qualities": ["LOSSLESS", "EXHIGH", "HIGH", "STANDARD"],
+
+  "search": {
+    "url": "https://songsearch.kugou.com/song_search_v2",
+    "method": "GET",
+    "params": {
+      "keyword": "${keyword}",
+      "page": "${page1}",
+      "pagesize": "${size}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://www.kugou.com/"
+    },
+    "raw": true,
+    "listPath": "data.lists",
+    "extraFields": {
+      "hash": "FileHash",
+      "hq": "HQFileHash",
+      "sq": "SQFileHash"
+    },
+    "fields": {
+      "id": { "path": "FileHash", "prefix": "kugou:" },
+      "title": { "path": "SongName", "stripTags": true },
+      "artist": { "path": "SingerName", "replace": [["、", " / "]], "default": "未知歌手" },
+      "album": "AlbumName",
+      "cover": { "path": "AlbumImage" },
+      "duration": { "path": "Duration", "unit": "sec" }
+    }
+  },
+
+  "stream": {
+    "url": "https://m.kugou.com/app/i/getSongInfo.php",
+    "method": "GET",
+    "params": { "cmd": "playInfo", "hash": "${hash}" },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://m.kugou.com/"
+    },
+    "raw": true,
+    "tiers": [
+      { "params": { "hash": "${extra.sq}" }, "quality": "LOSSLESS", "format": "flac" },
+      { "params": { "hash": "${extra.hq}" }, "quality": "EXHIGH", "format": "mp3" },
+      { "params": { "hash": "${extra.hash}" }, "quality": "STANDARD", "format": "mp3" }
+    ],
+    "tryAllTiers": true,
+    "urlPath": "url",
+    "qualityBy": [
+      { "path": "bitRate", "min": 900, "quality": "LOSSLESS" },
+      { "path": "extName", "equals": "flac", "quality": "LOSSLESS" },
+      { "path": "bitRate", "min": 300, "quality": "EXHIGH" },
+      { "path": "bitRate", "min": 190, "quality": "HIGH" },
+      { "path": "bitRate", "min": 0, "quality": "STANDARD" }
+    ],
+    "formatFrom": "extName",
+    "sizeFrom": "fileSize",
+    "playHeaders": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://www.kugou.com/"
+    }
+  },
+
+  "lyric": {
+    "search": {
+      "url": "https://lyrics.kugou.com/search",
+      "params": {
+        "ver": "1",
+        "man": "yes",
+        "client": "pc",
+        "keyword": "${artist} - ${title}",
+        "duration": "${durationMs}",
+        "hash": "${extra.hash}"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://www.kugou.com/"
+      },
+      "listPath": "candidates[0]",
+      "idPath": "id",
+      "keyPath": "accesskey"
+    },
+    "download": {
+      "url": "https://lyrics.kugou.com/download",
+      "params": {
+        "ver": "1",
+        "client": "pc",
+        "id": "${id}",
+        "accesskey": "${key}",
+        "fmt": "lrc",
+        "charset": "utf8"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://www.kugou.com/"
+      },
+      "contentPath": "content",
+      "base64": true,
+      "mustContain": "[0"
+    }
+  }
+}

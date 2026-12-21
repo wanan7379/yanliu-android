@@ -11,6 +11,7 @@ import com.yanchi.music.data.source.HttpSource
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.contentOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -46,8 +47,39 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     override fun supportedQualities(): List<Quality> = cfg.qualities
 
-    /** 歌词暂时不进配置：各家一半是 LRC 一半是 JSON 数组，还要处理翻译/逐字。需要歌词的源仍写 Kotlin。 */
-    override suspend fun lyric(song: Song): String? = null
+    /**
+     * 歌词：配置里给了 `lyric` 段就走两步（找候选 → 下 LRC），没给就是没有歌词。
+     *
+     * 全程吞异常返回 null：歌词拿不到不该让播放页报错，和手写源的 `runCatching` 一致。
+     */
+    override suspend fun lyric(song: Song): String? = io {
+        val l = cfg.lyric ?: return@io null
+        runCatching {
+            val base = vars() + extraVars(song.extra) + mapOf(
+                "songId" to song.id,
+                "title" to song.title,
+                "artist" to song.artist,
+                "durationMs" to song.durationMs.toString(),
+            )
+            val found = call(l.searchUrl, "GET", l.searchParams, l.searchHeaders, true, base)
+            val root = AppJson.parseToJsonElement(found)
+            val node = l.listPath?.let { JsonPath.pick(root, it) } ?: root
+            val id = JsonPath.text(node, l.idPath) ?: return@runCatching null
+            val key = JsonPath.text(node, l.keyPath).orEmpty()
+
+            val ctx2 = base + mapOf("id" to id, "key" to key)
+            val got = call(l.downloadUrl, "GET", l.downloadParams, l.downloadHeaders, true, ctx2)
+            val text = if (l.base64) {
+                val b64 = JsonPath.text(AppJson.parseToJsonElement(got), l.contentPath)
+                    ?: return@runCatching null
+                // 用 JDK 的 Base64 而不是 android.util：后者在 JVM 单测里是 Stub，直接抛
+                String(java.util.Base64.getMimeDecoder().decode(b64), Charsets.UTF_8)
+            } else {
+                got
+            }
+            text.takeIf { it.contains(l.mustContain) }
+        }.getOrNull()
+    }
 
     private val stable: Map<String, String> by lazy {
         cfg.vars
@@ -133,6 +165,21 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 ?.let { it.trimEnd('/') + "/" + cover.trimStart('/') }
         }
 
+        // extra 结构化：配置里给了 extraFields 就把这几条路径拼成 JSON，否则沿用单串 value("extra")
+        val extra = if (s.extraFields.isNotEmpty()) {
+            val obj = s.extraFields.mapValues { (_, p) -> jsonText(row, p).orEmpty() }
+            buildString {
+                append('{')
+                obj.entries.forEachIndexed { i, (k, v) ->
+                    if (i > 0) append(',')
+                    append('"').append(k).append("\":\"").append(v.replace("\\", "\\\\").replace("\"", "\\\"")).append('"')
+                }
+                append('}')
+            }
+        } else {
+            value("extra").orEmpty()
+        }
+
         val paidRaw = value("paid")
 
         return Song(
@@ -143,7 +190,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             album = value("album").orEmpty(),
             coverUrl = cover,
             durationMs = dur,
-            extra = value("extra").orEmpty(),
+            extra = extra,
             paid = paidRaw == "1" || paidRaw.equals("true", ignoreCase = true),
         )
     }
@@ -161,6 +208,10 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             if (r.attr != null) scope.attr(r.attr) else scope.text()
         }
     }
+
+    /** 只给 `extraFields` 用：json 行按路径取一个标量；非 json 行一律 null */
+    private fun jsonText(row: Row, path: String): String? =
+        (row as? Row.Json)?.let { JsonPath.text(it.el, path) }
 
     /** JSON 行取值：带 `join` 就让 `[*]` 整列拼起来（千千的「周杰伦、方文山」），否则按原样取第一个命中 */
     private fun jsonValue(el: JsonElement, r: FieldRule): String? {
@@ -217,7 +268,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? = io {
         val s = cfg.stream ?: return@io null
-        val base = vars() + mapOf("songId" to song.id, "extra" to song.extra)
+        val base = vars() + extraVars(song.extra) + mapOf("songId" to song.id, "extra" to song.extra)
 
         // 1) direct：不发请求，直接按模板拼（Audius 那种 /tracks/{id}/stream）
         s.direct?.let { tpl ->
@@ -243,7 +294,15 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         val tiers = s.tiers.ifEmpty { listOf(Tier(emptyMap(), s.quality, s.format)) }
 
         for (tier in orderedTiers(tiers, preferred, s.tryAllTiers)) {
-            val combined = base + tier.params.mapValues { (_, v) -> fill(v, base) }
+            val tierVals = tier.params.mapValues { (_, v) -> fill(v, base) }
+            // 某个档的参数是空的，就别发这次请求：酷狗没有 SQ 哈希时 request 里 hash= 空，
+            // 打过去只会拿一个 error，白等一次超时
+            val missing = tierVals.filterValues { it.isBlank() }.keys
+            if (missing.isNotEmpty()) {
+                YLog.i(LOG, "$id 跳过 ${tier.quality} 档：${missing.joinToString(",")} 为空")
+                continue
+            }
+            val combined = base + tierVals
             val body = runCatching {
                 call(tpl, s.method, s.params, s.headers, s.raw, combined, probe = s.probe, sign = s.sign)
             }
@@ -277,11 +336,28 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 continue
             }
 
+            // 响应里的元数据：酷狗同一首可能只回 128k，硬标无损就是骗自己的进度条
+            val resp = runCatching { AppJson.parseToJsonElement(body) }.getOrNull()
+            fun fromResp(p: String?): String? = p?.let { resp?.let { r -> JsonPath.text(r, it) } }
+
+            val realQuality = s.qualityBy.firstOrNull { r ->
+                if (r.equals != null) fromResp(r.path)?.equals(r.equals, ignoreCase = true) == true
+                else if (r.min != null) {
+                    val raw = fromResp(r.path)
+                    (raw?.toLongOrNull() ?: raw?.toDoubleOrNull()?.toLong() ?: -1L) >= r.min
+                } else false
+            }?.quality ?: tier.quality
+
+            val realFormat = fromResp(s.formatFrom)
+                ?: if (s.formatFromUrl) formatOf(finalUrl, tier.format) else tier.format
+            val realSize = fromResp(s.sizeFrom)?.toLongOrNull()
+                ?: fromResp(s.sizeFrom)?.toDoubleOrNull()?.toLong() ?: 0L
+
             return@io StreamInfo(
                 url = finalUrl,
-                quality = tier.quality,
-                sizeBytes = 0L,
-                format = if (s.formatFromUrl) formatOf(finalUrl, tier.format) else tier.format,
+                quality = realQuality,
+                sizeBytes = realSize,
+                format = realFormat,
                 // 播放时的头必须带上：htqyy 的 CDN 没 Referer 直接 403
                 headers = playHs,
             )
@@ -397,6 +473,20 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         else -> spec
     }
 
+    /**
+     * 把 `extra` 里的 JSON 摊平成 `${extra.hq}` 这种变量。
+     *
+     * 只摊一层：`{"sq":"…","hq":"…"}` 够用，套娃的载荷说明这个源该留 Kotlin。
+     * 解析不了就当没有——extra 也可能是旧源的单串。
+     */
+    private fun extraVars(extra: String): Map<String, String> {
+        if (!extra.trimStart().startsWith("{")) return emptyMap()
+        val obj = runCatching { AppJson.parseToJsonElement(extra).jsonObject }.getOrNull() ?: return emptyMap()
+        return obj.entries.mapNotNull { (k, v) ->
+            (v as? JsonPrimitive)?.contentOrNull?.let { "extra.$k" to it }
+        }.toMap()
+    }
+
     private fun fill(tpl: String, ctx: Map<String, String>): String =
         TPL.replace(tpl) { m ->
             ctx[m.groupValues[1]]
@@ -416,8 +506,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     private companion object {
         const val LOG = "decl"
 
-        /** 只认 `${name}`；不认裸 `$name`，免得和 URL 里真实的 $ 打架 */
-        val TPL = Regex("""\$\{(\w+)\}""")
+        /** 只认 `${name}` / `${extra.hq}`；不认裸 `$name`，免得和 URL 里真实的 $ 打架 */
+        val TPL = Regex("""\$\{([\w.]+)\}""")
 
         val TAG = Regex("<[^>]+>")
         const val AMP = "&amp;"

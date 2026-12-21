@@ -36,6 +36,8 @@ data class SourceConfig(
     val vars: Map<String, String>,
     val search: SearchConfig,
     val stream: StreamConfig?,
+    /** 歌词：两步（找候选 → 下 LRC）。不写就是没有歌词，和以前 `lyric()` 恒 null 一样 */
+    val lyric: LyricConfig? = null,
 ) {
     fun spec(): SourceSpec = SourceSpec(
         id = id,
@@ -124,6 +126,15 @@ data class SearchConfig(
      * 退化成「周杰伦」反而有结果。默认关，别让所有源都偷偷多打一次请求。
      */
     val retryFirstWord: Boolean = false,
+
+    /**
+     * `extra` 结构化：一个 key 一个 JSON 路径，拼成 JSON 字符串塞进 `Song.extra`。
+     *
+     * 酷狗三档哈希（`FileHash` / `HQFileHash` / `SQFileHash`）必须同时带上，
+     * 取流时按档挑一个——这就是 `extra` 不能只存字符串的原因。
+     * 只在 json 行上生效（regex/dom 行没有 JSON 路径）。
+     */
+    val extraFields: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -175,6 +186,56 @@ data class StreamConfig(
     val tryAllTiers: Boolean = false,
     /** 取流请求的签名，规则同 [SearchConfig.sign] */
     val sign: SignSpec? = null,
+
+    /** 格式从响应里取（酷狗 `extName`），优先于 `format` / `formatFromUrl` */
+    val formatFrom: String? = null,
+
+    /** 体积从响应里取（酷狗 `fileSize`），取不到仍是 0 */
+    val sizeFrom: String? = null,
+
+    /**
+     * 按响应报档：酷狗同一首歌可能回 128k，硬标无损就是骗进度条。
+     *
+     * 规则按书写顺序匹配，第一个命中生效；都不中就退回档位自己声明的 `quality`。
+     */
+    val qualityBy: List<QualityRule> = emptyList(),
+)
+
+/**
+ * 一条「按响应决定音质」的规则：`path` 取值，`min` 比大小或 `equals` 比相等，命中就报 [quality]。
+ */
+data class QualityRule(
+    val path: String,
+    val min: Long? = null,
+    val equals: String? = null,
+    val quality: Quality,
+)
+
+/**
+ * 歌词：找候选 → 拿 id/accesskey → 下 LRC。
+ *
+ * 只用两步，不做「歌词候选列表/翻译/逐字」——那三种各家结构差太远，
+ * 塞进配置层会长成一个脚本语言，这和当初不做 QuickJS 的理由一样。
+ */
+data class LyricConfig(
+    val searchUrl: String,
+    val searchParams: Map<String, String>,
+    val searchHeaders: Map<String, String>,
+    /** 候选在响应里的位置，如 `candidates[0]`；不给就用整个响应 */
+    val listPath: String?,
+    /** 取 id 的路径（默认 `id`） */
+    val idPath: String,
+    /** 取 accesskey 的路径（默认 `accesskey`），没有就留空串 */
+    val keyPath: String,
+    val downloadUrl: String,
+    val downloadParams: Map<String, String>,
+    val downloadHeaders: Map<String, String>,
+    /** 内容在下载响应里的路径（默认 `content`） */
+    val contentPath: String,
+    /** 内容是 base64（酷狗是） */
+    val base64: Boolean,
+    /** 只接受包含这个标记的结果，默认 `[0`——防止把一段 HTML 当歌词 */
+    val mustContain: String,
 )
 
 data class Tier(
@@ -226,6 +287,7 @@ object SourceConfigParser {
             vars = o.map("vars"),
             search = parseSearch(search, mode),
             stream = o.obj("stream")?.let { parseStream(it) },
+            lyric = o.obj("lyric")?.let { parseLyric(it) },
         )
 
         // 签名写在配置里，算错不会当场报错——所以装载前先按自检向量验一遍，对不上就不装这条源。
@@ -259,6 +321,7 @@ object SourceConfigParser {
             domItems = dom?.str("items"),
             sign = o.obj("sign")?.let { parseSign(it) },
             retryFirstWord = o.str("retryFirstWord")?.toBooleanStrictOrNull() ?: false,
+            extraFields = o.map("extraFields"),
         )
     }
 
@@ -289,7 +352,42 @@ object SourceConfigParser {
         playHeaders = o.map("playHeaders").ifEmpty { o.map("headers") },
         tryAllTiers = o.str("tryAllTiers")?.toBooleanStrictOrNull() ?: false,
         sign = o.obj("sign")?.let { parseSign(it) },
+        formatFrom = o.str("formatFrom")?.takeIf { it.isNotBlank() },
+        sizeFrom = o.str("sizeFrom")?.takeIf { it.isNotBlank() },
+        qualityBy = o.arr("qualityBy")?.mapNotNull { el ->
+            val q = el as? JsonObject ?: return@mapNotNull null
+            val quality = q.str("quality")
+                ?.let { runCatching { Quality.valueOf(it.uppercase()) }.getOrNull() }
+                ?: return@mapNotNull null
+            val path = q.str("path") ?: return@mapNotNull null
+            QualityRule(
+                path = path,
+                min = q.str("min")?.toLongOrNull(),
+                equals = q.str("equals"),
+                quality = quality,
+            )
+        }.orEmpty(),
     )
+
+    /** `lyric` 段：两步。字段名写死，不搞「任意步数」——两步够用，三步开始就没人看得懂配置了 */
+    private fun parseLyric(o: JsonObject): LyricConfig {
+        val up = o.obj("search") ?: error("lyric 缺 search 段")
+        val dl = o.obj("download") ?: error("lyric 缺 download 段")
+        return LyricConfig(
+            searchUrl = up.str("url")?.takeIf { it.isNotBlank() } ?: error("lyric.search.url 缺失"),
+            searchParams = up.map("params"),
+            searchHeaders = up.map("headers"),
+            listPath = up.str("listPath")?.takeIf { it.isNotBlank() },
+            idPath = up.str("idPath") ?: "id",
+            keyPath = up.str("keyPath") ?: "accesskey",
+            downloadUrl = dl.str("url")?.takeIf { it.isNotBlank() } ?: error("lyric.download.url 缺失"),
+            downloadParams = dl.map("params"),
+            downloadHeaders = dl.map("headers"),
+            contentPath = dl.str("contentPath") ?: "content",
+            base64 = dl.str("base64")?.toBooleanStrictOrNull() ?: false,
+            mustContain = dl.str("mustContain") ?: "[0",
+        )
+    }
 
     /** `sign` 段：拼串规则 + 摘要算法 + 自检向量，没有第四样东西 */
     private fun parseSign(o: JsonObject): SignSpec {

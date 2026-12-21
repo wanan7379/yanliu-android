@@ -68,29 +68,21 @@ fi
 
 # R8 从 5 分钟涨到 10 分钟以上（00:08 那次就是这么被拖死的）。锁文件删掉没有副作用：
 # 前提是 daemon 已经杀干净，没人正握着它。
+# 锁文件名每个 Gradle 服务一个（fileHashes / fileContent / md-rule / md-supplier / workerMain …），
+# 手写清单永远漏一个，而漏掉的那次代价是「等一分钟才发现又锁了」。
+# 用**浅层 glob** 扫一层就够：`caches/9.9.3/<服务>/*.lock`。
+# 千万别用 `find -recursive` 全扫——这台机器上遍历 ~/.gradle/caches 会卡十几分钟，
+# 比列清单还慢（0.18.27 试过一次，只能强杀）。
+shopt -s nullglob
 LOCK_FILES=(
   "$HOME/.gradle/caches/journal-1/journal-1.lock"
-  # 这个最容易漏：daemon 被 kill 后它一直握着 fileHash 缓存，下一次构建就
-  # "Could not create service of type FileHasher … Timeout waiting to lock"
-  "$HOME/.gradle/caches/9.9.3/fileHashes/fileHashes.lock"
-  "$HOME/.gradle/caches/9.9.3/fileHashes/resourceHashesCache.lock"
-  "$HOME/.gradle/caches/9.9.3/executionHistory/executionHistory.lock"
-  "$HOME/.gradle/daemon/9.9.3/registry.bin.lock"
-  "$ROOT/.gradle/9.9.3/fileHashes/fileHashes.lock"
-  "$ROOT/.gradle/9.9.3/fileChanges/fileChanges.lock"
-  "$ROOT/.gradle/9.9.3/executionHistory/executionHistory.lock"
-  "$ROOT/.gradle/buildOutputCleanup/buildOutputCleanup.lock"
-  "$ROOT/.gradle/configuration-cache/configuration-cache.lock"
-  # 0.18.25 连着死三次都是这一类：进程被 OOM 打死后，锁文件里留着**死 PID**，
-  # 下次构建报 "Timeout waiting to lock fileContent / checksums / Build cache … Owner PID: <死的>"
-  "$HOME/.gradle/caches/9.9.3/fileContent/fileContent.lock"
-  "$HOME/.gradle/caches/9.9.3/checksums/checksums.lock"
-  "$HOME/.gradle/caches/modules-2/modules-2.lock"
-  "$HOME/.gradle/caches/build-cache-1/build-cache-1.lock"
-  "$ROOT/.gradle/9.9.3/checksums/checksums.lock"
-  "$ROOT/.gradle/9.9.3/dependencies-accessors/dependencies-accessors.lock"
-  "$ROOT/.gradle/9.9.3/kotlin-dsl-plugin-entries/kotlin-dsl-plugin-entries.lock"
+  "$HOME/.gradle/caches"/*/*.lock
+  "$HOME/.gradle/caches/9.9.3"/*/*.lock
+  "$HOME/.gradle/daemon"/*/*.lock
+  "$ROOT/.gradle"/*/*.lock
+  "$ROOT/.gradle"/*/*/*.lock
 )
+shopt -u nullglob
 
 cleaned=0
 for f in "${LOCK_FILES[@]}"; do

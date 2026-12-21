@@ -42,7 +42,6 @@ object SourceList {
         { com.yanchi.music.data.source.gequsic.GequhaiSource() },
         { com.yanchi.music.data.source.xiageba.XiagebaSource() },
         // 0.13.0：三个原清单里「卡住」的源，按实测通的路径接回来
-        { com.yanchi.music.data.source.kugou.KugouSource() },
         { com.yanchi.music.data.source.yinyueku.YinyuekuSource() },
         { com.yanchi.music.data.source.qq.QQSource() },
         // 0.13.26：两个原来判「不可达 / 要解析器」的站，按实际结构接回来

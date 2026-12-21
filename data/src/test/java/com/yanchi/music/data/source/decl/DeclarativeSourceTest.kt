@@ -214,6 +214,46 @@ class DeclarativeSourceTest {
     }
 
     /**
+     * 酷狗：`extra` 结构化（三档哈希）+ 空参跳档 + 按响应码率报档 + 两步歌词。
+     *
+     * 这条是「响应元数据回填」的第一块，压住四件事：
+     * 1) `extraFields` 把 FileHash/HQFileHash/SQFileHash 拼成一个 JSON；
+     * 2) `${extra.hash}` 这种带点的变量能填进 tier 参数；
+     * 3) 没有 SQ 哈希的曲子要跳过 LOSSLESS 档，不能发一个 `hash=` 空请求；
+     * 4) 回什么码率就报什么档，别把 128k 标成无损。
+     */
+    @Test
+    fun kugou_三档哈希与码率报档() = runBlocking {
+        val s = source("kugou.json")
+        val songs = s.search("晴天", 0, 10)
+        dump("kugou", songs)
+        assertTrue("酷狗应搜到结果", songs.isNotEmpty())
+        assertTrue("id 必须带 kugou: 前缀", songs.first().id.startsWith("kugou:"))
+        assertTrue("extra 应该是 JSON 对象", songs.first().extra.trimStart().startsWith("{"))
+        println("   extra 样本: ${songs.first().extra.take(120)}")
+
+        var hit = 0
+        for (song in songs.take(4)) {
+            val st = s.resolveStream(song, Quality.LOSSLESS)
+            println("   取流 ${song.title} -> ${st?.let { "${it.quality} ${it.format} ${it.sizeBytes}B ${it.url.take(46)}" } ?: "null（付费或无直链）"}")
+            if (st != null) {
+                assertTrue("必须 http 开头", st.url.startsWith("http"))
+                assertTrue("格式要么 mp3 要么 flac", st.format == "mp3" || st.format == "flac")
+                hit++
+            }
+        }
+        assertTrue("4 首里至少 1 首要能取到", hit >= 1)
+
+        // 歌词：两步走，结果得是 LRC
+        val withLyric = songs.firstOrNull { s.lyric(it) != null }
+        println("   歌词样本: ${withLyric?.let { s.lyric(it)?.take(60) } ?: "前 10 首都没取到"}")
+        if (withLyric != null) {
+            val lrc = s.lyric(withLyric)!!
+            assertTrue("歌词里应该有 [0 时间轴", lrc.contains("[0"))
+        }
+    }
+
+    /**
      * 乐多多：整串匹配的 WordPress 搜索 + `/req/mp3/{id}/` 302 直链。
      *
      * 这条同时压住两个新能力：`retryFirstWord`（整串搜不到退回首词）
