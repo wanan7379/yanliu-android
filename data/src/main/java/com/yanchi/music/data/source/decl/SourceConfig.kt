@@ -71,6 +71,11 @@ data class FieldRule(
     val attr: String? = null,
     /** 对取到的原始串再跑一次正则（regex 模式可不给 group，直接用 pattern 的分组） */
     val pattern: String? = null,
+    /**
+     * 数组整列聚合：路径写 `artist[*].name`，取到的每个元素用 [join] 连起来（千千的 `、`）。
+     * 不给 join 时按原行为只取第一个。
+     */
+    val join: String = "",
     val prefix: String = "",
     val trim: Boolean = true,
     val stripTags: Boolean = false,
@@ -108,6 +113,9 @@ data class SearchConfig(
 
     // ---- dom 模式 ----
     val domItems: String?,
+
+    /** 搜索请求的签名（千千：排序拼接 + secret + md5） */
+    val sign: SignSpec? = null,
 )
 
 /**
@@ -150,6 +158,15 @@ data class StreamConfig(
      * htqyy 的 CDN 不带 Referer 直接 403，带上就 206 audio/mpeg——实测过。
      */
     val playHeaders: Map<String, String>,
+    /**
+     * 降级链超出偏好时仍然往上试。
+     *
+     * 千千就是这样：选「标准」时它先试 1，拿不到还会试 2、试 3。默认（false）只试不高于偏好的档，
+     * 没拿到就认失败——那会让「选标准也能听」变成「选标准就废」，所以老源迁过来要显式打开。
+     */
+    val tryAllTiers: Boolean = false,
+    /** 取流请求的签名，规则同 [SearchConfig.sign] */
+    val sign: SignSpec? = null,
 )
 
 data class Tier(
@@ -182,7 +199,7 @@ object SourceConfigParser {
             else -> error("search 必须给 listPath / regex / dom 之一")
         }
 
-        return SourceConfig(
+        val cfg = SourceConfig(
             schema = schema,
             id = id,
             displayName = name,
@@ -202,6 +219,12 @@ object SourceConfigParser {
             search = parseSearch(search, mode),
             stream = o.obj("stream")?.let { parseStream(it) },
         )
+
+        // 签名写在配置里，算错不会当场报错——所以装载前先按自检向量验一遍，对不上就不装这条源。
+        listOfNotNull(cfg.search.sign, cfg.stream?.sign).forEach { spec ->
+            Signs.problem(spec)?.let { error("$id 的 sign $it") }
+        }
+        return cfg
     }
 
     private fun parseSearch(o: JsonObject, mode: String): SearchConfig {
@@ -226,6 +249,7 @@ object SourceConfigParser {
             regexDotall = regex?.str("dotall")?.toBooleanStrictOrNull() ?: true,
             regexMultiLine = regex?.str("multiline")?.toBooleanStrictOrNull() ?: true,
             domItems = dom?.str("items"),
+            sign = o.obj("sign")?.let { parseSign(it) },
         )
     }
 
@@ -254,7 +278,31 @@ object SourceConfigParser {
         probe = o.str("probe")?.toBooleanStrictOrNull() ?: false,
         replace = o.pairs("replace"),
         playHeaders = o.map("playHeaders").ifEmpty { o.map("headers") },
+        tryAllTiers = o.str("tryAllTiers")?.toBooleanStrictOrNull() ?: false,
+        sign = o.obj("sign")?.let { parseSign(it) },
     )
+
+    /** `sign` 段：拼串规则 + 摘要算法 + 自检向量，没有第四样东西 */
+    private fun parseSign(o: JsonObject): SignSpec {
+        val st = o.obj("selfTest")?.let { t ->
+            SignTest(
+                params = t.map("params"),
+                expect = t.str("expect") ?: error("sign.selfTest 缺 expect"),
+                path = t.str("path") ?: "/",
+            )
+        }
+        return SignSpec(
+            param = o.str("param") ?: "sign",
+            algo = (o.str("algo") ?: "md5").lowercase(),
+            input = o.str("input") ?: "\${paramsSorted}",
+            salt = o.str("salt").orEmpty(),
+            saltFirst = o.str("saltFirst")?.toBooleanStrictOrNull() ?: false,
+            strip = o.str("strip"),
+            upper = o.str("upper")?.toBooleanStrictOrNull() ?: false,
+            add = o.map("add"),
+            selfTest = st,
+        )
+    }
 
     /** 字段既可写成字符串（= 路径），也可写成对象 */
     private fun parseFields(o: JsonObject): Map<String, FieldRule> =
@@ -267,6 +315,7 @@ object SourceConfigParser {
                     selector = v.str("selector"),
                     attr = v.str("attr"),
                     pattern = v.str("pattern"),
+                    join = v.str("join").orEmpty(),
                     prefix = v.str("prefix").orEmpty(),
                     trim = v.str("trim")?.toBooleanStrictOrNull() ?: true,
                     stripTags = v.str("stripTags")?.toBooleanStrictOrNull() ?: false,
@@ -302,8 +351,18 @@ object SourceConfigParser {
 /** JSON 里的路径取值。不引第三方库，就这几行。 */
 object JsonPath {
 
-    /** `data.resultList` / `a.b[0].c` / `list[2]` */
+    /** `data.resultList` / `a.b[0].c` / `list[2]` / `artist[*].name`（整列，回一个数组） */
     fun pick(root: JsonElement, path: String): JsonElement? {
+        val w = path.indexOf("[*]")
+        if (w < 0) return pickOne(root, path)
+        val head = path.substring(0, w).trim()
+        val arr = (if (head.isEmpty()) root else pickOne(root, head)) as? JsonArray ?: return null
+        val rest = path.substring(w + 3).trimStart('.')
+        if (rest.isEmpty()) return arr
+        return JsonArray(arr.mapNotNull { pick(it, rest) })
+    }
+
+    private fun pickOne(root: JsonElement, path: String): JsonElement? {
         var cur: JsonElement = root
         for (raw in path.split('.')) {
             val seg = raw.trim()

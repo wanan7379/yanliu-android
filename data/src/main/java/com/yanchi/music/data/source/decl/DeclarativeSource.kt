@@ -10,6 +10,8 @@ import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.HttpSource
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import java.security.MessageDigest
@@ -65,7 +67,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             "size" to size.toString(),
         )
 
-        val body = call(s.url, s.method, s.params, s.headers, s.raw, ctx)
+        val body = call(s.url, s.method, s.params, s.headers, s.raw, ctx, sign = s.sign)
 
         val rows: List<Row> = when {
             s.listPath != null -> {
@@ -137,7 +139,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     }
 
     private fun rawOf(row: Row, r: FieldRule): String? = when (row) {
-        is Row.Json -> JsonPath.text(row.el, r.path)
+        is Row.Json -> jsonValue(row.el, r)
 
         is Row.Regex -> {
             val g = r.group
@@ -148,6 +150,24 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             val scope = if (r.selector != null) row.el.selectFirst(r.selector) ?: return null else row.el
             if (r.attr != null) scope.attr(r.attr) else scope.text()
         }
+    }
+
+    /** JSON 行取值：带 `join` 就让 `[*]` 整列拼起来（千千的「周杰伦、方文山」），否则按原样取第一个命中 */
+    private fun jsonValue(el: JsonElement, r: FieldRule): String? {
+        if (r.join.isEmpty()) return JsonPath.text(el, r.path)
+        for (p in r.path?.split('|').orEmpty()) {
+            val seg = p.trim()
+            if (seg.isEmpty()) continue
+            when (val v = JsonPath.pick(el, seg)) {
+                null -> continue
+                is JsonArray -> {
+                    val parts = v.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                    if (parts.isNotEmpty()) return parts.joinToString(r.join)
+                }
+                else -> JsonPath.text(el, seg)?.let { return it }
+            }
+        }
+        return null
     }
 
     /** 取到原始串之后的加工管道：pattern → stripTags → 实体 → before → replace → trim → prefix */
@@ -206,9 +226,11 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         // 2) tiers / 单档：一档一档往下试
         val tiers = s.tiers.ifEmpty { listOf(Tier(emptyMap(), s.quality, s.format)) }
 
-        for (tier in orderedTiers(tiers, preferred)) {
+        for (tier in orderedTiers(tiers, preferred, s.tryAllTiers)) {
             val combined = base + tier.params.mapValues { (_, v) -> fill(v, base) }
-            val body = runCatching { call(tpl, s.method, s.params, s.headers, s.raw, combined, probe = s.probe) }
+            val body = runCatching {
+                call(tpl, s.method, s.params, s.headers, s.raw, combined, probe = s.probe, sign = s.sign)
+            }
                 .getOrElse { e ->
                     YLog.w(LOG, "$id 取流 ${tier.params} 失败，降一档：${e.message}")
                     null
@@ -252,9 +274,16 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         else -> fallback
     }
 
-    /** 按 rank 过滤掉比偏好更高的档；配置顺序就是尝试顺序 */
-    private fun orderedTiers(tiers: List<Tier>, preferred: Quality): List<Tier> =
-        tiers.filter { it.quality.rank <= preferred.rank }.ifEmpty { tiers.takeLast(1) }
+    /**
+     * 按 rank 过滤掉比偏好更高的档；配置顺序就是尝试顺序。
+     *
+     * [all] 打开时，先试不高于偏好的档，全失败再把剩下的按声明顺序补上——千千原来就是
+     * 「选标准 → 1、2、3 依次试」，不开这个会让「选标准」在 rate=1 没授权时直接判死。
+     */
+    private fun orderedTiers(tiers: List<Tier>, preferred: Quality, all: Boolean): List<Tier> {
+        val fit = tiers.filter { it.quality.rank <= preferred.rank }.ifEmpty { tiers.takeLast(1) }
+        return if (all) fit + tiers.filter { it !in fit } else fit
+    }
 
     // ---------------- 请求 ----------------
 
@@ -266,8 +295,9 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         raw: Boolean,
         ctx: Map<String, String>,
         probe: Boolean = false,
+        sign: SignSpec? = null,
     ): String {
-        val resp = callRaw(urlTpl, method, params, headers, raw, ctx)
+        val resp = callRaw(urlTpl, method, params, headers, raw, ctx, sign)
         if (!resp.ok) throw Fails.http(id, resp.code, resp.body)
         if (resp.body.isBlank()) throw Fails.schema("$id 返回了空 body")
         if (probe && resp.code !in 200..299) throw Fails.http(id, resp.code, resp.body)
@@ -281,12 +311,23 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         headers: Map<String, String>,
         raw: Boolean,
         ctx: Map<String, String>,
+        sign: SignSpec? = null,
     ): Resp {
         val base = fill(urlTpl, ctx)
         val builder = base.toHttpUrlOrNull()
             ?: throw Fails.schema("$id 的 URL 拼不出来：$base")
+
+        val filled = LinkedHashMap<String, String>()
+        params.forEach { (k, v) -> filled[k] = fill(v, ctx) }
+        // 签名：先把 add 里要补的参数（timestamp 之类）填进来，再算，最后把结果当成普通参数加回去。
+        // 顺序要紧——签名本身不能参与摘要，否则永远算不出服务器认的值。
+        if (sign != null) {
+            sign.add.forEach { (k, v) -> filled[k] = fill(v, ctx) }
+            filled[sign.param] = Signs.digest(sign, filled, builder.encodedPath)
+        }
+
         val url = builder.newBuilder().apply {
-            params.forEach { (k, v) -> addQueryParameter(k, fill(v, ctx)) }
+            filled.forEach { (k, v) -> addQueryParameter(k, v) }
         }.build().toString()
 
         val hs = headers.mapValues { (_, v) -> fill(v, ctx) }
@@ -296,7 +337,13 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     // ---------------- 变量 ----------------
 
     private fun vars(): Map<String, String> {
-        val out = LinkedHashMap(stable)
+        val out = LinkedHashMap<String, String>()
+        // 内建时间变量：一次请求内只取一次钟，免得 timestamp 和签名跨秒（那是最难查的一类 403）
+        val ms = System.currentTimeMillis()
+        out["ms"] = ms.toString()
+        out["now"] = (ms / 1000).toString()
+        out["nowSec"] = (ms / 1000).toString()
+        out.putAll(stable)
         cfg.vars.forEach { (k, v) ->
             if (v.startsWith("rand:")) out[k] = generate(v)
         }

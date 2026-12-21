@@ -2,6 +2,8 @@ package com.yanchi.music.data.source.decl
 
 import com.yanchi.music.data.model.Quality
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -163,5 +165,78 @@ class DeclarativeSourceTest {
         val st = s.resolveStream(songs.first(), Quality.STANDARD)!!
         assertTrue("直链应是 mzstatic 的试用片段：${st.url}", st.url.contains("Preview") || st.url.contains("mzstatic"))
         println("   iTunes 直链 -> ${st.url.take(80)}… format=${st.format}")
+    }
+
+    /**
+     * 千千：搜索签名 = 参数按 key 排序拼接 + secret → md5。
+     *
+     * 这条测的是**签名整条链**：配置里的 `sign` 段按 `${paramsSorted}` 拼串、补 `timestamp`、
+     * 算 md5，再发出去。接口回 `errno 22000` 且有 `typeTrack[]` 才算真过。
+     */
+    @Test
+    fun qianqian_签名搜索与字段() = runBlocking {
+        val s = source("qianqian.json")
+        val songs = s.search("jay", 0, 12)
+        dump("qianqian", songs)
+
+        assertTrue("千千应搜到结果（0 条说明签名没被服务器认）", songs.size >= 5)
+        songs.forEach {
+            assertTrue("TSID 不能为空", it.id.isNotBlank())
+            assertTrue("title 不能为空", it.title.isNotBlank())
+            assertTrue("artist 不该是 JSON 残片：${it.artist}", !it.artist.contains("[{"))
+            assertTrue("时长应已从秒换算成毫秒：${it.durationMs}", it.durationMs > 0)
+        }
+
+        val st = s.resolveStream(songs.first(), Quality.EXHIGH)
+        if (st != null) {
+            println("   千千取流 -> ${st.quality} ${st.format} ${st.url.take(80)}")
+            assertTrue("直链必须 http 开头", st.url.startsWith("http"))
+        } else {
+            println("   千千取流 -> null（该曲无授权，path 为空，和手写版行为一致）")
+        }
+    }
+
+    /** 自检向量本身：配错一个字符就必须装载失败，而不是等跑起来发现 0 条 */
+    @Test
+    fun 签名自检不通过就拒绝装载() {
+        val bad = """
+            {"schema":1,"id":"qa","search":{
+              "url":"https://example.com/api",
+              "params":{"a":"${'$'}{keyword}"},
+              "listPath":"data.list",
+              "sign":{"input":"${'$'}{paramsSorted}","salt":"s","selfTest":{"params":{"a":"1"},"expect":"deadbeef"}},
+              "fields":{"id":"id","title":"title"}}}
+        """.trimIndent()
+        val e = runCatching { SourceConfigParser.parse(bad) }.exceptionOrNull()
+        assertTrue("应当拒绝装载，实际没抛错", e != null)
+        println("   拒绝原因：${e?.message}")
+        assertTrue("原因要能看懂：${e?.message}", e!!.message!!.contains("自检不通过"))
+    }
+
+    /** 千千的 `artist` 是数组：多歌手必须用 `、` 拼起来，不能只取第一个 */
+    @Test
+    fun qianqian_多歌手拼接() = runBlocking {
+        val songs = source("qianqian.json").search("合唱", 0, 12)
+        dump("qianqian-合唱", songs)
+        val multi = songs.filter { it.artist.contains("、") }
+        assertTrue("应出现多歌手拼在一起的条目，实际 0 条", multi.isNotEmpty())
+        println("   多歌手样本：${multi.first().title} -> ${multi.first().artist}")
+    }
+
+    /** `artist[*].name` 整列取出来是个数组，join 交给字段规则 */
+    @Test
+    fun 数组整列取值() {
+        val root = com.yanchi.music.core.json.AppJson.parseToJsonElement(
+            """{"artist":[{"name":"周杰伦"},{"name":"方文山"},{"name":"杨瑞代"}]}"""
+        )
+        val arr = JsonPath.pick(root, "artist[*].name") as kotlinx.serialization.json.JsonArray
+        val names = ArrayList<String>()
+        for (el in arr) {
+            if (el is kotlinx.serialization.json.JsonPrimitive) {
+                el.contentOrNull?.let { names.add(it) }
+            }
+        }
+        assertEquals(listOf("周杰伦", "方文山", "杨瑞代"), names)
+        assertEquals("周杰伦、方文山、杨瑞代", names.joinToString("、"))
     }
 }

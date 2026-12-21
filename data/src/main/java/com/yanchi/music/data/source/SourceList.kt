@@ -23,7 +23,6 @@ object SourceList {
         // 酷我已改走 assets/sources/kuwo.json（声明式），不再有手写实现。
         // 它由下面 registerAll 的第二段从配置装配，所以不在这里占位。
         { com.yanchi.music.data.source.migu.MiguSource() },
-        { com.yanchi.music.data.source.qianqian.QianqianSource() },
         { com.yanchi.music.data.source.bodian.BodianSource() },
         { com.yanchi.music.data.source.fivesing.FiveSingSource() },
         { com.yanchi.music.data.source.ximalaya.XimalayaSource() },

@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "id": "qianqian",
+  "displayName": "千千音乐",
+  "group": "平台",
+  "note": "千千音乐 源（太合 music.91q.com，签名 = 参数排序拼接 + secret + md5）",
+  "probeUrl": "https://music.taihe.com",
+  "musicdlClient": "QianqianMusicClient",
+  "login": true,
+  "kinds": ["AUDIO"],
+  "qualities": ["EXHIGH", "HIGH", "STANDARD"],
+
+  "search": {
+    "url": "https://music.91q.com/v1/search",
+    "method": "GET",
+    "params": {
+      "word": "${keyword}",
+      "type": "1",
+      "pageNo": "${page1}",
+      "pageSize": "${size}",
+      "appid": "16073360"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://music.91q.com/player",
+      "Accept": "*/*"
+    },
+    "raw": true,
+    "sign": {
+      "param": "sign",
+      "algo": "md5",
+      "input": "${paramsSorted}",
+      "salt": "0b50b02fd0d73a9c4c8c3a781c30845f",
+      "add": { "timestamp": "${nowSec}" },
+      "selfTest": {
+        "params": {
+          "word": "青花瓷",
+          "type": "1",
+          "pageNo": "1",
+          "pageSize": "12",
+          "appid": "16073360",
+          "timestamp": "1700000000"
+        },
+        "path": "/v1/search",
+        "expect": "996aede81097db9ed0d2542f571e608d"
+      }
+    },
+    "listPath": "data.typeTrack",
+    "fields": {
+      "id": "TSID|id",
+      "title": "title",
+      "artist": { "path": "artist[*].name", "join": "、" },
+      "album": "albumTitle",
+      "cover": "pic",
+      "duration": { "path": "duration", "unit": "sec" }
+    }
+  },
+
+  "stream": {
+    "url": "https://music.91q.com/v1/song/tracklink",
+    "method": "GET",
+    "params": {
+      "TSID": "${songId}",
+      "appid": "16073360",
+      "rate": "${rate}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://music.91q.com/player",
+      "Accept": "*/*"
+    },
+    "raw": true,
+    "sign": {
+      "param": "sign",
+      "algo": "md5",
+      "input": "${paramsSorted}",
+      "salt": "0b50b02fd0d73a9c4c8c3a781c30845f",
+      "add": { "timestamp": "${nowSec}" },
+      "selfTest": {
+        "params": {
+          "TSID": "T10064852349",
+          "appid": "16073360",
+          "rate": "3",
+          "timestamp": "1700000000"
+        },
+        "path": "/v1/song/tracklink",
+        "expect": "96923be02c5612f74b3318869035af12"
+      }
+    },
+    "urlPath": "data.path",
+    "tiers": [
+      { "params": { "rate": "3" }, "quality": "EXHIGH", "format": "mp3" },
+      { "params": { "rate": "2" }, "quality": "HIGH", "format": "mp3" },
+      { "params": { "rate": "1" }, "quality": "STANDARD", "format": "mp3" }
+    ],
+    "tryAllTiers": true,
+    "formatFromUrl": true,
+    "playHeaders": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://music.91q.com/"
+    }
+  }
+}
