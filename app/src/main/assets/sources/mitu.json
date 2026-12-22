@@ -1,0 +1,137 @@
+{
+  "schema": 1,
+  "id": "mitu",
+  "displayName": "QQMP3",
+  "group": "聚合",
+  "note": "QQMP3：无签名免登录，取流按 level 逐档降；直链转到酷我 CDN，那边只认 UA",
+  "probeUrl": "https://api.qqmp3.vip",
+  "login": false,
+  "kinds": [
+    "AUDIO"
+  ],
+  "qualities": [
+    "EXHIGH",
+    "STANDARD"
+  ],
+  "search": {
+    "url": "https://api.qqmp3.vip/api/songs.php",
+    "method": "GET",
+    "params": {
+      "keyword": "${keyword}",
+      "type": "search"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://www.qqmp3.vip/",
+      "Origin": "https://www.qqmp3.vip",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "raw": true,
+    "listPath": "data",
+    "fields": {
+      "id": {
+        "path": "rid",
+        "prefix": "mitu:"
+      },
+      "title": {
+        "path": "name",
+        "stripTags": true
+      },
+      "artist": {
+        "path": "artist",
+        "default": "未知歌手"
+      },
+      "cover": {
+        "path": "pic"
+      }
+    },
+    "extraFields": {
+      "rid": "rid"
+    }
+  },
+  "stream": {
+    "url": "https://api.qqmp3.vip/api/kw.php",
+    "method": "GET",
+    "params": {
+      "rid": "${extra.rid}",
+      "type": "json",
+      "lrc": "false"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://www.qqmp3.vip/",
+      "Origin": "https://www.qqmp3.vip",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "raw": true,
+    "tiers": [
+      {
+        "quality": "LOSSLESS",
+        "format": "mp3",
+        "params": {
+          "level": "lossless"
+        },
+        "urlPath": "data.url",
+        "sizeFrom": "data.size"
+      },
+      {
+        "quality": "EXHIGH",
+        "format": "mp3",
+        "params": {
+          "level": "exhigh"
+        },
+        "urlPath": "data.url",
+        "sizeFrom": "data.size"
+      },
+      {
+        "quality": "HIGH",
+        "format": "mp3",
+        "params": {
+          "level": "hq"
+        },
+        "urlPath": "data.url",
+        "sizeFrom": "data.size"
+      },
+      {
+        "quality": "STANDARD",
+        "format": "mp3",
+        "params": {
+          "level": "standard"
+        },
+        "urlPath": "data.url",
+        "sizeFrom": "data.size"
+      }
+    ],
+    "formatFromUrl": true,
+    "playHeaders": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://www.qqmp3.vip/",
+      "Origin": "https://www.qqmp3.vip"
+    },
+    "playHeadersOff": {
+      "kuwo.cn": [
+        "Referer",
+        "Origin"
+      ]
+    }
+  },
+  "lyric": {
+    "download": {
+      "url": "https://api.qqmp3.vip/api/kw.php",
+      "params": {
+        "rid": "${extra.rid}",
+        "type": "json",
+        "level": "exhigh",
+        "lrc": "true"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://www.qqmp3.vip/",
+        "Origin": "https://www.qqmp3.vip"
+      },
+      "contentPath": "data.lrc",
+      "base64": false,
+      "mustContain": "[0"
+    }
+  }
+}

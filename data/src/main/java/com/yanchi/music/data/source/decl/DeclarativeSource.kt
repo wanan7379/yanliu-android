@@ -336,7 +336,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             s.replace.forEach { (from, to) -> finalUrl = finalUrl?.replace(from, to) }
             if (finalUrl.isNullOrBlank() || !finalUrl.startsWith("http")) continue
 
-            val playHs = s.playHeaders.mapValues { (_, v) -> fill(v, base) }
+            val playHs = playHeadersOf(s.playHeaders, s.playHeadersOff, finalUrl, base)
             if (s.probe && !alive(finalUrl, playHs, s.raw)) {
                 YLog.w(LOG, "$id 第 ${tier.quality} 档直链探活失败，降一档：${finalUrl.take(80)}")
                 continue
@@ -357,8 +357,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             val realFormat = fromResp(tier.formatFrom ?: s.formatFrom)
                 ?: if (s.formatFromUrl) formatOf(finalUrl, tier.format) else tier.format
             val sizePath = tier.sizeFrom ?: s.sizeFrom
-            val realSize = fromResp(sizePath)?.toLongOrNull()
-                ?: fromResp(sizePath)?.toDoubleOrNull()?.toLong() ?: 0L
+            val realSize = sizeBytesOf(fromResp(sizePath))
 
             return@io StreamInfo(
                 url = finalUrl,
@@ -384,6 +383,49 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             val code = fetch(url, headers + mapOf("Range" to "bytes=0-0"), raw).code
             code in 200..299 || code == 416
         }.getOrDefault(false)
+
+    /**
+     * 播放头：先按模板填好，再看最终直链的 host 有没有要在 [off] 里摘掉的键。
+     *
+     * 聚合站的直链会转到酷我 CDN，那边只认 UA；按源判会把另外几家的 Referer 一起摘掉，
+     * 所以判据只能是地址本身。host 按「包含」匹配，写 `kuwo.cn` 就够。
+     */
+    private fun playHeadersOf(
+        play: Map<String, String>,
+        off: Map<String, List<String>>,
+        url: String,
+        ctx: Map<String, String>,
+    ): Map<String, String> {
+        val filled = play.mapValues { (_, v) -> fill(v, ctx) }
+        if (off.isEmpty()) return filled
+        val host = runCatching { url.toHttpUrlOrNull()?.host.orEmpty() }.getOrDefault("")
+        if (host.isEmpty()) return filled
+        val drop = off.entries.filter { host.contains(it.key, ignoreCase = true) }
+            .flatMap { it.value }
+        if (drop.isEmpty()) return filled
+        return filled.filterKeys { k -> drop.none { it.equals(k, ignoreCase = true) } }
+    }
+
+    /**
+     * 体积：数字就按字节，带单位的按单位换算（乐多多/米兔这类聚合站给的是 `8.01 MB` 这种人类可读串）。
+     *
+     * 认 K/M/G 与 KB/MB/GB，按 1024 进位——和安卓文件管理器显示的口径一致，别用 1000 骗自己。
+     */
+    private fun sizeBytesOf(text: String?): Long {
+        if (text.isNullOrBlank()) return 0L
+        val t = text.trim()
+        t.toLongOrNull()?.let { return it }
+        t.toDoubleOrNull()?.let { return it.toLong() }
+        val num = Regex("""(\d+(?:\.\d+)?)""").find(t)?.groupValues?.get(1)?.toDoubleOrNull() ?: return 0L
+        val unit = Regex("""[A-Za-z]+""").find(t)?.value?.uppercase().orEmpty()
+        val factor = when {
+            unit.startsWith("G") || unit.startsWith("T") -> 1024L * 1024 * 1024
+            unit.startsWith("M") -> 1024L * 1024
+            unit.startsWith("K") -> 1024L
+            else -> 1L
+        }
+        return (num * factor).toLong()
+    }
 
     private fun formatOf(url: String, fallback: String): String = when {
         url.contains(".flac") -> "flac"

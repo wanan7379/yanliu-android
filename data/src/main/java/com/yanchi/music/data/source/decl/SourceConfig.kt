@@ -178,6 +178,14 @@ data class StreamConfig(
      */
     val playHeaders: Map<String, String>,
     /**
+     * 按直链域名把这几个头摘掉。
+     *
+     * 聚合站（mitu / buguyy）转出来的是酷我 CDN，酷我只认 UA，
+     * 多带一个 `Referer: 聚合站` 反而被 CDN 当盗链挡掉；同一份配置里另外几家又必须要 Referer，
+     * 所以这件事只能按「最终直链」的域名判，不能按源判。
+     */
+    val playHeadersOff: Map<String, List<String>> = emptyMap(),
+    /**
      * 降级链超出偏好时仍然往上试。
      *
      * 千千就是这样：选「标准」时它先试 1，拿不到还会试 2、试 3。默认（false）只试不高于偏好的档，
@@ -364,6 +372,13 @@ object SourceConfigParser {
         probe = o.str("probe")?.toBooleanStrictOrNull() ?: false,
         replace = o.pairs("replace"),
         playHeaders = o.map("playHeaders").ifEmpty { o.map("headers") },
+        playHeadersOff = o.obj("playHeadersOff")?.entries?.mapNotNull { (host, v) ->
+            val keys = (v as? kotlinx.serialization.json.JsonArray)
+                ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull }
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            if (keys.isEmpty()) null else host to keys
+        }?.toMap().orEmpty(),
         tryAllTiers = o.str("tryAllTiers")?.toBooleanStrictOrNull() ?: false,
         sign = o.obj("sign")?.let { parseSign(it) },
         formatFrom = o.str("formatFrom")?.takeIf { it.isNotBlank() },

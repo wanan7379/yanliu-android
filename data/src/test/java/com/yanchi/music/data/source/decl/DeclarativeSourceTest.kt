@@ -249,6 +249,48 @@ class DeclarativeSourceTest {
     }
 
     /**
+     * QQMP3（mitu）：列表无时长 + 人类可读体积 + 直链转酷我 CDN 要摘 Referer。
+     *
+     * 这条压住三件事：
+     * 1) `extraFields` 只有 rid 一个键，`${extra.rid}` 能填进取流参数；
+     * 2) `size` 是 `8.01 MB` 这种串，体积要按单位换算出字节；
+     * 3) `playHeadersOff` 按最终直链域名摘头——酷我只认 UA，多带 Referer 会被当盗链。
+     */
+    @Test
+    fun mitu_人类可读体积与按域名摘头() = runBlocking {
+        val s = source("mitu.json")
+        // 站点里翻唱很多，用「青花瓷」能拿到原唱那条（rid=52），歌词也齐
+        val songs = s.search("青花瓷", 0, 10)
+        dump("mitu", songs)
+        assertTrue("QQMP3 应搜到结果", songs.isNotEmpty())
+        assertTrue("id 必须带 mitu: 前缀", songs.first().id.startsWith("mitu:"))
+        assertTrue("extra 应该是 JSON 对象", songs.first().extra.trimStart().startsWith("{"))
+        println("   extra 样本: ${songs.first().extra}")
+        assertTrue("列表接口没有时长，应该是 0", songs.all { it.durationMs == 0L })
+
+        var hit = 0
+        for (song in songs.take(3)) {
+            val st = s.resolveStream(song, Quality.EXHIGH)
+            println("   取流 ${song.title} -> ${st?.let { "${it.quality} ${it.format} ${it.sizeBytes}B ${it.url.take(46)}" } ?: "null"}")
+            if (st != null) {
+                assertTrue("必须 http 开头", st.url.startsWith("http"))
+                assertTrue("体积要从「8.01 MB」换算成字节", st.sizeBytes > 500_000L)
+                // 直链在酷我 CDN 上时只能带 UA：Referer 会被当盗链
+                if (st.url.contains("kuwo.cn")) {
+                    assertTrue("酷我直链不该带 Referer", st.headers.keys.none { it.equals("Referer", true) })
+                }
+                assertTrue("UA 必须留着", st.headers.keys.any { it.equals("User-Agent", true) })
+                hit++
+            }
+        }
+        assertTrue("3 首里至少 1 首要能取到", hit >= 1)
+
+        val withLyric = songs.firstOrNull { s.lyric(it) != null }
+        println("   歌词样本: ${withLyric?.let { s.lyric(it)?.take(50)?.replace("\n", " ") } ?: "前 10 首都没取到"}")
+        if (withLyric != null) assertTrue("歌词里应该有 [0 时间轴", s.lyric(withLyric)!!.contains("[0"))
+    }
+
+    /**
      * 酷狗：`extra` 结构化（三档哈希）+ 空参跳档 + 按响应码率报档 + 两步歌词。
      *
      * 这条是「响应元数据回填」的第一块，压住四件事：
