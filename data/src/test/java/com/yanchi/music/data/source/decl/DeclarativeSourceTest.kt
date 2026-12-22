@@ -214,6 +214,41 @@ class DeclarativeSourceTest {
     }
 
     /**
+     * 5sing：一个响应里三档直链，按档取各自的 `squrl/hqurl/lqurl` 与 `sqsize/lqsize`。
+     *
+     * 这是「档位级字段」的第一份配置——`stream.urlPath` 是全局的，同一接口一次给三档时用不上。
+     * 顺带验歌词：5sing 的 `newget` 一条请求就回 `dynamicWords`，走的是没有 search 段的 `lyric`。
+     */
+    @Test
+    fun fivesing_档位级字段与单步歌词() = runBlocking {
+        val s = source("fivesing.json")
+        // 用「琴师」而不是「清明雨上」：后者前 10 条全是伴奏/翻唱，本身没有歌词，
+        // 拿它验歌词会得出「配置坏了」的错误结论
+        val songs = s.search("琴师", 0, 10)
+        dump("fivesing", songs)
+        assertTrue("5sing 应搜到结果", songs.isNotEmpty())
+        assertTrue("extra 必须是 typeEname（bz/fc/yc）",
+            songs.first().extra in setOf("bz", "fc", "yc"))
+        println("   时长样本: ${songs.first().durationMs}ms")
+
+        var hit = 0
+        for (song in songs.take(3)) {
+            val st = s.resolveStream(song, Quality.EXHIGH)
+            println("   取流 ${song.title} -> ${st?.let { "${it.quality} ${it.format} ${it.sizeBytes}B ${it.url.take(40)}" } ?: "null"}")
+            if (st != null) {
+                assertTrue("必须 http 开头", st.url.startsWith("http"))
+                assertTrue("体积应该从 sqsize/hqsize 取到", st.sizeBytes > 0)
+                hit++
+            }
+        }
+        assertTrue("3 首里至少 1 首要能取到", hit >= 1)
+
+        val got = songs.firstNotNullOfOrNull { song -> s.lyric(song)?.let { song to it } }
+        println("   歌词: ${got?.second?.take(50)?.replace("\n", " ") ?: "前 10 首都没取到"}")
+        if (got != null) assertTrue("歌词应含时间轴", got.second.contains("["))
+    }
+
+    /**
      * 酷狗：`extra` 结构化（三档哈希）+ 空参跳档 + 按响应码率报档 + 两步歌词。
      *
      * 这条是「响应元数据回填」的第一块，压住四件事：

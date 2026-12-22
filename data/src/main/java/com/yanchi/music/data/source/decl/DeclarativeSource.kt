@@ -60,23 +60,29 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 "title" to song.title,
                 "artist" to song.artist,
                 "durationMs" to song.durationMs.toString(),
+                // 少这个，`${extra}` 一填就抛「引用了没定义的变量」，歌词整条链静默变 null
+                "extra" to song.extra,
             )
-            val found = call(l.searchUrl, "GET", l.searchParams, l.searchHeaders, true, base)
-            val root = AppJson.parseToJsonElement(found)
-            val node = l.listPath?.let { JsonPath.pick(root, it) } ?: root
-            val id = JsonPath.text(node, l.idPath) ?: return@runCatching null
-            val key = JsonPath.text(node, l.keyPath).orEmpty()
-
-            val ctx2 = base + mapOf("id" to id, "key" to key)
+            // 第一步可选：省略时直接拿曲目变量去下 LRC（5sing 的 newget 就是这样一条请求搞定）
+            val ctx2 = l.searchUrl?.let { su ->
+                val found = call(su, "GET", l.searchParams, l.searchHeaders, true, base)
+                val root = AppJson.parseToJsonElement(found)
+                val node = l.listPath?.let { JsonPath.pick(root, it) } ?: root
+                val id = JsonPath.text(node, l.idPath) ?: return@runCatching null
+                val key = JsonPath.text(node, l.keyPath).orEmpty()
+                base + mapOf("id" to id, "key" to key)
+            } ?: base
             val got = call(l.downloadUrl, "GET", l.downloadParams, l.downloadHeaders, true, ctx2)
+            // contentPath 留空 = 整串 body 就是歌词（直接给 .lrc 地址那种）；
+            // 否则按路径从 JSON 里抠（`data.dynamicWords`），抠不到就认作没有歌词。
+            val rawText = if (l.contentPath.isBlank()) got
+            else JsonPath.text(AppJson.parseToJsonElement(got), l.contentPath)
+                ?: return@runCatching null
+
             val text = if (l.base64) {
-                val b64 = JsonPath.text(AppJson.parseToJsonElement(got), l.contentPath)
-                    ?: return@runCatching null
                 // 用 JDK 的 Base64 而不是 android.util：后者在 JVM 单测里是 Stub，直接抛
-                String(java.util.Base64.getMimeDecoder().decode(b64), Charsets.UTF_8)
-            } else {
-                got
-            }
+                String(java.util.Base64.getMimeDecoder().decode(rawText), Charsets.UTF_8)
+            } else rawText
             text.takeIf { it.contains(l.mustContain) }
         }.getOrNull()
     }
@@ -320,8 +326,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                     }
                     if (parts.any { it == null }) null else parts.joinToString(s.join)
                 }
-                s.urlPath != null -> runCatching {
-                    JsonPath.text(AppJson.parseToJsonElement(body), s.urlPath)
+                (tier.urlPath ?: s.urlPath) != null -> runCatching {
+                    JsonPath.text(AppJson.parseToJsonElement(body), tier.urlPath ?: s.urlPath!!)
                 }.getOrNull()
                 else -> null
             }
@@ -348,10 +354,11 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 } else false
             }?.quality ?: tier.quality
 
-            val realFormat = fromResp(s.formatFrom)
+            val realFormat = fromResp(tier.formatFrom ?: s.formatFrom)
                 ?: if (s.formatFromUrl) formatOf(finalUrl, tier.format) else tier.format
-            val realSize = fromResp(s.sizeFrom)?.toLongOrNull()
-                ?: fromResp(s.sizeFrom)?.toDoubleOrNull()?.toLong() ?: 0L
+            val sizePath = tier.sizeFrom ?: s.sizeFrom
+            val realSize = fromResp(sizePath)?.toLongOrNull()
+                ?: fromResp(sizePath)?.toDoubleOrNull()?.toLong() ?: 0L
 
             return@io StreamInfo(
                 url = finalUrl,

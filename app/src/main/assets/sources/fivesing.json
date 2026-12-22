@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "id": "fivesing",
+  "displayName": "5sing",
+  "group": "平台",
+  "note": "5sing：无签名免登录，一个响应里 sq/hq/lq 三档直链，按档取各自字段",
+  "probeUrl": "https://5sing.kugou.com",
+  "musicdlClient": "FiveSingMusicClient",
+  "login": true,
+  "kinds": ["AUDIO"],
+  "qualities": ["EXHIGH", "HIGH", "STANDARD"],
+
+  "search": {
+    "url": "http://search.5sing.kugou.com/home/json",
+    "method": "GET",
+    "params": {
+      "keyword": "${keyword}",
+      "sort": "1",
+      "page": "${page1}",
+      "filter": "0",
+      "type": "0"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36",
+      "Referer": "https://5sing.kugou.com/",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "raw": true,
+    "listPath": "list",
+    "fields": {
+      "id": { "path": "songId" },
+      "title": { "path": "songName", "stripTags": true },
+      "artist": { "path": "singer", "default": "未知歌手" },
+      "duration": { "path": "duration", "unit": "mmss" },
+      "extra": { "path": "typeEname", "default": "yc" }
+    }
+  },
+
+  "stream": {
+    "url": "http://mobileapi.5sing.kugou.com/song/getSongUrl",
+    "method": "GET",
+    "params": {
+      "songid": "${songId}",
+      "songtype": "${extra}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36",
+      "Referer": "https://5sing.kugou.com/",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "raw": true,
+    "tiers": [
+      {
+        "quality": "EXHIGH",
+        "format": "mp3",
+        "urlPath": "data.squrl",
+        "sizeFrom": "data.sqsize",
+        "formatFrom": "data.sqext"
+      },
+      {
+        "quality": "HIGH",
+        "format": "mp3",
+        "urlPath": "data.hqurl",
+        "sizeFrom": "data.hqsize",
+        "formatFrom": "data.hqext"
+      },
+      {
+        "quality": "STANDARD",
+        "format": "mp3",
+        "urlPath": "data.lqurl",
+        "sizeFrom": "data.lqsize",
+        "formatFrom": "data.lqext"
+      }
+    ],
+    "tryAllTiers": true,
+    "playHeaders": {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36",
+      "Referer": "https://5sing.kugou.com/"
+    }
+  },
+
+  "lyric": {
+    "download": {
+      "url": "http://mobileapi.5sing.kugou.com/song/newget",
+      "params": {
+        "songid": "${songId}",
+        "songtype": "${extra}",
+        "songfields": "",
+        "userfields": ""
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36",
+        "Referer": "https://5sing.kugou.com/"
+      },
+      "contentPath": "data.dynamicWords",
+      "base64": false,
+      "mustContain": "[0"
+    }
+  }
+}

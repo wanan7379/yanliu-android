@@ -218,7 +218,8 @@ data class QualityRule(
  * 塞进配置层会长成一个脚本语言，这和当初不做 QuickJS 的理由一样。
  */
 data class LyricConfig(
-    val searchUrl: String,
+    /** 第一步可省：5sing 那种一个请求就带回 `dynamicWords` 的源，只写 `download` 就够 */
+    val searchUrl: String?,
     val searchParams: Map<String, String>,
     val searchHeaders: Map<String, String>,
     /** 候选在响应里的位置，如 `candidates[0]`；不给就用整个响应 */
@@ -242,6 +243,12 @@ data class Tier(
     val params: Map<String, String>,
     val quality: Quality,
     val format: String,
+    /** 这一档自己的取值路径；不给就用 `stream.urlPath` */
+    val urlPath: String? = null,
+    /** 这一档自己的体积路径；不给就用 `stream.sizeFrom` */
+    val sizeFrom: String? = null,
+    /** 这一档自己的格式路径；不给就用 `stream.formatFrom` */
+    val formatFrom: String? = null,
 )
 
 /** 把 JSON 文本读成 [SourceConfig]。只认 schema=1，其余直接报错，不猜。 */
@@ -340,7 +347,14 @@ object SourceConfigParser {
             val q = t.str("quality")
                 ?.let { runCatching { Quality.valueOf(it.uppercase()) }.getOrNull() }
                 ?: Quality.EXHIGH
-            Tier(t.map("params"), q, t.str("format") ?: "mp3")
+            Tier(
+                params = t.map("params"),
+                quality = q,
+                format = t.str("format") ?: "mp3",
+                urlPath = t.str("urlPath")?.takeIf { it.isNotBlank() },
+                sizeFrom = t.str("sizeFrom")?.takeIf { it.isNotBlank() },
+                formatFrom = t.str("formatFrom")?.takeIf { it.isNotBlank() },
+            )
         }.orEmpty(),
         quality = o.str("quality")
             ?.let { runCatching { Quality.valueOf(it.uppercase()) }.getOrNull() }
@@ -371,15 +385,16 @@ object SourceConfigParser {
 
     /** `lyric` 段：两步。字段名写死，不搞「任意步数」——两步够用，三步开始就没人看得懂配置了 */
     private fun parseLyric(o: JsonObject): LyricConfig {
-        val up = o.obj("search") ?: error("lyric 缺 search 段")
+        // search 段可省（单请求歌词），download 段必须有
+        val up = o.obj("search")
         val dl = o.obj("download") ?: error("lyric 缺 download 段")
         return LyricConfig(
-            searchUrl = up.str("url")?.takeIf { it.isNotBlank() } ?: error("lyric.search.url 缺失"),
-            searchParams = up.map("params"),
-            searchHeaders = up.map("headers"),
-            listPath = up.str("listPath")?.takeIf { it.isNotBlank() },
-            idPath = up.str("idPath") ?: "id",
-            keyPath = up.str("keyPath") ?: "accesskey",
+            searchUrl = up?.str("url")?.takeIf { it.isNotBlank() },
+            searchParams = up?.map("params").orEmpty(),
+            searchHeaders = up?.map("headers").orEmpty(),
+            listPath = up?.str("listPath")?.takeIf { it.isNotBlank() },
+            idPath = up?.str("idPath") ?: "id",
+            keyPath = up?.str("keyPath") ?: "accesskey",
             downloadUrl = dl.str("url")?.takeIf { it.isNotBlank() } ?: error("lyric.download.url 缺失"),
             downloadParams = dl.map("params"),
             downloadHeaders = dl.map("headers"),
