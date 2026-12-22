@@ -70,14 +70,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         val l = cfg.lyric ?: return@io null
         ensureBoot()
         runCatching {
-            val base = vars() + extraVars(song.extra) + mapOf(
-                "songId" to song.id,
-                "title" to song.title,
-                "artist" to song.artist,
-                "durationMs" to song.durationMs.toString(),
-                // 少这个，`${extra}` 一填就抛「引用了没定义的变量」，歌词整条链静默变 null
-                "extra" to song.extra,
-            )
+            val base = vars() + songVars(song)
             // 第一步可选：省略时直接拿曲目变量去下 LRC（5sing 的 newget 就是这样一条请求搞定）
             val ctx2 = l.searchUrl?.let { su ->
                 val found = call(su, "GET", l.searchParams, l.searchHeaders, true, base)
@@ -108,7 +101,16 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 // 用 JDK 的 Base64 而不是 android.util：后者在 JVM 单测里是 Stub，直接抛
                 String(java.util.Base64.getMimeDecoder().decode(rawText), Charsets.UTF_8)
             } else rawText
-            text.takeIf { it.contains(l.mustContain) }
+            if (!text.contains(l.mustContain)) {
+                // 拿到了东西但不是歌词（登录页 HTML、错误 JSON）：说清楚是哪一种，别默默返回 null
+                YLog.w(LOG, "$id 歌词不含 ${l.mustContain}（${song.title}）：${text.take(60).replace("\n", " ")}")
+                return@runCatching null
+            }
+            text
+        }.onFailure {
+            // 歌词失败不打扰用户，但必须留痕：以前这里连日志都没有，
+            // 「10 首全 null」只能靠猜是站点拒了、路径写错了还是 mustContain 没命中
+            YLog.w(LOG, "$id 歌词取不到（${song.title}）：${it.message}")
         }.getOrNull()
     }
 
@@ -123,6 +125,9 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     /** 要拼进每个请求的 Cookie（已含 `名=值`） */
     @Volatile
     private var bootCookie: String? = null
+
+    /** boot 里声明成请求头的那几个值（`{ "X-Token": "sess" }`），和 bootCookie 一样只注入一次 */
+    private var bootHeaders: Map<String, String> = emptyMap()
 
     /**
      * 第一次联网前把 `boot` 跑一遍，只跑一次。
@@ -157,6 +162,11 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             bootVars = got
             b.cookie?.let { name ->
                 got[name]?.takeIf { it.isNotBlank() }?.let { bootCookie = it }
+            }
+            if (b.header.isNotEmpty()) {
+                bootHeaders = b.header.mapNotNull { (hName, key) ->
+                    got[key]?.takeIf { it.isNotBlank() }?.let { hName to it }
+                }.toMap()
             }
             YLog.i(LOG, "$id 引导完成：${got.entries.joinToString(",") { "${it.key}=${it.value.take(24)}" }}")
         }
@@ -578,12 +588,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? = io {
         val s = cfg.stream ?: return@io null
         ensureBoot()
-        val seed = vars() + extraVars(song.extra) + mapOf(
-            "songId" to song.id,
-            // 大部分源的 id 带 `源名:` 前缀，取流时要的是裸 id；给个变量省得每处写 replace
-            "songIdBare" to song.id.substringAfter(':'),
-            "extra" to song.extra,
-        )
+        val seed = vars() + songVars(song)
         // 前置请求（歌曲宝：详情页里才有 play_id），失败就当这首歌取不到
         val prep = if (s.prepare == null) emptyMap() else {
             runCatching { runStep(s.prepare, seed) }.getOrElse { e ->
@@ -1015,6 +1020,10 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         val hs = LinkedHashMap(headers.mapValues { (_, v) -> fill(v, ctx) })
         // 引导取到的 Cookie 拼到每个请求上；配置自己写了 Cookie 就以配置为准（那是登录态，不能被覆盖）
         bootCookie?.let { if (hs.keys.none { k -> k.equals("Cookie", ignoreCase = true) }) hs["Cookie"] = it }
+        // 引导到的登录态也可以放请求头（有些站只认头，不认 Cookie）；配置自己写了同名头就不覆盖
+        bootHeaders.forEach { (name, value) ->
+            if (hs.keys.none { k -> k.equals(name, ignoreCase = true) }) hs[name] = value
+        }
         return decodeResp(fetch(url, hs, raw, requestBodyOf(body, contentType, ctx, bodyJson)))
     }
 
@@ -1118,6 +1127,23 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
      * 只摊一层：`{"sq":"…","hq":"…"}` 够用，套娃的载荷说明这个源该留 Kotlin。
      * 解析不了就当没有——extra 也可能是旧源的单串。
      */
+    /**
+     * 曲目上下文：取流、歌词、详情共用一份。
+     *
+     * 曾各自拼一份，结果 `lyric()` 那份漏了 `songIdBare`，qq 歌词写了 `${songIdBare}` 就
+     * 整条链「引用了没定义的变量」静默变 null——10 首歌全没歌词，界面上只显示「暂无歌词」。
+     * 以后加变量只改这里。
+     */
+    private fun songVars(song: Song): Map<String, String> = extraVars(song.extra) + mapOf(
+        "songId" to song.id,
+        // 大部分源的 id 带 `源名:` 前缀，取流/歌词要的是裸 id
+        "songIdBare" to song.id.substringAfter(':'),
+        "title" to song.title,
+        "artist" to song.artist,
+        "durationMs" to song.durationMs.toString(),
+        "extra" to song.extra,
+    )
+
     private fun extraVars(extra: String): Map<String, String> {
         if (!extra.trimStart().startsWith("{")) return emptyMap()
         val obj = runCatching { AppJson.parseToJsonElement(extra).jsonObject }.getOrNull() ?: return emptyMap()

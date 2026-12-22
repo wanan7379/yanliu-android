@@ -354,7 +354,15 @@ data class PollSpec(
  */
 data class BootSpec(
     val step: StepSpec,
+    /** 引导取到的哪个值当 Cookie（塞进后续每个请求的 Cookie 头） */
     val cookie: String? = null,
+    /**
+     * 引导取到的值当**请求头**用：`{ "X-Token": "sess" }` = 把 take 里的 `sess` 放进 `X-Token` 头。
+     *
+     * 有些站根本不看 Cookie，登录态是某个自定义头（`X-Token` / `Authorization` / `x-qn-token`）。
+     * 以前只能塞 Cookie 头，这类站就只能手写源；现在配置里声明一下就行。
+     */
+    val header: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -366,7 +374,13 @@ data class BootSpec(
 data class CookieVar(
     /** 去哪个域取 Cookie；`CookieStore` 自己会按主域/二级域兜底 */
     val domain: String,
-    /** 取第几段（从 1 起）；不写就是整串 Cookie */
+    /**
+     * 取第几段（从 1 起）；**不写就是整串 Cookie**。
+     *
+     * 整串的用法：有些站不认 Cookie 头，而是要求把登录态原样放进某个请求头
+     * （`X-Cookie`、`Authorization`、`x-qn-token` 这类），那就 `"sess": { "domain": "…" }`
+     * 再在 headers 里写 `"X-Cookie": "${sess}"`——headers 会做模板填充，这条链是通的。
+     */
     val pattern: String? = null,
     val group: Int = 1,
     /** 去掉开头这些字符（`"o0"` 把 `o0123456` 变成 `123456`） */
@@ -703,7 +717,11 @@ object SourceConfigParser {
     /** `boot` 段：一次请求 + 取哪些值 + 哪个值当 Cookie */
     private fun parseBoot(o: JsonObject): BootSpec {
         val step = parseStep(o.obj("step") ?: o)
-        return BootSpec(step = step, cookie = o.str("cookie")?.takeIf { it.isNotBlank() })
+        return BootSpec(
+            step = step,
+            cookie = o.str("cookie")?.takeIf { it.isNotBlank() },
+            header = o.map("header"),
+        )
     }
 
     /**

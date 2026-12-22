@@ -488,6 +488,12 @@ class DeclarativeSourceTest {
         // 歌词：两步走，结果得是 LRC
         val withLyric = songs.firstOrNull { s.lyric(it) != null }
         println("   歌词样本: ${withLyric?.let { s.lyric(it)?.take(60) } ?: "前 10 首都没取到"}")
+        val lyricErrs = com.yanchi.music.core.log.YLog.entries()
+            .filter { it.message.contains("歌词") }.map { it.message }
+        if (lyricErrs.isNotEmpty()) {
+            println("   歌词失败记录 ${lyricErrs.size} 条：")
+            lyricErrs.take(4).forEach { println("     $it") }
+        }
         if (withLyric != null) {
             val lrc = s.lyric(withLyric)!!
             assertTrue("歌词里应该有 [0 时间轴", lrc.contains("[0"))
@@ -761,6 +767,37 @@ class DeclarativeSourceTest {
         feed.take(4).forEach { println("   ${it.id} | ${it.name} | ${it.artist}") }
         assertTrue("发现页热词应能出主播", feed.isNotEmpty())
         assertEquals("albumFeed 要按 id 去重", feed.size, feed.distinctBy { it.id }.size)
+    }
+
+    /**
+     * 「登录态放请求头」这条链：`boot.header` 解析成 头名 → take 键。
+     * 有些站不看 Cookie，只要某个自定义头（X-Token / Authorization），配置里能声明就行。
+     */
+    @Test
+    fun boot_请求头登录态_解析() {
+        val json = """
+        {
+          "schema": 1, "id": "probe", "displayName": "探针",
+          "boot": {
+            "url": "https://example.com/api/token",
+            "take": { "sess": { "path": "data.token" } },
+            "header": { "X-Token": "sess", "Authorization": "sess" }
+          },
+          "search": {
+            "url": "https://example.com/api/search",
+            "listPath": "data",
+            "fields": { "id": { "path": "id" }, "title": { "path": "name" } }
+          }
+        }
+        """.trimIndent()
+        val cfg = SourceConfigParser.parse(json)
+        val boot = cfg.boot
+        assertTrue("boot 段要能解析", boot != null)
+        assertEquals("两个头都要在", 2, boot!!.header.size)
+        assertEquals("值取的是 take 里的键名", "sess", boot.header["X-Token"])
+        assertEquals("Authorization 同样走 take", "sess", boot.header["Authorization"])
+        assertEquals("没写 cookie 时不该混进 Cookie 注入", null, boot.cookie)
+        println("   boot.header = ${boot.header}, cookie = ${boot.cookie}")
     }
 
     /** cookieVars 的取值规则：正则抠分组 + trimStart 去前缀 + 取不到落 default */
