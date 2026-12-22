@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.contentOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.UUID
 import kotlin.random.Random
@@ -181,10 +182,19 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 "size" to size.toString(),
             )
 
-            val body = call(
-                s.url, s.method, params, s.headers, s.raw, ctx, sign = s.sign,
-                body = bodyMap, contentType = s.contentType,
+            val resp = callRaw(
+                s.url, s.method, params, s.headers, s.raw, ctx, s.sign, bodyMap, s.contentType,
             )
+            // 「搜不到」被站点写成 404 时按空结果处理，别让列表页弹出红色的接口故障
+            if (!resp.ok) {
+                if (resp.code in s.emptyOn) {
+                    YLog.i(LOG, "$id 搜索无结果（HTTP ${resp.code}）：$word")
+                    return emptyList()
+                }
+                throw Fails.http(id, resp.code, resp.body)
+            }
+            val body = resp.body
+            if (body.isBlank()) throw Fails.schema("$id 返回了空 body")
 
             val rows: List<Row> = when {
                 s.listPath != null -> {
@@ -783,8 +793,16 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     private fun fill(tpl: String, ctx: Map<String, String>): String =
         TPL.replace(tpl) { m ->
-            ctx[m.groupValues[1]]
+            val v = ctx[m.groupValues[1]]
                 ?: throw Fails.schema("$id 的配置引用了没定义的变量 \${${m.groupValues[1]}}")
+            when (val mode = m.groupValues[2]) {
+                "", "raw" -> v
+                // 塞进 URL 路径段的关键词：`另类/独立` 里的斜杠不编码会多切一层，站点直接 404
+                "path" -> URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+                // 自己拼 query 时用（params 走 addQueryParameter，不需要）
+                "q", "query" -> URLEncoder.encode(v, "UTF-8")
+                else -> throw Fails.schema("$id 的变量修饰符 :$mode 不认识（只认 path / q）")
+            }
         }
 
     private fun md5(s: String): String =
@@ -801,7 +819,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         const val LOG = "decl"
 
         /** 只认 `${name}` / `${extra.hq}`；不认裸 `$name`，免得和 URL 里真实的 $ 打架 */
-        val TPL = Regex("""\$\{([\w.]+)\}""")
+        val TPL = Regex("""\$\{([\w.]+)(?::(\w+))?\}""")
 
         val TAG = Regex("<[^>]+>")
         val BR = Regex("(?i)<br\\s*/?>")

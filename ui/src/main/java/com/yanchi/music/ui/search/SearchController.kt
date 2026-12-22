@@ -366,11 +366,12 @@ class SearchController(
                     async(Dispatchers.IO) {
                         val source = SourceRegistry.byId(song.sourceId) ?: return@async null
                         val result = runCatching { source.enrichDuration(song) }
-                        val dur = result.getOrNull()
+                        // 大部分源本来就不补时长（声明式源一律靠播放器回填），返回 null 是常态：
+                        // 只有「拿到了」和「真出错」才值得写一行，否则一次搜索就刷十几行 null 把日志淹了
                         if (result.isFailure) {
-                            YLog.w("duration", "${song.sourceId}/${song.extra} 补时长失败", result.exceptionOrNull())
-                        } else {
-                            YLog.i("duration", "${song.sourceId}/${song.extra} -> $dur")
+                            YLog.w("duration", "${song.sourceId}/${song.id} 补时长失败", result.exceptionOrNull())
+                        } else if (result.getOrNull() != null) {
+                            YLog.i("duration", "${song.sourceId}/${song.id} -> ${result.getOrNull()}")
                         }
                         val ms = result.getOrNull() ?: return@async null
                         Triple(song.sourceId, song.id, ms)

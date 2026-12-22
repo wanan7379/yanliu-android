@@ -7,11 +7,14 @@
   "probeUrl": "https://www.gequbao.com",
   "musicdlClient": "GequbaoMusicClient",
   "login": true,
-  "kinds": ["AUDIO"],
-  "qualities": ["STANDARD"],
-
+  "kinds": [
+    "AUDIO"
+  ],
+  "qualities": [
+    "STANDARD"
+  ],
   "search": {
-    "url": "https://www.gequbao.com/s/${keyword}",
+    "url": "https://www.gequbao.com/s/${keyword:path}",
     "method": "GET",
     "headers": {
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
@@ -19,15 +22,32 @@
       "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
     },
     "raw": true,
-    "dom": { "items": "div.card-text div.row.no-gutters" },
+    "dom": {
+      "items": "div.card-text div.row.no-gutters"
+    },
     "fields": {
-      "id": { "selector": "a[href^=/music/]", "attr": "href", "pattern": "^/music/(\\d+)", "prefix": "gequbao:" },
-      "title": { "selector": "span.text-primary" },
-      "artist": { "selector": "small.text-jade" },
-      "extra": { "selector": "a[href^=/music/]", "attr": "href", "pattern": "^/music/(\\d+)" }
-    }
+      "id": {
+        "selector": "a[href^=/music/]",
+        "attr": "href",
+        "pattern": "^/music/(\\d+)",
+        "prefix": "gequbao:"
+      },
+      "title": {
+        "selector": "span.text-primary"
+      },
+      "artist": {
+        "selector": "small.text-jade"
+      },
+      "extra": {
+        "selector": "a[href^=/music/]",
+        "attr": "href",
+        "pattern": "^/music/(\\d+)"
+      }
+    },
+    "emptyOn": [
+      404
+    ]
   },
-
   "stream": {
     "prepare": {
       "url": "https://www.gequbao.com/music/${extra}",
@@ -67,7 +87,6 @@
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
     }
   },
-
   "lyric": {
     "download": {
       "url": "https://www.gequbao.com/music/${extra}",

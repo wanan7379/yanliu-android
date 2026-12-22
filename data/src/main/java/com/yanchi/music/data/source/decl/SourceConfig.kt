@@ -153,6 +153,14 @@ data class SearchConfig(
     val extraFields: Map<String, String> = emptyMap(),
 
     /**
+     * 把这几个状态码当成「没有结果」而不是故障。
+     *
+     * 歌曲宝、放屁网这种老站，「搜不到」不给你空列表，直接 404——
+     * 当成接口坏了会报错给用户看，当成空列表才是它真正的意思（`/s/青花瓷` 是 200，冷门词是 404）。
+     */
+    val emptyOn: List<Int> = emptyList(),
+
+    /**
      * 一轮搜不全就再问一轮：每项给一组 `params`/`body` 覆盖，结果按 id 合并去重。
      * `min` 是「首轮少于几条才补」，不写就总是补。
      */
@@ -420,6 +428,7 @@ object SourceConfigParser {
             extraFields = o.map("extraFields"),
             body = o.map("body"),
             contentType = o.str("contentType")?.takeIf { it.isNotBlank() },
+            emptyOn = o.strOrList("emptyOn").mapNotNull { it.toIntOrNull() },
             fallbacks = o.arr("fallbacks")?.mapNotNull { el ->
                 val f = el as? JsonObject ?: return@mapNotNull null
                 FallbackSpec(

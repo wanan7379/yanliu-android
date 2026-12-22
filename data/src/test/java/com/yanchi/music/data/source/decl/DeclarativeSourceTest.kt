@@ -286,6 +286,16 @@ class DeclarativeSourceTest {
         val lrc = s.lyric(songs.first())
         println("   歌词首行: ${lrc?.lineSequence()?.firstOrNull()}")
         assertTrue("歌词要能从 div#content-lrc 里抠出来且按行分开", lrc != null && lrc.contains("\n[00:"))
+
+        // 这个站「搜不到」回的是 404 而不是空列表（`/s/青花瓷` 是 200，冷门词是 404）。
+        // 配置里 `emptyOn: [404]` 之后，冷门词应该安静地给空列表，而不是把 404 抛成接口故障。
+        val none = s.search("震震震哈哈哈哈哈", 0, 10)
+        println("   冷门词 -> ${none.size} 条（应为 0，且不抛异常）")
+        assertTrue("冷门词必须是空列表而不是抛 HTTP 404", none.isEmpty())
+
+        // 带斜杠的关键词走 `${keyword:path}` 编码；站上没这首歌，但绝不能因为多一层路径而报 404 之外的错
+        val slashed = runCatching { s.search("另类/独立", 0, 10) }
+        println("   斜杠词 -> ${slashed.getOrNull()?.size ?: "抛了 ${slashed.exceptionOrNull()?.message}"}")
     }
 
     /** 放屁网：与歌曲宝同模板，只是 host 和歌词容器不同（`content-lrc|content-lrc2` 两个都试） */
