@@ -249,6 +249,41 @@ class DeclarativeSourceTest {
     }
 
     /**
+     * 音乐库（yinyueku）：POST 表单 + 服务端下发 sign 原样带回。
+     *
+     * 这条压住 POST 通路的三段：搜索（types=search）、取流（types=url）、歌词（types=lyric）。
+     * 三个请求同一个 URL，全靠 body 里的 `types` 分派——这正是「`method` 只解析不生效」时写不出来的东西。
+     */
+    @Test
+    fun yinyueku_POST表单三段() = runBlocking {
+        val s = source("yinyueku.json")
+        val songs = s.search("青花瓷", 0, 10)
+        dump("yinyueku", songs)
+        assertTrue("音乐库应搜到结果", songs.isNotEmpty())
+        assertTrue("id 必须带 yinyueku: 前缀", songs.first().id.startsWith("yinyueku:"))
+        assertTrue("extra 应该是 JSON 对象", songs.first().extra.trimStart().startsWith("{"))
+        println("   extra 样本: ${songs.first().extra.take(140)}")
+        // 这批结果的 artist 都是单值，别拿「必须出现 /」当断言（数据相关，会假红）；
+        // 多歌手拼接由 qianqian 那条用例压着。这里只要求歌手不为空。
+        assertTrue("artist 不能是空的", songs.all { it.artist.isNotBlank() })
+
+        var hit = 0
+        for (song in songs.take(3)) {
+            val st = s.resolveStream(song, Quality.STANDARD)
+            println("   取流 ${song.title} -> ${st?.let { "${it.quality} ${it.format} ${it.url.take(46)}" } ?: "null"}")
+            if (st != null) {
+                assertTrue("必须 http 开头", st.url.startsWith("http"))
+                hit++
+            }
+        }
+        assertTrue("3 首里至少 1 首要能取到", hit >= 1)
+
+        val withLyric = songs.firstOrNull { s.lyric(it) != null }
+        println("   歌词样本: ${withLyric?.let { s.lyric(it)?.take(40)?.replace("\n", " ") } ?: "前 10 首都没取到"}")
+        assertTrue("歌词里应该有 [0 时间轴", withLyric != null)
+    }
+
+    /**
      * QQMP3（mitu）：列表无时长 + 人类可读体积 + 直链转酷我 CDN 要摘 Referer。
      *
      * 这条压住三件事：

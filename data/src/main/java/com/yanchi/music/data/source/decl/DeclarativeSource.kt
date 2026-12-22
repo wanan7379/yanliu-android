@@ -18,7 +18,13 @@ import org.jsoup.nodes.Element
 import java.security.MessageDigest
 import java.util.UUID
 import kotlin.random.Random
+import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * 用一份 [SourceConfig] 跑起来的通用源。它不知道酷我和 xmfwav 有什么区别，
@@ -72,7 +78,13 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 val key = JsonPath.text(node, l.keyPath).orEmpty()
                 base + mapOf("id" to id, "key" to key)
             } ?: base
-            val got = call(l.downloadUrl, "GET", l.downloadParams, l.downloadHeaders, true, ctx2)
+            // 有 body 就是 POST：音乐库的歌词是 `types=lyric…` 表单问出来的，没有 GET 这条路
+            val got = call(
+                l.downloadUrl,
+                if (l.downloadBody.isEmpty()) "GET" else "POST",
+                l.downloadParams, l.downloadHeaders, true, ctx2,
+                body = l.downloadBody, contentType = l.downloadContentType,
+            )
             // contentPath 留空 = 整串 body 就是歌词（直接给 .lrc 地址那种）；
             // 否则按路径从 JSON 里抠（`data.dynamicWords`），抠不到就认作没有歌词。
             val rawText = if (l.contentPath.isBlank()) got
@@ -107,7 +119,10 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 "size" to size.toString(),
             )
 
-            val body = call(s.url, s.method, s.params, s.headers, s.raw, ctx, sign = s.sign)
+            val body = call(
+                s.url, s.method, s.params, s.headers, s.raw, ctx, sign = s.sign,
+                body = s.body, contentType = s.contentType,
+            )
 
             val rows: List<Row> = when {
                 s.listPath != null -> {
@@ -310,7 +325,10 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             }
             val combined = base + tierVals
             val body = runCatching {
-                call(tpl, s.method, s.params, s.headers, s.raw, combined, probe = s.probe, sign = s.sign)
+                call(
+                    tpl, s.method, s.params, s.headers, s.raw, combined, probe = s.probe, sign = s.sign,
+                    body = s.body, contentType = s.contentType,
+                )
             }
                 .getOrElse { e ->
                     YLog.w(LOG, "$id 取流 ${tier.params} 失败，降一档：${e.message}")
@@ -337,7 +355,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             if (finalUrl.isNullOrBlank() || !finalUrl.startsWith("http")) continue
 
             val playHs = playHeadersOf(s.playHeaders, s.playHeadersOff, finalUrl, base)
-            if (s.probe && !alive(finalUrl, playHs, s.raw)) {
+            // POST 端点发 `Range: bytes=0-0` 是错语义（它会真的建资源/扣配额），只对 GET 探活
+            if (s.probe && s.method == "GET" && !alive(finalUrl, playHs, s.raw)) {
                 YLog.w(LOG, "$id 第 ${tier.quality} 档直链探活失败，降一档：${finalUrl.take(80)}")
                 continue
             }
@@ -456,8 +475,10 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         ctx: Map<String, String>,
         probe: Boolean = false,
         sign: SignSpec? = null,
+        body: Map<String, String> = emptyMap(),
+        contentType: String? = null,
     ): String {
-        val resp = callRaw(urlTpl, method, params, headers, raw, ctx, sign)
+        val resp = callRaw(urlTpl, method, params, headers, raw, ctx, sign, body, contentType)
         if (!resp.ok) throw Fails.http(id, resp.code, resp.body)
         if (resp.body.isBlank()) throw Fails.schema("$id 返回了空 body")
         if (probe && resp.code !in 200..299) throw Fails.http(id, resp.code, resp.body)
@@ -472,6 +493,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         raw: Boolean,
         ctx: Map<String, String>,
         sign: SignSpec? = null,
+        body: Map<String, String> = emptyMap(),
+        contentType: String? = null,
     ): Resp {
         val base = fill(urlTpl, ctx)
         val builder = base.toHttpUrlOrNull()
@@ -491,7 +514,30 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         }.build().toString()
 
         val hs = headers.mapValues { (_, v) -> fill(v, ctx) }
-        return fetch(url, hs, raw)
+        return fetch(url, hs, raw, requestBodyOf(body, contentType, ctx))
+    }
+
+    /**
+     * 把配置里的 `body` 变成请求体。
+     *
+     * 表单用 `FormBody`——它会自己做 URL 编码；手写 `k=v&k=v` 拼中文和 `&` 一定出事
+     * （煎饼搜、音乐库的手写版都是手拼 + URLEncoder，这里照同一套语义）。
+     * `contentType` 含 `json` 时按 JSON 对象发：值保持字符串，不猜类型。
+     * body 为空就是 null，`method` 写了 POST 也只是发个空 POST。
+     */
+    private fun requestBodyOf(
+        body: Map<String, String>,
+        contentType: String?,
+        ctx: Map<String, String>,
+    ): RequestBody? {
+        if (body.isEmpty()) return null
+        val filled = body.mapValues { (_, v) -> fill(v, ctx) }
+        return if (contentType?.contains("json", ignoreCase = true) == true) {
+            val o = buildJsonObject { filled.forEach { (k, v) -> put(k, v) } }
+            o.toString().toRequestBody(contentType.toMediaType())
+        } else {
+            FormBody.Builder().apply { filled.forEach { (k, v) -> add(k, v) } }.build()
+        }
     }
 
     // ---------------- 变量 ----------------

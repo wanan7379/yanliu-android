@@ -116,6 +116,17 @@ data class SearchConfig(
     // ---- dom 模式 ----
     val domItems: String?,
 
+    /**
+     * POST body 的键值对，模板写法与 [params] 一致。
+     *
+     * 空 = 不带 body（GET，或 body 在 URL 里的站）。非空就按 [contentType] 编码：
+     * 默认 `application/x-www-form-urlencoded`（表单，会自动 URL 编码）；
+     * 写成含 `json` 的类型就按 JSON 对象发。
+     */
+    val body: Map<String, String> = emptyMap(),
+    /** body 的 Content-Type；null = 表单 */
+    val contentType: String? = null,
+
     /** 搜索请求的签名（千千：排序拼接 + secret + md5） */
     val sign: SignSpec? = null,
 
@@ -207,6 +218,11 @@ data class StreamConfig(
      * 规则按书写顺序匹配，第一个命中生效；都不中就退回档位自己声明的 `quality`。
      */
     val qualityBy: List<QualityRule> = emptyList(),
+
+    /** 取流请求的 POST body，语义同 `search.body` */
+    val body: Map<String, String> = emptyMap(),
+    /** 取流 body 的 Content-Type；null = 表单 */
+    val contentType: String? = null,
 )
 
 /**
@@ -245,6 +261,10 @@ data class LyricConfig(
     val base64: Boolean,
     /** 只接受包含这个标记的结果，默认 `[0`——防止把一段 HTML 当歌词 */
     val mustContain: String,
+    /** 下载步的 POST body，语义同 `search.body`（音乐库的歌词就是 POST 表单问出来的） */
+    val downloadBody: Map<String, String> = emptyMap(),
+    /** 下载 body 的 Content-Type；null = 表单 */
+    val downloadContentType: String? = null,
 )
 
 data class Tier(
@@ -337,6 +357,8 @@ object SourceConfigParser {
             sign = o.obj("sign")?.let { parseSign(it) },
             retryFirstWord = o.str("retryFirstWord")?.toBooleanStrictOrNull() ?: false,
             extraFields = o.map("extraFields"),
+            body = o.map("body"),
+            contentType = o.str("contentType")?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -396,6 +418,8 @@ object SourceConfigParser {
                 quality = quality,
             )
         }.orEmpty(),
+        body = o.map("body"),
+        contentType = o.str("contentType")?.takeIf { it.isNotBlank() },
     )
 
     /** `lyric` 段：两步。字段名写死，不搞「任意步数」——两步够用，三步开始就没人看得懂配置了 */
@@ -416,6 +440,8 @@ object SourceConfigParser {
             contentPath = dl.str("contentPath") ?: "content",
             base64 = dl.str("base64")?.toBooleanStrictOrNull() ?: false,
             mustContain = dl.str("mustContain") ?: "[0",
+            downloadBody = dl.map("body"),
+            downloadContentType = dl.str("contentType")?.takeIf { it.isNotBlank() },
         )
     }
 

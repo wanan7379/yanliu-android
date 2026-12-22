@@ -84,11 +84,20 @@ abstract class HttpSource : MusicSource {
     /** 一次请求的原始结果。HTTP 非 2xx 不抛——B 档（-352 / 404 / 412）各有各的处理。 */
     class Resp internal constructor(
         val code: Int,
-        val body: String,
+        /** 原始字节。`ResponseBody.string()` 只能读一次，所以这里一律先落成字节，字符串按需解。 */
+        val bytes: ByteArray,
         val headers: okhttp3.Headers,
         val url: String,
     ) {
         val ok: Boolean get() = code in 200..299
+
+        /**
+         * 文本视角，按 UTF-8 解。
+         *
+         * 每次访问都新解一遍：大 body 上别反复取（真要反复读，先自己拿 [bytes] 存一份）。
+         * 加密响应（咪咕那种）走 [bytes]，别先当字符串解一次、再从字符串转回字节——信息已经丢了。
+         */
+        val body: String get() = String(bytes, Charsets.UTF_8)
         fun header(name: String): String? = headers[name]
     }
 
@@ -109,7 +118,7 @@ abstract class HttpSource : MusicSource {
         } catch (e: IOException) {
             throw Fails.network("网络不通：${e.message ?: e::class.java.simpleName}")
         }
-        resp.use { Resp(it.code, it.body.string(), it.headers, it.request.url.toString()) }
+        resp.use { Resp(it.code, it.body.bytes(), it.headers, it.request.url.toString()) }
     }
 
 

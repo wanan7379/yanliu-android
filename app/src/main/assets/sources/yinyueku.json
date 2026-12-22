@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "id": "yinyueku",
+  "displayName": "音乐库",
+  "group": "聚合",
+  "note": "音乐库：同一接口 POST 表单，types 决定查什么；sign 是搜索时下发的，必须原样带回",
+  "probeUrl": "http://yinyueku.cn",
+  "musicdlClient": "YinyuekuMusicClient",
+  "login": false,
+  "kinds": ["AUDIO"],
+  "qualities": ["STANDARD"],
+
+  "search": {
+    "url": "http://yinyueku.cn/api.php",
+    "method": "POST",
+    "contentType": "application/x-www-form-urlencoded; charset=UTF-8",
+    "body": {
+      "types": "search",
+      "count": "${size}",
+      "pages": "${page1}",
+      "name": "${keyword}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "http://yinyueku.cn/",
+      "Origin": "http://yinyueku.cn",
+      "X-Requested-With": "XMLHttpRequest",
+      "Accept": "text/javascript, application/javascript, */*; q=0.01"
+    },
+    "raw": true,
+    "listPath": "",
+    "fields": {
+      "id": { "path": "id", "prefix": "yinyueku:" },
+      "title": { "path": "name" },
+      "artist": { "path": "artist[*]", "join": " / ", "default": "未知歌手" },
+      "album": { "path": "album" }
+    },
+    "extraFields": {
+      "sid": "id",
+      "source": "source",
+      "sign": "sign",
+      "picId": "pic_id",
+      "lyricId": "lyric_id"
+    }
+  },
+
+  "stream": {
+    "url": "http://yinyueku.cn/api.php",
+    "method": "POST",
+    "contentType": "application/x-www-form-urlencoded; charset=UTF-8",
+    "body": {
+      "types": "url",
+      "id": "${extra.sid}",
+      "source": "${extra.source}",
+      "sign": "${extra.sign}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "http://yinyueku.cn/",
+      "Origin": "http://yinyueku.cn",
+      "X-Requested-With": "XMLHttpRequest",
+      "Accept": "text/javascript, application/javascript, */*; q=0.01"
+    },
+    "raw": true,
+    "urlPath": "url",
+    "formatFromUrl": true,
+    "playHeaders": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "http://yinyueku.cn/"
+    }
+  },
+
+  "lyric": {
+    "download": {
+      "url": "http://yinyueku.cn/api.php",
+      "contentType": "application/x-www-form-urlencoded; charset=UTF-8",
+      "body": {
+        "types": "lyric",
+        "id": "${extra.lyricId}",
+        "source": "${extra.source}",
+        "song": "${extra.sid}",
+        "sign": "${extra.sign}"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "http://yinyueku.cn/",
+        "X-Requested-With": "XMLHttpRequest"
+      },
+      "contentPath": "lyric",
+      "base64": false,
+      "mustContain": "[0"
+    }
+  }
+}

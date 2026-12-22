@@ -41,7 +41,7 @@ object SourceList {
         { com.yanchi.music.data.source.gequsic.GequhaiSource() },
         { com.yanchi.music.data.source.xiageba.XiagebaSource() },
         // 0.13.0：三个原清单里「卡住」的源，按实测通的路径接回来
-        { com.yanchi.music.data.source.yinyueku.YinyuekuSource() },
+        // 音乐库（yinyueku）已改走 assets/sources/yinyueku.json（声明式 POST 表单），不再有手写实现。
         { com.yanchi.music.data.source.qq.QQSource() },
         // 0.13.26：两个原来判「不可达 / 要解析器」的站，按实际结构接回来
         { com.yanchi.music.data.source.jbsou.JbsouSource() },
