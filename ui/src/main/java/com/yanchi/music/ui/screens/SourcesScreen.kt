@@ -79,14 +79,22 @@ import com.yanchi.music.data.source.SourceIndex
  * 登录后 Cookie 落到 CookieStore，源发起请求时按域名取。
  */
 @OptIn(ExperimentalLayoutApi::class)
-/** Cookie 命中关键键，或登录页捡到的 token 条目里就有这个键（精确到「# 之后那一段」） */
-private fun loggedIn(spec: com.yanchi.music.core.auth.LoginSpec): Boolean {
-    if (spec.requiredKeys.any { com.yanchi.music.core.auth.CookieStore.hasKey(spec.cookieHost, it) }) return true
-    return com.yanchi.music.core.auth.TokenStore.entriesOf(spec.sourceId).keys.any { entry ->
-        val name = entry.substringAfterLast('#')
-        spec.requiredKeys.any { name.equals(it, ignoreCase = true) || name.startsWith(it + "=") }
-    }
-}
+/**
+ * 本地有没有该带的凭据。**这是事实，不是有效性**——以前界面把这一步当成「已登录」，
+ * 于是 B 站/抖音这种服务端早已作废的 Cookie 也照样打绿点。
+ * 现在判「能不能用」一律走 [AuthProbe]（问站点），这里只回答「有没有」。
+ */
+private fun loggedIn(spec: com.yanchi.music.core.auth.LoginSpec): Boolean =
+    com.yanchi.music.core.auth.AuthProbe.hasCredentials(spec)
+
+/** 已核验过的状态；没核验过就是 UNKNOWN，界面不许自己脑补成「已登录」 */
+private fun authStateOf(
+    spec: com.yanchi.music.core.auth.LoginSpec,
+    states: Map<String, com.yanchi.music.core.auth.AuthProbe.Result>,
+): com.yanchi.music.core.auth.AuthProbe.State =
+    states[spec.sourceId]?.state
+        ?: com.yanchi.music.core.auth.AuthProbe.cached(spec.sourceId)?.state
+        ?: com.yanchi.music.core.auth.AuthProbe.quickState(spec)
 
 @Composable
 private fun CatalogChips(
@@ -316,6 +324,32 @@ fun SourcesScreen(
     var showSrcPanel by remember { mutableStateOf(false) }
     var srcPanelText by remember { mutableStateOf("") }
 
+    // 登录态体检结果：sourceId -> 服务端怎么回答的。空 = 还没问过。
+    // 为什么要有这一层：用户视角只有两种状态「能用 / 不能用」，而「本地有 Cookie」既不代表能用、
+    // 也不代表不能用。B 站 SESSDATA 时间戳写到 2027 却回 -100，抖音 sid_guard 过期半个月——
+    // 只有真去问站点，绿点才不是一句谎话。
+    val authStates = remember { androidx.compose.runtime.mutableStateMapOf<String, com.yanchi.music.core.auth.AuthProbe.Result>() }
+    var authChecking by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(logoutTick, srcTick) {
+        authChecking = true
+        // 顺序问，不并发：这些接口（B站 nav / 懒人 getUserInfo）都是风控敏感的，
+        // 一次体检不该把用户自己的账号打出 412
+        com.yanchi.music.core.auth.LoginSpecs.every.forEach { spec ->
+            if (!loggedIn(spec)) {
+                authStates.remove(spec.sourceId)
+                return@forEach
+            }
+            // force=false：10 分钟内的结论直接复用。进一次页面就打八个站太浪费，
+            // 重登/导入时 AuthProbe 已经把那个源的缓存清掉了，下次必然重新问
+            val r = runCatching {
+                io { com.yanchi.music.core.auth.AuthProbe.check(spec) }
+            }.getOrNull()
+            if (r != null) authStates[spec.sourceId] = r
+        }
+        authChecking = false
+    }
+
     fun doImportSource(text: String, source: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
@@ -352,12 +386,23 @@ fun SourcesScreen(
     }
 
     fun doExport(uri: android.net.Uri?) {
+        // 导出前先看一眼体检结论：过期的那几个，导出去的就是一份「本地有、服务端不认」的旧快照。
+        // 不说这一句，换台机器导进去还是登不上，用户只能再猜一轮。
+        val stale = LoginSpecs.every.filter {
+            com.yanchi.music.core.auth.AuthProbe.cached(it.sourceId)?.state ==
+                com.yanchi.music.core.auth.AuthProbe.State.EXPIRED
+        }.map { it.displayName }
         val json = AuthPort.exportJson()
         if (uri != null) {
             runCatching {
                 ctx.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
             }.onSuccess {
-                Toast.makeText(ctx, "已导出登录态 ${CookieStore.loggedHosts().size} 个域名", Toast.LENGTH_SHORT).show()
+                val tail = if (stale.isEmpty()) "" else "；注意 ${stale.joinToString("、")} 的登录已过期，导出的仍是旧快照"
+                Toast.makeText(
+                    ctx,
+                    "已导出登录态 ${CookieStore.loggedHosts().size} 个域名$tail",
+                    if (stale.isEmpty()) Toast.LENGTH_SHORT else Toast.LENGTH_LONG,
+                ).show()
             }.onFailure {
                 Toast.makeText(ctx, "写入失败：${it.message}", Toast.LENGTH_LONG).show()
             }
@@ -558,9 +603,15 @@ fun SourcesScreen(
         Spacer(Modifier.height(10.dp))
 
         // 需要登录但还没登的源：只有它才吃「仅未登录」这个筛子
+        // 「仅未登录」这个筛子：没凭据的、以及**凭据已被服务端作废**的都算——这两种用户都得去登一次。
+        // UNKNOWN 不算：有凭据、只是没验过，把它塞进来会让人以为登录没了。
         val needsLoginUnlogged = { id: String ->
             val spec = LoginSpecs.every.firstOrNull { it.sourceId == id }
-            spec != null && !loggedIn(spec)
+            if (spec == null) false else when (authStateOf(spec, authStates)) {
+                com.yanchi.music.core.auth.AuthProbe.State.ABSENT,
+                com.yanchi.music.core.auth.AuthProbe.State.EXPIRED -> true
+                else -> false
+            }
         }
         // srcTick 一变（导入/移除源配置）就重新取一遍注册表，列表当场变
         val allSources = remember(srcTick) { SourceRegistry.all() }
@@ -618,26 +669,40 @@ fun SourcesScreen(
                                         src.id == "soda" -> {
                                             val spec = com.yanchi.music.core.auth.LoginSpecs.every
                                                 .firstOrNull { it.sourceId == "soda" }
-                                            val logged = spec != null && loggedIn(spec)
-                                            if (logged) "视频推荐流 · 页面内现签（不搜歌）"
-                                            else "视频推荐流 · 未登录，现签可能被挡"
+                                            val st = spec?.let { authStateOf(it, authStates) }
+                                            when (st) {
+                                                com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
+                                                    "视频推荐流 · 页面内现签（不搜歌）"
+                                                com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
+                                                    "视频推荐流 · 抖音登录已过期，现签会被挡"
+                                                else -> "视频推荐流 · 未登录，现签可能被挡"
+                                            }
                                         }
                                         src.id == "lrts" -> {
                                             val spec = com.yanchi.music.core.auth.LoginSpecs.every
                                                 .firstOrNull { it.sourceId == "lrts" }
-                                            val logged = spec != null && loggedIn(spec)
-                                            if (logged) "有声书 · 搜索/章节 HTTP，直链网页现签"
-                                            else "有声书 · 需登录才能搜（未登录回 485）"
+                                            val st = spec?.let { authStateOf(it, authStates) }
+                                            when (st) {
+                                                com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
+                                                    "有声书 · 搜索/章节 HTTP，直链网页现签"
+                                                com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
+                                                    "有声书 · 登录已过期，搜索会回 485"
+                                                else -> "有声书 · 需登录才能搜（未登录回 485）"
+                                            }
                                         }
                                         else -> {
                                             val spec = com.yanchi.music.core.auth.LoginSpecs.every
                                                 .firstOrNull { it.sourceId == src.id }
-                                            val logged = spec != null && loggedIn(spec)
+                                            val st = spec?.let { authStateOf(it, authStates) }
                                             when {
                                                 spec == null ->
                                                     com.yanchi.music.core.auth.LoginSpecs.noLoginNote(src.id)
                                                         ?: "免登录 · 直链实时解析"
-                                                logged -> "已登录 · 直链实时解析"
+                                                st == com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
+                                                    "已登录 · 直链实时解析"
+                                                st == com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
+                                                    "登录已过期 · 点账号栏重登后再用"
+                                                spec.optional -> "免登录可用 · 登录能解锁 VIP/无损"
                                                 else -> "需登录才能取流 · 未登录"
                                             }
                                         }
@@ -706,6 +771,8 @@ fun SourcesScreen(
             hint = "这几个源不登录也能搜能播；登录只是解锁 VIP / 无损 / 更高码率。",
             specs = LoginSpecs.optionalSpecs,
             version = version + logoutTick,
+            authStates = authStates,
+            authChecking = authChecking,
             onOpenLogin = onOpenLogin,
             onLogoutTick = { logoutTick++ },
         )
@@ -715,6 +782,8 @@ fun SourcesScreen(
             hint = "夸克网盘登录后 Cookie 立即落地，解析器接上就能取流；汽水要抖音登录，千千要 91q 的 access_token。",
             specs = LoginSpecs.all,
             version = version + logoutTick,
+            authStates = authStates,
+            authChecking = authChecking,
             onOpenLogin = onOpenLogin,
             onLogoutTick = { logoutTick++ },
         )
@@ -860,6 +929,8 @@ private fun LoginGroup(
     hint: String,
     specs: List<LoginSpec>,
     version: Int,
+    authStates: Map<String, com.yanchi.music.core.auth.AuthProbe.Result>,
+    authChecking: Boolean,
     onOpenLogin: (LoginSpec) -> Unit,
     onLogoutTick: () -> Unit,
 ) {
@@ -877,7 +948,12 @@ private fun LoginGroup(
             // 没实现的源不能给个能点的登录页糊弄人：登进去也放不出声，等于空按钮。
             // 例外是 standalone（夸克网盘）：账号先落地，解析器接上就能直接用
             val impl = SourceRegistry.byId(spec.sourceId) != null || spec.standalone
-            val logged = remember(version, spec.sourceId) { loggedIn(spec) }
+            // has = 本地有没有凭据（事实）；st = 服务端认不认（问出来的结论）。
+            // 只有 st == LOGGED_IN 才敢写「已登录」，其余情况按事实说人话。
+            val has = remember(version, spec.sourceId) { loggedIn(spec) }
+            val st = authStateOf(spec, authStates)
+            val detail = authStates[spec.sourceId]?.detail
+                ?: com.yanchi.music.core.auth.AuthProbe.cached(spec.sourceId)?.detail
             Row(
                 Modifier.fillMaxWidth()
                     .clickable(enabled = impl) { onOpenLogin(spec) }
@@ -895,22 +971,29 @@ private fun LoginGroup(
                     Text(
                         when {
                             !impl -> "未接入 · 登录了也播不了，先别点"
-                            spec.standalone && logged -> spec.loggedHint ?: "已登录 · 账号已落地，解析器接上即可取流"
-                            spec.standalone -> if (spec.loggedHint != null)
-                                "未登录 · 点击登录（登进去视频流才取得动）"
-                            else "未登录 · 点击登录（解析器接上后直接用这份 Cookie）"
-                            logged -> "已登录 · 点击可重新登录"
+                            st == com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
+                                (detail ?: "已登录 · 服务端已核验") + " · 点击可重新登录"
+                            st == com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
+                                (detail ?: "登录已过期") + " · 点这里重登"
+                            st == com.yanchi.music.core.auth.AuthProbe.State.ABSENT ->
+                                if (spec.standalone) "未登录 · 点击登录（登进去视频流才取得动）"
+                                else "未登录 · 点击登录"
+                            authChecking && has -> "核验中…（本地有凭据，正在问站点）"
+                            has -> "凭据已保存 · 站点没有免签的验真接口，未核验"
                             else -> "未登录 · 点击登录"
                         },
                         fontSize = 11.sp,
                         color = when {
                             !impl -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                            logged -> MaterialTheme.colorScheme.primary
+                            st == com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
+                                MaterialTheme.colorScheme.primary
+                            st == com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
+                                MaterialTheme.colorScheme.error
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     )
                 }
-                if (impl && logged) {
+                if (impl && has) {
                     // 把这份登录态原文复制到剪贴板：方便用户自己核对，也方便贴给
                     // 开发者排查（cookie 等同于登录凭证，只在用户主动点时才复制）
                     Text(

@@ -911,6 +911,9 @@ fun LoginWebViewScreen(
                                     TokenStore.put(spec.sourceId, "storage", k.removePrefix("sess:"), v)
                                 }
                                 seenHeaders.forEach { (k, v) -> TokenStore.put(spec.sourceId, "header", k, v) }
+                                // 刚存进来的登录态，之前那次「已过期」的体检结论立刻作废，
+                                // 否则退回内容源页还挂着那句旧红字
+                                com.yanchi.music.core.auth.AuthProbe.invalidate(spec.sourceId)
                                 savedHint = "已保存：Cookie ${cookie?.length ?: 0} 字符 · 存储 ${seenStorage.size} 项 · 头 ${seenHeaders.size} 项"
                                 // 只打键名不打值：要确认关键凭据到底落在 Cookie 还是 localStorage、
                                 // 叫什么名，后面的解析器才接得准（上一版只听「contains sid」会假命中）
@@ -989,6 +992,7 @@ fun LoginWebViewScreen(
                             savedHint = "粘贴内容是空的"
                         } else {
                             CookieStore.put(spec.cookieHost, c)
+                            com.yanchi.music.core.auth.AuthProbe.invalidate(spec.sourceId)
                             savedHint = "已手写保存 Cookie ${c.length} 字符"
                             YLog.i("login", "手动粘贴 Cookie 保存 ${spec.sourceId}: ${c.length} 字符")
                             onCaptured(savedHint!!)
