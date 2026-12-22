@@ -25,12 +25,14 @@ object SourceList {
         // 咪咕（migu）已改走 assets/sources/migu.json（声明式），不再有手写实现。
         // 它的响应加密由配置里的 `decode: "migu"` 解，算法仍在 core/crypto/MiguCrypto。
         { com.yanchi.music.data.source.ximalaya.XimalayaSource() },
-        { com.yanchi.music.data.source.lizhi.LizhiSource() },
+        // 荔枝FM（lizhi）已改走 assets/sources/lizhi.json（声明式）。
+        // 它的主播卡/主播详情靠配置里的 `albums.RADIO`（多类型那层），不再是手写特权。
         // QQMP3（mitu）已改走 assets/sources/mitu.json（声明式），不再有手写实现。
         // buguyy 已改走 assets/sources/buguyy.json（声明式），不再有手写实现。
         // gequbao 已改走 assets/sources/gequbao.json（声明式），不再有手写实现。
         // fangpi 已改走 assets/sources/fangpi.json（声明式），不再有手写实现。
-        { com.yanchi.music.data.source.yinyuedao.YinyuedaoSource() },
+        // 音乐岛（yinyuedao）已改走 assets/sources/yinyuedao.json（声明式）。
+        // 它已经变成夸克分享站：搜索只给详情页，直链靠 stream.flow 六步转存（要登录夸克）。
         { com.yanchi.music.data.source.bilibili.BilibiliSource() },
         // 0.14.10：抖音只出视频推荐流（不能搜歌），注册进来是为了「内容源」有它自己的开关
         { com.yanchi.music.data.source.douyin.DouyinSource() },

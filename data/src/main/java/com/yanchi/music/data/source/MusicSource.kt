@@ -2,6 +2,7 @@ package com.yanchi.music.data.source
 
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.source.SourceToggle
+import com.yanchi.music.data.model.AlbumDetail
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.Quality
@@ -33,6 +34,24 @@ interface MusicSource {
 
     /** 歌手卡：只有音频站有，默认没有 */
     suspend fun artistCards(keyword: String, size: Int = 6): List<ArtistHit> = emptyList()
+
+    /**
+     * 专辑 / 主播 / 频道 / 听书专辑的详情（展开成曲目列表）。
+     *
+     * 以前 UI 里是按 `sourceId` 硬分派到 5 个手写源（"lizhi" -> hostDetail 等），
+     * 每加一个种类就得改一次界面。现在由源自己回答「这个 id 我能不能展开」，
+     * 声明式源也能靠配置吃下这一层，主播/电台才不只是「另一类负担」。
+     */
+    suspend fun albumDetail(id: String): AlbumDetail? = null
+
+    /**
+     * 发现页「换一批」：这一类内容的默认流。
+     *
+     * 很多站没有榜单接口（荔枝就没有全站主播榜），只能拿一批真实热词轮流搜、把结果去重。
+     * 这段以前写死在 `LizhiSource.hostFeed` 里，现在归到源接口上：有就有，没有就空着。
+     */
+    suspend fun albumFeed(kind: MediaKind, page: Int, size: Int = 12): List<AlbumHit> =
+        albumCards(kind, "", size)
 
     suspend fun search(keyword: String, page: Int = 0, size: Int = 20): List<Song>
 

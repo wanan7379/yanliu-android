@@ -22,6 +22,8 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
         SourceToggle.init(this)
         TokenStore.init(this)
         UaPrefs.init(this)
+        // 网络节奏（全局并发 + 同域间隔）：设置页可调，启动时先按上次的值推给两个闸
+        com.yanchi.music.core.network.GatePrefs.init(this)
         Favorites.init(this)
         com.yanchi.music.data.local.PlaybackPrefs.init(this)
         com.yanchi.music.data.local.ThemePrefs.init(this)

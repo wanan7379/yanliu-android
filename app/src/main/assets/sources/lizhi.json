@@ -1,0 +1,183 @@
+{
+  "schema": 1,
+  "id": "lizhi",
+  "displayName": "荔枝FM",
+  "group": "其它",
+  "note": "荔枝：搜索/主播都必须手机 UA（桌面 403），voice/info 与 user 反过来要桌面 UA；主播页只给首屏 10 集",
+  "probeUrl": "https://www.lizhi.fm",
+  "musicdlClient": "LizhiMusicClient",
+  "login": true,
+  "kinds": [
+    "RADIO"
+  ],
+  "qualities": [
+    "HIGH",
+    "STANDARD"
+  ],
+  "search": {
+    "url": "https://m.lizhi.fm/vodapi/search/voice",
+    "method": "GET",
+    "params": {
+      "deviceId": "h5-b6ef91a9-3dbb-c716-1fdd-43ba08851150",
+      "keywords": "${keyword}",
+      "page": "${page1}",
+      "receiptData": ""
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+      "Referer": "https://m.lizhi.fm/",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "raw": true,
+    "listPath": "data",
+    "fields": {
+      "id": {
+        "path": "voiceInfo.voiceId",
+        "prefix": "lizhi:"
+      },
+      "title": {
+        "path": "voiceInfo.name"
+      },
+      "artist": {
+        "path": "userInfo.name",
+        "default": "荔枝FM"
+      },
+      "album": {
+        "fixed": "播客"
+      },
+      "cover": {
+        "path": "voiceInfo.imageUrl"
+      },
+      "duration": {
+        "path": "voiceInfo.duration",
+        "unit": "sec"
+      }
+    }
+  },
+  "stream": {
+    "method": "GET",
+    "prepare": {
+      "url": "https://m.lizhi.fm/vodapi/voice/info/${songIdBare}",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+        "Referer": "https://m.lizhi.fm/",
+        "Accept": "application/json, text/plain, */*"
+      },
+      "raw": true,
+      "take": {
+        "track": {
+          "path": "data.userVoice.voicePlayProperty.trackUrl"
+        }
+      }
+    },
+    "direct": "${p.track}",
+    "probe": true,
+    "quality": "HIGH",
+    "format": "mp3"
+  },
+  "albums": {
+    "RADIO": {
+      "kind": "host",
+      "card": {
+        "url": "https://m.lizhi.fm/vodapi/search/voice",
+        "method": "GET",
+        "params": {
+          "deviceId": "h5-b6ef91a9-3dbb-c716-1fdd-43ba08851150",
+          "keywords": "${keyword}",
+          "page": "1",
+          "receiptData": ""
+        },
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+          "Referer": "https://m.lizhi.fm/",
+          "Accept": "application/json, text/plain, */*"
+        },
+        "raw": true,
+        "retryOn": [403, 429],
+        "retryTimes": 3,
+        "retryDelayMs": 800,
+        "listPath": "data",
+        "fields": {
+          "id": {
+            "path": "userInfo.userId"
+          },
+          "title": {
+            "path": "userInfo.name"
+          },
+          "cover": {
+            "path": "userInfo.photo"
+          },
+          "artist": {
+            "path": "userInfo.fansCnt",
+            "prefix": "粉丝 "
+          },
+          "size": {
+            "path": "userInfo.audioNum"
+          }
+        }
+      },
+      "detail": {
+        "url": "https://m.lizhi.fm/vodapi/user/${albumId}",
+        "method": "GET",
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+          "Referer": "https://m.lizhi.fm/",
+          "Accept": "application/json, text/plain, */*"
+        },
+        "raw": true,
+        "retryOn": [403, 429],
+        "retryTimes": 3,
+        "retryDelayMs": 800,
+        "listPath": "data",
+        "fields": {
+          "id": {
+            "path": "voiceInfo.voiceId",
+            "prefix": "lizhi:"
+          },
+          "title": {
+            "path": "voiceInfo.name"
+          },
+          "artist": {
+            "path": "userInfo.name",
+            "default": "荔枝主播"
+          },
+          "album": {
+            "fixed": "播客"
+          },
+          "cover": {
+            "path": "voiceInfo.imageUrl"
+          },
+          "duration": {
+            "path": "voiceInfo.duration",
+            "unit": "sec"
+          }
+        },
+        "meta": {
+          "name": "data[0].userInfo.name",
+          "cover": "data[0].voiceInfo.imageUrl",
+          "artist": "text:荔枝FM",
+          "note": "text:接口只给首屏 10 集，page 参数无效；更多集只能在荔枝 App 里看"
+        }
+      }
+    }
+  },
+  "feeds": {
+    "RADIO": {
+      "words": [
+        "粤语",
+        "情感",
+        "夜听",
+        "音乐",
+        "故事",
+        "新闻",
+        "脱口秀",
+        "国风",
+        "播客",
+        "评书",
+        "读书",
+        "相声"
+      ],
+      "perPage": 2
+    }
+  }
+}

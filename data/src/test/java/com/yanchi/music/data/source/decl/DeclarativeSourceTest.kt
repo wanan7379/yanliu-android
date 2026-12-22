@@ -372,6 +372,7 @@ class DeclarativeSourceTest {
         }
         assertTrue("3 首里至少 1 首要能取到", hit >= 1)
 
+        logs("qq", 40)
         val withLyric = songs.firstOrNull { s.lyric(it) != null }
         println("   歌词样本: ${withLyric?.let { s.lyric(it)?.take(40)?.replace("\n", " ") } ?: "前 10 首都没取到（站点常回「歌词获取失败」）"}")
     }
@@ -668,6 +669,98 @@ class DeclarativeSourceTest {
         println("   歌词样本: ${withLyric?.let { s.lyric(it)?.take(60) } ?: "前 10 首都没取到"}")
         assertTrue("歌词接口免登录，应该能拿到", withLyric != null)
         assertTrue("歌词里应该有 [0", s.lyric(withLyric!!)!!.contains("[0"))
+    }
+
+    /**
+     * 音乐岛 → 夸克转存：搜索是 dom，取流是六步 flow。
+     *
+     * 六步里前两步（分享 token、分享详情）**免登录也能跑**，第 3 步 `path_list` 开始要登录。
+     * 所以这里断言的是三件事：dom 行抠出 token、flow 真的按顺序跑到了第 3 步、
+     * 第 3 步被 401 挡住时是「这首歌取不到」而不是崩。
+     */
+    @Test
+    fun yinyuedao_搜索与夸克流程() = runBlocking {
+        val cfg = configOf("yinyuedao.json")
+        val s = DeclarativeSource(cfg)
+        assertEquals("取流必须走 flow", 7, cfg.stream!!.flow.size)
+        assertEquals("流程第 3 步才是要登录的那一步", "files", cfg.stream!!.flow[2].name)
+
+        val songs = s.search("晴天", 0, 10)
+        dump("yinyuedao", songs)
+        assertTrue("搜索页 30 行结果，不该空", songs.isNotEmpty())
+        assertTrue("id 必须带 yinyuedao: 前缀", songs.first().id.startsWith("yinyuedao:"))
+        assertTrue("token 要进 extra 才能拼详情页", songs.first().extra.contains("token"))
+        println("   首条 extra: ${songs.first().extra}")
+
+        // 未登录夸克：flow 会跑过 token/detail 两步，然后被 path_list 的 401 拦住 → 返回 null
+        val st = s.resolveStream(songs.first(), Quality.STANDARD)
+        println("   取流结果: ${st?.url ?: "null（预期：没登录夸克）"}")
+        logs("yinyuedao", 30)
+        val logText = com.yanchi.music.core.log.YLog.entries().takeLast(60)
+            .joinToString("\n") { "${it.level} ${it.module} ${it.message}" }
+        assertTrue("flow 第一步（详情页）没跑", logText.contains("流程 detail"))
+        assertTrue("flow 第二步（分享 token）没跑", logText.contains("流程 token"))
+        assertTrue("flow 第三步（分享文件列表）没跑", logText.contains("流程 files"))
+        assertTrue("未登录时应停在第 3 步（401）", logText.contains("401"))
+    }
+
+    /**
+     * 荔枝的「电台」这一侧：主播卡 → 主播页 → 发现页热词，全在 `albums` / `feeds` 里，
+     * 业务代码再没有一行认 `lizhi`。
+     *
+     * 前四条断言离线可跑（配置结构）；后面联网，接口抽风就 `Assume` 跳过而不是记成通过。
+     */
+    @Test
+    fun lizhi_主播卡_主播页_热词() = runBlocking {
+        val cfg = configOf("lizhi.json")
+        val s = DeclarativeSource(cfg)
+
+        assertEquals("荔枝只声明电台这一类", setOf(com.yanchi.music.data.source.MediaKind.RADIO), cfg.kinds)
+        val album = cfg.albums["RADIO"]
+        assertTrue("albums 里必须有 RADIO", album != null)
+        assertTrue("RADIO 得有 detail，否则主播页打不开", album!!.detail != null)
+        assertEquals("meta 的 text: 前缀表示写死文案", "text:荔枝FM", album.detail!!.meta["artist"])
+        assertEquals("发现页热词 12 个", 12, cfg.feeds.getValue("RADIO").words.size)
+        assertEquals("热词每词取 2 条", 2, cfg.feeds.getValue("RADIO").perPage)
+
+        val hosts = runCatching { s.albumCards(com.yanchi.music.data.source.MediaKind.RADIO, "粤语", 4) }
+        val err = hosts.exceptionOrNull()
+        if (err != null) {
+            println("   主播卡在本机失败：${err.message}")
+            logs("lizhi", 20)
+            Assume.assumeTrue("荔枝接口本机不通，联网断言留给真机", false)
+        }
+        val list = hosts.getOrThrow()
+        println("[lizhi 主播卡] ${list.size} 条")
+        list.forEach { println("   ${it.id} | ${it.name} | ${it.artist} | ${it.size} | ${it.coverUrl}") }
+        assertTrue("用「粤语」搜主播应该有结果", list.isNotEmpty())
+        list.forEach {
+            assertTrue("主播 id 不能为空", it.id.isNotBlank())
+            assertTrue("主播名不能为空", it.name.isNotBlank())
+            assertTrue("粉丝数应带上 prefix", it.artist.startsWith("粉丝 "))
+            assertTrue("主播卡的界面标签是 host", it.kind == "host")
+        }
+
+        val d = s.albumDetail(list.first().id)
+        assertTrue("主播页应能展开", d != null)
+        println("[lizhi 主播页] ${d!!.name} | ${d.artist} | ${d.songs.size} 集 | ${d.note}")
+        assertTrue("主播页应有曲目", d.songs.isNotEmpty())
+        assertTrue("主播页曲目要带 lizhi: 前缀", d.songs.first().id.startsWith("lizhi:"))
+        assertEquals("artist 走 text: 写死", "荔枝FM", d.artist)
+        assertTrue("note 要说清只给首屏", d.note.contains("首屏"))
+
+        // 取流走 prepare：voice/info 现取 trackUrl。这条链路单独打出来看，不硬断言——
+        // 荔枝按 IP 频次判风控：同 header 的 curl 低频打是 200（trackUrl 有值），
+        // 单测里前面刚打完主播卡+主播页，紧接着打就被 403。真机上用户频次远低于这个序列。
+        val st = runCatching { s.resolveStream(d.songs.first(), com.yanchi.music.data.model.Quality.HIGH) }
+        println("   取流 ${d.songs.first().title} -> ${st.getOrNull()?.let { "${it.format} ${it.url.take(60)}" } ?: "null（${st.exceptionOrNull()?.message ?: "无直链 / 本机频次被风控"}）"}")
+        logs("lizhi", 20)
+
+        val feed = s.albumFeed(com.yanchi.music.data.source.MediaKind.RADIO, 0, 4)
+        println("[lizhi 发现页] ${feed.size} 条")
+        feed.take(4).forEach { println("   ${it.id} | ${it.name} | ${it.artist}") }
+        assertTrue("发现页热词应能出主播", feed.isNotEmpty())
+        assertEquals("albumFeed 要按 id 去重", feed.size, feed.distinctBy { it.id }.size)
     }
 
     /** cookieVars 的取值规则：正则抠分组 + trimStart 去前缀 + 取不到落 default */

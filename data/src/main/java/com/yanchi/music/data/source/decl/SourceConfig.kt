@@ -40,6 +40,10 @@ data class SourceConfig(
     val lyric: LyricConfig? = null,
     /** 源级引导：第一次联网前跑一次，取到的值进全局变量；`cookie` 指定的那条拼进所有请求的 Cookie */
     val boot: BootSpec? = null,
+    /** 按内容类别（`AUDIO`/`RADIO`/`AUDIOBOOK`/`VIDEO`）声明「卡 + 详情」怎么取 */
+    val albums: Map<String, AlbumSpec> = emptyMap(),
+    /** 按内容类别声明「换一批」用的热词表 */
+    val feeds: Map<String, FeedSpec> = emptyMap(),
     /**
      * 响应体解密。白名单，只认框架里已有的算法——配置不能自己指定密钥或算法。
      *
@@ -176,9 +180,10 @@ data class SearchConfig(
      *
      * 酷狗三档哈希（`FileHash` / `HQFileHash` / `SQFileHash`）必须同时带上，
      * 取流时按档挑一个——这就是 `extra` 不能只存字符串的原因。
-     * 只在 json 行上生效（regex/dom 行没有 JSON 路径）。
+     * 也可以写成完整规则（`{"path":"href","pattern":"/s/(\\w+)"}`）：夸克分享链接的 pwd_id
+     * 就藏在 `href` 里，得靠正则抠出来才进得了 `extra`。规则对 json/dom/regex 三种行都生效。
      */
-    val extraFields: Map<String, String> = emptyMap(),
+    val extraFields: Map<String, FieldRule> = emptyMap(),
 
     /**
      * 把这几个状态码当成「没有结果」而不是故障。
@@ -287,6 +292,11 @@ data class StreamConfig(
     val follow: Boolean = false,
     /** `follow` 时末端地址仍含这个串就算失败——说明根本没跳出去，还停在壳站上 */
     val followNotHost: String? = null,
+    /**
+     * 多步带状态的取流流程（夸克转存的六步）。非空时 `url`/`tiers`/`direct` 都不参与，
+     * 直链取最后一步 `take` 里唯一那个值，或者 `urlPath` 从最后一步响应里取。
+     */
+    val flow: List<FlowStep> = emptyList(),
 )
 
 /**
@@ -301,10 +311,38 @@ data class StepSpec(
     val params: Map<String, String> = emptyMap(),
     val headers: Map<String, String> = emptyMap(),
     val body: Map<String, String> = emptyMap(),
+    /**
+     * 整段 JSON 当 body（模板化后解析）。
+     *
+     * `body` 只能给「名=值」的表单；夸克要 `"fids":["…"]` 这种嵌套数组，拼不出来。
+     * 两者互斥，[bodyJson] 优先。
+     */
+    val bodyJson: String? = null,
     val contentType: String? = null,
     val raw: Boolean = false,
     val sign: SignSpec? = null,
     val take: Map<String, FieldRule> = emptyMap(),
+)
+
+/**
+ * 流程里的一步：发请求 → 按 `take` 取值 → 存成 `${name}`（或 `takeAll` 成整列）给后面用。
+ *
+ * 夸克转存是六步带状态：分享 token → 目录 fid → 我网盘的 fid → 转存拿 task → 轮询 task → 要下载地址。
+ * 中间四个值都得留给下一步，`prepare`（单步）和 `follow`（302）都表达不了。
+ */
+data class FlowStep(
+    val name: String,
+    val step: StepSpec,
+    /** 轮询：`path` 的值等于 `until` 才往下走（夸克 `data.status == 2` 表示转存完成） */
+    val poll: PollSpec? = null,
+)
+
+data class PollSpec(
+    val path: String,
+    /** 到这个值就停，如 `"2"` */
+    val until: String,
+    val times: Int = 5,
+    val delayMs: Long = 800,
 )
 
 /**
@@ -335,6 +373,34 @@ data class CookieVar(
     val trimStart: String? = null,
     /** 取不到或抠出来是空串时用这个值 */
     val default: String = "",
+)
+
+/**
+ * 一类「容器内容」（专辑 / 主播 / 频道 / 听书专辑）怎么取卡、怎么展开。
+ *
+ * 放在 `albums` 底下按 [MediaKind] 名索引：`{"albums": {"RADIO": {...}, "AUDIOBOOK": {...}}}`。
+ * 卡片用一套和 `search` 同构的字段规则（`id`/`title`(当名字)/`cover`/`artist`/`size`），
+ * 所以不用再造一套 DSL。
+ */
+data class AlbumSpec(
+    /** `AlbumHit.kind`：album / host / channel / book，界面按它区分 */
+    val kind: String,
+    val card: SearchConfig,
+    val detail: AlbumDetailSpec? = null,
+)
+
+/** 发现页「换一批」：没有榜单接口的站靠一组真实热词轮流搜 */
+data class FeedSpec(
+    val words: List<String>,
+    /** 每页用几个词（荔枝是两个一批，往下滑换下一对） */
+    val perPage: Int = 2,
+)
+
+data class AlbumDetailSpec(
+    /** 曲目列表：`listPath` + `fields` 就是歌曲那套（id/title/artist/cover/duration） */
+    val songs: SearchConfig,
+    /** 同一个响应里带回的容器信息：名字/封面/总数/备注，值是 JSON 路径 */
+    val meta: Map<String, String> = emptyMap(),
 )
 
 /** 补搜一轮：覆盖 `params` / `body` 里的几项，再发一次同样的请求，结果合并去重 */
@@ -448,6 +514,17 @@ object SourceConfigParser {
             stream = o.obj("stream")?.let { parseStream(it) },
             lyric = o.obj("lyric")?.let { parseLyric(it) },
             boot = o.obj("boot")?.let { parseBoot(it) },
+            albums = o.obj("albums")?.entries?.mapNotNull { (k, v) ->
+                val a = v as? JsonObject ?: return@mapNotNull null
+                val card = a.obj("card")?.let { parseSearch(it, "json") } ?: return@mapNotNull null
+                k.uppercase() to AlbumSpec(
+                    kind = a.str("kind") ?: "album",
+                    card = card,
+                    detail = a.obj("detail")?.let { d ->
+                        AlbumDetailSpec(songs = parseSearch(d, "json"), meta = d.map("meta"))
+                    },
+                )
+            }?.toMap().orEmpty(),
             decode = o.str("decode")?.trim()?.takeIf { it.isNotEmpty() },
             cookieVars = o.obj("cookieVars")?.entries?.mapNotNull { (k, v) ->
                 val rule = when (v) {
@@ -462,6 +539,12 @@ object SourceConfigParser {
                     else -> null
                 } ?: return@mapNotNull null
                 if (rule.domain.isBlank()) error("cookieVars.$k 缺 domain") else k to rule
+            }?.toMap().orEmpty(),
+            feeds = o.obj("feeds")?.entries?.mapNotNull { (k, v) ->
+                val f = v as? JsonObject ?: return@mapNotNull null
+                val words = f.strOrList("words")
+                if (words.isEmpty()) return@mapNotNull null
+                k.uppercase() to FeedSpec(words = words, perPage = f.str("perPage")?.toIntOrNull() ?: 2)
             }?.toMap().orEmpty(),
         )
 
@@ -496,7 +579,7 @@ object SourceConfigParser {
             domItems = dom?.str("items"),
             sign = o.obj("sign")?.let { parseSign(it) },
             retryFirstWord = o.str("retryFirstWord")?.toBooleanStrictOrNull() ?: false,
-            extraFields = o.map("extraFields"),
+            extraFields = o.obj("extraFields")?.let { parseFields(it) }.orEmpty(),
             body = o.map("body"),
             contentType = o.str("contentType")?.takeIf { it.isNotBlank() },
             emptyOn = o.strOrList("emptyOn").mapNotNull { it.toIntOrNull() },
@@ -574,6 +657,21 @@ object SourceConfigParser {
         body = o.map("body"),
         contentType = o.str("contentType")?.takeIf { it.isNotBlank() },
         prepare = o.obj("prepare")?.let { parseStep(it) },
+        flow = o.arr("flow")?.mapNotNull { el ->
+            val f = el as? JsonObject ?: return@mapNotNull null
+            FlowStep(
+                name = f.str("name")?.takeIf { it.isNotBlank() } ?: error("flow 每一步都要 name"),
+                step = parseStep(f),
+                poll = f.obj("poll")?.let { p ->
+                    PollSpec(
+                        path = p.str("path") ?: error("flow.poll 缺 path"),
+                        until = p.str("until") ?: error("flow.poll 缺 until"),
+                        times = p.str("times")?.toIntOrNull() ?: 5,
+                        delayMs = p.str("delayMs")?.toLongOrNull() ?: 800L,
+                    )
+                },
+            )
+        }.orEmpty(),
         follow = o.str("follow")?.toBooleanStrictOrNull() ?: false,
         followNotHost = o.str("followNotHost")?.takeIf { it.isNotBlank() },
     )
@@ -618,6 +716,7 @@ object SourceConfigParser {
         params = o.map("params"),
         headers = o.map("headers"),
         body = o.map("body"),
+        bodyJson = o.str("bodyJson")?.takeIf { it.isNotBlank() },
         contentType = o.str("contentType")?.takeIf { it.isNotBlank() },
         raw = o.str("raw")?.toBooleanStrictOrNull() ?: false,
         sign = o.obj("sign")?.let { parseSign(it) },

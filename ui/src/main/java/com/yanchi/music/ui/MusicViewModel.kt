@@ -235,19 +235,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         update { it.copy(albumLoading = true, albumDetail = null) }
         viewModelScope.launch {
             YLog.i("album", "打开专辑 $albumId ($sourceId)")
-            // 详情接口各家不同（专辑 / 主播 / 频道 / 章节），只能按实现分派；
-            // 但入口先挡住了「源被关掉」，不会进去以后才发现没权限
-            val detail = when (sourceId) {
-                "ximalaya" -> enabledOf<com.yanchi.music.data.source.ximalaya.XimalayaSource>(
-                    MediaKind.AUDIOBOOK)?.albumDetail(albumId)
-                "lizhi" -> enabledOf<com.yanchi.music.data.source.lizhi.LizhiSource>(
-                    MediaKind.RADIO)?.hostDetail(albumId)
-                "qingting" -> enabledOf<com.yanchi.music.data.source.qingting.QingtingSource>(
-                    MediaKind.AUDIOBOOK)?.channelDetail(albumId)
-                "lrts" -> enabledOf<com.yanchi.music.data.source.lrts.LrtsSource>(
-                    MediaKind.AUDIOBOOK)?.bookDetail(albumId)
-                else -> enabledOf<NeteaseSource>(MediaKind.AUDIO)?.albumDetail(albumId)
-            }
+            // 详情交给源自己：专辑 / 主播 / 频道 / 听书各家的形状不一样，但入口是同一个方法。
+            // 以前这里是一串 `when (sourceId)`，每接一种内容就要回来改一次界面。
+            val detail = com.yanchi.music.data.source.SourceRegistry.byId(sourceId)?.albumDetail(albumId)
             update {
                 it.copy(
                     albumLoading = false,
@@ -423,11 +413,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 DiscoverTab.RADIO -> {
                     val qt = sources.firstOrNull { it is com.yanchi.music.data.source.qingting.QingtingSource }
                         as? com.yanchi.music.data.source.qingting.QingtingSource
-                    val lz = sources.firstOrNull { it is com.yanchi.music.data.source.lizhi.LizhiSource }
-                        as? com.yanchi.music.data.source.lizhi.LizhiSource
+                    // 主播流不再写死荔枝：谁在这一类里、并且能「换一批」，就各自交自己的
+                    val hostSrcs = com.yanchi.music.data.source.SourceRegistry.enabled(MediaKind.RADIO)
                     val radios = if (qt == null) emptyList() else runCatching { qt.radioByRegion(st.discoverRadioRegion) }.getOrDefault(emptyList())
                     val regions = if (qt == null) emptyList() else runCatching { qt.radioRegions() }.getOrDefault(emptyList())
-                    val hosts = if (lz == null) emptyList() else runCatching { lz.hostFeed(0, 12) }.getOrDefault(emptyList())
+                    val hosts = hostSrcs.flatMap { src ->
+                        runCatching { src.albumFeed(MediaKind.RADIO, 0, 12) }.getOrDefault(emptyList())
+                    }.distinctBy { it.id }
                     update {
                         it.copy(
                             discoverRadios = radios,

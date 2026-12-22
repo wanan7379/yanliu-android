@@ -171,7 +171,9 @@ class XimalayaSource : HttpSource() {
      * 实测 2026-12-09：免登录能拿 mainInfo + tracksInfo 前 30 集（分页参数无效，
      * getTracksList 直接 401 用户未登录），所以先在页面上讲清楚「只放开前 N 集」。
      */
-    suspend fun albumDetail(albumId: String): AlbumDetail? = io {
+    override suspend fun albumDetail(id: String): AlbumDetail? = io {
+        // 参数统一成 id：以前每个源一个名字（albumId/userId/channelId/bookId），UI 只能按 id 硬分派
+        val albumId = id
         val url = "https://www.ximalaya.com/revision/album".toHttpUrl().newBuilder()
             .addQueryParameter("albumId", albumId)
             .build()

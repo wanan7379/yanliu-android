@@ -135,7 +135,9 @@ class LrtsSource : HttpSource() {
         }
 
     /** 书 → 章节列表（进专辑页用） */
-    suspend fun bookDetail(bookId: String): AlbumDetail? = io {
+    override suspend fun albumDetail(id: String): AlbumDetail? = io {
+        // 参数统一成 id：以前每个源一个名字（albumId/userId/channelId/bookId），UI 只能按 id 硬分派
+        val bookId = id
         val detail = api("getBookDetail?bookId=$bookId")
             ?.let { it["data"]?.jsonObject?.get("detail")?.jsonObject }
         val menu = api("getBookMenu?bookId=$bookId") ?: return@io null

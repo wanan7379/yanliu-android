@@ -5,6 +5,9 @@ import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.source.FailKind
 import com.yanchi.music.core.source.Fails
+import com.yanchi.music.data.model.AlbumDetail
+import com.yanchi.music.data.model.AlbumHit
+import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -205,17 +208,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             val body = resp.body
             if (body.isBlank()) throw Fails.schema("$id 返回了空 body")
 
-            val rows: List<Row> = when {
-                s.listPath != null -> {
-                    val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(body) }
-                    val arr = JsonPath.pick(root, s.listPath) as? JsonArray ?: emptyList()
-                    arr.map { Row.Json(it) }
-                }
-                s.regexItems != null -> regexRows(body, s)
-                s.domItems != null -> Jsoup.parse(body).select(s.domItems).map { Row.Dom(it) }
-                else -> emptyList()
-            }
-
+            val rows = rowsIn(body, s)
             val songs = rows.mapNotNull { mapSong(it, s) }
             val limit = s.limit?.let { fill(it, ctx).toIntOrNull() }
             return if (limit != null && limit > 0) songs.take(limit) else songs
@@ -265,6 +258,22 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         out
     }
 
+    /** 把响应体切成一行一行（json 路径 / 正则块 / dom 选择器），search 和 albums 共用 */
+    private fun rowsIn(body: String, s: SearchConfig): List<Row> = when {
+        s.listPath != null -> {
+            val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(body) }
+            val arr = JsonPath.pick(root, s.listPath) as? JsonArray ?: emptyList()
+            arr.map { Row.Json(it) }
+        }
+        s.regexItems != null -> regexRows(body, s)
+        s.domItems != null -> Jsoup.parse(body).select(s.domItems).map { Row.Dom(it) }
+        else -> emptyList()
+    }
+
+    /** 按字段名取一个值：`rawOf` 取原始串，再用该字段的规则加工（`mapSong` 也走这条） */
+    private fun fieldOf(row: Row, s: SearchConfig, key: String): String? =
+        s.fields[key]?.let { r -> r.fixed ?: rawOf(row, r)?.let { clean(it, r) } ?: r.default }
+
     private fun regexRows(body: String, s: SearchConfig): List<Row> {
         val opts = buildSet {
             if (s.regexDotall) add(RegexOption.DOT_MATCHES_ALL)
@@ -274,6 +283,118 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             .getOrElse { throw Fails.schema("$id 的 regex.items 写错了：${it.message}") }
         return re.findAll(body).map { Row.Regex(it) }.toList()
     }
+
+    // ---------------- 专辑 / 主播 / 频道（多类型）----------------
+
+    /**
+     * 这一类内容的卡。配置里 `albums.RADIO.card` 就是一套缩小的 search：
+     * `id` 当卡片 id、`title` 当名字、`cover`/`artist`/`size` 选填。
+     */
+    override suspend fun albumCards(kind: MediaKind, keyword: String, size: Int): List<AlbumHit> = io {
+        val spec = cfg.albums[kind.name] ?: return@io emptyList()
+        cardsOf(spec, keyword, size)
+    }
+
+    /**
+     * 换一批：没有榜单接口的站靠一组热词轮流搜（荔枝的 12 个词以前写死在代码里）。
+     * `page` 决定用哪一批词，`perPage` 决定一批几个，结果按 id 去重合并。
+     */
+    override suspend fun albumFeed(kind: MediaKind, page: Int, size: Int): List<AlbumHit> = io {
+        val spec = cfg.albums[kind.name] ?: return@io emptyList()
+        val feed = cfg.feeds[kind.name] ?: return@io cardsOf(spec, "", size)
+        val words = feed.words
+        if (words.isEmpty()) return@io emptyList()
+        val per = feed.perPage.coerceIn(1, words.size)
+        val idx = (page * per) % words.size
+        val batch = (0 until per).map { words[(idx + it) % words.size] }
+        val out = LinkedHashMap<String, AlbumHit>()
+        batch.forEach { w -> cardsOf(spec, w, size).forEach { out.putIfAbsent(it.id, it) } }
+        YLog.i(LOG, "$id ${kind.name} 换一批 page=$page 词=${batch.joinToString("/")} -> ${out.size} 个")
+        out.values.toList()
+    }
+
+    private suspend fun cardsOf(spec: AlbumSpec, keyword: String, size: Int): List<AlbumHit> {
+        val s = spec.card
+        val ctx = ctxFor(keyword, 0, size)
+        return runCatching {
+            val body = fetchWithRetry(s, ctx)
+            rowsIn(body, s).mapNotNull { row ->
+                val cid = fieldOf(row, s, "id") ?: return@mapNotNull null
+                val name = fieldOf(row, s, "title") ?: fieldOf(row, s, "name") ?: return@mapNotNull null
+                AlbumHit(
+                    id = cid,
+                    name = name,
+                    coverUrl = fieldOf(row, s, "cover"),
+                    artist = fieldOf(row, s, "artist").orEmpty(),
+                    size = fieldOf(row, s, "size")?.toLongOrNull() ?: 0L,
+                    sourceId = id,
+                    kind = spec.kind,
+                    paid = fieldOf(row, s, "paid")?.let { it == "1" || it.equals("true", true) } ?: false,
+                )
+            }.distinctBy { it.id }.take(size)
+        }.onFailure {
+            YLog.w(LOG, "$id 取 ${spec.kind} 卡失败：${it.message}")
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * 展开这张卡。`albumDetail(id)` 只有一个 id、没有 kind，所以按 `albums` 的书写顺序逐个试，
+     * 第一个能给回来的算数（一个源同时有听书和电台时，两边的 id 形状不会撞）。
+     */
+    override suspend fun albumDetail(albumId: String): AlbumDetail? = io {
+        for ((_, spec) in cfg.albums) {
+            val d = spec.detail ?: continue
+            val got = runCatching { detailOf(d, spec, albumId) }.getOrElse { e ->
+                YLog.w(LOG, "$id 展开 ${spec.kind} $albumId 失败：${e.message}")
+                null
+            }
+            if (got != null) return@io got
+        }
+        null
+    }
+
+    private suspend fun detailOf(d: AlbumDetailSpec, spec: AlbumSpec, albumId: String): AlbumDetail? {
+        val s = d.songs
+        val ctx = vars() + mapOf(
+            "albumId" to albumId,
+            "id" to albumId,
+            "keyword" to "",
+            "page" to "0",
+            "page1" to "1",
+            "offset" to "0",
+            "size" to "200",
+        )
+        val body = fetchWithRetry(s, ctx)
+        val songs = rowsIn(body, s).mapNotNull { mapSong(it, s) }
+        if (songs.isEmpty() && d.meta.isEmpty()) return null
+        val root = runCatching { AppJson.parseToJsonElement(body) }.getOrNull()
+        fun meta(key: String): String? = d.meta[key]?.let { p ->
+            // `text:` 开头是写死的说明（如「接口只给首屏 10 集」），不当路径查
+            if (p.startsWith("text:")) p.removePrefix("text:")
+            else root?.let { JsonPath.text(it, p) }
+        }
+        return AlbumDetail(
+            id = albumId,
+            name = meta("name") ?: "",
+            coverUrl = meta("cover"),
+            artist = meta("artist").orEmpty(),
+            sourceId = id,
+            kind = spec.kind,
+            description = meta("description").orEmpty(),
+            totalCount = meta("total")?.toLongOrNull() ?: songs.size.toLong(),
+            songs = songs,
+            note = meta("note").orEmpty(),
+        )
+    }
+
+    /** 搜索 / 卡片共用的上下文变量 */
+    private fun ctxFor(word: String, page: Int, size: Int): Map<String, String> = vars() + mapOf(
+        "keyword" to word,
+        "page" to page.toString(),
+        "page1" to (page + 1).toString(),
+        "offset" to (page * size).toString(),
+        "size" to size.toString(),
+    )
 
     private fun mapSong(row: Row, s: SearchConfig): Song? {
         val f = s.fields
@@ -304,7 +425,9 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
         // extra 结构化：配置里给了 extraFields 就把这几条路径拼成 JSON，否则沿用单串 value("extra")
         val extra = if (s.extraFields.isNotEmpty()) {
-            val obj = s.extraFields.mapValues { (_, p) -> jsonText(row, p).orEmpty() }
+            val obj = s.extraFields.mapValues { (_, r) ->
+                rawOf(row, r)?.let { clean(it, r) }.orEmpty()
+            }
             buildString {
                 append('{')
                 obj.entries.forEachIndexed { i, (k, v) ->
@@ -416,12 +539,21 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             else -> null
         } ?: return r.default
 
+        // `selector` 取了属性之后还想再抠一段（夸克分享链接：`data-url` 里只要 `/s/xxx` 的 pwd_id）。
+        // 两个都写时先按 selector 取属性，再把 pattern 作用在属性值上。
+        val scoped = if (r.selector != null && r.pattern != null) {
+            runCatching {
+                Regex(r.pattern, RegexOption.DOT_MATCHES_ALL)
+                    .find(raw)?.groupValues?.getOrNull(r.group ?: 1)
+            }.getOrNull() ?: raw
+        } else raw
+
         val value = r.thenPath?.let { p ->
             runCatching {
                 val fixed = raw.replace("\\u0022", "\"")
                 JsonPath.text(AppJson.parseToJsonElement(fixed), p)
             }.getOrNull()
-        } ?: raw
+        } ?: scoped
         return polish(value, r) ?: r.default
     }
 
@@ -460,6 +592,29 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             }
         }
         val base = seed + prep
+
+        // 0) flow：多步带状态的流程（夸克转存六步）。中间值靠步骤名进 ctx，最后一步给直链
+        if (s.flow.isNotEmpty()) {
+            // 流程里任何一步失败都当「这首取不到」：最常见的是没登录网盘（401 require login），
+            // 抛到播放器会变成红色故障条，其实只是要用户去内容源登录一下
+            val (direct, _) = runCatching { runFlow(s.flow, base, s.urlPath, s.headers) }
+                .getOrElse { e ->
+                    YLog.w(LOG, "$id 取流流程中断（${song.title}）：${e.message}")
+                    return@io null
+                }
+            if (direct.isBlank() || !direct.startsWith("http")) {
+                YLog.w(LOG, "$id 流程走完没拿到直链：${direct.take(60)}")
+                return@io null
+            }
+            YLog.i(LOG, "$id 流程直链 ${song.title} -> ${direct.take(80)}…")
+            return@io StreamInfo(
+                url = direct,
+                quality = s.quality,
+                sizeBytes = 0L,
+                format = if (s.formatFromUrl) formatOf(direct, s.format) else s.format,
+                headers = playHeadersOf(s.playHeaders, s.playHeadersOff, direct, base),
+            )
+        }
 
         // 1) direct：不发请求，直接按模板拼（Audius 那种 /tracks/{id}/stream）
         s.direct?.let { tpl ->
@@ -615,15 +770,81 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     private suspend fun runStep(st: StepSpec, ctx: Map<String, String>): Map<String, String> {
         val body = call(
             st.url, st.method, st.params, st.headers, st.raw, ctx,
-            sign = st.sign, body = st.body, contentType = st.contentType,
+            sign = st.sign, body = st.body, contentType = st.contentType, bodyJson = st.bodyJson,
         )
+        // 空串也算取到了：`default: ""` 是「这个字段可能没有」的正经写法（荔枝的 trackUrl
+        // 搜索时给了、主播页没给），丢掉会让后面那句 `${p.track}` 报「变量没定义」
         val got = st.take.mapNotNull { (k, r) ->
-            extractFrom(body, r)?.takeIf { it.isNotBlank() }?.let { k to it }
+            extractFrom(body, r)?.let { k to it }
         }.toMap()
         // 少一个值，后面模板里那句 ${p.x} 就填不出来；在这里报清楚，比在 fill() 里报「变量没定义」好查
         val missing = st.take.keys - got.keys
         if (missing.isNotEmpty()) throw Fails.schema("$id 前置请求缺字段：${missing.joinToString(",")}")
         return got.mapKeys { "p.${it.key}" }
+    }
+
+    /**
+     * 跑一串带状态的步骤，把每步 `take` 到的值累进 ctx 给后面用。
+     *
+     * 和 `prepare` 的区别：`prepare` 只有一步、结果前缀 `p.`；这里可以六步、每步有名字、
+     * 还能轮询（夸克转存建任务后要等 `data.status == 2` 才拿得到 fid）。
+     * 返回 (直链, 最终 ctx)；直链来自 `urlPath` 或最后一步唯一那个 take。
+     */
+    private suspend fun runFlow(
+        steps: List<FlowStep>,
+        seed: Map<String, String>,
+        urlPath: String?,
+        sharedHeaders: Map<String, String>,
+    ): Pair<String, Map<String, String>> {
+        var ctx = seed
+        var lastBody = ""
+        var lastTaken: Map<String, String> = emptyMap()
+
+        for (step in steps) {
+            val poll = step.poll
+            val rounds = poll?.times?.coerceIn(1, 10) ?: 1
+            var taken: Map<String, String> = emptyMap()
+            var done = false
+            for (i in 0 until rounds) {
+                lastBody = call(
+                    step.step.url, step.step.method, step.step.params,
+                    // 一步没写 headers 就继承 stream.headers——夸克那六步同一套 UA/Referer，写六遍没意义
+                    step.step.headers.ifEmpty { sharedHeaders },
+                    step.step.raw, ctx, sign = step.step.sign, body = step.step.body,
+                    contentType = step.step.contentType, bodyJson = step.step.bodyJson,
+                )
+                taken = step.step.take.mapNotNull { (k, r) ->
+                    extractFrom(lastBody, r)?.takeIf { it.isNotBlank() }?.let { k to it }
+                }.toMap()
+                val missing = step.step.take.keys - taken.keys
+                if (missing.isNotEmpty()) {
+                    throw Fails.schema("$id 流程 ${step.name} 缺字段：${missing.joinToString(",")}")
+                }
+                if (poll == null) { done = true; break }
+                val now = runCatching {
+                    JsonPath.text(AppJson.parseToJsonElement(lastBody), poll.path)
+                }.getOrNull()
+                if (now == poll.until) { done = true; break }
+                if (i == rounds - 1) {
+                    throw Fails.schema(
+                        "$id 流程 ${step.name} 轮询 $rounds 次仍未到 ${poll.path}=${poll.until}（当前 $now）"
+                    )
+                }
+                YLog.i(LOG, "$id 流程 ${step.name} 等 ${poll.path}=$now，${poll.delayMs}ms 后再问")
+                delay(poll.delayMs)
+            }
+            if (!done) throw Fails.schema("$id 流程 ${step.name} 没跑完")
+            ctx = ctx + taken
+            lastTaken = taken
+            YLog.i(LOG, "$id 流程 ${step.name} -> " + taken.entries.joinToString(" ") { "${it.key}=${it.value.take(28)}" })
+        }
+
+        val direct = when {
+            urlPath != null -> extractFrom(lastBody, FieldRule(path = urlPath)).orEmpty()
+            lastTaken.size == 1 -> lastTaken.values.first()
+            else -> ""
+        }
+        return direct to ctx
     }
 
     /**
@@ -711,6 +932,37 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     // ---------------- 请求 ----------------
 
+    /**
+     * 主播卡 / 专辑详情这类「非搜索」的请求也吃 `retryOn` 退避。
+     *
+     * 起因：荔枝按接口分别风控（搜索放行、`vodapi/user` 可能 403），
+     * 一次 403 就把主播页判成「没这个主播」，是把风控说成功能不存在。
+     * 退避耗尽仍被拒就照实抛 `Fails.http`，不伪装成空。
+     */
+    private suspend fun fetchWithRetry(s: SearchConfig, ctx: Map<String, String>): String {
+        if (s.retryOn.isEmpty()) {
+            return call(
+                s.url, s.method, s.params, s.headers, s.raw, ctx,
+                sign = s.sign, body = s.body, contentType = s.contentType,
+            )
+        }
+        var lastCode = 0
+        repeat(s.retryTimes.coerceIn(1, 5)) { i ->
+            val resp = callRaw(s.url, s.method, s.params, s.headers, s.raw, ctx, s.sign, s.body, s.contentType)
+            if (resp.ok) {
+                if (resp.body.isBlank()) throw Fails.schema("$id 返回了空 body")
+                return resp.body
+            }
+            if (resp.code !in s.retryOn) throw Fails.http(id, resp.code, resp.body)
+            lastCode = resp.code
+            if (i < s.retryTimes - 1) {
+                YLog.w(LOG, "$id 命中退避码 ${resp.code}，${s.retryDelayMs}ms 后重试（第 ${i + 1} 次）")
+                delay(s.retryDelayMs)
+            }
+        }
+        throw Fails.http(id, lastCode, "退避 ${s.retryTimes} 次仍被拒")
+    }
+
     private suspend fun call(
         urlTpl: String,
         method: String,
@@ -722,8 +974,9 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         sign: SignSpec? = null,
         body: Map<String, String> = emptyMap(),
         contentType: String? = null,
+        bodyJson: String? = null,
     ): String {
-        val resp = callRaw(urlTpl, method, params, headers, raw, ctx, sign, body, contentType)
+        val resp = callRaw(urlTpl, method, params, headers, raw, ctx, sign, body, contentType, bodyJson)
         if (!resp.ok) throw Fails.http(id, resp.code, resp.body)
         if (resp.body.isBlank()) throw Fails.schema("$id 返回了空 body")
         if (probe && resp.code !in 200..299) throw Fails.http(id, resp.code, resp.body)
@@ -740,6 +993,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         sign: SignSpec? = null,
         body: Map<String, String> = emptyMap(),
         contentType: String? = null,
+        bodyJson: String? = null,
     ): Resp {
         val base = fill(urlTpl, ctx)
         val builder = base.toHttpUrlOrNull()
@@ -761,7 +1015,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         val hs = LinkedHashMap(headers.mapValues { (_, v) -> fill(v, ctx) })
         // 引导取到的 Cookie 拼到每个请求上；配置自己写了 Cookie 就以配置为准（那是登录态，不能被覆盖）
         bootCookie?.let { if (hs.keys.none { k -> k.equals("Cookie", ignoreCase = true) }) hs["Cookie"] = it }
-        return decodeResp(fetch(url, hs, raw, requestBodyOf(body, contentType, ctx)))
+        return decodeResp(fetch(url, hs, raw, requestBodyOf(body, contentType, ctx, bodyJson)))
     }
 
     /**
@@ -797,7 +1051,15 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         body: Map<String, String>,
         contentType: String?,
         ctx: Map<String, String>,
+        bodyJson: String? = null,
     ): RequestBody? {
+        // 整段 JSON：模板填完直接发。夸克要 `"fids":["…"]` 这种嵌套，`body` 的「名=值」拼不出来
+        if (bodyJson != null) {
+            val text = fill(bodyJson, ctx)
+            runCatching { AppJson.parseToJsonElement(text) }
+                .onFailure { throw Fails.schema("$id 的 bodyJson 填完不是合法 JSON：${text.take(80)}") }
+            return text.toRequestBody((contentType ?: "application/json").toMediaType())
+        }
         if (body.isEmpty()) return null
         val filled = body.mapValues { (_, v) -> fill(v, ctx) }
         return if (contentType?.contains("json", ignoreCase = true) == true) {

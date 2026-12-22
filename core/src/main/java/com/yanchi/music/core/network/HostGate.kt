@@ -40,11 +40,18 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 object HostGate {
 
-    /** 同域名最小间隔：8 次/秒。真被限流时先调大这里，而不是去改各个源 */
-    private const val MIN_INTERVAL_MS = 120L
+    /**
+     * 同域名最小间隔，默认 80ms ≈ 12.5 次/秒（原 120ms ≈ 8 次/秒）。
+     * 运行时可改：设置页 → 网络节奏；真被限流时先调大这里，而不是去改各个源。
+     */
+    @Volatile
+    var baseIntervalMs: Long = GatePrefs.DEFAULT_INTERVAL_MS.toLong()
 
-    /** 已知风控敏感的站点：单独放慢。B 站 web 接口在 8 次/秒下实测会被判 */
-    private val SLOW_HOST_MS = mapOf("api.bilibili.com" to 300L)
+    /** 已知风控敏感的站点（B 站 web 接口）单独放慢，默认 240ms（原 300ms） */
+    @Volatile
+    var slowIntervalMs: Long = GatePrefs.DEFAULT_SLOW_INTERVAL_MS.toLong()
+
+    private const val SLOW_HOST = "api.bilibili.com"
 
     private const val BASE_COOLDOWN_MS = 20_000L
     private const val MAX_COOLDOWN_MS = 10 * 60_000L
@@ -66,7 +73,8 @@ object HostGate {
     private val pace = ConcurrentHashMap<String, Bucket>()
     private val cools = ConcurrentHashMap<String, Cool>()
 
-    private fun intervalOf(host: String): Long = SLOW_HOST_MS[host] ?: MIN_INTERVAL_MS
+    private fun intervalOf(host: String): Long =
+        if (host == SLOW_HOST) slowIntervalMs else baseIntervalMs
 
     /**
      * 接口族：取到第三段 —— `/x/web-interface/search/type` -> `x/web-interface/search`，
@@ -75,10 +83,14 @@ object HostGate {
      * 到第三段刚好是「一个具体接口」，不影响别的接口。
      */
     private fun familyOf(path: String): String {
-        val parts = path.trim('/').split('/')
+        val parts = path.trim('/').split('/').filter { it.isNotEmpty() }
         return when {
             parts.size >= 3 && parts[0] == "x" -> "x/${parts[1]}/${parts[2]}"
             parts.size >= 2 && parts[0] == "x" -> "x/${parts[1]}"
+            // 非 B 站：取前两段。原来只取第一段，于是荔枝的 `/vodapi/search`、`/vodapi/voice/info`、
+            // `/vodapi/user` 全归成 `vodapi` 一族——取流一次 403 就把搜索、主播页一起锁 20s。
+            // 荔枝本来就是按接口分别风控的（搜索放行、取流才拒），粒度到第二段才对得上。
+            parts.size >= 2 -> "${parts[0]}/${parts[1]}"
             parts.isNotEmpty() -> parts[0]
             else -> ""
         }

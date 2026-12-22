@@ -298,7 +298,9 @@ class NeteaseSource : HttpSource() {
         )
     }
 
-    suspend fun albumDetail(albumId: String): AlbumDetail? = io {
+    override suspend fun albumDetail(id: String): AlbumDetail? = io {
+        // 参数统一成 id：以前每个源一个名字（albumId/userId/channelId/bookId），UI 只能按 id 硬分派
+        val albumId = id
         val body = runCatching {
             Http.newCall("${NETEASE_HOST}/api/v1/album/$albumId", mapOf("Referer" to "https://music.163.com/")).execute().use { resp ->
                 val text = resp.body.string()

@@ -395,7 +395,9 @@ class QingtingSource : HttpSource() {
      *
      * 一次拉 3 页（90 集），再多就慢；note 里如实写总数。
      */
-    suspend fun channelDetail(channelId: String): AlbumDetail? = io {
+    override suspend fun albumDetail(id: String): AlbumDetail? = io {
+        // 参数统一成 id：以前每个源一个名字（albumId/userId/channelId/bookId），UI 只能按 id 硬分派
+        val channelId = id
         val info = runCatching {
             AppJson.parseToJsonElement(get("https://webapi.qingting.fm/api/mobile/channels/$channelId"))
                 .jsonObject["channel"]?.jsonObject

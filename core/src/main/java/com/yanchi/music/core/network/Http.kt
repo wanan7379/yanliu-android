@@ -83,11 +83,13 @@ object Http {
 
     private object DefaultHeaders : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
-            val req = chain.request().newBuilder()
-                .header("User-Agent", UA)
-                .header("Accept", "*/*")
-                .header("Accept-Language", "zh-CN,zh;q=0.9")
-                .build()
+            val inReq = chain.request()
+            val req = inReq.newBuilder().apply {
+                // 配置里写死的 UA 优先：夸克网盘要自己的客户端 UA，被这里覆盖会直接 403
+                if (inReq.header("User-Agent") == null) header("User-Agent", UA)
+                if (inReq.header("Accept") == null) header("Accept", "*/*")
+                if (inReq.header("Accept-Language") == null) header("Accept-Language", "zh-CN,zh;q=0.9")
+            }.build()
             return chain.proceed(req)
         }
     }

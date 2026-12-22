@@ -40,6 +40,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -111,6 +113,11 @@ fun SettingsScreen(
     var confirmClear by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     val sourceCount = remember { SourceRegistry.online().size }
+
+    // 网络节奏：进页面读一次当前值，滑动即写盘并立即推给两个闸
+    var gateConcurrency by remember { mutableStateOf(com.yanchi.music.core.network.GatePrefs.concurrency()) }
+    var gateInterval by remember { mutableStateOf(com.yanchi.music.core.network.GatePrefs.intervalMs()) }
+    var gateSlow by remember { mutableStateOf(com.yanchi.music.core.network.GatePrefs.slowIntervalMs()) }
 
     // 抖音现签脚本：在这里改、在这里跑，改完立刻就是 App 用的那一份，不用重打包
     var hookOpen by remember { mutableStateOf(false) }
@@ -236,6 +243,65 @@ fun SettingsScreen(
                         uncheckedTrackColor = Color(0xFFD8D5CE),
                         uncheckedBorderColor = Color.Transparent,
                     ),
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // 网络节奏：全局并发 + 同域请求间隔。改完立刻生效，不用重出包；
+            // 站点风控收紧（B 站 412、荔枝 403）时往回收，网络好时放开
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(vertical = 4.dp),
+            ) {
+                Text(
+                    text = "网络节奏",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 2.dp),
+                )
+                GateSlider(
+                    title = "全局并发",
+                    value = gateConcurrency.toFloat(),
+                    valueText = "$gateConcurrency 路",
+                    desc = "同时在飞的请求数上限；开大搜索更快，被风控就收回",
+                    range = com.yanchi.music.core.network.GatePrefs.MIN_CONCURRENCY.toFloat()..
+                        com.yanchi.music.core.network.GatePrefs.MAX_CONCURRENCY.toFloat(),
+                    steps = 0,
+                    onChange = { v ->
+                        gateConcurrency = v.toInt()
+                        com.yanchi.music.core.network.GatePrefs.putConcurrency(gateConcurrency)
+                    },
+                )
+                GateSlider(
+                    title = "同域间隔",
+                    value = gateInterval.toFloat(),
+                    valueText = "$gateInterval ms",
+                    desc = "同一域名两次请求的最小间隔，越小越快（下限 30ms）",
+                    range = com.yanchi.music.core.network.GatePrefs.MIN_INTERVAL_MS.toFloat()..
+                        com.yanchi.music.core.network.GatePrefs.MAX_INTERVAL_MS.toFloat(),
+                    steps = 0,
+                    onChange = { v ->
+                        gateInterval = v.toInt()
+                        com.yanchi.music.core.network.GatePrefs.putIntervalMs(gateInterval)
+                    },
+                )
+                GateSlider(
+                    title = "B 站间隔",
+                    value = gateSlow.toFloat(),
+                    valueText = "$gateSlow ms",
+                    desc = "B 站 web 接口单独放慢，412 频繁就加大",
+                    range = com.yanchi.music.core.network.GatePrefs.MIN_SLOW_INTERVAL_MS.toFloat()..
+                        com.yanchi.music.core.network.GatePrefs.MAX_SLOW_INTERVAL_MS.toFloat(),
+                    steps = 0,
+                    onChange = { v ->
+                        gateSlow = v.toInt()
+                        com.yanchi.music.core.network.GatePrefs.putSlowIntervalMs(gateSlow)
+                    },
                 )
             }
 
@@ -656,6 +722,45 @@ private fun VideoSwitchRow(
                 uncheckedThumbColor = Color(0xFF8A8A92),
                 uncheckedTrackColor = Color(0xFFD8D5CE),
                 uncheckedBorderColor = Color.Transparent,
+            ),
+        )
+    }
+}
+
+/**
+ * 网络节奏的一根滑杆：标题 + 当前值 + 一行实话说明，下面才是滑杆本体。
+ * 拖完立刻落盘（[onChange] 里就是 putXxx + apply），不设「保存」按钮——
+ * 这几个数就是要边试边看效果，多点一步反而碍事。
+ */
+@Composable
+private fun GateSlider(
+    title: String,
+    value: Float,
+    valueText: String,
+    desc: String,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onChange: (Float) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+            Text(valueText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.Amber)
+        }
+        Text(desc, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            steps = steps,
+            colors = SliderDefaults.colors(
+                thumbColor = Palette.Amber,
+                activeTrackColor = Palette.Amber,
+                inactiveTrackColor = Color(0xFFD8D5CE),
             ),
         )
     }

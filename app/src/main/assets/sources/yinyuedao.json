@@ -1,0 +1,177 @@
+{
+  "schema": 1,
+  "id": "yinyuedao",
+  "displayName": "音乐岛",
+  "group": "聚合",
+  "note": "音乐岛（1mp3.top）已改成夸克分享站：搜索页只给详情页，直链要「分享 token → 转存到自己网盘 → 取下载地址」六步，必须在内容源登录夸克",
+  "probeUrl": "https://1mp3.top",
+  "musicdlClient": "QuarkParser",
+  "login": true,
+  "kinds": [
+    "AUDIO"
+  ],
+  "qualities": [
+    "STANDARD"
+  ],
+  "search": {
+    "url": "https://1mp3.top/search.html",
+    "method": "GET",
+    "params": {
+      "keyword": "${keyword}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://1mp3.top/"
+    },
+    "dom": {
+      "items": "a.song-row"
+    },
+    "fields": {
+      "id": {
+        "attr": "href",
+        "pattern": "/mdetail/([A-Za-z0-9_-]+)",
+        "prefix": "yinyuedao:"
+      },
+      "title": {
+        "selector": "div.col-5"
+      },
+      "artist": {
+        "selector": "div.col-3",
+        "default": "未知歌手"
+      }
+    },
+    "extraFields": {
+      "token": {
+        "attr": "href",
+        "pattern": "/mdetail/([A-Za-z0-9_-]+)"
+      }
+    },
+    "limit": "20"
+  },
+  "stream": {
+    "method": "GET",
+    "headers": {
+      "User-Agent": "quark-cloud-drive/2.5.56 (Android 13; RMX3820) Channel/pckk_other_ch",
+      "Referer": "https://pan.quark.cn/",
+      "Origin": "https://pan.quark.cn"
+    },
+    "formatFromUrl": true,
+    "quality": "STANDARD",
+    "playHeaders": {
+      "User-Agent": "quark-cloud-drive/2.5.56 (Android 13; RMX3820) Channel/pckk_other_ch"
+    },
+    "flow": [
+      {
+        "name": "detail",
+        "url": "https://1mp3.top/mdetail/${extra.token}",
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+          "Referer": "https://1mp3.top/"
+        },
+        "take": {
+          "pwdId": {
+            "selector": "a[data-url]",
+            "attr": "data-url",
+            "pattern": "/s/([A-Za-z0-9]+)"
+          }
+        }
+      },
+      {
+        "name": "token",
+        "url": "https://drive-h.quark.cn/1/clouddrive/share/sharepage/token",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc",
+          "uc_param_str": ""
+        },
+        "bodyJson": "{\"pwd_id\":\"${pwdId}\",\"passcode\":\"\"}",
+        "take": {
+          "stoken": "data.stoken"
+        }
+      },
+      {
+        "name": "files",
+        "url": "https://drive-h.quark.cn/1/clouddrive/share/sharepage/detail",
+        "method": "GET",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc",
+          "pwd_id": "${pwdId}",
+          "stoken": "${stoken}",
+          "pdir_fid": "0",
+          "force": "0",
+          "_page": "1",
+          "_size": "50",
+          "_fetch_banner": "1",
+          "_fetch_share": "1",
+          "_fetch_total": "1",
+          "_sort": "file_type:asc,updated_at:desc"
+        },
+        "take": {
+          "fid": "data.list[0].fid",
+          "fidToken": "data.list[0].share_fid_token"
+        }
+      },
+      {
+        "name": "mydir",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/file/info/path_list",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc"
+        },
+        "bodyJson": "{\"file_path\":[\"/来自：分享\"],\"namespace\":\"0\"}",
+        "take": {
+          "toPdir": "data[0].fid"
+        }
+      },
+      {
+        "name": "save",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/share/sharepage/save",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc"
+        },
+        "bodyJson": "{\"pwd_id\":\"${pwdId}\",\"stoken\":\"${stoken}\",\"pdir_fid\":\"0\",\"to_pdir_fid\":\"${toPdir}\",\"fid_list\":[\"${fid}\"],\"fid_token_list\":[\"${fidToken}\"],\"scene\":\"link\"}",
+        "take": {
+          "taskId": "data.task_id"
+        }
+      },
+      {
+        "name": "wait",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/task",
+        "method": "GET",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc",
+          "task_id": "${taskId}",
+          "retry_index": "0"
+        },
+        "poll": {
+          "path": "data.status",
+          "until": "2",
+          "times": 6,
+          "delayMs": 700
+        },
+        "take": {
+          "savedFid": "data.save_as.save_as_top_fids[0]"
+        }
+      },
+      {
+        "name": "link",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/file/download",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc"
+        },
+        "bodyJson": "{\"fids\":[\"${savedFid}\"]}",
+        "take": {
+          "url": "data[0].download_url"
+        }
+      }
+    ]
+  }
+}
