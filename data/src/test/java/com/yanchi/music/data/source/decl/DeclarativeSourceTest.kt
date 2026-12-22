@@ -40,6 +40,13 @@ class DeclarativeSourceTest {
         }
     }
 
+    /** 单测里 YLog 的缓冲照样有值：断言前把它打出来，失败原因就不用猜 */
+    private fun logs(tag: String, n: Int = 40) {
+        com.yanchi.music.core.log.YLog.entries().takeLast(n).forEach {
+            println("   [ylog/$tag] ${it.level} ${it.module} ${it.message}")
+        }
+    }
+
     @Test
     fun itunes_json模式() = runBlocking {
         val s = source("itunes.json")
@@ -246,6 +253,83 @@ class DeclarativeSourceTest {
         val got = songs.firstNotNullOfOrNull { song -> s.lyric(song)?.let { song to it } }
         println("   歌词: ${got?.second?.take(50)?.replace("\n", " ") ?: "前 10 首都没取到"}")
         if (got != null) assertTrue("歌词应含时间轴", got.second.contains("["))
+    }
+
+    /**
+     * 歌曲宝：HTML 搜索（dom 形态首次实战）+ 两步取流（详情页 play_id → POST 换直链）。
+     *
+     * 这条压住 `stream.prepare` 与 `FieldRule.thenPath`：play_id 埋在
+     * `window.appData = JSON.parse('…')` 里，引号是 `\u0022`，不 advanced 一层根本拿不到。
+     */
+    @Test
+    fun gequbao_dom搜索与两步取流() = runBlocking {
+        val s = source("gequbao.json")
+        val songs = s.search("晴天", 0, 10)
+        dump("gequbao", songs)
+        logs("gequbao")
+        assertTrue("gequbao 应搜到结果", songs.isNotEmpty())
+        assertTrue("id 必须带 gequbao: 前缀", songs.first().id.startsWith("gequbao:"))
+        assertTrue("extra 必须是裸数字 id，取流拿它拼详情页", songs.first().extra.all { it.isDigit() })
+
+        var hit = 0
+        for (song in songs.take(3)) {
+            val st = s.resolveStream(song, Quality.STANDARD)
+            println("   取流 ${song.title} -> ${st?.let { "${it.quality} ${it.format} ${it.url.take(50)}" } ?: "null"}")
+            if (st != null) {
+                assertTrue("必须 http 开头", st.url.startsWith("http"))
+                assertTrue("酷我 CDN 上不许带 Referer", st.headers.keys.none { it.equals("Referer", true) })
+                hit++
+            }
+        }
+        assertTrue("3 首里至少 1 首要能取到", hit >= 1)
+
+        val lrc = s.lyric(songs.first())
+        println("   歌词首行: ${lrc?.lineSequence()?.firstOrNull()}")
+        assertTrue("歌词要能从 div#content-lrc 里抠出来且按行分开", lrc != null && lrc.contains("\n[00:"))
+    }
+
+    /** 放屁网：与歌曲宝同模板，只是 host 和歌词容器不同（`content-lrc|content-lrc2` 两个都试） */
+    @Test
+    fun fangpi_同模板换域名() = runBlocking {
+        val s = source("fangpi.json")
+        val songs = s.search("晴天", 0, 10)
+        dump("fangpi", songs)
+        logs("fangpi")
+        assertTrue("fangpi 应搜到结果", songs.isNotEmpty())
+        assertTrue("id 必须带 fangpi: 前缀", songs.first().id.startsWith("fangpi:"))
+        val st = s.resolveStream(songs.first(), Quality.STANDARD)
+        println("   取流 -> ${st?.let { "${it.format} ${it.url.take(50)}" } ?: "null"}")
+        logs("fangpi-取流")
+        assertTrue("首首必须能取到直链", st != null && st.url.startsWith("http"))
+    }
+
+    /**
+     * 煎饼搜：三件新能力一起验——壳页 Cookie 引导、跳转取末端地址、条数不够补搜一轮。
+     *
+     * 这站的签名 `sign` 里带秒级时间戳，所以取流必须每次现问一遍（`stream.prepare`），
+     * 不能像别的源那样把搜索时的地址存进 extra 一直用。
+     */
+    @Test
+    fun jbsou_引导cookie与302末端地址() = runBlocking {
+        val s = source("jbsou.json")
+        val songs = s.search("晴天", 0, 10)
+        dump("jbsou", songs)
+        logs("jbsou")
+        assertTrue("jbsou 应搜到结果（拿不到就说明 mk_visit 引导没生效，只会拿到壳页）", songs.isNotEmpty())
+        assertTrue("id 必须带 jbsou: 前缀", songs.first().id.startsWith("jbsou:"))
+        assertTrue("extra 应是 api.php 相对地址", songs.first().extra.contains("api.php"))
+
+        var hit = 0
+        for (song in songs.take(3)) {
+            val st = s.resolveStream(song, Quality.EXHIGH)
+            println("   取流 ${song.title} -> ${st?.let { "${it.quality} ${it.format} ${it.url.take(56)}" } ?: "null"}")
+            if (st != null) {
+                assertTrue("必须是 302 之后的末端地址，不能还停在 jbsou.cn", !st.url.contains("jbsou.cn"))
+                assertTrue("必须 http 开头", st.url.startsWith("http"))
+                hit++
+            }
+        }
+        assertTrue("3 首里至少 1 首要能取到", hit >= 1)
     }
 
     /**

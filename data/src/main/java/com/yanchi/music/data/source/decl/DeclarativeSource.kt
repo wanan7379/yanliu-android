@@ -18,6 +18,8 @@ import org.jsoup.nodes.Element
 import java.security.MessageDigest
 import java.util.UUID
 import kotlin.random.Random
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -60,6 +62,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
      */
     override suspend fun lyric(song: Song): String? = io {
         val l = cfg.lyric ?: return@io null
+        ensureBoot()
         runCatching {
             val base = vars() + extraVars(song.extra) + mapOf(
                 "songId" to song.id,
@@ -87,9 +90,13 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             )
             // contentPath 留空 = 整串 body 就是歌词（直接给 .lrc 地址那种）；
             // 否则按路径从 JSON 里抠（`data.dynamicWords`），抠不到就认作没有歌词。
-            val rawText = if (l.contentPath.isBlank()) got
-            else JsonPath.text(AppJson.parseToJsonElement(got), l.contentPath)
-                ?: return@runCatching null
+            val rawText = when {
+                // 歌词就摆在详情页的某个 div 里（歌曲宝 / 放屁网），按选择器抠出来
+                l.downloadSelector != null -> selectText(got, l.downloadSelector) ?: return@runCatching null
+                l.contentPath.isBlank() -> got
+                else -> JsonPath.text(AppJson.parseToJsonElement(got), l.contentPath)
+                    ?: return@runCatching null
+            }
 
             val text = if (l.base64) {
                 // 用 JDK 的 Base64 而不是 android.util：后者在 JVM 单测里是 Stub，直接抛
@@ -97,6 +104,56 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             } else rawText
             text.takeIf { it.contains(l.mustContain) }
         }.getOrNull()
+    }
+
+    // ---------------- 源级引导 ----------------
+
+    private val bootLock = Mutex()
+
+    /** `boot` 取到的值；null = 还没跑过（也用于「本来就没有 boot 段」） */
+    @Volatile
+    private var bootVars: Map<String, String>? = null
+
+    /** 要拼进每个请求的 Cookie（已含 `名=值`） */
+    @Volatile
+    private var bootCookie: String? = null
+
+    /**
+     * 第一次联网前把 `boot` 跑一遍，只跑一次。
+     *
+     * 煎饼搜这类站：首页是壳页，真正的 Cookie 由页面 JS 写进 document.cookie，
+     * 不先取一次，后面每个请求都只能拿到那 494 字节。
+     */
+    private suspend fun ensureBoot() {
+        val b = cfg.boot ?: return
+        if (bootVars != null) return
+        bootLock.withLock {
+            if (bootVars != null) return
+            val st = b.step
+            val ms = System.currentTimeMillis()
+            val ctx = LinkedHashMap<String, String>().apply {
+                put("ms", ms.toString())
+                put("now", (ms / 1000).toString())
+                put("nowSec", (ms / 1000).toString())
+                putAll(stable)
+            }
+            val body = runCatching {
+                call(
+                    st.url, st.method, st.params, st.headers, st.raw, ctx,
+                    sign = st.sign, body = st.body, contentType = st.contentType,
+                )
+            }.getOrElse { e ->
+                // 引导失败不要写进 bootVars：下一次进源还能再试一遍
+                YLog.w(LOG, "$id 引导失败：${e.message}")
+                return
+            }
+            val got = st.take.mapValues { (_, r) -> extractFrom(body, r).orEmpty() }
+            bootVars = got
+            b.cookie?.let { name ->
+                got[name]?.takeIf { it.isNotBlank() }?.let { bootCookie = it }
+            }
+            YLog.i(LOG, "$id 引导完成：${got.entries.joinToString(",") { "${it.key}=${it.value.take(24)}" }}")
+        }
     }
 
     private val stable: Map<String, String> by lazy {
@@ -108,9 +165,14 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     // ---------------- 搜索 ----------------
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> = io {
+        ensureBoot()
         val s = cfg.search
 
-        suspend fun once(word: String): List<Song> {
+        suspend fun once(
+            word: String,
+            params: Map<String, String> = s.params,
+            bodyMap: Map<String, String> = s.body,
+        ): List<Song> {
             val ctx = vars() + mapOf(
                 "keyword" to word,
                 "page" to page.toString(),
@@ -120,8 +182,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             )
 
             val body = call(
-                s.url, s.method, s.params, s.headers, s.raw, ctx, sign = s.sign,
-                body = s.body, contentType = s.contentType,
+                s.url, s.method, params, s.headers, s.raw, ctx, sign = s.sign,
+                body = bodyMap, contentType = s.contentType,
             )
 
             val rows: List<Row> = when {
@@ -140,13 +202,27 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             return if (limit != null && limit > 0) songs.take(limit) else songs
         }
 
-        val first = once(keyword)
+        var out = once(keyword)
         // 整串搜不到就用第一个词再搜一次（乐多多这种整串匹配的站），多打一次请求换命中率
-        if (first.isEmpty() && s.retryFirstWord && keyword.contains(' ')) {
+        if (out.isEmpty() && s.retryFirstWord && keyword.contains(' ')) {
             val head = keyword.substringBefore(' ').trim()
-            if (head.isNotEmpty()) return@io once(head)
+            if (head.isNotEmpty()) out = once(head)
         }
-        first
+        // 补搜：煎饼搜只给网易云一家的结果，条数太少就再把 QQ 那一路问一遍，合并去重
+        for (fb in s.fallbacks) {
+            if (fb.min != null && out.size >= fb.min) continue
+            val more = runCatching { once(keyword, s.params + fb.params, s.body + fb.body) }
+                .getOrElse { e ->
+                    YLog.w(LOG, "$id 补搜失败：${e.message}")
+                    emptyList()
+                }
+            if (more.isNotEmpty()) {
+                val before = out.size
+                out = (out + more).distinctBy { it.id }
+                YLog.i(LOG, "$id 补搜 ${fb.params + fb.body} -> 多 ${out.size - before} 条")
+            }
+        }
+        out
     }
 
     private fun regexRows(body: String, s: SearchConfig): List<Row> {
@@ -260,6 +336,12 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             s = runCatching { Regex(p).find(s)?.groupValues?.getOrNull(1) }
                 .getOrNull() ?: return null
         }
+        return polish(s, r)
+    }
+
+    /** [clean] 的后半段：标签、实体、截断、替换、trim、前缀。step 的取值也走这一套 */
+    private fun polish(raw: String, r: FieldRule): String? {
+        var s = raw
         if (r.stripTags) s = s.replace(TAG, "")
         if (s.contains('&')) s = s.replace(AMP, "&").replace(QUOT, "\"").replace(APOS, "'").replace(NBSP, " ")
         r.before?.let { b -> s = s.substringBefore(b) }
@@ -267,6 +349,40 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         if (r.trim) s = s.trim()
         if (s.isEmpty()) return null
         return r.prefix + s
+    }
+
+    /**
+     * 从一整段响应里按 [FieldRule] 取一个值——`search` 的字段规则借给「前置请求 / 歌词」用。
+     *
+     * 三种入口都认：`pattern` 正则分组、`selector` jsoup、`path` JSON。
+     * `thenPath` 是第二层：上一段结果是 JSON 文本（`window.appData = JSON.parse('…')` 那种），
+     * 先把 `\u0022` 还原成引号，再按路径进去。
+     */
+    private fun extractFrom(body: String, r: FieldRule): String? {
+        val raw = when {
+            r.fixed != null -> return polish(r.fixed, r)
+            r.pattern != null -> runCatching {
+                Regex(r.pattern, RegexOption.DOT_MATCHES_ALL)
+                    .find(body)?.groupValues?.getOrNull(r.group ?: 1)
+            }.getOrNull()
+            r.selector != null -> runCatching {
+                Jsoup.parse(body).selectFirst(r.selector!!)?.let { el ->
+                    if (r.attr != null) el.attr(r.attr!!) else el.text()
+                }
+            }.getOrNull()
+            r.path != null -> runCatching {
+                JsonPath.text(AppJson.parseToJsonElement(body), r.path)
+            }.getOrNull()
+            else -> null
+        } ?: return r.default
+
+        val value = r.thenPath?.let { p ->
+            runCatching {
+                val fixed = raw.replace("\\u0022", "\"")
+                JsonPath.text(AppJson.parseToJsonElement(fixed), p)
+            }.getOrNull()
+        } ?: raw
+        return polish(value, r) ?: r.default
     }
 
     private fun toMillis(v: String, unit: String?): Long = when (unit ?: "sec") {
@@ -289,7 +405,21 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? = io {
         val s = cfg.stream ?: return@io null
-        val base = vars() + extraVars(song.extra) + mapOf("songId" to song.id, "extra" to song.extra)
+        ensureBoot()
+        val seed = vars() + extraVars(song.extra) + mapOf(
+            "songId" to song.id,
+            // 大部分源的 id 带 `源名:` 前缀，取流时要的是裸 id；给个变量省得每处写 replace
+            "songIdBare" to song.id.substringAfter(':'),
+            "extra" to song.extra,
+        )
+        // 前置请求（歌曲宝：详情页里才有 play_id），失败就当这首歌取不到
+        val prep = if (s.prepare == null) emptyMap() else {
+            runCatching { runStep(s.prepare, seed) }.getOrElse { e ->
+                YLog.w(LOG, "$id 前置请求失败（${song.title}）：${e.message}")
+                return@io null
+            }
+        }
+        val base = seed + prep
 
         // 1) direct：不发请求，直接按模板拼（Audius 那种 /tracks/{id}/stream）
         s.direct?.let { tpl ->
@@ -324,6 +454,35 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 continue
             }
             val combined = base + tierVals
+
+            // 3) follow：这个源不发 JSON，它回 302；要的是跳出去之后的那个地址（煎饼搜 api.php）
+            if (s.follow) {
+                val resp = runCatching {
+                    // 带 Range：跟着 302 过去以后别把整首歌拉下来，只要头两个字节
+                    callRaw(
+                        tpl, s.method, s.params, s.headers + ("Range" to "bytes=0-1"),
+                        s.raw, combined, s.sign, s.body, s.contentType,
+                    )
+                }.getOrElse { e ->
+                    YLog.w(LOG, "$id 取流跳转失败，降一档：${e.message}")
+                    null
+                } ?: continue
+                val end = resp.url.replace("http://", "https://")
+                if (s.followNotHost != null && end.contains(s.followNotHost, ignoreCase = true)) {
+                    YLog.w(LOG, "$id 没跳出 ${s.followNotHost}（HTTP ${resp.code}）：${end.take(80)}")
+                    continue
+                }
+                if (!end.startsWith("http")) continue
+                YLog.i(LOG, "$id 直链 ${song.title} -> ${end.take(80)}…")
+                return@io StreamInfo(
+                    url = end,
+                    quality = tier.quality,
+                    sizeBytes = 0L,
+                    format = if (s.formatFromUrl) formatOf(end, s.format) else s.format,
+                    headers = playHeadersOf(s.playHeaders, s.playHeadersOff, end, base),
+                )
+            }
+
             val body = runCatching {
                 call(
                     tpl, s.method, s.params, s.headers, s.raw, combined, probe = s.probe, sign = s.sign,
@@ -398,6 +557,42 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
      * 回 416（区间不合法）同样是「地址存在」。404/403 一律算死。
      * 网络异常吞掉返回 false——探活失败不该让整条降级链抛异常。
      */
+    /**
+     * 跑一次「先问一句」的请求，把取到的值加上 `p.` 前缀返回。
+     *
+     * 前缀是为了和 `extra` / 内建变量分开：`${p.playId}` 一眼能看出它来自前置请求，
+     * 也不会和某个源自己的 `vars` 撞名。
+     */
+    private suspend fun runStep(st: StepSpec, ctx: Map<String, String>): Map<String, String> {
+        val body = call(
+            st.url, st.method, st.params, st.headers, st.raw, ctx,
+            sign = st.sign, body = st.body, contentType = st.contentType,
+        )
+        val got = st.take.mapNotNull { (k, r) ->
+            extractFrom(body, r)?.takeIf { it.isNotBlank() }?.let { k to it }
+        }.toMap()
+        // 少一个值，后面模板里那句 ${p.x} 就填不出来；在这里报清楚，比在 fill() 里报「变量没定义」好查
+        val missing = st.take.keys - got.keys
+        if (missing.isNotEmpty()) throw Fails.schema("$id 前置请求缺字段：${missing.joinToString(",")}")
+        return got.mapKeys { "p.${it.key}" }
+    }
+
+    /**
+     * 从一段 HTML 里按选择器取纯文本（`a|b` 依次试，先命中的算）。
+     *
+     * `<br>` 换成换行再取文本：LRC 是按行解析的，整段挤成一行只有第一句会显示。
+     */
+    private fun selectText(html: String, selectors: String): String? {
+        val doc = Jsoup.parse(html)
+        for (sel in selectors.split('|')) {
+            val el = doc.selectFirst(sel.trim()) ?: continue
+            val text = Jsoup.parse(el.html().replace(BR, "\n")).body().wholeText()
+                .lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+            if (text.isNotEmpty()) return text
+        }
+        return null
+    }
+
     private suspend fun alive(url: String, headers: Map<String, String>, raw: Boolean): Boolean =
         runCatching {
             val code = fetch(url, headers + mapOf("Range" to "bytes=0-0"), raw).code
@@ -514,7 +709,9 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             filled.forEach { (k, v) -> addQueryParameter(k, v) }
         }.build().toString()
 
-        val hs = headers.mapValues { (_, v) -> fill(v, ctx) }
+        val hs = LinkedHashMap(headers.mapValues { (_, v) -> fill(v, ctx) })
+        // 引导取到的 Cookie 拼到每个请求上；配置自己写了 Cookie 就以配置为准（那是登录态，不能被覆盖）
+        bootCookie?.let { if (hs.keys.none { k -> k.equals("Cookie", ignoreCase = true) }) hs["Cookie"] = it }
         return fetch(url, hs, raw, requestBodyOf(body, contentType, ctx))
     }
 
@@ -551,6 +748,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         out["now"] = (ms / 1000).toString()
         out["nowSec"] = (ms / 1000).toString()
         out.putAll(stable)
+        bootVars?.let { out.putAll(it) }
         cfg.vars.forEach { (k, v) ->
             if (v.startsWith("rand:")) out[k] = generate(v)
         }
@@ -606,6 +804,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         val TPL = Regex("""\$\{([\w.]+)\}""")
 
         val TAG = Regex("<[^>]+>")
+        val BR = Regex("(?i)<br\\s*/?>")
         const val AMP = "&amp;"
         const val QUOT = "&quot;"
         const val APOS = "&#39;"

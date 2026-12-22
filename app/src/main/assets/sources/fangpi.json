@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "id": "fangpi",
+  "displayName": "放屁网",
+  "group": "聚合",
+  "note": "放屁网：与歌曲宝同模板，歌词 div 有的页叫 content-lrc、有的叫 content-lrc2",
+  "probeUrl": "https://www.fangpiw.com",
+  "musicdlClient": "FangpiMusicClient",
+  "login": true,
+  "kinds": [
+    "AUDIO"
+  ],
+  "qualities": [
+    "STANDARD"
+  ],
+  "search": {
+    "url": "https://www.fangpiw.com/s/${keyword}",
+    "method": "GET",
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://www.fangpiw.com/",
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    },
+    "raw": true,
+    "dom": {
+      "items": "div.card-text div.row.no-gutters"
+    },
+    "fields": {
+      "id": {
+        "selector": "a[href^=/music/]",
+        "attr": "href",
+        "pattern": "^/music/(\\d+)",
+        "prefix": "fangpi:"
+      },
+      "title": {
+        "selector": "span.text-primary"
+      },
+      "artist": {
+        "selector": "small.text-jade"
+      },
+      "extra": {
+        "selector": "a[href^=/music/]",
+        "attr": "href",
+        "pattern": "^/music/(\\d+)"
+      }
+    }
+  },
+  "stream": {
+    "prepare": {
+      "url": "https://www.fangpiw.com/music/${extra}",
+      "method": "GET",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://www.fangpiw.com/",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+      },
+      "raw": true,
+      "take": {
+        "playId": {
+          "regex": "window\\.appData\\s*=\\s*JSON\\.parse\\('([^']*)'\\)",
+          "group": 1,
+          "thenPath": "play_id"
+        }
+      }
+    },
+    "url": "https://www.fangpiw.com/member/common-play-url",
+    "method": "POST",
+    "body": {
+      "id": "${p.playId}",
+      "purpose": "play"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://www.fangpiw.com/music/${extra}",
+      "Accept": "application/json, text/javascript, */*; q=0.01",
+      "X-Requested-With": "XMLHttpRequest"
+    },
+    "raw": true,
+    "urlPath": "data.url",
+    "quality": "STANDARD",
+    "format": "mp3",
+    "formatFromUrl": true,
+    "playHeaders": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    }
+  },
+  "lyric": {
+    "download": {
+      "url": "https://www.fangpiw.com/music/${extra}",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://www.fangpiw.com/"
+      },
+      "raw": true,
+      "contentPath": "",
+      "selector": "div#content-lrc|div#content-lrc2",
+      "mustContain": "[0"
+    }
+  }
+}

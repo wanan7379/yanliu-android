@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "id": "gequbao",
+  "displayName": "歌曲宝",
+  "group": "聚合",
+  "note": "歌曲宝：搜索是 HTML，play_id 藏在详情页的 window.appData 里，取流要两步",
+  "probeUrl": "https://www.gequbao.com",
+  "musicdlClient": "GequbaoMusicClient",
+  "login": true,
+  "kinds": ["AUDIO"],
+  "qualities": ["STANDARD"],
+
+  "search": {
+    "url": "https://www.gequbao.com/s/${keyword}",
+    "method": "GET",
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://www.gequbao.com/",
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    },
+    "raw": true,
+    "dom": { "items": "div.card-text div.row.no-gutters" },
+    "fields": {
+      "id": { "selector": "a[href^=/music/]", "attr": "href", "pattern": "^/music/(\\d+)", "prefix": "gequbao:" },
+      "title": { "selector": "span.text-primary" },
+      "artist": { "selector": "small.text-jade" },
+      "extra": { "selector": "a[href^=/music/]", "attr": "href", "pattern": "^/music/(\\d+)" }
+    }
+  },
+
+  "stream": {
+    "prepare": {
+      "url": "https://www.gequbao.com/music/${extra}",
+      "method": "GET",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://www.gequbao.com/",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+      },
+      "raw": true,
+      "take": {
+        "playId": {
+          "regex": "window\\.appData\\s*=\\s*JSON\\.parse\\('([^']*)'\\)",
+          "group": 1,
+          "thenPath": "play_id"
+        }
+      }
+    },
+    "url": "https://www.gequbao.com/member/common-play-url",
+    "method": "POST",
+    "body": {
+      "id": "${p.playId}",
+      "purpose": "play"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://www.gequbao.com/music/${extra}",
+      "Accept": "application/json, text/javascript, */*; q=0.01",
+      "X-Requested-With": "XMLHttpRequest"
+    },
+    "raw": true,
+    "urlPath": "data.url",
+    "quality": "STANDARD",
+    "format": "mp3",
+    "formatFromUrl": true,
+    "playHeaders": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    }
+  },
+
+  "lyric": {
+    "download": {
+      "url": "https://www.gequbao.com/music/${extra}",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://www.gequbao.com/"
+      },
+      "raw": true,
+      "contentPath": "",
+      "selector": "div#content-lrc",
+      "mustContain": "[0"
+    }
+  }
+}

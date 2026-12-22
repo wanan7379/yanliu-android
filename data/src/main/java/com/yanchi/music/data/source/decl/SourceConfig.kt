@@ -38,6 +38,8 @@ data class SourceConfig(
     val stream: StreamConfig?,
     /** 歌词：两步（找候选 → 下 LRC）。不写就是没有歌词，和以前 `lyric()` 恒 null 一样 */
     val lyric: LyricConfig? = null,
+    /** 源级引导：第一次联网前跑一次，取到的值进全局变量；`cookie` 指定的那条拼进所有请求的 Cookie */
+    val boot: BootSpec? = null,
 ) {
     fun spec(): SourceSpec = SourceSpec(
         id = id,
@@ -90,6 +92,9 @@ data class FieldRule(
     val unit: String? = null,
     /** 不取值，直接写死。iTunes 只给 30 秒试听，时长就照实写 30000，不拿整曲时长骗进度条 */
     val fixed: String? = null,
+
+    /** 先按 path/regex/selector 取到一段 JSON 文本，再按这个路径进去取一个标量（`window.appData` 那种埋串） */
+    val thenPath: String? = null,
     /** 取不到时用的兜底值 */
     val default: String? = null,
 )
@@ -146,6 +151,12 @@ data class SearchConfig(
      * 只在 json 行上生效（regex/dom 行没有 JSON 路径）。
      */
     val extraFields: Map<String, String> = emptyMap(),
+
+    /**
+     * 一轮搜不全就再问一轮：每项给一组 `params`/`body` 覆盖，结果按 id 合并去重。
+     * `min` 是「首轮少于几条才补」，不写就总是补。
+     */
+    val fallbacks: List<FallbackSpec> = emptyList(),
 )
 
 /**
@@ -223,6 +234,51 @@ data class StreamConfig(
     val body: Map<String, String> = emptyMap(),
     /** 取流 body 的 Content-Type；null = 表单 */
     val contentType: String? = null,
+
+    /** 取流前先问一次（歌曲宝的 play_id 藏在详情页里），结果进 `${p.*}` */
+    val prepare: StepSpec? = null,
+    /** 不读 body，直接要 HTTP 302 之后那个地址（煎饼搜的 api.php） */
+    val follow: Boolean = false,
+    /** `follow` 时末端地址仍含这个串就算失败——说明根本没跳出去，还停在壳站上 */
+    val followNotHost: String? = null,
+)
+
+/**
+ * 一次「先问一句」的请求：发出去，再从响应里按 [take] 取几个值。
+ *
+ * 只用在一处：[StreamConfig.prepare]。取值规则复用 [FieldRule]，所以正则分组、jsoup 选择器、
+ * JSON 路径都能用；值本身埋在一段被转义的 JSON 串里，就用 `thenPath` 再进一层。
+ */
+data class StepSpec(
+    val url: String,
+    val method: String = "GET",
+    val params: Map<String, String> = emptyMap(),
+    val headers: Map<String, String> = emptyMap(),
+    val body: Map<String, String> = emptyMap(),
+    val contentType: String? = null,
+    val raw: Boolean = false,
+    val sign: SignSpec? = null,
+    val take: Map<String, FieldRule> = emptyMap(),
+)
+
+/**
+ * 源级引导：只在第一次联网前跑一次，取到的值进全局变量。
+ *
+ * 煎饼搜的首页是 494 字节壳页，JS 自己往 document.cookie 里写 `mk_visit=…`；
+ * 不带这枚 cookie，后面的请求永远只拿壳页。[cookie] 指出 [step] 里哪个值要当 Cookie 带下去，
+ * 该值需已含 `名=值`（正则里把 `mk_visit=` 一起抓进来最省事）。
+ */
+data class BootSpec(
+    val step: StepSpec,
+    val cookie: String? = null,
+)
+
+/** 补搜一轮：覆盖 `params` / `body` 里的几项，再发一次同样的请求，结果合并去重 */
+data class FallbackSpec(
+    val params: Map<String, String> = emptyMap(),
+    val body: Map<String, String> = emptyMap(),
+    /** 首轮少于这么多条才补；不写就总是补 */
+    val min: Int? = null,
 )
 
 /**
@@ -267,6 +323,8 @@ data class LyricConfig(
     val downloadBody: Map<String, String> = emptyMap(),
     /** 下载 body 的 Content-Type；null = 表单 */
     val downloadContentType: String? = null,
+    /** 从下载到的 HTML 里按选择器取（`a|b` 依次试）；元素里的 `<br>` 换成换行 */
+    val downloadSelector: String? = null,
 )
 
 data class Tier(
@@ -325,6 +383,7 @@ object SourceConfigParser {
             search = parseSearch(search, mode),
             stream = o.obj("stream")?.let { parseStream(it) },
             lyric = o.obj("lyric")?.let { parseLyric(it) },
+            boot = o.obj("boot")?.let { parseBoot(it) },
         )
 
         // 签名写在配置里，算错不会当场报错——所以装载前先按自检向量验一遍，对不上就不装这条源。
@@ -361,6 +420,14 @@ object SourceConfigParser {
             extraFields = o.map("extraFields"),
             body = o.map("body"),
             contentType = o.str("contentType")?.takeIf { it.isNotBlank() },
+            fallbacks = o.arr("fallbacks")?.mapNotNull { el ->
+                val f = el as? JsonObject ?: return@mapNotNull null
+                FallbackSpec(
+                    params = f.map("params"),
+                    body = f.map("body"),
+                    min = f.str("min")?.toIntOrNull(),
+                )
+            }.orEmpty(),
         )
     }
 
@@ -423,6 +490,9 @@ object SourceConfigParser {
         }.orEmpty(),
         body = o.map("body"),
         contentType = o.str("contentType")?.takeIf { it.isNotBlank() },
+        prepare = o.obj("prepare")?.let { parseStep(it) },
+        follow = o.str("follow")?.toBooleanStrictOrNull() ?: false,
+        followNotHost = o.str("followNotHost")?.takeIf { it.isNotBlank() },
     )
 
     /** `lyric` 段：两步。字段名写死，不搞「任意步数」——两步够用，三步开始就没人看得懂配置了 */
@@ -445,8 +515,31 @@ object SourceConfigParser {
             mustContain = dl.str("mustContain") ?: "[0",
             downloadBody = dl.map("body"),
             downloadContentType = dl.str("contentType")?.takeIf { it.isNotBlank() },
+            downloadSelector = dl.str("selector")?.takeIf { it.isNotBlank() },
         )
     }
+
+    /** `boot` 段：一次请求 + 取哪些值 + 哪个值当 Cookie */
+    private fun parseBoot(o: JsonObject): BootSpec {
+        val step = parseStep(o.obj("step") ?: o)
+        return BootSpec(step = step, cookie = o.str("cookie")?.takeIf { it.isNotBlank() })
+    }
+
+    /**
+     * 一次前置请求。`boot` 允许把请求字段写在自己身上（省一层 `step`），
+     * `stream.prepare` 直接就是这一坨。
+     */
+    private fun parseStep(o: JsonObject): StepSpec = StepSpec(
+        url = o.str("url")?.takeIf { it.isNotBlank() } ?: error("step 缺 url"),
+        method = (o.str("method") ?: "GET").uppercase(),
+        params = o.map("params"),
+        headers = o.map("headers"),
+        body = o.map("body"),
+        contentType = o.str("contentType")?.takeIf { it.isNotBlank() },
+        raw = o.str("raw")?.toBooleanStrictOrNull() ?: false,
+        sign = o.obj("sign")?.let { parseSign(it) },
+        take = o.obj("take")?.let { parseFields(it) }.orEmpty(),
+    )
 
     /** `sign` 段：拼串规则 + 摘要算法 + 自检向量，没有第四样东西 */
     private fun parseSign(o: JsonObject): SignSpec {
@@ -481,7 +574,8 @@ object SourceConfigParser {
                     group = v.str("group")?.toIntOrNull(),
                     selector = v.str("selector"),
                     attr = v.str("attr"),
-                    pattern = v.str("pattern"),
+                    // `regex` 是 `pattern` 的别名：写 step 的 take 时，脑子里想的是「正则」而不是「模式」
+                    pattern = v.str("pattern") ?: v.str("regex"),
                     join = v.str("join").orEmpty(),
                     prefix = v.str("prefix").orEmpty(),
                     trim = v.str("trim")?.toBooleanStrictOrNull() ?: true,
@@ -493,6 +587,7 @@ object SourceConfigParser {
                     unit = v.str("unit"),
                     fixed = v.str("fixed"),
                     default = v.str("default"),
+                    thenPath = v.str("thenPath")?.takeIf { it.isNotBlank() },
                 )
                 else -> null
             }

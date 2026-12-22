@@ -27,8 +27,8 @@ object SourceList {
         { com.yanchi.music.data.source.lizhi.LizhiSource() },
         // QQMP3（mitu）已改走 assets/sources/mitu.json（声明式），不再有手写实现。
         // buguyy 已改走 assets/sources/buguyy.json（声明式），不再有手写实现。
-        { com.yanchi.music.data.source.gequbao.GequbaoSource() },
-        { com.yanchi.music.data.source.fangpi.FangpiSource() },
+        // gequbao 已改走 assets/sources/gequbao.json（声明式），不再有手写实现。
+        // fangpi 已改走 assets/sources/fangpi.json（声明式），不再有手写实现。
         { com.yanchi.music.data.source.yinyuedao.YinyuedaoSource() },
         { com.yanchi.music.data.source.bilibili.BilibiliSource() },
         // 0.14.10：抖音只出视频推荐流（不能搜歌），注册进来是为了「内容源」有它自己的开关
@@ -44,7 +44,7 @@ object SourceList {
         // 音乐库（yinyueku）已改走 assets/sources/yinyueku.json（声明式 POST 表单），不再有手写实现。
         { com.yanchi.music.data.source.qq.QQSource() },
         // 0.13.26：两个原来判「不可达 / 要解析器」的站，按实际结构接回来
-        { com.yanchi.music.data.source.jbsou.JbsouSource() },
+        // jbsou 已改走 assets/sources/jbsou.json（声明式），不再有手写实现。
         // 0.13.27：蜻蜓 FM（免登录搜索 + 节目直链）
         { com.yanchi.music.data.source.qingting.QingtingSource() },
         // 0.13.33：懒人听书（搜索/章节走 HTTP，取流走隐藏 WebView 现签）
