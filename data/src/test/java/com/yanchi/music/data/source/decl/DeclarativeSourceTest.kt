@@ -800,6 +800,58 @@ class DeclarativeSourceTest {
         println("   boot.header = ${boot.header}, cookie = ${boot.cookie}")
     }
 
+    /**
+     * 上一条只证明「解析对了」。这条证明**值真的进了请求头**：本机起一个 JDK HttpServer，
+     * boot 从 `/token` 拿 token，search 打到 `/search`，服务端把收到的请求头原样记下来再回。
+     *
+     * 用本机 server 而不是公网站点：公网站点没法让我们看它收到了什么头，
+     * 而这条链要证的恰好是「发出去的头里有没有那个值」。
+     */
+    @Test
+    fun boot_header_真的进到请求头() = runBlocking {
+        val seen = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/token") { ex ->
+            val body = """{"data":{"token":"TK-abc-123"}}""".toByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        server.createContext("/search") { ex ->
+            seen["X-Token"] = ex.requestHeaders.getFirst("X-Token") ?: "<none>"
+            seen["Authorization"] = ex.requestHeaders.getFirst("Authorization") ?: "<none>"
+            seen["Cookie"] = ex.requestHeaders.getFirst("Cookie") ?: "<none>"
+            val body = """{"data":[{"id":"1","name":"探针结果"}]}""".toByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        server.start()
+        val port = server.address.port
+        try {
+            val json = """
+            {
+              "schema": 1, "id": "probe", "displayName": "探针",
+              "boot": {
+                "step": { "url": "http://127.0.0.1:$port/token", "take": { "sess": { "path": "data.token" } } },
+                "header": { "X-Token": "sess", "Authorization": "sess" }
+              },
+              "search": {
+                "url": "http://127.0.0.1:$port/search",
+                "listPath": "data",
+                "fields": { "id": { "path": "id" }, "title": { "path": "name" } }
+              }
+            }
+            """.trimIndent()
+            val songs = DeclarativeSource(SourceConfigParser.parse(json)).search("探针", 0, 5)
+            println("   搜到 ${songs.size} 条；服务端看到的头：$seen")
+            assertEquals("搜索本身要通（引导 + 注入没把请求搞坏）", 1, songs.size)
+            assertEquals("X-Token 必须带引导取到的值", "TK-abc-123", seen["X-Token"])
+            assertEquals("Authorization 同样", "TK-abc-123", seen["Authorization"])
+            assertEquals("没声明 cookie 时不该凭空塞 Cookie 头", "<none>", seen["Cookie"])
+        } finally {
+            server.stop(0)
+        }
+    }
+
     /** cookieVars 的取值规则：正则抠分组 + trimStart 去前缀 + 取不到落 default */
     @Test
     fun cookieVars_规则() {
