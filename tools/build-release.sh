@@ -17,6 +17,10 @@
 #   tools/build-release.sh --lint               # 带上 lint（内存够大才用）
 #   tools/build-release.sh --task :data:compileReleaseKotlin   # 只跑某个任务，验证脚本用
 #   tools/build-release.sh --locks-only         # 只清锁和僵死进程，不出包
+#   tools/build-release.sh --fresh              # 杀掉 daemon 从零来（只在怀疑状态坏了时用）
+#
+# 耗时会被记到 buildlogs/times.tsv：一列是日期、一列是任务、一列是秒数、
+# 一列是 daemon/cold、最后一列是 ok/fail。慢的时候先看这个表，别猜。
 #
 set -uo pipefail
 
@@ -30,7 +34,8 @@ LOG_DIR="$ROOT/buildlogs"
 TASK=":app:assembleRelease"
 WITH_LINT=0
 LOCKS_ONLY=0
-KEEP_DAEMON=0
+KEEP_DAEMON=1
+FRESH=0
 DEEP=0
 
 while [ $# -gt 0 ]; do
@@ -39,6 +44,7 @@ while [ $# -gt 0 ]; do
     --task)        TASK="$2"; shift ;;
     --locks-only)  LOCKS_ONLY=1 ;;
     --keep-daemon) KEEP_DAEMON=1 ;;
+    --fresh)       FRESH=1; KEEP_DAEMON=0 ;;
     --deep)        DEEP=1 ;;
     -h|--help)     sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "未知参数：$1（--help 看用法）"; exit 2 ;;
@@ -50,17 +56,21 @@ say() { printf '\033[38;5;208m[砚听]\033[0m %s\n' "$*"; }
 
 # ---------- 1. 清僵死进程与作废锁 ----------
 
-if [ "$KEEP_DAEMON" -eq 0 ]; then
-  if pgrep -f "GradleDaemon" >/dev/null 2>&1; then
-    say "杀掉上一轮残留的 GradleDaemon：$(pgrep -f GradleDaemon | tr '\n' ' ')"
-    pkill -f "GradleDaemon" 2>/dev/null
-    # daemon 收尾要一点时间，否则锁还没放
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-      pgrep -f "GradleDaemon" >/dev/null 2>&1 || break
-      sleep 0.5
-    done
-    pgrep -f "GradleDaemon" >/dev/null 2>&1 && pkill -9 -f "GradleDaemon" 2>/dev/null
-  fi
+# 默认复用 daemon：`--no-daemon` 意味着每次构建都现起一个 JVM、丢掉增量编译状态，
+# 而这台机器上编译只占一两分钟，白扔的是每次的冷启动和重新哈希。
+# 只有 `--fresh`（或上一轮被 OOM 打死、daemon 已经不在了）才清场。
+DAEMON_UP=0
+pgrep -f "GradleDaemon" >/dev/null 2>&1 && DAEMON_UP=1
+
+if [ "$FRESH" -eq 1 ] && [ "$DAEMON_UP" -eq 1 ]; then
+  say "杀掉 GradleDaemon（--fresh）：$(pgrep -f GradleDaemon | tr '\n' ' ')"
+  pkill -f "GradleDaemon" 2>/dev/null
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    pgrep -f "GradleDaemon" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  pgrep -f "GradleDaemon" >/dev/null 2>&1 && pkill -9 -f "GradleDaemon" 2>/dev/null
+  DAEMON_UP=0
 fi
 
 # 只删锁文件，不删缓存目录。
@@ -85,9 +95,13 @@ LOCK_FILES=(
 shopt -u nullglob
 
 cleaned=0
-for f in "${LOCK_FILES[@]}"; do
-  if [ -e "$f" ]; then rm -f "$f" && cleaned=$((cleaned + 1)); fi
-done
+if [ "$DAEMON_UP" -eq 1 ] && [ "$FRESH" -eq 0 ]; then
+  say "复用运行中的 GradleDaemon，不动锁（有人在用的时候删锁才是真的会把构建弄坏）"
+else
+  for f in "${LOCK_FILES[@]}"; do
+    if [ -e "$f" ]; then rm -f "$f" && cleaned=$((cleaned + 1)); fi
+  done
+fi
 
 # journal-1 只有内容损坏时才要整个删（表现为 "Unexpected lock protocol found in lock file"）
 if [ "$DEEP" -eq 1 ]; then
@@ -112,7 +126,9 @@ fi
 mkdir -p "$LOG_DIR"
 LOG="$LOG_DIR/$(date +%m%d-%H%M)-${TASK//[:\/]/_}.log"
 
-ARGS=("$TASK" --console=plain --no-daemon)
+# 不再传 --no-daemon：它会让每次构建都现起一个用完就退的 JVM，
+# 于是下一次照旧「无 daemon 可复用」，永远冷启动。要不要复用交给 Gradle 自己判。
+ARGS=("$TASK" --console=plain)
 if [ "$WITH_LINT" -eq 0 ]; then
   # 只有 release 变体有 lintVital；debug 包不受影响。
   # 三个任务都得排掉：只排 Analyze 的话，lintVitalReportRelease 会自己再分析一遍，
@@ -130,6 +146,7 @@ say "日志 $LOG"
 # ---------- 4. 跑 ----------
 
 cd "$ROOT" || exit 1
+T0=$(date +%s)
 "$GRADLE" "${ARGS[@]}" > "$LOG" 2>&1
 RC=$?
 
@@ -145,12 +162,23 @@ if [ $RC -ne 0 ] && grep -q "Timeout waiting to lock\|Cannot create service of t
 fi
 
 if [ $RC -ne 0 ]; then
+  printf '%s\t%s\t%s\t%s\t%s\n' \
+    "$(date '+%m-%d %H:%M')" "$TASK" "$(( $(date +%s) - T0 ))" \
+    "$([ "$DAEMON_UP" -eq 1 ] && echo daemon || echo cold)" fail \
+    >> "$LOG_DIR/times.tsv"
   say "构建失败（rc=$RC），最后 25 行："
   tail -25 "$LOG"
   exit $RC
 fi
 
-say "构建成功"
+SPENT=$(( $(date +%s) - T0 ))
+say "构建成功（${SPENT}s）"
+
+# 每次记一行，方便回答「为什么这次又这么慢」：机器不会骗人，日志会
+mkdir -p "$LOG_DIR"
+printf '%s\t%s\t%s\t%s\t%s\n' \
+  "$(date '+%m-%d %H:%M')" "$TASK" "$SPENT" "$([ "$DAEMON_UP" -eq 1 ] && echo daemon || echo cold)" ok \
+  >> "$LOG_DIR/times.tsv"
 
 # ---------- 5. 报产物 ----------
 
