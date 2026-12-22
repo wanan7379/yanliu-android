@@ -41,12 +41,21 @@ class BilibiliSource : HttpSource() {
         id = "bilibili",
         displayName = "B站",
         group = SourceSpec.GROUP_PLATFORM,
-        note = "搜索 412 要 Cookie（buvid3）+ Referer；MV 走 dash",
+        note = "搜索 412 要 Cookie（buvid3）+ Referer；搜歌走音乐区，MV 栏走全站",
+        kinds = setOf(MediaKind.AUDIO, MediaKind.VIDEO),
         musicdlClient = "BilibiliMusicClient",
         probeUrl = "https://www.bilibili.com",
         login = true,
     )
-    override val kinds: Set<MediaKind> = setOf(MediaKind.VIDEO)
+
+    /**
+     * 音频 + 视频两类都提供。
+     *
+     * 它取的一直是 `dash.audio` 那条纯音频流（m4s），本来就是能当歌听的；
+     * 只登记成 VIDEO 的后果是「搜歌时它根本不参与」——`enabledSongSources()` 只收 AUDIO。
+     * MV 栏走的是另一个方法 `searchMvs()`，不受这里影响。
+     */
+    override val kinds: Set<MediaKind> = setOf(MediaKind.AUDIO, MediaKind.VIDEO)
 
 
     /**
@@ -96,6 +105,9 @@ class BilibiliSource : HttpSource() {
                 .addQueryParameter("search_type", "video")
                 .addQueryParameter("keyword", keyword)
                 .addQueryParameter("page", (page + 1).toString())
+                // tids=3 是音乐区（130 音乐综合 / 193 MV / 31 翻唱 都在它下面）。
+                // 不加的话搜「晴天」会混进日常 vlog、鬼畜这些——它在搜歌里是音乐源，不该出这些
+                .addQueryParameter("tids", "3")
                 .build()
 
             Http.call(url.toString(), searchHeaders(), raw = true) { resp ->
