@@ -23,3 +23,6 @@ build/
 # 出包日志与临时 apk（体积大，不进版本库）
 buildlogs/
 *.apk
+
+# musicdl 参考源码（99MB，只在本地查资料用，不进库）
+.mdl/
