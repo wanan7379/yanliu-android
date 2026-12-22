@@ -232,6 +232,8 @@ data class QualityRule(
     val path: String,
     val min: Long? = null,
     val equals: String? = null,
+    /** 取值**包含**这段子串就命中（布谷：直链带 `.flac` 就是无损，不用比数字） */
+    val contains: String? = null,
     val quality: Quality,
 )
 
@@ -415,6 +417,7 @@ object SourceConfigParser {
                 path = path,
                 min = q.str("min")?.toLongOrNull(),
                 equals = q.str("equals"),
+                contains = q.str("contains")?.takeIf { it.isNotBlank() },
                 quality = quality,
             )
         }.orEmpty(),

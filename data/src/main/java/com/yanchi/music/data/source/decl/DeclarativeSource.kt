@@ -367,6 +367,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
             val realQuality = s.qualityBy.firstOrNull { r ->
                 if (r.equals != null) fromResp(r.path)?.equals(r.equals, ignoreCase = true) == true
+                else if (r.contains != null) fromResp(r.path)?.contains(r.contains, ignoreCase = true) == true
                 else if (r.min != null) {
                     val raw = fromResp(r.path)
                     (raw?.toLongOrNull() ?: raw?.toDoubleOrNull()?.toLong() ?: -1L) >= r.min

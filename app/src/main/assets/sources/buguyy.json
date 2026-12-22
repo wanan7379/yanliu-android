@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "id": "buguyy",
+  "displayName": "buguyy",
+  "group": "聚合",
+  "note": "buguyy：无签名免登录，id 是 base64（原样回传，别解），直链落在酷我 CDN",
+  "probeUrl": "https://buguyy.top",
+  "musicdlClient": "BuguyyMusicClient",
+  "login": false,
+  "kinds": ["AUDIO"],
+  "qualities": ["EXHIGH", "STANDARD"],
+
+  "search": {
+    "url": "https://buguyy.top/api/search",
+    "method": "GET",
+    "params": {
+      "keyword": "${keyword}",
+      "page": "${page1}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://buguyy.top/",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "raw": true,
+    "listPath": "data",
+    "fields": {
+      "id": { "path": "id", "prefix": "buguyy:" },
+      "title": { "path": "title" },
+      "artist": { "path": "singer", "default": "未知歌手" },
+      "cover": { "path": "picurl" }
+    },
+    "extraFields": {
+      "id": "id"
+    }
+  },
+
+  "stream": {
+    "url": "https://buguyy.top/api/geturl",
+    "method": "GET",
+    "params": {
+      "id": "${extra.id}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://buguyy.top/",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "raw": true,
+    "urlPath": "url",
+    "formatFromUrl": true,
+    "qualityBy": [
+      { "path": "url", "contains": ".flac", "quality": "LOSSLESS" },
+      { "path": "url", "contains": ".mp3", "quality": "EXHIGH" }
+    ],
+    "playHeaders": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://buguyy.top/"
+    },
+    "playHeadersOff": {
+      "kuwo.cn": ["Referer"]
+    }
+  },
+
+  "lyric": {
+    "download": {
+      "url": "https://buguyy.top/api/geturl",
+      "params": {
+        "id": "${extra.id}"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://buguyy.top/",
+        "Accept": "application/json, text/plain, */*"
+      },
+      "contentPath": "lrc",
+      "base64": false,
+      "mustContain": "[0"
+    }
+  }
+}

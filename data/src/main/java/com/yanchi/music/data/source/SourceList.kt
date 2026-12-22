@@ -26,7 +26,7 @@ object SourceList {
         { com.yanchi.music.data.source.ximalaya.XimalayaSource() },
         { com.yanchi.music.data.source.lizhi.LizhiSource() },
         // QQMP3（mitu）已改走 assets/sources/mitu.json（声明式），不再有手写实现。
-        { com.yanchi.music.data.source.buguyy.BuguyySource() },
+        // buguyy 已改走 assets/sources/buguyy.json（声明式），不再有手写实现。
         { com.yanchi.music.data.source.gequbao.GequbaoSource() },
         { com.yanchi.music.data.source.fangpi.FangpiSource() },
         { com.yanchi.music.data.source.yinyuedao.YinyuedaoSource() },

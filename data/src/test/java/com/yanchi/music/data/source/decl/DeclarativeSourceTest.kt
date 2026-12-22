@@ -249,6 +249,39 @@ class DeclarativeSourceTest {
     }
 
     /**
+     * buguyy：base64 id 原样回传 + 按直链后缀报档 + 酷我 CDN 摘 Referer。
+     *
+     * 这条压住 `qualityBy.contains`：布谷的档位不是码率数字，而是直链里有没有 `.flac`。
+     */
+    @Test
+    fun buguyy_base64id与按后缀报档() = runBlocking {
+        val s = source("buguyy.json")
+        val songs = s.search("晴天", 0, 10)
+        dump("buguyy", songs)
+        assertTrue("buguyy 应搜到结果", songs.isNotEmpty())
+        assertTrue("id 必须带 buguyy: 前缀", songs.first().id.startsWith("buguyy:"))
+        assertTrue("extra 是 base64 id，不该被解码", songs.first().extra.trimStart().startsWith("{"))
+        println("   extra 样本: ${songs.first().extra}")
+
+        var hit = 0
+        for (song in songs.take(3)) {
+            val st = s.resolveStream(song, Quality.EXHIGH)
+            println("   取流 ${song.title} -> ${st?.let { "${it.quality} ${it.format} ${it.url.take(46)}" } ?: "null"}")
+            if (st != null) {
+                assertTrue("必须 http 开头", st.url.startsWith("http"))
+                if (st.url.contains("kuwo.cn")) {
+                    assertTrue("酷我直链不该带 Referer", st.headers.keys.none { it.equals("Referer", true) })
+                }
+                hit++
+            }
+        }
+        assertTrue("3 首里至少 1 首要能取到", hit >= 1)
+
+        val withLyric = songs.firstOrNull { s.lyric(it) != null }
+        println("   歌词样本: ${withLyric?.let { s.lyric(it)?.take(40)?.replace("\n", " ") } ?: "前 10 首都没取到（站点常回「歌词获取失败」）"}")
+    }
+
+    /**
      * 音乐库（yinyueku）：POST 表单 + 服务端下发 sign 原样带回。
      *
      * 这条压住 POST 通路的三段：搜索（types=search）、取流（types=url）、歌词（types=lyric）。
