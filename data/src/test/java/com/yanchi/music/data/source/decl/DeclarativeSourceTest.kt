@@ -574,4 +574,50 @@ class DeclarativeSourceTest {
         assertEquals(listOf("周杰伦", "方文山", "杨瑞代"), names)
         assertEquals("周杰伦、方文山、杨瑞代", names.joinToString("、"))
     }
+
+    /**
+     * 咪咕：搜索明文、取流加密（`AB CD 01` + `signature: 1`），一源一个 `decode` 全包。
+     *
+     * 同时压住 `tiers` 四档 + `singers[*].name` 拼接 + 歌词两步（resourceinfo 找 lrcUrl 再下）。
+     */
+    @Test
+    fun migu_响应解密与四档取流() = runBlocking {
+        val s = source("migu.json")
+        val songs = s.search("晴天", 0, 10)
+        dump("migu", songs)
+        assertTrue("咪咕应搜到结果（空 = decode 或 searchSwitch 出问题）", songs.isNotEmpty())
+        assertTrue("title 不该为空", songs.first().title.isNotBlank())
+        assertTrue("歌手应拼出来", songs.first().artist.isNotBlank())
+        assertTrue("extra 应是 copyrightId（取流要用）", songs.first().extra.isNotBlank())
+        println("   extra 样本: ${songs.first().extra}")
+
+        var hit = 0
+        for (song in songs.take(3)) {
+            val st = s.resolveStream(song, Quality.EXHIGH)
+            println("   取流 ${song.title} -> ${st?.let { "${it.quality} ${it.format} ${it.url.take(48)}" } ?: "null"}")
+            if (st != null) {
+                assertTrue("必须 http 开头", st.url.startsWith("http"))
+                assertTrue("格式要么 mp3 要么 flac", st.format == "mp3" || st.format == "flac")
+                hit++
+            }
+        }
+        logs("migu", 30)
+        assertTrue("3 首里至少 1 首要能取到直链（全 null = 没解出来）", hit >= 1)
+
+        val withLyric = songs.take(3).firstOrNull { s.lyric(it) != null }
+        println("   歌词样本: ${withLyric?.let { s.lyric(it)?.take(60) } ?: "前 3 首都没取到"}")
+        assertTrue("应该能拿到带时间轴的歌词", withLyric != null)
+        assertTrue("歌词里应该有 [0", s.lyric(withLyric!!)!!.contains("[0"))
+    }
+
+    /** 不认识的 decode 值必须当场拒绝，不能静默当成明文——那样解出来就是乱码 */
+    @Test
+    fun migu_未知decode直接报错() {
+        val cfg = configOf("migu.json")
+        val bad = cfg.copy(decode = "rot13")
+        val s = DeclarativeSource(bad)
+        val err = runCatching { kotlinx.coroutines.runBlocking { s.search("晴天", 0, 5) } }.exceptionOrNull()
+        println("   未知 decode -> ${err?.message}")
+        assertTrue("应抛 schema 错", err != null && err.message.orEmpty().contains("不认识的 decode"))
+    }
 }

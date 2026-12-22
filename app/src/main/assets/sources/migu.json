@@ -1,0 +1,118 @@
+{
+  "schema": 1,
+  "id": "migu",
+  "displayName": "咪咕音乐",
+  "group": "平台",
+  "note": "咪咕：search_all.do 搜索 + listen-url/h5 四档取流，响应加密由 decode 解",
+  "probeUrl": "https://music.migu.cn",
+  "musicdlClient": "MiguMusicClient",
+  "login": true,
+  "kinds": ["AUDIO"],
+  "qualities": ["EXHIGH", "HIGH", "STANDARD"],
+  "decode": "migu",
+
+  "search": {
+    "url": "https://c.musicapp.migu.cn/v1.0/content/search_all.do",
+    "method": "GET",
+    "params": {
+      "text": "${keyword}",
+      "pageNo": "${page1}",
+      "pageSize": "${size}",
+      "isCopyright": "1",
+      "sort": "1",
+      "searchSwitch": "{\"song\":1,\"album\":0,\"singer\":0,\"tagSong\":1,\"mvSong\":0,\"bestShow\":1}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
+      "Accept": "application/json, text/plain, */*",
+      "Origin": "https://h5.nf.migu.cn",
+      "Referer": "https://h5.nf.migu.cn/",
+      "ua": "Android_migu",
+      "version": "6.8.8",
+      "channel": "014021I",
+      "subchannel": "014021I"
+    },
+    "raw": true,
+    "listPath": "songResultData.result",
+    "fields": {
+      "id": "contentId",
+      "title": { "path": "name", "stripTags": true },
+      "artist": { "path": "singers[*].name", "join": ", ", "default": "未知歌手" },
+      "album": "albums[0].name",
+      "cover": "imgItems[0].img",
+      "extra": "copyrightId"
+    }
+  },
+
+  "stream": {
+    "url": "https://c.musicapp.migu.cn/strategy/listen-url/h5/v2.4",
+    "method": "GET",
+    "params": {
+      "contentId": "${songId}",
+      "copyrightId": "${extra}",
+      "netType": "01",
+      "scene": "",
+      "lowerQualityContentId": "${songId}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
+      "Accept": "application/json, text/plain, */*",
+      "Origin": "https://h5.nf.migu.cn",
+      "Referer": "https://h5.nf.migu.cn/",
+      "ua": "Android_migu",
+      "version": "6.8.8",
+      "channel": "014021I",
+      "subchannel": "014021I",
+      "Content-Type": "application/json;charset=UTF-8",
+      "birth": "h5page",
+      "signature": "1"
+    },
+    "raw": true,
+    "tiers": [
+      { "params": { "resourceType": "E", "toneFlag": "SQ" }, "quality": "LOSSLESS" },
+      { "params": { "resourceType": "2", "toneFlag": "HQ" }, "quality": "EXHIGH" },
+      { "params": { "resourceType": "2", "toneFlag": "PQ" }, "quality": "HIGH" },
+      { "params": { "resourceType": "3", "toneFlag": "LQ" }, "quality": "STANDARD" }
+    ],
+    "tryAllTiers": true,
+    "urlPath": "data.url",
+    "formatFromUrl": true,
+    "qualityBy": [
+      { "path": "data.url", "contains": ".flac", "quality": "LOSSLESS" },
+      { "path": "data.url", "contains": "MP3_320", "quality": "EXHIGH" },
+      { "path": "data.url", "contains": "MP3_128", "quality": "STANDARD" }
+    ]
+  },
+
+  "lyric": {
+    "search": {
+      "url": "https://c.musicapp.migu.cn/MIGUM2.0/v1.0/content/resourceinfo.do",
+      "params": {
+        "resourceType": "2",
+        "resourceId": "${songId}"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Origin": "https://h5.nf.migu.cn",
+        "Referer": "https://h5.nf.migu.cn/",
+        "ua": "Android_migu",
+        "version": "6.8.8",
+        "channel": "014021I",
+        "subchannel": "014021I"
+      },
+      "listPath": "resource[0]",
+      "idPath": "lrcUrl",
+      "keyPath": "length"
+    },
+    "download": {
+      "url": "${id}",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36",
+        "Referer": "https://y.migu.cn/"
+      },
+      "contentPath": "",
+      "mustContain": "[0"
+    }
+  }
+}

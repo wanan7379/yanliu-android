@@ -22,7 +22,8 @@ object SourceList {
         { com.yanchi.music.data.source.netease.NeteaseSource() },
         // 酷我已改走 assets/sources/kuwo.json（声明式），不再有手写实现。
         // 它由下面 registerAll 的第二段从配置装配，所以不在这里占位。
-        { com.yanchi.music.data.source.migu.MiguSource() },
+        // 咪咕（migu）已改走 assets/sources/migu.json（声明式），不再有手写实现。
+        // 它的响应加密由配置里的 `decode: "migu"` 解，算法仍在 core/crypto/MiguCrypto。
         { com.yanchi.music.data.source.ximalaya.XimalayaSource() },
         { com.yanchi.music.data.source.lizhi.LizhiSource() },
         // QQMP3（mitu）已改走 assets/sources/mitu.json（声明式），不再有手写实现。

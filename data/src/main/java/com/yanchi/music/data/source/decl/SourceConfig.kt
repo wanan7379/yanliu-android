@@ -40,6 +40,15 @@ data class SourceConfig(
     val lyric: LyricConfig? = null,
     /** 源级引导：第一次联网前跑一次，取到的值进全局变量；`cookie` 指定的那条拼进所有请求的 Cookie */
     val boot: BootSpec? = null,
+    /**
+     * 响应体解密。白名单，只认框架里已有的算法——配置不能自己指定密钥或算法。
+     *
+     * - `null` / `"none"`：不处理
+     * - `"migu"`：咪咕的滚动异或（`AB CD 01` 开头或 `signature: 1` 头），算法见 `MiguCrypto`
+     *
+     * 明文响应会自动原样放行（算法自带自检），所以写一次就够，不用按接口分。
+     */
+    val decode: String? = null,
 ) {
     fun spec(): SourceSpec = SourceSpec(
         id = id,
@@ -392,6 +401,7 @@ object SourceConfigParser {
             stream = o.obj("stream")?.let { parseStream(it) },
             lyric = o.obj("lyric")?.let { parseLyric(it) },
             boot = o.obj("boot")?.let { parseBoot(it) },
+            decode = o.str("decode")?.trim()?.takeIf { it.isNotEmpty() },
         )
 
         // 签名写在配置里，算错不会当场报错——所以装载前先按自检向量验一遍，对不上就不装这条源。

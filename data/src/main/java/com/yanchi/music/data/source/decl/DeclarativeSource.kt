@@ -1,5 +1,6 @@
 package com.yanchi.music.data.source.decl
 
+import com.yanchi.music.core.crypto.MiguCrypto
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.source.FailKind
@@ -464,13 +465,17 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 continue
             }
             val combined = base + tierVals
+            // 档位自带的键如果 `stream.params` 里没声明，只放进 ctx 是不会出现在 query 上的
+            // （`callRaw` 只遍历 `params` 的键）。酷狗的 hash 本来就在 params 里，所以以前没暴露；
+            // 咪咕的 resourceType / toneFlag 只在档位上，漏了就会收到「must not be blank」。
+            val tierParams = s.params + tierVals.filterKeys { it !in s.params }
 
             // 3) follow：这个源不发 JSON，它回 302；要的是跳出去之后的那个地址（煎饼搜 api.php）
             if (s.follow) {
                 val resp = runCatching {
                     // 带 Range：跟着 302 过去以后别把整首歌拉下来，只要头两个字节
                     callRaw(
-                        tpl, s.method, s.params, s.headers + ("Range" to "bytes=0-1"),
+                        tpl, s.method, tierParams, s.headers + ("Range" to "bytes=0-1"),
                         s.raw, combined, s.sign, s.body, s.contentType,
                     )
                 }.getOrElse { e ->
@@ -495,7 +500,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
             val body = runCatching {
                 call(
-                    tpl, s.method, s.params, s.headers, s.raw, combined, probe = s.probe, sign = s.sign,
+                    tpl, s.method, tierParams, s.headers, s.raw, combined, probe = s.probe, sign = s.sign,
                     body = s.body, contentType = s.contentType,
                 )
             }
@@ -521,7 +526,12 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
             var finalUrl = url
             s.replace.forEach { (from, to) -> finalUrl = finalUrl?.replace(from, to) }
-            if (finalUrl.isNullOrBlank() || !finalUrl.startsWith("http")) continue
+            if (finalUrl.isNullOrBlank() || !finalUrl.startsWith("http")) {
+                // 以前这里直接 continue，静默降档：接口改了、解密没生效、路径写错，
+                // 表现都是「取流全 null 且一条日志都没有」，只能靠猜。留一句，带上前 120 字符的响应。
+                YLog.w(LOG, "$id 第 ${tier.quality} 档没取到直链（urlPath=${tier.urlPath ?: s.urlPath}）：${body.take(120)}")
+                continue
+            }
 
             val playHs = playHeadersOf(s.playHeaders, s.playHeadersOff, finalUrl, base)
             // POST 端点发 `Range: bytes=0-0` 是错语义（它会真的建资源/扣配额），只对 GET 探活
@@ -722,7 +732,28 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         val hs = LinkedHashMap(headers.mapValues { (_, v) -> fill(v, ctx) })
         // 引导取到的 Cookie 拼到每个请求上；配置自己写了 Cookie 就以配置为准（那是登录态，不能被覆盖）
         bootCookie?.let { if (hs.keys.none { k -> k.equals("Cookie", ignoreCase = true) }) hs["Cookie"] = it }
-        return fetch(url, hs, raw, requestBodyOf(body, contentType, ctx))
+        return decodeResp(fetch(url, hs, raw, requestBodyOf(body, contentType, ctx)))
+    }
+
+    /**
+     * 响应体解密，`SourceConfig.decode` 只认白名单。
+     *
+     * 明文响应照样从这儿过——`MiguCrypto.decode` 自带自检（`AB CD 01` 头或 `signature: 1`），
+     * 没加密就原样返回，所以源里写一次 `decode` 不用管哪个接口加过密。
+     */
+    private fun decodeResp(resp: Resp): Resp {
+        return when (cfg.decode?.lowercase()) {
+            null, "none" -> resp
+            "migu" -> {
+                val fixed = MiguCrypto.decode(resp.bytes, resp.header("signature"))
+                if (fixed === resp.bytes) resp
+                else {
+                    YLog.i(LOG, "$id 解密 ${resp.bytes.size}B -> ${String(fixed, Charsets.UTF_8).take(48)}")
+                    Resp(resp.code, fixed, resp.headers, resp.url)
+                }
+            }
+            else -> throw Fails.schema("$id 不认识的 decode：${cfg.decode}")
+        }
     }
 
     /**
