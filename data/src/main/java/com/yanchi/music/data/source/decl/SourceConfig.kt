@@ -49,6 +49,23 @@ data class SourceConfig(
      * 明文响应会自动原样放行（算法自带自检），所以写一次就够，不用按接口分。
      */
     val decode: String? = null,
+    /**
+     * 从**本地登录态**里取变量：源需要「用户在 App 里登录过才有」的值时用这个。
+     *
+     * ```json
+     * "cookieVars": {
+     *   "uin": { "domain": "y.qq.com", "pattern": "(?:^|;\\s*)(?:uin|wxuin)=([^;]+)", "trimStart": "o0", "default": "0" }
+     * }
+     * ```
+     *
+     * 和 `boot` 的区别：`boot` 是**发一次请求**从服务端换值（煎饼搜的 `mk_visit`），
+     * 这里是**读本地**（`CookieStore`，App 内 WebView 登录后落地的 Cookie）。所以它每次取值都现读，
+     * 登录/登出立刻生效，不用重启也不用清缓存。
+     *
+     * 取不到不抛错，落 [CookieVar.default]——搜索这类免登录接口不该被登录态拖死，
+     * 「必须登录才有」的那一步（取流）自己会因为空值/默认值失败，日志里有接口回的原话。
+     */
+    val cookieVars: Map<String, CookieVar> = emptyMap(),
 ) {
     fun spec(): SourceSpec = SourceSpec(
         id = id,
@@ -90,6 +107,8 @@ data class FieldRule(
      */
     val join: String = "",
     val prefix: String = "",
+    /** 拼在尾部（QQ 音乐封面是「前缀 + albummid + `.jpg`」，只有前缀拼不出来） */
+    val suffix: String = "",
     val trim: Boolean = true,
     val stripTags: Boolean = false,
     /** 截断到某个分隔符之前，如 `&`（下歌吧把「歌名&歌手」塞在一个字段里） */
@@ -168,6 +187,16 @@ data class SearchConfig(
      * 当成接口坏了会报错给用户看，当成空列表才是它真正的意思（`/s/青花瓷` 是 200，冷门词是 404）。
      */
     val emptyOn: List<Int> = emptyList(),
+
+    /**
+     * 这些状态码要退避重试而不是立刻报错。
+     *
+     * QQ 音乐搜索连打几次就回 500（风控，命中就整段时间 500），等一秒再来往往就好；
+     * 立刻抛错等于把可恢复的抖动变成一轮搜索失败。
+     */
+    val retryOn: List<Int> = emptyList(),
+    val retryTimes: Int = 3,
+    val retryDelayMs: Long = 1500,
 
     /**
      * 一轮搜不全就再问一轮：每项给一组 `params`/`body` 覆盖，结果按 id 合并去重。
@@ -290,6 +319,24 @@ data class BootSpec(
     val cookie: String? = null,
 )
 
+/**
+ * 从本地登录 Cookie 里抠一个变量。
+ *
+ * QQ 音乐要的就是这个：取流请求体里得带 `uin`，它躺在 `CookieStore` 里 y.qq.com 的登录 Cookie 上，
+ * 形如 `uin=o0123456`（前面那个 `o` 要去掉）。服务端并不会下发它，所以 `boot` 那套换不来。
+ */
+data class CookieVar(
+    /** 去哪个域取 Cookie；`CookieStore` 自己会按主域/二级域兜底 */
+    val domain: String,
+    /** 取第几段（从 1 起）；不写就是整串 Cookie */
+    val pattern: String? = null,
+    val group: Int = 1,
+    /** 去掉开头这些字符（`"o0"` 把 `o0123456` 变成 `123456`） */
+    val trimStart: String? = null,
+    /** 取不到或抠出来是空串时用这个值 */
+    val default: String = "",
+)
+
 /** 补搜一轮：覆盖 `params` / `body` 里的几项，再发一次同样的请求，结果合并去重 */
 data class FallbackSpec(
     val params: Map<String, String> = emptyMap(),
@@ -402,6 +449,20 @@ object SourceConfigParser {
             lyric = o.obj("lyric")?.let { parseLyric(it) },
             boot = o.obj("boot")?.let { parseBoot(it) },
             decode = o.str("decode")?.trim()?.takeIf { it.isNotEmpty() },
+            cookieVars = o.obj("cookieVars")?.entries?.mapNotNull { (k, v) ->
+                val rule = when (v) {
+                    is JsonPrimitive -> CookieVar(domain = v.contentOrNull.orEmpty())
+                    is JsonObject -> CookieVar(
+                        domain = v.str("domain").orEmpty(),
+                        pattern = v.str("pattern")?.takeIf { it.isNotBlank() },
+                        group = v.str("group")?.toIntOrNull() ?: 1,
+                        trimStart = v.str("trimStart")?.takeIf { it.isNotEmpty() },
+                        default = v.str("default").orEmpty(),
+                    )
+                    else -> null
+                } ?: return@mapNotNull null
+                if (rule.domain.isBlank()) error("cookieVars.$k 缺 domain") else k to rule
+            }?.toMap().orEmpty(),
         )
 
         // 签名写在配置里，算错不会当场报错——所以装载前先按自检向量验一遍，对不上就不装这条源。
@@ -439,6 +500,9 @@ object SourceConfigParser {
             body = o.map("body"),
             contentType = o.str("contentType")?.takeIf { it.isNotBlank() },
             emptyOn = o.strOrList("emptyOn").mapNotNull { it.toIntOrNull() },
+            retryOn = o.strOrList("retryOn").mapNotNull { it.toIntOrNull() },
+            retryTimes = o.str("retryTimes")?.toIntOrNull() ?: 3,
+            retryDelayMs = o.str("retryDelayMs")?.toLongOrNull() ?: 1500L,
             fallbacks = o.arr("fallbacks")?.mapNotNull { el ->
                 val f = el as? JsonObject ?: return@mapNotNull null
                 FallbackSpec(
@@ -597,6 +661,7 @@ object SourceConfigParser {
                     pattern = v.str("pattern") ?: v.str("regex"),
                     join = v.str("join").orEmpty(),
                     prefix = v.str("prefix").orEmpty(),
+                    suffix = v.str("suffix").orEmpty(),
                     trim = v.str("trim")?.toBooleanStrictOrNull() ?: true,
                     stripTags = v.str("stripTags")?.toBooleanStrictOrNull() ?: false,
                     before = v.str("before"),

@@ -43,7 +43,8 @@ object SourceList {
         { com.yanchi.music.data.source.xiageba.XiagebaSource() },
         // 0.13.0：三个原清单里「卡住」的源，按实测通的路径接回来
         // 音乐库（yinyueku）已改走 assets/sources/yinyueku.json（声明式 POST 表单），不再有手写实现。
-        { com.yanchi.music.data.source.qq.QQSource() },
+        // QQ 音乐（qq）已改走 assets/sources/qq.json（声明式），不再有手写实现。
+        // 它的 uin 来自本地登录 Cookie，靠配置里的 cookieVars 每次现读。
         // 0.13.26：两个原来判「不可达 / 要解析器」的站，按实际结构接回来
         // jbsou 已改走 assets/sources/jbsou.json（声明式），不再有手写实现。
         // 0.13.27：蜻蜓 FM（免登录搜索 + 节目直链）

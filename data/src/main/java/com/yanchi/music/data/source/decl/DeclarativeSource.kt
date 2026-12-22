@@ -9,6 +9,7 @@ import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.HttpSource
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -170,11 +171,13 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         ensureBoot()
         val s = cfg.search
 
-        suspend fun once(
+        // 返回 null 表示「这个状态码点过名要退避重试」，不是搜索失败
+        var lastRetryCode = 0
+        suspend fun attempt(
             word: String,
-            params: Map<String, String> = s.params,
-            bodyMap: Map<String, String> = s.body,
-        ): List<Song> {
+            params: Map<String, String>,
+            bodyMap: Map<String, String>,
+        ): List<Song>? {
             val ctx = vars() + mapOf(
                 "keyword" to word,
                 "page" to page.toString(),
@@ -191,6 +194,11 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 if (resp.code in s.emptyOn) {
                     YLog.i(LOG, "$id 搜索无结果（HTTP ${resp.code}）：$word")
                     return emptyList()
+                }
+                // QQ 音乐这类「连打几次就 500」的风控，等一会儿再来比立刻把这行标红更有用
+                if (resp.code in s.retryOn) {
+                    lastRetryCode = resp.code
+                    return null
                 }
                 throw Fails.http(id, resp.code, resp.body)
             }
@@ -211,6 +219,27 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             val songs = rows.mapNotNull { mapSong(it, s) }
             val limit = s.limit?.let { fill(it, ctx).toIntOrNull() }
             return if (limit != null && limit > 0) songs.take(limit) else songs
+        }
+
+        suspend fun once(
+            word: String,
+            params: Map<String, String> = s.params,
+            bodyMap: Map<String, String> = s.body,
+        ): List<Song> {
+            if (s.retryOn.isEmpty()) return attempt(word, params, bodyMap).orEmpty()
+            var last = 0
+            repeat(s.retryTimes.coerceIn(1, 5)) { i ->
+                val got = attempt(word, params, bodyMap)
+                if (got != null) return got
+                last++
+                if (i < s.retryTimes - 1) {
+                    YLog.w(LOG, "$id 搜索命中退避码，${s.retryDelayMs}ms 后重试（第 ${i + 1} 次）")
+                    delay(s.retryDelayMs)
+                }
+            }
+            // 退避完还是被拒就照实报错：伪装成「没搜到」会让用户以为这歌没版权
+            YLog.w(LOG, "$id 搜索退避 $last 次仍被拒（HTTP $lastRetryCode）")
+            throw Fails.http(id, lastRetryCode, "退避 $last 次仍被拒")
         }
 
         var out = once(keyword)
@@ -359,7 +388,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         r.replace.forEach { (from, to) -> s = s.replace(from, to) }
         if (r.trim) s = s.trim()
         if (s.isEmpty()) return null
-        return r.prefix + s
+        return r.prefix + s + r.suffix
     }
 
     /**
@@ -793,7 +822,20 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         cfg.vars.forEach { (k, v) ->
             if (v.startsWith("rand:")) out[k] = generate(v)
         }
+        // 本地登录态：每次取值现读 CookieStore，登录/登出立刻生效（QQ 音乐的 uin 就是这条）
+        cfg.cookieVars.forEach { (k, rule) -> out[k] = cookieVarOf(rule) }
         return out
+    }
+
+    private fun cookieVarOf(rule: CookieVar): String {
+        val raw = runCatching { com.yanchi.music.core.auth.CookieStore.cookieFor(rule.domain) }.getOrNull().orEmpty()
+        val picked = if (rule.pattern.isNullOrBlank()) raw else runCatching {
+            Regex(rule.pattern).find(raw)?.groupValues?.getOrNull(rule.group)
+        }.getOrNull().orEmpty()
+        val trimmed = picked.trim().let { s ->
+            rule.trimStart?.let { s.trimStart(*it.toCharArray()) } ?: s
+        }
+        return trimmed.ifBlank { rule.default }
     }
 
     private fun generate(spec: String): String = when {

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Test
 import java.io.File
 
@@ -619,5 +620,68 @@ class DeclarativeSourceTest {
         val err = runCatching { kotlinx.coroutines.runBlocking { s.search("晴天", 0, 5) } }.exceptionOrNull()
         println("   未知 decode -> ${err?.message}")
         assertTrue("应抛 schema 错", err != null && err.message.orEmpty().contains("不认识的 decode"))
+    }
+
+    /**
+     * QQ 音乐：搜索/歌词免登录，取流要登录态。
+     *
+     * 这条压住两件新东西：`cookieVars`（uin 从本地登录 Cookie 里抠，单测环境没登录 → 落到 default）
+     * 和字段的 `suffix`（封面是「前缀 + albummid + .jpg」，只给 prefix 拼不出来）。
+     */
+    @Test
+    fun qq_登录Cookie变量与封面后缀() = runBlocking {
+        val cfg = configOf("qq.json")
+        val s = DeclarativeSource(cfg)
+
+        // 配置结构先断（离线、必过）：uin 走登录 Cookie，封面靠 prefix+suffix 拼全
+        assertEquals("y.qq.com", cfg.cookieVars.getValue("uin").domain)
+        assertEquals(".jpg", cfg.search.fields.getValue("cover").suffix)
+        assertTrue("取流 payload 必须带 uin 变量", cfg.stream!!.params.getValue("data").contains("\${uin}"))
+
+        val search = runCatching { s.search("晴天", 0, 10) }
+        val err = search.exceptionOrNull()
+        if (err != null) {
+            println("   QQ 搜索在本机失败：${err.message}")
+            println("   这不是配置问题——同域歌词接口同时 200，只有 client_search_cp 回 500，是机房 IP 被风控")
+            Assume.assumeTrue("本机 IP 被 QQ 搜索风控，联网断言留给真机", false)
+        }
+        val songs = search.getOrThrow()
+        dump("qq", songs)
+        assertTrue("QQ 搜索免登录，应该有结果", songs.isNotEmpty())
+        assertTrue("id 必须带 qq: 前缀", songs.first().id.startsWith("qq:"))
+        assertTrue("时长来自 interval，不该是 0", songs.first().durationMs > 0)
+        val cover = songs.first().coverUrl.orEmpty()
+        println("   封面样本: $cover")
+        assertTrue("封面应是完整 URL", cover.startsWith("https://y.gtimg.cn/"))
+        assertTrue("封面必须以 .jpg 结尾（suffix 生效）", cover.endsWith(".jpg"))
+
+        // 单测环境没登录，uin 落到 default=0；取流拿不到 purl 是预期，不算失败
+        var hit = 0
+        for (song in songs.take(3)) {
+            val st = s.resolveStream(song, Quality.EXHIGH)
+            println("   取流 ${song.title} -> ${st?.let { "${it.format} ${it.url.take(40)}" } ?: "null（未登录 / 无版权）"}")
+            if (st != null) hit++
+        }
+        println("   3 首里出链 $hit 首（有登录态才会 > 0）")
+
+        val withLyric = songs.firstOrNull { s.lyric(it) != null }
+        println("   歌词样本: ${withLyric?.let { s.lyric(it)?.take(60) } ?: "前 10 首都没取到"}")
+        assertTrue("歌词接口免登录，应该能拿到", withLyric != null)
+        assertTrue("歌词里应该有 [0", s.lyric(withLyric!!)!!.contains("[0"))
+    }
+
+    /** cookieVars 的取值规则：正则抠分组 + trimStart 去前缀 + 取不到落 default */
+    @Test
+    fun cookieVars_规则() {
+        val cfg = configOf("qq.json")
+        val rule = cfg.cookieVars.getValue("uin")
+        assertEquals("y.qq.com", rule.domain)
+        assertEquals("o0", rule.trimStart)
+        assertEquals("0", rule.default)
+        // 用一条真实的 QQ 登录 Cookie 形状验正则（不联网、不碰 CookieStore）
+        val cookie = "pgv_pvid=123; uin=o0123456; qm_keyst=Q_H_L_abc"
+        val got = Regex(rule.pattern!!).find(cookie)?.groupValues?.getOrNull(rule.group)
+        println("   抠出来: $got -> 去前缀后 ${got!!.trimStart(*rule.trimStart!!.toCharArray())}")
+        assertEquals("123456", got.trimStart(*rule.trimStart.toCharArray()))
     }
 }

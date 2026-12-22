@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "id": "qq",
+  "displayName": "QQ音乐",
+  "group": "平台",
+  "note": "QQ 音乐：搜索/歌词免登录，取流要先在内容源登录（uin 从登录 Cookie 里抠）",
+  "probeUrl": "https://y.qq.com",
+  "musicdlClient": "QQMusicClient",
+  "login": true,
+  "kinds": ["AUDIO"],
+  "qualities": ["LOSSLESS", "EXHIGH", "HIGH", "STANDARD"],
+
+  "cookieVars": {
+    "uin": {
+      "domain": "y.qq.com",
+      "pattern": "(?:^|;\\s*)(?:uin|wxuin)=([^;]+)",
+      "trimStart": "o0",
+      "default": "0"
+    }
+  },
+
+  "search": {
+    "url": "https://c.y.qq.com/soso/fcgi-bin/client_search_cp",
+    "method": "GET",
+    "params": {
+      "p": "${page1}",
+      "n": "${size}",
+      "w": "${keyword}",
+      "format": "json",
+      "t": "0"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://y.qq.com/"
+    },
+    "raw": true,
+    "retryOn": [500, 502, 503],
+    "retryTimes": 3,
+    "retryDelayMs": 1500,
+    "listPath": "data.song.list",
+    "fields": {
+      "id": { "path": "songmid", "prefix": "qq:" },
+      "title": { "path": "songname", "stripTags": true },
+      "artist": { "path": "singer[*].name", "join": " / ", "default": "未知歌手" },
+      "album": "albumname",
+      "cover": {
+        "path": "albummid",
+        "prefix": "https://y.gtimg.cn/music/photo_new/T002R300x300M000",
+        "suffix": ".jpg"
+      },
+      "duration": { "path": "interval", "unit": "sec" }
+    }
+  },
+
+  "stream": {
+    "url": "https://u.y.qq.com/cgi-bin/musicu.fcg",
+    "method": "GET",
+    "params": {
+      "format": "json",
+      "data": "{\"req_0\":{\"module\":\"music.vkey.GetVkeyURL.Play\",\"method\":\"GetUrl\",\"param\":{\"guid\":\"10000\",\"songmid\":[\"${songIdBare}\"],\"songtype\":[0],\"uin\":\"${uin}\",\"loginflag\":1,\"platform\":\"20\"}},\"comm\":{\"uin\":\"${uin}\",\"format\":\"json\",\"ct\":24,\"cv\":0,\"needNewCode\":0}}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://y.qq.com/"
+    },
+    "raw": true,
+    "urlPath": "req_0.data.midurlinfo[0].purl",
+    "formatFromUrl": true,
+    "quality": "STANDARD",
+    "playHeaders": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://y.qq.com/"
+    }
+  },
+
+  "lyric": {
+    "download": {
+      "url": "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
+      "params": {
+        "songmid": "${songIdBare}",
+        "format": "json",
+        "nobase64": "1",
+        "g_tk": "5381"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://y.qq.com/portal/player.html"
+      },
+      "contentPath": "lyric",
+      "mustContain": "[0"
+    }
+  }
+}
