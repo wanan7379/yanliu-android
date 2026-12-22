@@ -5,7 +5,7 @@
   "group": "聚合",
   "note": "音乐岛（1mp3.top）已改成夸克分享站：搜索页只给详情页，直链要「分享 token → 转存到自己网盘 → 取下载地址」六步，必须在内容源登录夸克",
   "probeUrl": "https://1mp3.top",
-  "musicdlClient": "QuarkParser",
+  "musicdlClient": "YinyuedaoMusicClient",
   "login": true,
   "kinds": [
     "AUDIO"

@@ -866,4 +866,54 @@ class DeclarativeSourceTest {
         println("   抠出来: $got -> 去前缀后 ${got!!.trimStart(*rule.trimStart!!.toCharArray())}")
         assertEquals("123456", got.trimStart(*rule.trimStart.toCharArray()))
     }
+
+    /**
+     * ccmixter：一条 XSPF 请求里就带着直链（<location>），不用二次取流。
+     * 这里不只看「搜到几条」，还要把那条直链真的拉一段字节下来——搜到但放不了等于没接。
+     */
+    @Test
+    fun ccmixter_XSPF直链() = runBlocking {
+        val s = source("ccmixter.json")
+        val songs = s.search("love", 0, 5)
+        dump("ccmixter", songs)
+        logs("ccmixter")
+
+        assertTrue("ccmixter 应搜到结果", songs.isNotEmpty())
+        songs.forEach {
+            assertTrue("id 带前缀：${it.id}", it.id.startsWith("ccmixter:"))
+            assertTrue("title 不该残留 XML 标签：${it.title}", !it.title.contains('<'))
+            assertTrue("extra 应是音频直链：${it.extra}", it.extra.startsWith("https://") && it.extra.length > 30)
+        }
+
+        val first = songs.first()
+        val st = s.resolveStream(first, Quality.STANDARD)
+        assertTrue("direct 取流必须给出直链", st != null)
+        println("   直链 -> ${st!!.format} ${st.url}")
+
+        // 真拉 4KB：不是 200/206、或者一个字节都拿不到，就不算能放
+        var code = 0
+        var type = ""
+        var len = -1L
+        // 这里故意换一只 client（longClient 自带独立连接池）：
+        // 同一条 keep-alive 连接上紧接着发第二个请求，ccmixter 的回包会挂到读超时，
+        // 而新连接 0.6–1.2s 就回 206（curl 同证）。真机播放器本来就是新连接，按新连接验才算数。
+        val call = com.yanchi.music.core.network.Http.newCallWith(
+            com.yanchi.music.core.network.Http.longClient,
+            st.url,
+            st.headers + ("Range" to "bytes=0-1023"),
+        )
+        val resp = call.execute()
+        try {
+            code = resp.code
+            type = resp.header("Content-Type").orEmpty()
+            len = resp.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
+                ?: resp.body?.contentLength()?.takeIf { it > 0 } ?: -1L
+        } finally {
+            resp.close()
+        }
+        println("   直链探测 code=$code type=$type size=$len")
+        assertTrue("直链应回 200/206，实际 $code", code == 200 || code == 206)
+        assertTrue("直链应声明是音频，实际 $type", type.contains("audio", true) || type.contains("mpeg", true))
+        assertTrue("直链应报得出体积，实际 $len", len > 100_000)
+    }
 }
