@@ -163,6 +163,43 @@ data class FieldRule(
     val thenPattern: String? = null,
 )
 
+/**
+ * `via`：借一个专门开的 WebView 的**页面身份**发这次请求。
+ *
+ * 为什么需要它：有些站点要的不是一个能算出来的参数，而是「这台浏览器」——`_uuid`、`b_lsid`、
+ * `buvid_fp`、xm-sign 这些由页面 JS 现算、还绑 navigator/canvas 的东西。Kotlin 里复刻等于
+ * 自研浏览器指纹，规则一变就全废。做法改成：打开站点自己的页面 → 截住它**自己发出**的那条请求 →
+ * 在同一页面里 `fetch` 复放一次 → 把 body 交给原来的解析管道（`listPath` / `fields` 全都不变）。
+ *
+ * 配置长相：
+ * ```json
+ * "search": {
+ *   "via": { "web": "https://www.ximalaya.com/search/${keyword:path}",
+ *            "match": "revision/search", "cookieHost": "www.ximalaya.com" },
+ *   "listPath": "data.track.docs",
+ *   "fields": { "id": "id", "title": "title" }
+ * }
+ * ```
+ *
+ * 代价要清楚：一次搜索开一个 WebView（实测页面就绪到拿到 body 一到数秒），比纯 HTTP 贵得多，
+ * 所以框架对「同一页面 + 同一 match」做了 3 分钟缓存；**别拿它当常规通路**，
+ * 只在纯 HTTP 确实过不去时才用。
+ */
+data class ViaSpec(
+    /** 先打开哪个页面。模板写法同 `url`，可写 `${keyword:path}`（路径段已编码） */
+    val page: String,
+    /** 页面自己发出的请求里，URL 含这段子串就是目标（如 `revision/search`、`/aweme/post/`） */
+    val match: String,
+    /** 等页面发出这条请求的上限，默认 20 秒；拿到后还要再等 fetch 回来（额外 25 秒兜底） */
+    val waitMs: Long = 20_000,
+    /** 灌哪个域的登录态（`CookieStore` 里那份）。null = 不灌，用 WebView 自己的 */
+    val cookieHost: String? = null,
+    /** 手机 UA 还是桌面 UA。页面给不同 UA 发不同接口，选错就截不到 */
+    val mobileUa: Boolean = true,
+    /** 页面完成后再补一次点击的 JS（有些接口点了才发） */
+    val click: String? = null,
+)
+
 data class SearchConfig(
     val url: String,
     val method: String,
@@ -198,6 +235,16 @@ data class SearchConfig(
 
     /** 搜索请求的签名（千千：排序拼接 + secret + md5） */
     val sign: SignSpec? = null,
+
+    /**
+     * 这次请求**不走 OkHttp，改由一个专门开的 WebView 代发**。
+     *
+     * 给的是「页面自己发出来的那条请求」——它天然带着这套浏览器身份（`_uuid` / `b_lsid` /
+     * `buvid_fp` / `xm-sign` 之类由页面 JS 现算、绑 navigator 与 canvas 的东西）。
+     * 复刻这些等于自研浏览器指纹，没有维护底；借页面上下文是唯一稳的解法
+     * （抖音从 0.18.15 起就是这么跑的）。详见 [ViaSpec]。
+     */
+    val via: ViaSpec? = null,
 
     /**
      * 带空格的词搜出 0 条时，用第一个词再搜一次（乐多多）。
@@ -750,6 +797,7 @@ object SourceConfigParser {
             regexMultiLine = regex?.str("multiline")?.toBooleanStrictOrNull() ?: true,
             domItems = dom?.str("items"),
             sign = o.obj("sign")?.let { parseSign(it) },
+            via = o.obj("via")?.let { parseVia(it) },
             retryFirstWord = o.str("retryFirstWord")?.toBooleanStrictOrNull() ?: false,
             extraFields = o.obj("extraFields")?.let { parseFields(it) }.orEmpty(),
             body = o.map("body"),
@@ -924,6 +972,27 @@ object SourceConfigParser {
     )
 
     /** `sign` 段：拼串规则 + 摘要算法 + 自检向量，没有第四样东西 */
+    /**
+     * `via`：借 WebView 的页面身份取数。
+     *
+     * `web` 和 `page` 两个键都收（前者是口语说法：走 web），但必须写一个 ——
+     * 只写 match 不写页面，等于没地方去借身份，装载时报错比运行时空转好。
+     */
+    private fun parseVia(o: JsonObject): ViaSpec {
+        val page = (o.str("web") ?: o.str("page"))?.trim().orEmpty()
+        if (page.isEmpty()) error("via 缺 web（要先打开哪个页面）")
+        val match = o.str("match")?.trim().orEmpty()
+        if (match.isEmpty()) error("via 缺 match（页面发出的哪条请求）")
+        return ViaSpec(
+            page = page,
+            match = match,
+            waitMs = o.str("wait")?.toLongOrNull()?.coerceIn(2_000, 120_000) ?: 20_000L,
+            cookieHost = o.str("cookieHost")?.takeIf { it.isNotBlank() },
+            mobileUa = o.str("mobileUa")?.toBooleanStrictOrNull() ?: true,
+            click = o.str("click")?.takeIf { it.isNotBlank() },
+        )
+    }
+
     private fun parseSign(o: JsonObject): SignSpec {
         val st = o.obj("selfTest")?.let { t ->
             SignTest(

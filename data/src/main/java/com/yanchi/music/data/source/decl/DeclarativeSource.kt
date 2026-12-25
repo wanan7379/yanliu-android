@@ -1,5 +1,6 @@
 package com.yanchi.music.data.source.decl
 
+import com.yanchi.music.core.bridge.HiddenWeb
 import com.yanchi.music.core.crypto.MiguCrypto
 import com.yanchi.music.core.crypto.WbiSign
 import com.yanchi.music.core.json.AppJson
@@ -235,6 +236,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
             val resp = callRaw(
                 s.url, s.method, params, s.headers, s.raw, ctx, s.sign, bodyMap, s.contentType,
+                via = s.via,
             )
             // 「搜不到」被站点写成 404 时按空结果处理，别让列表页弹出红色的接口故障
             if (!resp.ok) {
@@ -1210,7 +1212,26 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         bodyJson: String? = null,
         /** flow 步骤传 [flowClient]，要的就是那条 Cookie 罐；其余调用留空走默认 */
         client: okhttp3.OkHttpClient? = null,
+        /** 有值就整条请求改由 WebView 代发（见 [ViaSpec]），OkHttp 完全不参与 */
+        via: ViaSpec? = null,
     ): Resp {
+        if (via != null) {
+            val page = fill(via.page, ctx)
+            val body = HiddenWeb.grab(
+                pageUrl = page,
+                match = via.match,
+                waitMs = via.waitMs,
+                cookieHost = via.cookieHost,
+                mobileUa = via.mobileUa,
+                clickJs = via.click,
+            ) ?: throw Fails.network(
+                "$id 走 web 没取到数据：在 ${page} 里没截到含「${via.match}」的请求。" +
+                    "常见三种原因——WebView 没就绪、页面没发这条请求（UA 选错或要登录）、" +
+                    "或者这台机器的出口 IP 已被站点风控（那就不是配置的事）",
+            )
+            YLog.i(LOG, "$id via=web 拿到 ${body.length}B（${via.match}）")
+            return Resp(200, body.toByteArray(Charsets.UTF_8), okhttp3.Headers.headersOf(), page)
+        }
         val base = fill(urlTpl, ctx)
         val builder = base.toHttpUrlOrNull()
             ?: throw Fails.schema("$id 的 URL 拼不出来：$base")
