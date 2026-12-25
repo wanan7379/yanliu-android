@@ -198,6 +198,15 @@ data class ViaSpec(
     val mobileUa: Boolean = true,
     /** 页面完成后再补一次点击的 JS（有些接口点了才发） */
     val click: String? = null,
+    /**
+     * 先试原生直连，不行才开页面。默认 true。
+     *
+     * 理由（2026-12-26 实测）：开一次页面是 1.2~6 秒起步，而多数风控认的是「这台浏览器是谁」，
+     * 拿登录态 Cookie 走 OkHttp 就能过。带 App 登录态实测：抖音 feed 裸 POST 200/2.85MB、
+     * B 站 wbi/view 与 search 裸打 code=0。所以开页应当退成**兜底**，不是首选。
+     * 只有确实需要页面现算签名的站（抓不到可复用签名）才写 `"native": false`。
+     */
+    val native: Boolean = true,
 )
 
 data class SearchConfig(
@@ -990,6 +999,7 @@ object SourceConfigParser {
             cookieHost = o.str("cookieHost")?.takeIf { it.isNotBlank() },
             mobileUa = o.str("mobileUa")?.toBooleanStrictOrNull() ?: true,
             click = o.str("click")?.takeIf { it.isNotBlank() },
+            native = o.str("native")?.toBooleanStrictOrNull() ?: true,
         )
     }
 

@@ -208,7 +208,7 @@ object HiddenWeb {
      * 这里做一遍反转义：\" -> " 、\\n -> 换行、\\\\ -> \。
      * （WebView 拼的转义规则就这几条，转完交给 kotlinx.json 解）
      */
-    fun decodeNative(s: String): String {
+    private fun decodeNative(s: String): String {
         val sb = StringBuilder(s.length)
         var i = 0
         while (i < s.length) {

@@ -81,4 +81,28 @@ class ViaConfigTest {
         )
         assertEquals(120_000L, hi.search.via!!.waitMs)
     }
+
+    @Test
+    fun `native 默认开：配了 via 也先试原生直连`() {
+        val v = SourceConfigParser.parse(
+            cfg("""{"web":"https://a.com","match":"x"}"""),
+        ).search.via!!
+        assertTrue("默认先原生，页面只当兜底", v.native)
+    }
+
+    @Test
+    fun `写着 native false 的站才无条件开页`() {
+        val v = SourceConfigParser.parse(
+            cfg("""{"web":"https://a.com","match":"x","native":"false"}"""),
+        ).search.via!!
+        assertEquals(false, v.native)
+    }
+
+    @Test
+    fun `native 写垃圾值按默认 true 处理，不炸装载`() {
+        val v = SourceConfigParser.parse(
+            cfg("""{"web":"https://a.com","match":"x","native":"maybe"}"""),
+        ).search.via!!
+        assertTrue(v.native)
+    }
 }

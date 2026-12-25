@@ -1,6 +1,8 @@
 package com.yanchi.music.data.source.decl
 
+import com.yanchi.music.core.bridge.HiddenShell
 import com.yanchi.music.core.bridge.HiddenWeb
+import com.yanchi.music.core.bridge.WebIdentity
 import com.yanchi.music.core.crypto.MiguCrypto
 import com.yanchi.music.core.crypto.WbiSign
 import com.yanchi.music.core.json.AppJson
@@ -1214,8 +1216,39 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         client: okhttp3.OkHttpClient? = null,
         /** 有值就整条请求改由 WebView 代发（见 [ViaSpec]），OkHttp 完全不参与 */
         via: ViaSpec? = null,
+        /** 本次请求借用谁的身份（Cookie）；配置自己写了 Cookie 就不覆盖 */
+        identityCookie: String? = null,
+        /** 借来的浏览器 UA；只为让请求看起来和页面一致 */
+        identityUa: String? = null,
     ): Resp {
         if (via != null) {
+            // 先试原生直连：带这份身份（CookieManager + CookieStore 合并）走 OkHttp，
+            // 过了就不开页面。失败再退到抓页面 —— 开页是兜底，不是首选。
+            if (via.native) {
+                val host = runCatching { fill(urlTpl, ctx).toHttpUrlOrNull()?.host }.getOrNull()
+                val who = host?.let {
+                    runCatching {
+                        WebIdentity.of(it, if (via.mobileUa) HiddenShell.UA_ANDROID else HiddenShell.UA_DESKTOP)
+                    }.getOrNull()
+                }
+                if (who == null) {
+                    YLog.i(LOG, "$id via：$host 没有登录态，直接开页")
+                } else {
+                    val hit = runCatching {
+                        callRaw(
+                            urlTpl = urlTpl, method = method, params = params,
+                            headers = headers, raw = raw, ctx = ctx, sign = sign, body = body,
+                            contentType = contentType, bodyJson = bodyJson, client = client,
+                            via = null, identityCookie = who.cookie, identityUa = who.ua,
+                        )
+                    }.getOrNull()
+                    if (hit != null && hit.bytes.isNotEmpty()) {
+                        YLog.i(LOG, "$id via=native 先过（没开页，${hit.bytes.size}B）")
+                        return hit
+                    }
+                    YLog.i(LOG, "$id via=native 没过，退到开页面")
+                }
+            }
             val page = fill(via.page, ctx)
             val body = HiddenWeb.grab(
                 pageUrl = page,
@@ -1267,6 +1300,13 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         }
 
         val hs = LinkedHashMap(headers.mapValues { (_, v) -> fill(v, ctx) })
+        // 借来的身份：配置和引导都没写 Cookie 时才用
+        identityCookie?.let {
+            if (it.isNotBlank() && hs.keys.none { k -> k.equals("Cookie", ignoreCase = true) }) hs["Cookie"] = it
+        }
+        identityUa?.let {
+            if (it.isNotBlank() && hs.keys.none { k -> k.equals("User-Agent", ignoreCase = true) }) hs["User-Agent"] = it
+        }
         // 引导取到的 Cookie 拼到每个请求上；配置自己写了 Cookie 就以配置为准（那是登录态，不能被覆盖）
         bootCookie?.let { if (hs.keys.none { k -> k.equals("Cookie", ignoreCase = true) }) hs["Cookie"] = it }
         // 引导到的登录态也可以放请求头（有些站只认头，不认 Cookie）；配置自己写了同名头就不覆盖

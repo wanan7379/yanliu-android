@@ -7,6 +7,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.yanchi.music.core.bridge.HiddenShell
+import com.yanchi.music.core.bridge.WebIdentity
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.webview.DouyinHook
 import kotlinx.coroutines.Dispatchers
@@ -19,9 +20,10 @@ import kotlin.coroutines.resume
 /**
  * 抖音推荐流。
  *
- * 两条路，先快后慢：
- *  1. **零开页**：签名池里有 `module/feed` 或 `comment/list` 的签名，就把 URL 当模板改成 feed 发出去（[byPool]）；
- *  2. **现签**：池里没有才开页面，让页面自己发 `module/feed`，hook 读它的响应体（[byPage]）。
+ * 三条路，先快后慢：
+ *  1. **裸 POST**：带登录态 cookie、不带签名（[byBare]）—— 实测 200 / 2.85MB / 52 条，最省；
+ *  2. **签名池**：复用页面截到的签名 URL，换个 path/参数复放（[byPool]）；
+ *  3. **现签**：上面都不行才开页面，让页面自己发 `module/feed`，hook 读响应体（[byPage]）。
  *
  * 2026-12-15 真机日志暴露两个浪费：一次进视频流有 **8 个调用者**各要一份 feed
  * （`[douyin] feed 拿到 3127533 字节` 打了 8 遍），而且从「Cookie 已写入」到「feed 拿到」
@@ -86,9 +88,18 @@ internal object DyFeed {
                 return@withLock it
             }
             val t0 = System.currentTimeMillis()
-            // 先走零开页快路：签名池里有 comment/feed 的签名就能直接 POST 复放。
-            // 这条实测过 3 次（refresh_index=1/2/3 全 200、每次 12 条），失败了才退到开页 hook。
-            val ck = HiddenShell.cookieOf("www.douyin.com")
+            // 第一优先：裸 POST。带登录态 cookie、不带任何签名 —— 2026-12-26 宿主机实测
+            // 200 / 2.85MB / 52 条 aweme_list（没有 a_bogus、也没有 msToken 就过了）。
+            // 这条能过的时候，原来「开页面抓 hook 约 19 秒」整条路都不必走。
+            val ck = WebIdentity.of("www.douyin.com", HiddenShell.UA_DESKTOP)?.cookie
+                ?: HiddenShell.cookieOf("www.douyin.com")
+            byBare(count, ck)?.let {
+                feedBody = it
+                feedAt = System.currentTimeMillis()
+                YLog.i("douyin", "feed 裸 POST ${System.currentTimeMillis() - t0}ms（不开页、不签名）")
+                return@withLock it
+            }
+            // 第二优先：签名池里现成的 URL，换个 path/参数复放
             byPool(count, ck)?.let {
                 feedBody = it
                 feedAt = System.currentTimeMillis()
@@ -106,6 +117,29 @@ internal object DyFeed {
             )
             body
         }
+    }
+
+    /**
+     * 裸 POST：只带登录态 cookie 和桌面 UA，**不带任何签名**。
+     *
+     * 2026-12-26 实测（宿主机、App 导出的真实登录态）：
+     * `aweme/v2/web/module/feed/?device_platform=webapp&aid=6383&channel=channel_pc_web`
+     * `&module_id=3003101&count=10&refresh_index=1` POST 空 body
+     * → **200 / 2,847,927 字节 / 52 条 aweme_id / has_more=1**，全程没有 a_bogus、没有 msToken。
+     *
+     * 之前认定「必须签名」是没登录态时的观测；带账号之后风控宽松了。风控随时会变，
+     * 所以失败照常降级：裸 POST → 签名池 → 开页现签。
+     */
+    private suspend fun byBare(count: Int, cookie: String): String? {
+        if (cookie.isBlank()) return null
+        val url = "https://www.douyin.com/aweme/v2/web/module/feed/" +
+            "?device_platform=webapp&aid=6383&channel=channel_pc_web" +
+            "&module_id=3003101&count=$count&refresh_index=${++refresh}"
+        val body = DySignPool.replay(url, "POST", cookie = cookie) ?: return null
+        val code = runCatching { org.json.JSONObject(body).optInt("status_code", -1) }.getOrNull() ?: return null
+        if (code != 0 || !body.contains("\"aweme_list\"")) return null
+        YLog.i("douyin", "feed 裸 POST 成功 ${body.length} 字节（无签名）")
+        return body
     }
 
     /**
