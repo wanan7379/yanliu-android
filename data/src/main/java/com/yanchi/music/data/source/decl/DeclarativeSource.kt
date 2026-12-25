@@ -615,11 +615,12 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                 return@io null
             }
             YLog.i(LOG, "$id 流程直链 ${song.title} -> ${direct.take(80)}…")
+            val fmt = if (s.formatFromUrl) formatOf(direct, s.format) else s.format
             return@io StreamInfo(
                 url = direct,
-                quality = s.quality,
+                quality = if (s.qualityFromUrl) qualityOfUrl(direct, s.quality) else s.quality,
                 sizeBytes = 0L,
-                format = if (s.formatFromUrl) formatOf(direct, s.format) else s.format,
+                format = fmt,
                 headers = playHeadersOf(s.playHeaders, s.playHeadersOff, direct, base),
             )
         }
@@ -941,6 +942,21 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         url.contains(".ogg") -> "ogg"
         url.contains(".m4a") -> "m4a"
         else -> fallback
+    }
+
+    /**
+     * 按直链后缀报音质（`qualityFromUrl`）。
+     *
+     * 夸克系一条链接背后可能是 FLAC 也可能是 MP3，详情页里写的格式到了这步已经拿不到；
+     * 后缀是唯一还能拿到的事实。判不出来就退回声明值，不硬编一个更好听的说法。
+     */
+    private fun qualityOfUrl(url: String, fallback: Quality): Quality {
+        val u = url.lowercase()
+        return when {
+            u.contains(".flac") || u.contains(".wav") || u.contains(".ape") || u.contains(".aiff") -> Quality.LOSSLESS
+            u.contains(".mp3") || u.contains(".m4a") || u.contains(".aac") -> Quality.HIGH
+            else -> fallback
+        }
     }
 
     /**

@@ -37,14 +37,18 @@ object SourceList {
         // 0.14.10：抖音只出视频推荐流（不能搜歌），注册进来是为了「内容源」有它自己的开关
         { com.yanchi.music.data.source.douyin.DouyinSource() },
         // iTunes / 小蜜蜂 / 好听音乐 已改走 assets/sources/*.json（正则、多段拼接、登录态字段都能表达）
-        { com.yanchi.music.data.source.kkws.KkwsSource() },
+        // 开开无损（kkws）已改走 assets/sources/kkws.json（声明式）：搜索是 dom 列表，
+        // 详情页 openModel 的五段参数直接正则取，/getdown 解密出夸克分享，之后走 stream.flow；
+        // 「无损站却给 MP3」这件事靠 qualityFromUrl 按直链后缀如实报档。手写 KkwsSource（213 行）已删除。
         // 黑山（heishan）已改走 assets/sources/heishan.json（声明式）：搜索是 dom 列表，
         // 详情页正则抠夸克分享链接，之后六步转存靠 stream.flow；FLAC 通道没链接时
         // 自动退 MP3 靠 flow 步骤的 `alt`。手写 HeishanSource（95 行）已删除。
         { com.yanchi.music.data.source.fivesong.FivesongSource() },
         { com.yanchi.music.data.source.gequsic.GequkeSource() },
         { com.yanchi.music.data.source.gequsic.GequhaiSource() },
-        { com.yanchi.music.data.source.xiageba.XiagebaSource() },
+        // 下个吧（xiageba）已改走 assets/sources/xiageba.json（声明式）：搜索/详情都是纯 JSON，
+        // 详情 downloads[] 里两条夸克分享（FLAC 在前），flow 第 1 步正则取第一条再转存。
+        // 手写 XiagebaSource（117 行）已删除。
         // 0.13.0：三个原清单里「卡住」的源，按实测通的路径接回来
         // 音乐库（yinyueku）已改走 assets/sources/yinyueku.json（声明式 POST 表单），不再有手写实现。
         // QQ 音乐（qq）已改走 assets/sources/qq.json（声明式），不再有手写实现。

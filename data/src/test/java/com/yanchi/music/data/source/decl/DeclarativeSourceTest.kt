@@ -956,4 +956,65 @@ class DeclarativeSourceTest {
             st.getOrNull() != null || logText.contains("流程 share"),
         )
     }
+    /**
+     * 开开无损：dom 列表 → 详情页 openModel → /getdown 解密出夸克分享 → 转存要夸克登录。
+     *
+     * 这台机器没有夸克登录态，所以后四步会 401；能验的是前三步——尤其 /getdown 的
+     * `decrypted_url` 正文里斜杠是 JSON 转义的 `\/`，pattern 必须用 `[^A-Za-z0-9]+` 才吃得下。
+     */
+    @Test
+    fun 开开无损_dom列表与解密出夸克链接() = runBlocking {
+        val s = source("kkws.json")
+        val songs = s.search("晴天", 0, 5)
+        dump("kkws", songs)
+        logs("kkws")
+
+        assertTrue("开开无损应搜到结果", songs.isNotEmpty())
+        songs.forEach {
+            assertTrue("id 带前缀：${it.id}", it.id.startsWith("kkws:"))
+            assertTrue("title 不该带「免费下载」：${it.title}", !it.title.contains("免费下载"))
+            assertTrue("extra 里应有裸 sid：${it.extra}", it.extra.contains("\"sid\":"))
+        }
+
+        val st = runCatching { s.resolveStream(songs.first(), Quality.LOSSLESS) }
+        println("   取流 -> ${st.getOrNull()?.url ?: ("失败：" + st.exceptionOrNull()?.message)}")
+        logs("kkws", 80)
+
+        val logText = com.yanchi.music.core.log.YLog.entries().joinToString("\n") { it.message }
+        assertTrue(
+            "解密那步必须真跑过（日志里要有「流程 decrypt」）：\n$logText",
+            st.getOrNull() != null || logText.contains("流程 decrypt"),
+        )
+    }
+    /**
+     * 下个吧：搜索/详情都是 JSON，详情 downloads[] 给两条夸克分享，flow 第 1 步正则取第一条。
+     *
+     * 这台机器没有夸克登录态，第 4 步会 401；能验的是「搜索字段加工」加「详情那步真拿到了 pwdId」。
+     * 顺带验 `album` 的 `path: "album|quality[*]"` —— 站点 album 是空串时要用 quality 数组顶上。
+     */
+    @Test
+    fun 下个吧_json搜索与夸克分享() = runBlocking {
+        val s = source("xiageba.json")
+        val songs = s.search("夜曲", 0, 5)
+        dump("xiageba", songs)
+        logs("xiageba")
+
+        assertTrue("下个吧应搜到结果", songs.isNotEmpty())
+        songs.forEach {
+            assertTrue("id 带前缀：${it.id}", it.id.startsWith("xiageba:"))
+            assertTrue("title 不该带 & 后那段：${it.title}", !it.title.contains("&"))
+            assertTrue("album 空时应由 quality 顶上：${it.album}", it.album.isNotBlank())
+            assertTrue("extra 里应有裸 sid：${it.extra}", it.extra.contains("\"sid\":"))
+        }
+
+        val st = runCatching { s.resolveStream(songs.first(), Quality.LOSSLESS) }
+        println("   取流 -> ${st.getOrNull()?.url ?: ("失败：" + st.exceptionOrNull()?.message)}")
+        logs("xiageba", 80)
+
+        val logText = com.yanchi.music.core.log.YLog.entries().joinToString("\n") { it.message }
+        assertTrue(
+            "详情那步必须真拿到夸克分享 id（日志里要有 pwdId=）：\n$logText",
+            st.getOrNull() != null || logText.contains("pwdId="),
+        )
+    }
 }

@@ -1,0 +1,219 @@
+{
+  "schema": 1,
+  "id": "kkws",
+  "displayName": "开开无损",
+  "group": "聚合",
+  "note": "开开无损（kkws.cc）：搜索是 ul.listbox 列表，详情页 openModel('id','名字|格式','加密串',...) 里是加密的分享地址，问 /getdown 解密出 pan.quark.cn 链接，再走夸克六步转存。站内无账号，取流要登录夸克网盘",
+  "probeUrl": "https://www.kkws.cc",
+  "musicdlClient": "KKWSMusicClient",
+  "login": true,
+  "requiresLogin": "quark",
+  "kinds": [
+    "AUDIO"
+  ],
+  "qualities": [
+    "LOSSLESS",
+    "HIGH"
+  ],
+  "search": {
+    "url": "https://www.kkws.cc/search.html",
+    "method": "GET",
+    "params": {
+      "key": "${keyword}",
+      "page": "${page1}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "Referer": "https://www.kkws.cc/",
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "zh-CN,zh;q=0.9"
+    },
+    "dom": {
+      "items": "ul.listbox > li"
+    },
+    "fields": {
+      "id": {
+        "selector": "h2 a",
+        "attr": "href",
+        "pattern": "/detail/([0-9a-zA-Z]+)",
+        "prefix": "kkws:"
+      },
+      "title": {
+        "selector": "h2 a",
+        "attr": "title",
+        "replace": [
+          ["免费下载", ""]
+        ]
+      },
+      "artist": {
+        "selector": "small",
+        "pattern": "演唱：([^\\n]+)$",
+        "default": ""
+      }
+    },
+    "extraFields": {
+      "sid": {
+        "selector": "h2 a",
+        "attr": "href",
+        "pattern": "/detail/([0-9a-zA-Z]+)"
+      },
+      "fmt": {
+        "selector": "h2 a",
+        "pattern": "\\[([A-Za-z0-9/]+)]"
+      }
+    },
+    "limit": "20"
+  },
+  "stream": {
+    "method": "GET",
+    "headers": {
+      "User-Agent": "quark-cloud-drive/2.5.56 (Android 13; RMX3820) Channel/pckk_other_ch",
+      "Referer": "https://pan.quark.cn/",
+      "Origin": "https://pan.quark.cn"
+    },
+    "formatFromUrl": true,
+    "quality": "HIGH",
+    "qualityFromUrl": true,
+    "playHeaders": {
+      "User-Agent": "quark-cloud-drive/2.5.56 (Android 13; RMX3820) Channel/pckk_other_ch"
+    },
+    "flow": [
+      {
+        "name": "detail",
+        "url": "https://www.kkws.cc/detail/${extra.sid}",
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+          "Referer": "https://www.kkws.cc/",
+          "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        },
+        "take": {
+          "sid": {
+            "pattern": "openModel\\('([^']+)'"
+          },
+          "nm": {
+            "pattern": "openModel\\('[^']*','([^']*)'"
+          },
+          "enc": {
+            "pattern": "openModel\\('[^']*','[^']*','([^']+)'"
+          }
+        }
+      },
+      {
+        "name": "decrypt",
+        "url": "https://www.kkws.cc/getdown",
+        "params": {
+          "url": "${enc}",
+          "j": "1",
+          "id": "${sid}",
+          "title": "${nm}"
+        },
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+          "Referer": "https://www.kkws.cc/detail/${extra.sid}",
+          "X-Requested-With": "XMLHttpRequest"
+        },
+        "take": {
+          "pwdId": {
+            "pattern": "pan\\.quark\\.cn[^A-Za-z0-9]+s[^A-Za-z0-9]+([A-Za-z0-9_-]+)"
+          }
+        }
+      },
+      {
+        "name": "token",
+        "url": "https://drive-h.quark.cn/1/clouddrive/share/sharepage/token",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc",
+          "uc_param_str": ""
+        },
+        "bodyJson": "{\"pwd_id\":\"${pwdId}\",\"passcode\":\"\"}",
+        "take": {
+          "stoken": "data.stoken"
+        }
+      },
+      {
+        "name": "files",
+        "url": "https://drive-h.quark.cn/1/clouddrive/share/sharepage/detail",
+        "method": "GET",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc",
+          "pwd_id": "${pwdId}",
+          "stoken": "${stoken}",
+          "pdir_fid": "0",
+          "force": "0",
+          "_page": "1",
+          "_size": "50",
+          "_fetch_banner": "1",
+          "_fetch_share": "1",
+          "_fetch_total": "1",
+          "_sort": "file_type:asc,updated_at:desc"
+        },
+        "take": {
+          "fid": "data.list[0].fid",
+          "fidToken": "data.list[0].share_fid_token"
+        }
+      },
+      {
+        "name": "mydir",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/file/info/path_list",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc"
+        },
+        "bodyJson": "{\"file_path\":[\"/来自：分享\"],\"namespace\":\"0\"}",
+        "take": {
+          "toPdir": "data[0].fid"
+        }
+      },
+      {
+        "name": "save",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/share/sharepage/save",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc"
+        },
+        "bodyJson": "{\"pwd_id\":\"${pwdId}\",\"stoken\":\"${stoken}\",\"pdir_fid\":\"0\",\"to_pdir_fid\":\"${toPdir}\",\"fid_list\":[\"${fid}\"],\"fid_token_list\":[\"${fidToken}\"],\"scene\":\"link\"}",
+        "take": {
+          "taskId": "data.task_id"
+        }
+      },
+      {
+        "name": "wait",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/task",
+        "method": "GET",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc",
+          "task_id": "${taskId}",
+          "retry_index": "0"
+        },
+        "poll": {
+          "path": "data.status",
+          "until": "2",
+          "times": 6,
+          "delayMs": 700
+        },
+        "take": {
+          "savedFid": "data.save_as.save_as_top_fids[0]"
+        }
+      },
+      {
+        "name": "link",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/file/download",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc"
+        },
+        "bodyJson": "{\"fids\":[\"${savedFid}\"]}",
+        "take": {
+          "url": "data[0].download_url"
+        }
+      }
+    ]
+  }
+}

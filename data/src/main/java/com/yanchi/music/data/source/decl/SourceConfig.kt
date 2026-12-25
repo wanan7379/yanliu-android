@@ -249,6 +249,14 @@ data class StreamConfig(
     val format: String,
     /** format 跟着直链后缀走（.ogg/.flac/.mp3） */
     val formatFromUrl: Boolean,
+    /**
+     * 音质也跟着直链后缀走：`.flac/.wav/.ape` 报无损，`.mp3` 报高品。
+     *
+     * 夸克系（kkws / 黑山）同一条下载链接背后可能是 FLAC 也可能是 MP3——详情页里写着格式，
+     * 但 flow 分支拿到直链时那个字段已经过去了。按后缀判是唯一还能拿到的事实；
+     * 判不出来就退回 quality，不硬编一个好听的说法。
+     */
+    val qualityFromUrl: Boolean,
     /** 先请求一次，非 2xx 就当不可用，避免把 404 交给播放器 */
     val probe: Boolean,
     /** 抓到的直链再做一次字符串替换（xmfwav 的 http→https 混用） */
@@ -656,6 +664,7 @@ object SourceConfigParser {
             ?: Quality.EXHIGH,
         format = o.str("format") ?: "mp3",
         formatFromUrl = o.str("formatFromUrl")?.toBooleanStrictOrNull() ?: false,
+        qualityFromUrl = o.str("qualityFromUrl")?.toBooleanStrictOrNull() ?: false,
         probe = o.str("probe")?.toBooleanStrictOrNull() ?: false,
         replace = o.pairs("replace"),
         playHeaders = o.map("playHeaders").ifEmpty { o.map("headers") },
