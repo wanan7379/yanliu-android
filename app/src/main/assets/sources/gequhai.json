@@ -1,0 +1,182 @@
+{
+  "schema": 1,
+  "id": "gequhai",
+  "displayName": "歌曲海",
+  "group": "聚合",
+  "note": "歌曲海（gequhai.com）：搜索是 tr 表格（序号/歌名链/歌手），详情页把夸克分享藏在 window.mp3_extra_url 里——'#' 换回 'H'、'%' 换回 'S' 之后是 base64，解出来是一条 pan.quark.cn 链接。站内无账号，取流要登录夸克网盘",
+  "probeUrl": "https://www.gequhai.com",
+  "musicdlClient": "GequhaiMusicClient",
+  "login": false,
+  "requiresLogin": "quark",
+  "kinds": ["AUDIO"],
+  "qualities": ["LOSSLESS", "HIGH"],
+  "search": {
+    "url": "https://www.gequhai.com/s/${keyword}",
+    "method": "GET",
+    "params": {
+      "page": "${page1}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+      "Referer": "https://www.gequhai.com/",
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "zh-CN,zh;q=0.9"
+    },
+    "dom": {
+      "items": "tr:has(td a[href^=/play/])"
+    },
+    "fields": {
+      "id": {
+        "selector": "td a",
+        "attr": "href",
+        "pattern": "/([0-9A-Za-z]+)$",
+        "prefix": "gequhai:"
+      },
+      "title": {
+        "selector": "td a"
+      },
+      "artist": {
+        "selector": "td:nth-child(3)"
+      }
+    },
+    "extraFields": {
+      "href": {
+        "selector": "td a",
+        "attr": "href"
+      }
+    },
+    "limit": "20"
+  },
+  "stream": {
+    "method": "GET",
+    "headers": {
+      "User-Agent": "quark-cloud-drive/2.5.56 (Android 13; RMX3820) Channel/pckk_other_ch",
+      "Referer": "https://pan.quark.cn/",
+      "Origin": "https://pan.quark.cn"
+    },
+    "formatFromUrl": true,
+    "quality": "HIGH",
+    "qualityFromUrl": true,
+    "playHeaders": {
+      "User-Agent": "quark-cloud-drive/2.5.56 (Android 13; RMX3820) Channel/pckk_other_ch"
+    },
+    "flow": [
+      {
+        "name": "detail",
+        "url": "https://www.gequhai.com${extra.href}",
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
+          "Referer": "https://www.gequhai.com/",
+          "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        },
+        "take": {
+          "pwdId": {
+            "pattern": "mp3_extra_url = '([^']*)'",
+            "replace": [
+              ["#", "H"],
+              ["%", "S"]
+            ],
+            "decode": "base64",
+            "thenPattern": "quark\\.cn/s/([0-9A-Za-z_-]+)"
+          }
+        }
+      },
+      {
+        "name": "token",
+        "url": "https://drive-h.quark.cn/1/clouddrive/share/sharepage/token",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc",
+          "uc_param_str": ""
+        },
+        "bodyJson": "{\"pwd_id\":\"${pwdId}\",\"passcode\":\"\"}",
+        "take": {
+          "stoken": "data.stoken"
+        }
+      },
+      {
+        "name": "files",
+        "url": "https://drive-h.quark.cn/1/clouddrive/share/sharepage/detail",
+        "method": "GET",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc",
+          "pwd_id": "${pwdId}",
+          "stoken": "${stoken}",
+          "pdir_fid": "0",
+          "force": "0",
+          "_page": "1",
+          "_size": "50",
+          "_fetch_banner": "1",
+          "_fetch_share": "1",
+          "_fetch_total": "1",
+          "_sort": "file_type:asc,updated_at:desc"
+        },
+        "take": {
+          "fid": "data.list[0].fid",
+          "fidToken": "data.list[0].share_fid_token"
+        }
+      },
+      {
+        "name": "mydir",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/file/info/path_list",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc"
+        },
+        "bodyJson": "{\"file_path\":[\"/来自：分享\"],\"namespace\":\"0\"}",
+        "take": {
+          "toPdir": "data[0].fid"
+        }
+      },
+      {
+        "name": "save",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/share/sharepage/save",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc"
+        },
+        "bodyJson": "{\"pwd_id\":\"${pwdId}\",\"stoken\":\"${stoken}\",\"pdir_fid\":\"0\",\"to_pdir_fid\":\"${toPdir}\",\"fid_list\":[\"${fid}\"],\"fid_token_list\":[\"${fidToken}\"],\"scene\":\"link\"}",
+        "take": {
+          "taskId": "data.task_id"
+        }
+      },
+      {
+        "name": "wait",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/task",
+        "method": "GET",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc",
+          "task_id": "${taskId}",
+          "retry_index": "0"
+        },
+        "poll": {
+          "path": "data.status",
+          "until": "2",
+          "times": 6,
+          "delayMs": 700
+        },
+        "take": {
+          "savedFid": "data.save_as.save_as_top_fids[0]"
+        }
+      },
+      {
+        "name": "link",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/file/download",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc"
+        },
+        "bodyJson": "{\"fids\":[\"${savedFid}\"]}",
+        "take": {
+          "url": "data[0].download_url"
+        }
+      }
+    ]
+  }
+}

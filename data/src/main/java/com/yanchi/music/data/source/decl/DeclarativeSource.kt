@@ -3,6 +3,7 @@ package com.yanchi.music.data.source.decl
 import com.yanchi.music.core.crypto.MiguCrypto
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.core.network.Http
 import com.yanchi.music.core.source.FailKind
 import com.yanchi.music.core.source.Fails
 import com.yanchi.music.data.model.AlbumDetail
@@ -22,6 +23,7 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.UUID
 import kotlin.random.Random
 import kotlinx.coroutines.sync.Mutex
@@ -515,13 +517,19 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         return polish(s, r)
     }
 
-    /** [clean] 的后半段：标签、实体、截断、替换、trim、前缀。step 的取值也走这一套 */
+    /** [clean] 的后半段：标签、实体、截断、替换、解码、trim、前缀。step 的取值也走这一套 */
     private fun polish(raw: String, r: FieldRule): String? {
         var s = raw
         if (r.stripTags) s = s.replace(TAG, "")
         if (s.contains('&')) s = s.replace(AMP, "&").replace(QUOT, "\"").replace(APOS, "'").replace(NBSP, " ")
         r.before?.let { b -> s = s.substringBefore(b) }
         r.replace.forEach { (from, to) -> s = s.replace(from, to) }
+        // 字段级解码放在 replace 之后：站点先把 '#'/'%' 换进 base64 串里躲扫描，
+        // 换字用 `replace` 表达，这里只管解（歌曲客 / 歌曲海的 window.mp3_extra_url）
+        r.decode?.let { d -> s = decodeField(s, d) ?: return null }
+        r.thenPattern?.let { p ->
+            s = runCatching { Regex(p).find(s)?.groupValues?.getOrNull(1) }.getOrNull() ?: return null
+        }
         if (r.trim) s = s.trim()
         if (s.isEmpty()) return null
         return r.prefix + s + r.suffix
@@ -812,13 +820,19 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         for (step in steps) {
             val poll = step.poll
             val rounds = poll?.times?.coerceIn(1, 10) ?: 1
-            // 一步可以带备选地址：黑山的 FLAC 通道（t=0）对少数歌不给链接，得退到 MP3（t=1）；
-            // 五音同样有好几个 data-t 通道。主地址取不到值就依次换，全试完还不行才报错。
-            val urls = listOf(step.step.url) + step.step.alt
+            // 一步可以带备选：黑山的 FLAC 通道（t=0）对少数歌不给链接，得退到 MP3（t=1）——那是换地址；
+            // 5song 的下载接口地址固定，变的是 body 里的 `t`——那是换 body（`altBodies`）。
+            // 两种候选统一成「(地址, body) 变体」，主变体取不到值就依次换，全试完才报错。
+            val variants: List<Pair<String, String?>> = if (step.step.altBodies.isNotEmpty()) {
+                step.step.altBodies.map { step.step.url to it }
+            } else {
+                (listOf(step.step.url) + step.step.alt).map { it to step.step.bodyJson }
+            }
             var taken: Map<String, String> = emptyMap()
             var done = false
             var lastErr: Throwable? = null
-            for ((ui, u) in urls.withIndex()) {
+            for ((ui, variant) in variants.withIndex()) {
+                val (u, bodyJsonOfVariant) = variant
                 try {
                     for (i in 0 until rounds) {
                         lastBody = call(
@@ -826,7 +840,9 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                             // 一步没写 headers 就继承 stream.headers——夸克那六步同一套 UA/Referer，写六遍没意义
                             step.step.headers.ifEmpty { sharedHeaders },
                             step.step.raw, ctx, sign = step.step.sign, body = step.step.body,
-                            contentType = step.step.contentType, bodyJson = step.step.bodyJson,
+                            contentType = step.step.contentType, bodyJson = bodyJsonOfVariant,
+                            // 整串步骤共用一条 Cookie 罐：详情页 Set-Cookie 发给下一步
+                            client = flowClient,
                         )
                         taken = step.step.take.mapNotNull { (k, r) ->
                             extractFrom(lastBody, r)?.takeIf { it.isNotBlank() }?.let { k to it }
@@ -852,8 +868,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
                     break
                 } catch (e: Throwable) {
                     lastErr = e
-                    if (ui < urls.size - 1) {
-                        YLog.i(LOG, "$id 流程 ${step.name} 主地址没成（${e.message}），换备选 ${u.take(60)}")
+                    if (ui < variants.size - 1) {
+                        YLog.i(LOG, "$id 流程 ${step.name} 主候选没成（${e.message}），换备选 ${u.take(60)}")
                     }
                 }
             }
@@ -945,6 +961,52 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     }
 
     /**
+     * flow 专用客户端：一条**内存 Cookie 罐**串起整串步骤。
+     *
+     * 5song 的取流要「先开详情页 → 再 POST 下载接口」，凭据在详情页的 `Set-Cookie` 里
+     * （`secure_guest_token` 是 HttpOnly，页面正文里抠不到，`boot` 那种正则抓法拿它没辙）。
+     * 只有会话罐能表达这种「上一步发给我的，下一步带回去」。
+     *
+     * `newBuilder()` 克隆 `Http.client`：并发闸、节奏闸、登录态注入、连接池全都保留，
+     * Cookie 也不会跨域名串——罐子按域名匹配，5song 的 token 不会跑到夸克请求上。
+     */
+    private val flowClient by lazy {
+        Http.client.newBuilder()
+            .addInterceptor(com.yanchi.music.core.network.SessionCookies())
+            .build()
+    }
+
+    /** 用指定 client 发一次（[fetch] 只走默认 client，flow 要带 Cookie 罐） */
+    private suspend fun fetchWith(
+        c: okhttp3.OkHttpClient,
+        url: String,
+        headers: Map<String, String>,
+        body: RequestBody?,
+    ): Resp = io {
+        val call = Http.newCallWith(c, url, headers, body)
+        val resp = try {
+            call.execute()
+        } catch (e: java.io.IOException) {
+            throw Fails.network("网络不通：${e.message ?: e::class.java.simpleName}")
+        }
+        resp.use { Resp(it.code, it.body.bytes(), it.headers, it.request.url.toString()) }
+    }
+
+    /** 字段级解码，白名单只有 base64：先按标准字母表试，不中再按 URL-safe 试 */
+    private fun decodeField(raw: String, decode: String): String? {
+        val kind = decode.lowercase()
+        if (kind != "base64") throw Fails.schema("$id 不认识的字段 decode：$decode")
+        val t = raw.trim()
+        if (t.isEmpty()) return null
+        val padded = if (t.length % 4 == 0) t else t + "=".repeat(4 - t.length % 4)
+        return runCatching {
+            val bytes = runCatching { Base64.getDecoder().decode(padded) }
+                .getOrElse { Base64.getUrlDecoder().decode(padded) }
+            String(bytes, Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    /**
      * 按直链后缀报音质（`qualityFromUrl`）。
      *
      * 夸克系一条链接背后可能是 FLAC 也可能是 MP3，详情页里写的格式到了这步已经拿不到；
@@ -1015,8 +1077,9 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         body: Map<String, String> = emptyMap(),
         contentType: String? = null,
         bodyJson: String? = null,
+        client: okhttp3.OkHttpClient? = null,
     ): String {
-        val resp = callRaw(urlTpl, method, params, headers, raw, ctx, sign, body, contentType, bodyJson)
+        val resp = callRaw(urlTpl, method, params, headers, raw, ctx, sign, body, contentType, bodyJson, client)
         if (!resp.ok) throw Fails.http(id, resp.code, resp.body)
         if (resp.body.isBlank()) throw Fails.schema("$id 返回了空 body")
         if (probe && resp.code !in 200..299) throw Fails.http(id, resp.code, resp.body)
@@ -1034,6 +1097,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         body: Map<String, String> = emptyMap(),
         contentType: String? = null,
         bodyJson: String? = null,
+        /** flow 步骤传 [flowClient]，要的就是那条 Cookie 罐；其余调用留空走默认 */
+        client: okhttp3.OkHttpClient? = null,
     ): Resp {
         val base = fill(urlTpl, ctx)
         val builder = base.toHttpUrlOrNull()
@@ -1059,7 +1124,9 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         bootHeaders.forEach { (name, value) ->
             if (hs.keys.none { k -> k.equals(name, ignoreCase = true) }) hs[name] = value
         }
-        return decodeResp(fetch(url, hs, raw, requestBodyOf(body, contentType, ctx, bodyJson)))
+        val reqBody = requestBodyOf(body, contentType, ctx, bodyJson)
+        val resp = if (client == null) fetch(url, hs, raw, reqBody) else fetchWith(client, url, hs, reqBody)
+        return decodeResp(resp)
     }
 
     /**

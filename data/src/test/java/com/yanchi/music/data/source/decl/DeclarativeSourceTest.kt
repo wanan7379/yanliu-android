@@ -1017,4 +1017,76 @@ class DeclarativeSourceTest {
             st.getOrNull() != null || logText.contains("pwdId="),
         )
     }
+    /**
+     * 歌曲客：dom 表格 + 「换字后再 base64」的分享字段（`#`→`H`、`%`→`S`）。
+     *
+     * 这条专门压 `decode` + `thenPattern`：解出来是整条 URL，还要再切一刀才拿到裸 pwd_id。
+     */
+    @Test
+    fun 歌曲客_base64分享字段() = runBlocking {
+        val s = source("gequke.json")
+        val songs = s.search("晴天", 0, 5)
+        dump("gequke", songs)
+        logs("gequke")
+
+        assertTrue("歌曲客应搜到结果", songs.isNotEmpty())
+        songs.forEach {
+            assertTrue("id 带前缀：${it.id}", it.id.startsWith("gequke:"))
+            assertTrue("extra 里应有 href：${it.extra}", it.extra.contains("\"href\":"))
+        }
+
+        val st = runCatching { s.resolveStream(songs.first(), Quality.LOSSLESS) }
+        println("   取流 -> ${st.getOrNull()?.url ?: ("失败：" + st.exceptionOrNull()?.message)}")
+        logs("gequke", 80)
+
+        val logText = com.yanchi.music.core.log.YLog.entries().joinToString("\n") { it.message }
+        // detail 那步必须真解出 pwdId——解错就会变成「缺字段 pwdId」
+        assertTrue("详情那步必须解出 pwdId：\n$logText", logText.contains("流程 detail -> pwdId="))
+    }
+
+    /** 歌曲海：同一套模板，只有 host / 搜索路径（关键词在 path 里）/ 详情路径不同 */
+    @Test
+    fun 歌曲海_base64分享字段() = runBlocking {
+        val s = source("gequhai.json")
+        val songs = s.search("晴天", 0, 5)
+        dump("gequhai", songs)
+        logs("gequhai")
+
+        assertTrue("歌曲海应搜到结果", songs.isNotEmpty())
+        songs.forEach { assertTrue("id 带前缀：${it.id}", it.id.startsWith("gequhai:")) }
+
+        val st = runCatching { s.resolveStream(songs.first(), Quality.LOSSLESS) }
+        println("   取流 -> ${st.getOrNull()?.url ?: ("失败：" + st.exceptionOrNull()?.message)}")
+        logs("gequhai", 80)
+
+        val logText = com.yanchi.music.core.log.YLog.entries().joinToString("\n") { it.message }
+        assertTrue("详情那步必须解出 pwdId：\n$logText", logText.contains("流程 detail -> pwdId="))
+    }
+
+    /**
+     * 5song：详情页只发会话 Cookie，取流要 POST 下载接口、`t` 通道挨个试。
+     *
+     * 压两件事：flow 的 Cookie 罐（详情页 Set-Cookie 带到下一步）和 `altBodies`（t=0 给 FLAC、t=1 给 MP3）。
+     * 没有 Cookie 罐的话下载接口会回 `{"code":403,"msg":"非正常请求"}`，两步都取不到 pwdId。
+     */
+    @Test
+    fun 五音_会话Cookie与通道候选() = runBlocking {
+        val s = source("fivesong.json")
+        val songs = s.search("晴天", 0, 5)
+        dump("fivesong", songs)
+        logs("fivesong")
+
+        assertTrue("5song 应搜到结果", songs.isNotEmpty())
+        songs.forEach {
+            assertTrue("id 带前缀：${it.id}", it.id.startsWith("fivesong:"))
+            assertTrue("extra 里应有裸 sid：${it.extra}", it.extra.contains("\"sid\":"))
+        }
+
+        val st = runCatching { s.resolveStream(songs.first(), Quality.LOSSLESS) }
+        println("   取流 -> ${st.getOrNull()?.url ?: ("失败：" + st.exceptionOrNull()?.message)}")
+        logs("fivesong", 100)
+
+        val logText = com.yanchi.music.core.log.YLog.entries().joinToString("\n") { it.message }
+        assertTrue("下载接口那步必须拿到夸克分享（Cookie 罐生效）：\n$logText", logText.contains("流程 down -> pwdId="))
+    }
 }

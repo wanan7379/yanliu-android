@@ -137,6 +137,22 @@ data class FieldRule(
     val thenPath: String? = null,
     /** 取不到时用的兜底值 */
     val default: String? = null,
+    /**
+     * 字段级解码，目前只认 `base64`。
+     *
+     * 别和源级 [SourceConfig.decode] 混：那个解的是**整个响应体**（咪咕的滚动异或），
+     * 这个解的是**一个字段**（歌曲客 / 歌曲海的 `window.mp3_extra_url` 是换过字再 base64 的串）。
+     * 换字用 `replace` 表达（`#`→`H`、`%`→`S`），这里只管解码，两件事不糅在一起。
+     */
+    val decode: String? = null,
+    /**
+     * `decode` 之后再跑一次正则取第 1 个分组。
+     *
+     * 歌曲客的字段是「换字 + base64」的整条 URL，解出来是 `https://pan.quark.cn/s/fff11e…`，
+     * 而夸克 token 接口只要裸 pwd_id。一个 FieldRule 只有一个 `pattern`（在解码之前跑），
+     * 所以需要第二刀——和 [thenPath]（JSON 里再进一层）是一对。
+     */
+    val thenPattern: String? = null,
 )
 
 data class SearchConfig(
@@ -345,6 +361,14 @@ data class StepSpec(
      * 五音有多个 `data-t` 通道。以前这些回退只能写死在 Kotlin 里。
      */
     val alt: List<String> = emptyList(),
+    /**
+     * 备选请求体：地址不变、`bodyJson` 逐个换。
+     *
+     * 5song 的 `/play/songdown.php` 就是这种：URL 固定，`t` 参数决定「FLAC 通道（0）」还是
+     * 「MP3 通道（1）」，详情页只告诉你有哪些通道，拿哪个还得挨个问。
+     * [alt] 管地址、这个管 body，两者不混写。
+     */
+    val altBodies: List<String> = emptyList(),
 )
 
 /**
@@ -765,6 +789,7 @@ object SourceConfigParser {
         sign = o.obj("sign")?.let { parseSign(it) },
         take = o.obj("take")?.let { parseFields(it) }.orEmpty(),
         alt = o.strList("alt"),
+        altBodies = o.strList("altBodies"),
     )
 
     /** `sign` 段：拼串规则 + 摘要算法 + 自检向量，没有第四样东西 */
@@ -815,6 +840,8 @@ object SourceConfigParser {
                     fixed = v.str("fixed"),
                     default = v.str("default"),
                     thenPath = v.str("thenPath")?.takeIf { it.isNotBlank() },
+                    decode = v.str("decode")?.takeIf { it.isNotBlank() },
+                    thenPattern = v.str("thenPattern")?.takeIf { it.isNotBlank() },
                 )
                 else -> null
             }

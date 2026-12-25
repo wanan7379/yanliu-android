@@ -43,9 +43,11 @@ object SourceList {
         // 黑山（heishan）已改走 assets/sources/heishan.json（声明式）：搜索是 dom 列表，
         // 详情页正则抠夸克分享链接，之后六步转存靠 stream.flow；FLAC 通道没链接时
         // 自动退 MP3 靠 flow 步骤的 `alt`。手写 HeishanSource（95 行）已删除。
-        { com.yanchi.music.data.source.fivesong.FivesongSource() },
-        { com.yanchi.music.data.source.gequsic.GequkeSource() },
-        { com.yanchi.music.data.source.gequsic.GequhaiSource() },
+        // 5song 已改走 assets/sources/fivesong.json（声明式）：详情页只发会话 Cookie
+        // （flow 整串步骤共用一条 SessionCookies 罐），下载接口的 t 通道靠 `altBodies` 逐个试。
+        // 歌曲客 / 歌曲海已改走 assets/sources/gequke.json 与 gequhai.json（声明式）：
+        // 详情页的 window.mp3_extra_url 是「#→H、%→S 换字 + base64」，靠字段级 `decode` +
+        // `thenPattern` 解出裸 pwd_id。手写 GeQuSource / FivesongSource 三个类都已删除。
         // 下个吧（xiageba）已改走 assets/sources/xiageba.json（声明式）：搜索/详情都是纯 JSON，
         // 详情 downloads[] 里两条夸克分享（FLAC 在前），flow 第 1 步正则取第一条再转存。
         // 手写 XiagebaSource（117 行）已删除。
