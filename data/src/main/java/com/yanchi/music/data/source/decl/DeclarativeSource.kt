@@ -1,6 +1,7 @@
 package com.yanchi.music.data.source.decl
 
 import com.yanchi.music.core.crypto.MiguCrypto
+import com.yanchi.music.core.crypto.WbiSign
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
@@ -1218,14 +1219,31 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         params.forEach { (k, v) -> filled[k] = fill(v, ctx) }
         // 签名：先把 add 里要补的参数（timestamp 之类）填进来，再算，最后把结果当成普通参数加回去。
         // 顺序要紧——签名本身不能参与摘要，否则永远算不出服务器认的值。
+        //
+        // `kind` 是白名单算法（目前只有 wbi）：它产出的是**整条 query**，编码规则也和 OkHttp 不同
+        // （值先去 `!'()*` 再 URL 编码），所以必须整条替换 query，不能再让 addQueryParameter 重编一次
+        // —— 一重编，md5 用的串和真正发出去的串就不是同一个了。
+        var wholeQuery: String? = null
         if (sign != null) {
             sign.add.forEach { (k, v) -> filled[k] = fill(v, ctx) }
-            filled[sign.param] = Signs.digest(sign, filled, builder.encodedPath)
+            if (sign.kind == "wbi") {
+                val hs0 = headers.mapValues { (_, v) -> fill(v, ctx) }
+                val key = WbiSign.key(hs0)
+                if (key.isNullOrBlank()) YLog.w(LOG, "wbi 没取到 mixinKey，这条请求会退化成裸 query")
+                wholeQuery = WbiSign.signQuery(filled, key)
+            } else {
+                filled[sign.param] = Signs.digest(sign, filled, builder.encodedPath)
+            }
         }
 
-        val url = builder.newBuilder().apply {
-            filled.forEach { (k, v) -> addQueryParameter(k, v) }
-        }.build().toString()
+        val url = if (wholeQuery != null) {
+            val glue = if (base.contains('?')) "&" else "?"
+            base + glue + wholeQuery
+        } else {
+            builder.newBuilder().apply {
+                filled.forEach { (k, v) -> addQueryParameter(k, v) }
+            }.build().toString()
+        }
 
         val hs = LinkedHashMap(headers.mapValues { (_, v) -> fill(v, ctx) })
         // 引导取到的 Cookie 拼到每个请求上；配置自己写了 Cookie 就以配置为准（那是登录态，不能被覆盖）
@@ -1393,8 +1411,13 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         class Dom(val el: Element) : Row
     }
 
+    /**
+     * 日志模块名带上源 id：以前所有声明式源共用 `decl`，真机日志里
+     * 「哪一段是哪个源」只能靠正文里的 id 猜；单测里还会被辅助函数套错 tag。
+     */
+    private val LOG: String get() = "decl/$id"
+
     private companion object {
-        const val LOG = "decl"
 
         /** 只认 `${name}` / `${extra.hq}`；不认裸 `$name`，免得和 URL 里真实的 $ 打架 */
         val TPL = Regex("""\$\{([\w.]+)(?::(\w+))?\}""")

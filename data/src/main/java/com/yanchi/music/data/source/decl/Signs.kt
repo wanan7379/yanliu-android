@@ -12,6 +12,14 @@ import java.security.MessageDigest
  * 那些不是「拼串取摘要」能表达的，硬塞进来只会变成一个假装通用的空壳。
  */
 data class SignSpec(
+    /**
+     * 白名单式「整套签名算法」，有值就**不看**下面那些拼串字段。
+     *
+     * 目前只认 `"wbi"`（B 站）：它要先去 `nav` 取 key、再按 64 项换位表得到 mixinKey，
+     * 产出的是**整条 query**（含 `wts` / `w_rid`）而不是单个参数值 —— 拼串模型表达不了。
+     * 和 `decode: "migu"` 一个思路：算法自包含，配置只写一行点名。
+     */
+    val kind: String? = null,
     /** 结果放回哪个 query 参数，默认 `sign` */
     val param: String = "sign",
     /** `md5` / `sha1` / `sha256` */
@@ -82,6 +90,10 @@ object Signs {
 
     /** 自检：通过返回 null，不通过返回一句人话（直接进日志 / 装载失败原因）。 */
     fun problem(spec: SignSpec): String? {
+        // 白名单算法给不出「离线期望值」：wbi 的 wts 是秒级时间戳，query 每次都不同，
+        // 配置里写死一个 expect 只会在换秒后必错。它的正确性由固定向量单测覆盖
+        // （WbiSign.SELF_TEST_RAW → SELF_TEST_MIXIN + 一个固定 wts 的 w_rid）。
+        if (spec.kind != null) return null
         val t = spec.selfTest ?: return "缺 selfTest 自检向量（签名算错不会报错，装载前必须先验一遍）"
         val got = digest(spec, t.params, t.path)
         if (!got.equals(t.expect, ignoreCase = true)) {

@@ -41,10 +41,18 @@ class DeclarativeSourceTest {
         }
     }
 
-    /** 单测里 YLog 的缓冲照样有值：断言前把它打出来，失败原因就不用猜 */
+    /**
+     * 单测里 YLog 的缓冲照样有值：断言前把它打出来，失败原因就不用猜。
+     *
+     * `tag` 只用来标记「这一批日志是在哪个用例之后打的」，**不要再当成日志所属的源**——
+     * 整个 JVM 共用一个缓冲，前一个用例的记录还在里面，套上调用者的 tag 就会出现
+     * `[ylog/kkws] decl xiageba …` 这种串源的样子（0.18.46 之前一直这样）。
+     * 归属看每条自己的 `module`，它现在带源 id（`decl/<源名>`）。
+     */
     private fun logs(tag: String, n: Int = 40) {
+        println("   ---- 下面是「$tag」之后缓冲里的最后 $n 条 ----")
         com.yanchi.music.core.log.YLog.entries().takeLast(n).forEach {
-            println("   [ylog/$tag] ${it.level} ${it.module} ${it.message}")
+            println("   [${it.level}] ${it.module} ${it.message}")
         }
     }
 

@@ -617,6 +617,14 @@ object SourceConfigParser {
 
     const val SCHEMA = 1
 
+    /**
+     * `sign.kind` 的白名单。
+     * - `wbi`：B 站，整条 query（`wts` + `w_rid`）由 `core/crypto/WbiSign` 自产，配置只写一行点名。
+     *
+     * 加值必须同步补 `DeclarativeSource.callRaw` 的执行分支，否则配置写了名字却不签。
+     */
+    private val SIG_KINDS = listOf("wbi")
+
     fun parse(text: String): SourceConfig {
         val o = AppJson.parseToJsonElement(text).jsonObject
         val schema = o.str("schema")?.toIntOrNull() ?: SCHEMA
@@ -924,7 +932,13 @@ object SourceConfigParser {
                 path = t.str("path") ?: "/",
             )
         }
+        val kind = o.str("kind")?.takeIf { it.isNotBlank() }?.lowercase()
+        // 白名单：加算法就得到这里登记，而且要一起补齐执行分支 —— 别让配置写个陌生名字后静默不签
+        if (kind != null && kind !in SIG_KINDS) {
+            error("sign.kind 只认 $SIG_KINDS，写的是「$kind」")
+        }
         return SignSpec(
+            kind = kind,
             param = o.str("param") ?: "sign",
             algo = (o.str("algo") ?: "md5").lowercase(),
             input = o.str("input") ?: "\${paramsSorted}",
