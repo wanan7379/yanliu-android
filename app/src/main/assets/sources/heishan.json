@@ -1,0 +1,190 @@
+{
+  "schema": 1,
+  "id": "heishan",
+  "displayName": "黑山",
+  "group": "聚合",
+  "note": "黑山（163cn.cc）：搜索是 HTML 列表，详情页 /download/{id}.html?t=0 给无损、?t=1 给 MP3，页面里直接是 pan.quark.cn 分享链接，之后走夸克六步转存（要登录夸克）",
+  "probeUrl": "https://www.163cn.cc",
+  "musicdlClient": "HeishanMusicClient",
+  "login": true,
+  "requiresLogin": "quark",
+  "kinds": [
+    "AUDIO"
+  ],
+  "qualities": [
+    "LOSSLESS",
+    "HIGH"
+  ],
+  "search": {
+    "url": "https://www.163cn.cc/search.html",
+    "method": "GET",
+    "params": {
+      "keyword": "${keyword}",
+      "page": "${page1}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://www.163cn.cc/"
+    },
+    "dom": {
+      "items": "li:has(a[href^=/songs/])"
+    },
+    "fields": {
+      "id": {
+        "selector": "a",
+        "attr": "href",
+        "pattern": "/songs/(\\d+)\\.html",
+        "prefix": "heishan:"
+      },
+      "title": {
+        "selector": "div.t h3"
+      },
+      "artist": {
+        "selector": "div.s",
+        "default": "未知歌手"
+      },
+      "cover": {
+        "selector": "img",
+        "attr": "src"
+      }
+    },
+    "extraFields": {
+      "sid": {
+        "selector": "a",
+        "attr": "href",
+        "pattern": "/songs/(\\d+)\\.html"
+      },
+      "fmt": {
+        "selector": "div.t span"
+      }
+    },
+    "limit": "20"
+  },
+  "stream": {
+    "method": "GET",
+    "headers": {
+      "User-Agent": "quark-cloud-drive/2.5.56 (Android 13; RMX3820) Channel/pckk_other_ch",
+      "Referer": "https://pan.quark.cn/",
+      "Origin": "https://pan.quark.cn"
+    },
+    "formatFromUrl": true,
+    "quality": "LOSSLESS",
+    "playHeaders": {
+      "User-Agent": "quark-cloud-drive/2.5.56 (Android 13; RMX3820) Channel/pckk_other_ch"
+    },
+    "flow": [
+      {
+        "name": "share",
+        "url": "https://www.163cn.cc/download/${extra.sid}.html?t=0",
+        "alt": [
+          "https://www.163cn.cc/download/${extra.sid}.html?t=1"
+        ],
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+          "Referer": "https://www.163cn.cc/"
+        },
+        "take": {
+          "pwdId": {
+            "pattern": "https://pan\\.quark\\.cn/s/([A-Za-z0-9_-]+)"
+          }
+        }
+      },
+      {
+        "name": "token",
+        "url": "https://drive-h.quark.cn/1/clouddrive/share/sharepage/token",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc",
+          "uc_param_str": ""
+        },
+        "bodyJson": "{\"pwd_id\":\"${pwdId}\",\"passcode\":\"\"}",
+        "take": {
+          "stoken": "data.stoken"
+        }
+      },
+      {
+        "name": "files",
+        "url": "https://drive-h.quark.cn/1/clouddrive/share/sharepage/detail",
+        "method": "GET",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc",
+          "pwd_id": "${pwdId}",
+          "stoken": "${stoken}",
+          "pdir_fid": "0",
+          "force": "0",
+          "_page": "1",
+          "_size": "50",
+          "_fetch_banner": "1",
+          "_fetch_share": "1",
+          "_fetch_total": "1",
+          "_sort": "file_type:asc,updated_at:desc"
+        },
+        "take": {
+          "fid": "data.list[0].fid",
+          "fidToken": "data.list[0].share_fid_token"
+        }
+      },
+      {
+        "name": "mydir",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/file/info/path_list",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc"
+        },
+        "bodyJson": "{\"file_path\":[\"/来自：分享\"],\"namespace\":\"0\"}",
+        "take": {
+          "toPdir": "data[0].fid"
+        }
+      },
+      {
+        "name": "save",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/share/sharepage/save",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc"
+        },
+        "bodyJson": "{\"pwd_id\":\"${pwdId}\",\"stoken\":\"${stoken}\",\"pdir_fid\":\"0\",\"to_pdir_fid\":\"${toPdir}\",\"fid_list\":[\"${fid}\"],\"fid_token_list\":[\"${fidToken}\"],\"scene\":\"link\"}",
+        "take": {
+          "taskId": "data.task_id"
+        }
+      },
+      {
+        "name": "wait",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/task",
+        "method": "GET",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc",
+          "task_id": "${taskId}",
+          "retry_index": "0"
+        },
+        "poll": {
+          "path": "data.status",
+          "until": "2",
+          "times": 6,
+          "delayMs": 700
+        },
+        "take": {
+          "savedFid": "data.save_as.save_as_top_fids[0]"
+        }
+      },
+      {
+        "name": "link",
+        "url": "https://drive-pc.quark.cn/1/clouddrive/file/download",
+        "method": "POST",
+        "params": {
+          "pr": "ucpro",
+          "fr": "pc"
+        },
+        "bodyJson": "{\"fids\":[\"${savedFid}\"]}",
+        "take": {
+          "url": "data[0].download_url"
+        }
+      }
+    ]
+  }
+}

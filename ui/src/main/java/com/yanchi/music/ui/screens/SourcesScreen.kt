@@ -691,10 +691,26 @@ fun SourcesScreen(
                                             }
                                         }
                                         else -> {
-                                            val spec = com.yanchi.music.core.auth.LoginSpecs.every
+                                            // 借登录态的源（夸克分享站）：自己站内没账号，取流全看用户的夸克网盘。
+                                            // 这句必须先于 noLoginNote——否则界面还在说「免登录 · 站内无账号」，
+                                            // 用户照着点，搜到歌、一播 401，只会认为 App 坏了。
+                                            val needs = (src as? com.yanchi.music.data.source.decl.DeclarativeSource)
+                                                ?.needsLoginSourceId
+                                            val spec = if (needs != null)
+                                                com.yanchi.music.core.auth.LoginSpecs.every
+                                                    .firstOrNull { it.sourceId == needs }
+                                            else com.yanchi.music.core.auth.LoginSpecs.every
                                                 .firstOrNull { it.sourceId == src.id }
                                             val st = spec?.let { authStateOf(it, authStates) }
+                                            val who = spec?.displayName ?: needs.orEmpty()
                                             when {
+                                                needs != null && st == com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
+                                                    "已登录 $who · 转存后取直链"
+                                                needs != null && st == com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
+                                                    "$who 登录已过期 · 去上方重登"
+                                                needs != null && st == com.yanchi.music.core.auth.AuthProbe.State.ABSENT ->
+                                                    "需登录 $who 才能取流（登录入口见上方）"
+                                                needs != null -> "需登录 $who · 登录态未核验"
                                                 spec == null ->
                                                     com.yanchi.music.core.auth.LoginSpecs.noLoginNote(src.id)
                                                         ?: "免登录 · 直链实时解析"

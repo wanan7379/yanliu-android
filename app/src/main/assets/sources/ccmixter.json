@@ -3,7 +3,7 @@
   "id": "ccmixter",
   "displayName": "ccMixter",
   "group": "其他",
-  "note": "知识共享音乐社区，全部 CC 授权、可自由听与再创作。XSPF 里的 location 就是直链，一次请求拿完",
+  "note": "知识共享音乐社区，全部 CC 授权、可自由听与再创作。XSPF 里的 location 就是直链，一次请求拿完。站点偶尔对同一出口回 200 空 body（12-25 复现），过一阵自己恢复",
   "probeUrl": "https://ccmixter.org",
   "musicdlClient": "CCMixterMusicClient",
   "login": false,

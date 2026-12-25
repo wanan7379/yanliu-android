@@ -31,6 +31,14 @@ data class SourceConfig(
     val probeUrl: String?,
     val musicdlClient: String?,
     val login: Boolean,
+    /**
+     * 这个源要**借哪个源的登录态**：夸克分享站（黑山/开开/5song/歌曲客/歌曲海/下个吧/音乐岛）
+     * 自己站内没有账号，取流全靠用户的夸克网盘登录。写 `"quark"` 就够了。
+     *
+     * 以前 `login=false` 一写，界面就只能说「免登录 · 站内无账号」——用户照着这句话去点，
+     * 搜到歌、点了播，然后卡在 401，还以为是 App 坏了。登录态不诚实，等于没有。
+     */
+    val requiresLogin: String? = null,
     val kinds: Set<MediaKind>,
     val qualities: List<Quality>,
     val vars: Map<String, String>,
@@ -322,6 +330,13 @@ data class StepSpec(
     val raw: Boolean = false,
     val sign: SignSpec? = null,
     val take: Map<String, FieldRule> = emptyMap(),
+    /**
+     * 备选地址：主 [url] 取不到 [take] 里的值时依次换。
+     *
+     * 黑山的 FLAC 通道（`?t=0`）对少数歌不给链接，得退到 MP3（`?t=1`）；
+     * 五音有多个 `data-t` 通道。以前这些回退只能写死在 Kotlin 里。
+     */
+    val alt: List<String> = emptyList(),
 )
 
 /**
@@ -516,6 +531,7 @@ object SourceConfigParser {
             probeUrl = o.str("probeUrl"),
             musicdlClient = o.str("musicdlClient"),
             login = o.str("login")?.toBooleanStrictOrNull() ?: false,
+            requiresLogin = o.str("requiresLogin")?.takeIf { it.isNotBlank() },
             kinds = o.strList("kinds")
                 .mapNotNull { runCatching { MediaKind.valueOf(it.uppercase()) }.getOrNull() }
                 .toSet()
@@ -739,6 +755,7 @@ object SourceConfigParser {
         raw = o.str("raw")?.toBooleanStrictOrNull() ?: false,
         sign = o.obj("sign")?.let { parseSign(it) },
         take = o.obj("take")?.let { parseFields(it) }.orEmpty(),
+        alt = o.strList("alt"),
     )
 
     /** `sign` 段：拼串规则 + 摘要算法 + 自检向量，没有第四样东西 */

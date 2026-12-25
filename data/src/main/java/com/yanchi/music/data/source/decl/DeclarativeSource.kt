@@ -57,6 +57,9 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     override val id = cfg.id
     override val displayName = cfg.displayName
     override val spec = cfg.spec()
+
+    /** 这个源要借哪个源的登录态（夸克分享站是 `"quark"`）；null = 自己站内账号，或真的免登录 */
+    val needsLoginSourceId: String? get() = cfg.requiresLogin
     override val kinds = cfg.kinds
 
     override fun supportedQualities(): List<Quality> = cfg.qualities
@@ -808,36 +811,52 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         for (step in steps) {
             val poll = step.poll
             val rounds = poll?.times?.coerceIn(1, 10) ?: 1
+            // 一步可以带备选地址：黑山的 FLAC 通道（t=0）对少数歌不给链接，得退到 MP3（t=1）；
+            // 五音同样有好几个 data-t 通道。主地址取不到值就依次换，全试完还不行才报错。
+            val urls = listOf(step.step.url) + step.step.alt
             var taken: Map<String, String> = emptyMap()
             var done = false
-            for (i in 0 until rounds) {
-                lastBody = call(
-                    step.step.url, step.step.method, step.step.params,
-                    // 一步没写 headers 就继承 stream.headers——夸克那六步同一套 UA/Referer，写六遍没意义
-                    step.step.headers.ifEmpty { sharedHeaders },
-                    step.step.raw, ctx, sign = step.step.sign, body = step.step.body,
-                    contentType = step.step.contentType, bodyJson = step.step.bodyJson,
-                )
-                taken = step.step.take.mapNotNull { (k, r) ->
-                    extractFrom(lastBody, r)?.takeIf { it.isNotBlank() }?.let { k to it }
-                }.toMap()
-                val missing = step.step.take.keys - taken.keys
-                if (missing.isNotEmpty()) {
-                    throw Fails.schema("$id 流程 ${step.name} 缺字段：${missing.joinToString(",")}")
+            var lastErr: Throwable? = null
+            for ((ui, u) in urls.withIndex()) {
+                try {
+                    for (i in 0 until rounds) {
+                        lastBody = call(
+                            u, step.step.method, step.step.params,
+                            // 一步没写 headers 就继承 stream.headers——夸克那六步同一套 UA/Referer，写六遍没意义
+                            step.step.headers.ifEmpty { sharedHeaders },
+                            step.step.raw, ctx, sign = step.step.sign, body = step.step.body,
+                            contentType = step.step.contentType, bodyJson = step.step.bodyJson,
+                        )
+                        taken = step.step.take.mapNotNull { (k, r) ->
+                            extractFrom(lastBody, r)?.takeIf { it.isNotBlank() }?.let { k to it }
+                        }.toMap()
+                        val missing = step.step.take.keys - taken.keys
+                        if (missing.isNotEmpty()) {
+                            throw Fails.schema("$id 流程 ${step.name} 缺字段：${missing.joinToString(",")}")
+                        }
+                        if (poll == null) { done = true; break }
+                        val now = runCatching {
+                            JsonPath.text(AppJson.parseToJsonElement(lastBody), poll.path)
+                        }.getOrNull()
+                        if (now == poll.until) { done = true; break }
+                        if (i == rounds - 1) {
+                            throw Fails.schema(
+                                "$id 流程 ${step.name} 轮询 $rounds 次仍未到 ${poll.path}=${poll.until}（当前 $now）"
+                            )
+                        }
+                        YLog.i(LOG, "$id 流程 ${step.name} 等 ${poll.path}=$now，${poll.delayMs}ms 后再问")
+                        delay(poll.delayMs)
+                    }
+                    lastErr = null
+                    break
+                } catch (e: Throwable) {
+                    lastErr = e
+                    if (ui < urls.size - 1) {
+                        YLog.i(LOG, "$id 流程 ${step.name} 主地址没成（${e.message}），换备选 ${u.take(60)}")
+                    }
                 }
-                if (poll == null) { done = true; break }
-                val now = runCatching {
-                    JsonPath.text(AppJson.parseToJsonElement(lastBody), poll.path)
-                }.getOrNull()
-                if (now == poll.until) { done = true; break }
-                if (i == rounds - 1) {
-                    throw Fails.schema(
-                        "$id 流程 ${step.name} 轮询 $rounds 次仍未到 ${poll.path}=${poll.until}（当前 $now）"
-                    )
-                }
-                YLog.i(LOG, "$id 流程 ${step.name} 等 ${poll.path}=$now，${poll.delayMs}ms 后再问")
-                delay(poll.delayMs)
             }
+            lastErr?.let { throw it }
             if (!done) throw Fails.schema("$id 流程 ${step.name} 没跑完")
             ctx = ctx + taken
             lastTaken = taken

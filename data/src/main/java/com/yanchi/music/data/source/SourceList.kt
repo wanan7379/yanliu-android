@@ -38,7 +38,9 @@ object SourceList {
         { com.yanchi.music.data.source.douyin.DouyinSource() },
         // iTunes / 小蜜蜂 / 好听音乐 已改走 assets/sources/*.json（正则、多段拼接、登录态字段都能表达）
         { com.yanchi.music.data.source.kkws.KkwsSource() },
-        { com.yanchi.music.data.source.heishan.HeishanSource() },
+        // 黑山（heishan）已改走 assets/sources/heishan.json（声明式）：搜索是 dom 列表，
+        // 详情页正则抠夸克分享链接，之后六步转存靠 stream.flow；FLAC 通道没链接时
+        // 自动退 MP3 靠 flow 步骤的 `alt`。手写 HeishanSource（95 行）已删除。
         { com.yanchi.music.data.source.fivesong.FivesongSource() },
         { com.yanchi.music.data.source.gequsic.GequkeSource() },
         { com.yanchi.music.data.source.gequsic.GequhaiSource() },
