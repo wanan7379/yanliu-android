@@ -2,7 +2,6 @@ package com.yanchi.music.data.source.lrts
 
 import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.auth.CookieStore
-import com.yanchi.music.core.bridge.HiddenWeb
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.AlbumDetail
@@ -33,7 +32,7 @@ import com.yanchi.music.data.source.SourceSpec
  *  - 章节 `ajax/getBookMenu?bookId=` → 97 集，每集 sectionId / name / length / tmeId。
  *  - **取流没有 HTTP 接口**：book 页 200KB 的 SSR HTML 里 tencentmusic/.m4a/vkey 出现 0 次，
  *    getSectionUrl / getPlayUrl / getListenUrl / getSectionInfo 全是 404。
- *    音频托管在腾讯音乐长音频 CDN，URL 由页面现场签。所以取流走 [HiddenWeb]：
+ *    音频托管在腾讯音乐长音频 CDN，URL 由页面现场签。所以取流走 [LrtsWeb]：
  *    在 WebView 里打开书页 → 点第 N 集 → 劫 `vb.stream.tencentmusic.com/long/...m4a?ttl=86400000`。
  *    抓到的 URL 24 小时有效，缓存起来复用（见 urls map）。
  */
@@ -199,7 +198,7 @@ class LrtsSource : HttpSource() {
                     mapOf("User-Agent" to ua(), "Referer" to "https://m.lrts.me/"))
             }
         }
-        val url = HiddenWeb.lrtsStream(bookId, index) ?: run {
+        val url = LrtsWeb.stream(bookId, index) ?: run {
             YLog.w("lrts", "没劫到直链 $key")
             return null
         }

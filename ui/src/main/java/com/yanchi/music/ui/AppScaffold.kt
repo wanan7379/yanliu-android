@@ -333,10 +333,10 @@ fun AppScaffold(
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // 隐藏 WebView 的挂载点：1dp、透明、挪到屏幕外。必须 attach 到窗口里，页面上的 JS 才会跑。
-        // 懒人听书现签音频直链、抖音现签 a_bogus 都靠它，见 core/bridge/HiddenWeb.kt
+        // 懒人听书现签音频直链、抖音现签 a_bogus 都靠它，见 core/bridge/HiddenShell.kt
         androidx.compose.ui.viewinterop.AndroidView(
             factory = { ctx ->
-                android.widget.FrameLayout(ctx).also { com.yanchi.music.core.bridge.HiddenWeb.bind(it) }
+                android.widget.FrameLayout(ctx).also { com.yanchi.music.core.bridge.HiddenShell.bind(it) }
             },
             // 一定要真实尺寸：给 1dp 的话 WebView 视口只有 2px，抖音会把这种环境判定为异常，
             // 直接降级成验证码页（实测可见的验证窗不弹验证、隐藏的这个一进去就 nocaptcha）。

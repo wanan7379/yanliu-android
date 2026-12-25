@@ -138,7 +138,7 @@ class VideoController(
                 if (resign || douyinPlays[mv.id] == null) {
                     val raw = runCatching {
                         // 重签路径要新直链，不吃 90 秒缓存
-                        com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20, force = true)
+                        com.yanchi.music.data.source.douyin.DouyinWeb.feedJson(20, force = true)
                     }.getOrNull()
                     if (raw != null) {
                         val r = com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw)
@@ -619,7 +619,7 @@ class VideoController(
                 if (!biliOn) write { it.copy(discoverLoading = false, discoverRefreshing = false) }
                 return@launch
             }
-            val raw = runCatching { com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20) }.getOrNull()
+            val raw = runCatching { com.yanchi.music.data.source.douyin.DouyinWeb.feedJson(20) }.getOrNull()
             if (raw == null) {
                 write { it.copy(discoverLoading = false, discoverRefreshing = false) }
                 return@launch
@@ -648,7 +648,7 @@ class VideoController(
                 // fresh = true：签名可以复用，内容不行。不带它拿回来的是 30 分钟前同一批 12 条，
                 // 去重后一条都进不来，界面上就是「滚到底也不加载下一页」。
                 val raw = runCatching {
-                    com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20, fresh = true)
+                    com.yanchi.music.data.source.douyin.DouyinWeb.feedJson(20, fresh = true)
                 }.getOrNull()
                 if (raw == null) {
                     emptyList()

@@ -1,0 +1,188 @@
+package com.yanchi.music.data.source.douyin
+
+import android.graphics.Bitmap
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.yanchi.music.core.bridge.HiddenShell
+import com.yanchi.music.core.log.YLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Collections
+import kotlin.coroutines.resume
+
+/**
+ * 抖音「签名 URL 截取 + 原生复放」，给需要页面上下文的接口用（评论、某人主页、某条作品）。
+ *
+ * 为什么这么做：抖音 web 的每条接口要 `a_bogus`（214 字符，随 query 算，在页面自己的 webmssdk 里），
+ * Kotlin 侧不复刻也不调它的内部函数。但 **页面自己发出的那条 URL 可以被 OkHttp 原样复放**
+ * （同 cookie、同 UA、同 Referer），而且它只绑 path 和部分参数，`cursor` / `count` 改了照样过。
+ *
+ * 实测（宿主机 curl 复放）：
+ *  - `aweme/v1/web/comment/list`（cursor=0/count=5）→ 200 / 31,963B / total=10196 / 5 条；
+ *  - 把 `cursor=5&count=20` 改掉 → 仍 200 / status=0 / 20 条，首条正好是第 6 条；
+ *  - `aweme/v1/web/aweme/post` → 200 / 2,121,734B / 21 条 / has_more=1；
+ *  - `aweme/v1/web/user/profile/other` → 200 / 13,121B / 粉丝 7,921,542。
+ *
+ * 所以要做的只有一件：**让页面把那条 URL 发出来**，然后我们把响应体拿回来。
+ */
+internal object DyPage {
+
+    /**
+     * @param matches URL 片段（如 `comment/list`），页面发出的请求命中任意一条就算
+     * @param clickJs 页面加载完后补的一次 JS 点击（评论要人点一下才请求）
+     * @param mobileUa 手机端还是桌面端 UA（两个站点的 webmssdk 分支不同）
+     * @return (签名 URL, 响应体, 方法)；拿不到返回 null
+     */
+    suspend fun signed(
+        pageUrl: String,
+        matches: List<String>,
+        waitMs: Long = 30_000,
+        clickJs: String? = null,
+        mobileUa: Boolean = false,
+    ): Triple<String, String, String>? = withContext(Dispatchers.Main) {
+        val box = HiddenShell.host()
+        val ctx = box.context.applicationContext
+        withTimeoutOrNull(waitMs + 30_000) {
+            suspendCancellableCoroutine<Triple<String, String, String>?> { cont ->
+                val web = HiddenShell.makeWeb(ctx, if (mobileUa) HiddenShell.UA_ANDROID else HiddenShell.UA_DESKTOP)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+                val grabbed = Collections.synchronizedList(ArrayList<String>())
+                // 每条请求的方法：feed 是 POST，其余 GET —— 复放时必须按原方法发，否则 404
+                val methods = Collections.synchronizedMap(HashMap<String, String>())
+                // 页面原请求的 Referer：复放时照抄。实测 user/profile/other 用首页 Referer 复放
+                // 会回 status_code=2，用页面自己的 URL 当 Referer 才是原样的请求上下文
+                val referers = Collections.synchronizedMap(HashMap<String, String>())
+                val tried = HashSet<String>()
+                var done = false
+                var pages = 0
+                val t0 = System.currentTimeMillis()
+                fun finish(v: Triple<String, String, String>?) {
+                    if (done) return
+                    done = true
+                    YLog.i(
+                        "douyin",
+                        "现签结束：${v?.second?.length ?: 0} 字节，耗时 ${System.currentTimeMillis() - t0}ms" +
+                            "（页面完成 $pages 次）",
+                    )
+                    if (cont.isActive) cont.resume(v)
+                    HiddenShell.cleanup(web)
+                }
+                // 页面自己发出的请求，URL 里已经带齐 a_bogus/msToken/verifyFp
+                web.webViewClient = object : WebViewClient() {
+                    override fun onRenderProcessGone(
+                        view: WebView,
+                        detail: android.webkit.RenderProcessGoneDetail,
+                    ): Boolean {
+                        YLog.w("douyin", "WebView renderer 崩了 didCrash=${detail.didCrash()}（截取中断）")
+                        finish(null)
+                        return true
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): WebResourceResponse? {
+                        val u = request.url.toString()
+                        if (matches.any { u.contains(it) }) {
+                            grabbed.add(u)
+                            methods[u] = request.method
+                            runCatching {
+                                request.requestHeaders?.forEach { (k, v) ->
+                                    if (k.equals("Referer", true) && v.isNotBlank()) referers[u] = v
+                                }
+                            }
+                        }
+                        return null
+                    }
+
+                    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                        pages++
+                        YLog.i("douyin", "打开 $url")
+                    }
+
+                    override fun onReceivedError(view: WebView, code: Int, desc: String, failingUrl: String) {
+                        YLog.w("douyin", "加载失败 $code $desc")
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String) {
+                        YLog.i("douyin", "页面完成 $url（第 $pages 次）")
+                        if (clickJs != null) {
+                            HiddenShell.main.postDelayed({
+                                view.evaluateJavascript(clickJs) { r ->
+                                    YLog.i("douyin", "补点击 -> ${(r ?: "null").take(60)}")
+                                }
+                            }, 2500)
+                        }
+                    }
+                }
+                cont.invokeOnCancellation { HiddenShell.cleanup(web) }
+                HiddenShell.injectCookies("www.douyin.com")
+                HiddenShell.attach(box, web)
+                web.loadUrl(pageUrl)
+
+                val ua = web.settings.userAgentString
+                val ck = HiddenShell.cookieOf("www.douyin.com")
+                YLog.i("douyin", "页面就绪，等它自己发 ${matches.joinToString("/")}（cookie ${ck.length} 字符）")
+
+                // 每 0.7s 试一次：抓到的新 URL 逐条复放，谁先给出像样的 JSON 就用谁
+                HiddenShell.main.post(object : Runnable {
+                    private var ticks = 0
+                    private var busy = false
+                    private var fails = 0
+                    override fun run() {
+                        if (done) return
+                        if (ticks++ > (waitMs / 700)) {
+                            YLog.w("douyin", "超时：页面没发出 ${matches.joinToString("/")} 请求")
+                            finish(null)
+                            return
+                        }
+                        val pending = synchronized(grabbed) { grabbed.toList() }.filter { it !in tried }
+                        if (pending.isEmpty() || busy) {
+                            HiddenShell.main.postDelayed(this, 700)
+                            return
+                        }
+                        val u = pending.first()
+                        tried.add(u)
+                        busy = true
+                        YLog.i("douyin", "截到请求，复放：${u.substringAfter("?").take(60)}")
+                        CoroutineScope(Dispatchers.IO).launch {
+                            val m = methods[u] ?: "GET"
+                            val body = DySignPool.replay(
+                                url = u,
+                                method = m,
+                                ua = ua,
+                                cookie = ck,
+                                referer = referers[u] ?: "https://www.douyin.com/",
+                            )
+                            busy = false
+                            if (DySignPool.ok(body)) {
+                                val good = body.orEmpty()
+                                YLog.i("douyin", "复放成功 ${good.length} 字节（$m）")
+                                // 存进签名池：同 path 之后 30 分钟内零开页复用
+                                DySignPool.put(matches.first(), u, m)
+                                finish(Triple(u, good, m))
+                            } else {
+                                fails++
+                                // 页面发了好几条都复放不出数据，通常是被风控或登录态失效：
+                                // 别硬等满 waitMs（以前默认 70s，白等一轮）
+                                if (fails >= 3) {
+                                    YLog.w("douyin", "连续 $fails 条复放都没数据，提前结束（不等满 ${waitMs}ms）")
+                                    finish(null)
+                                } else {
+                                    YLog.w("douyin", "这条复放没数据（${body?.length ?: -1} 字节），第 $fails 次，换下一条")
+                                }
+                            }
+                        }
+                    }
+                }.also { HiddenShell.main.postDelayed(it, 700) })
+            }
+        }
+    }
+}

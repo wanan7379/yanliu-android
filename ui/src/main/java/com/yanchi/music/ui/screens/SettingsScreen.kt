@@ -66,7 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.yanchi.music.core.bridge.HiddenWeb
+import com.yanchi.music.core.bridge.HiddenShell
+import com.yanchi.music.data.source.douyin.DouyinWeb
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.webview.DouyinHook
 import com.yanchi.music.data.source.SourceRegistry
@@ -620,8 +621,8 @@ fun SettingsScreen(
                                 hookRunning = true
                                 hookResult = "正在打开抖音首页跑脚本…（最多 40 秒）"
                                 scope.launch {
-                                    val r = if (HiddenWeb.isReady()) {
-                                        runCatching { HiddenWeb.douyinProbe(hookText, mobileUa = hookMobileUa) }
+                                    val r = if (HiddenShell.isReady()) {
+                                        runCatching { DouyinWeb.probe(hookText, mobileUa = hookMobileUa) }
                                             .getOrElse { e ->
                                                 YLog.w("hook", "手跑失败 ${e.message}")
                                                 "跑失败：${e.message ?: e::class.simpleName}"

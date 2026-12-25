@@ -16,7 +16,7 @@ import com.yanchi.music.core.json.AppJson
 /**
  * 抖音推荐流的解析。
  *
- * 原始 JSON 来自 [com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson]（页面里 fetch tab/feed 拿的，
+ * 原始 JSON 来自 [com.yanchi.music.data.source.douyin.DouyinWeb.feedJson]（页面里 fetch tab/feed 拿的，
  * 实测 200 / 175KB / 20 条）。这里只挑要用的：
  *   aweme_id、desc、author.nickname、video.cover.url_list[0]、
  *   video.duration（毫秒）、video.play_addr_h264.url_list[0]（H.264 直链，ExoPlayer 能直接吃）。

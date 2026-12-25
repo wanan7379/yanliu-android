@@ -251,7 +251,7 @@ private suspend fun probeSource(src: com.yanchi.music.data.source.MusicSource): 
 private suspend fun probeDouyinFeed(): String {
     val t0 = System.currentTimeMillis()
     val raw = kotlinx.coroutines.withTimeoutOrNull(25_000) {
-        com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson(20)
+        com.yanchi.music.data.source.douyin.DouyinWeb.feedJson(20)
     } ?: return "✗ 超时（现签要 10–20s）"
     val ms = System.currentTimeMillis() - t0
     val r = com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw)

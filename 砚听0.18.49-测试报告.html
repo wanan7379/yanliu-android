@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚听 0.18.49 测试报告 · 拆 HiddenWeb</title>
+<style>
+  :root{
+    --bg:#0e0f12; --card:#171920; --line:#262a34; --tx:#e9ebf0; --dim:#8b93a5;
+    --amber:#FF6A1A; --ok:#3ddc84; --warn:#ffc23c; --bad:#ff5d5d;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:28px 18px 60px;background:var(--bg);color:var(--tx);
+       font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}
+  .wrap{max-width:900px;margin:0 auto}
+  h1{font-size:24px;margin:0 0 6px;letter-spacing:.3px}
+  h1 .tag{font-size:13px;color:var(--amber);border:1px solid var(--amber);
+          border-radius:999px;padding:2px 10px;margin-left:8px;vertical-align:3px}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:22px}
+  h2{font-size:17px;margin:28px 0 10px;padding-left:10px;border-left:3px solid var(--amber)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:12px 0}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:13px}
+  tr:last-child td{border-bottom:none}
+  code{background:#0b0c0f;border:1px solid var(--line);border-radius:6px;
+       padding:1px 6px;font-size:12.5px;color:#ffd9c2}
+  .ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+  .kpi{display:flex;gap:12px;flex-wrap:wrap;margin:10px 0 4px}
+  .kpi div{flex:1 1 150px;background:#12141a;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+  .kpi b{display:block;font-size:22px;line-height:1.3}
+  .kpi span{color:var(--dim);font-size:12.5px}
+  ul{margin:6px 0 6px 18px;padding:0} li{margin:4px 0}
+  .note{color:var(--dim);font-size:13px}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+  <h1>砚听 0.18.49<span class="tag">重构</span></h1>
+  <div class="sub">构建 0.18.49-12260706 · versionCode 234 · com.yanchi.music · minSdk 26 / target 37 · 2026-12-26</div>
+
+  <div class="kpi">
+    <div><b class="ok">50</b><span>单测（48 过 / 2 按现状跳过 / 0 失败）</span></div>
+    <div><b class="ok">344</b><span>core/bridge 行数（原 1,329）</span></div>
+    <div><b class="ok">5m10s</b><span>出包（第二次跑，一次过）</span></div>
+    <div><b class="warn">1</b><span>R8 僵死一次（已复现并复盘）</span></div>
+  </div>
+
+  <h2>1. 这轮改了什么</h2>
+  <div class="card">
+    <p class="note">目标：先把热点文件拆掉，再谈身份池。本轮只拆 <code>HiddenWeb</code>，不迁任何源、不改任何站点行为。</p>
+    <table>
+      <tr><th style="width:150px">项</th><th>改动</th><th style="width:96px">行为</th></tr>
+      <tr>
+        <td>core 瘦身</td>
+        <td><code>core/bridge/HiddenWeb.kt</code> 1,329 → <b>237</b> 行，只剩通用 <code>grab</code>（via=web 执行端）与 <code>decodeNative</code></td>
+        <td class="ok">不变</td>
+      </tr>
+      <tr>
+        <td>新增容器层</td>
+        <td><code>core/bridge/HiddenShell.kt</code> 107 行：容器、<code>makeWeb</code>、<code>injectCookies</code>、
+            <code>cookieOf</code>、<code>attach</code>、<code>cleanup</code>、UA 常量、主线程 Handler</td>
+        <td class="ok">不变</td>
+      </tr>
+      <tr>
+        <td>抖音搬回源层</td>
+        <td><code>data/source/douyin/</code> 新增 6 个文件：<code>DySignPool</code>（签名池+复放）、<code>DyFeed</code>、
+            <code>DyPage</code>（开页截签名）、<code>DySearch</code>、<code>DyPosts</code>、<code>DyProbe</code>，
+            外加门面 <code>DouyinWeb</code></td>
+        <td class="ok">不变</td>
+      </tr>
+      <tr>
+        <td>懒人听书搬回源层</td>
+        <td><code>data/source/lrts/LrtsWeb.kt</code> 103 行，持原来的点集劫 m4a 逻辑</td>
+        <td class="ok">不变</td>
+      </tr>
+      <tr>
+        <td>删死代码</td>
+        <td><code>goneHook</code>：只在 feed 现签里被赋值和置空，全工程没有一处读它</td>
+        <td class="ok">无影响</td>
+      </tr>
+      <tr>
+        <td>调用点</td>
+        <td>12 处引用全改：<code>HiddenWeb.douyinFeedJson</code>→<code>DouyinWeb.feedJson</code> 等 9 个映射，
+            <code>HiddenWeb.bind/isReady</code>→<code>HiddenShell.*</code>，<code>grab</code> 不动</td>
+        <td class="ok">只改名</td>
+      </tr>
+    </table>
+    <p class="note">拆完 <code>:core</code> 里不再出现任何站点名与业务魔数（<code>module_id=3003101</code>、
+    <code>a_bogus</code> 那 30 个参数名、<code>tencentmusic</code> 都已随业务一起搬走）。</p>
+  </div>
+
+  <h2>2. 拆完的文件分布</h2>
+  <div class="card">
+    <table>
+      <tr><th>文件</th><th style="width:70px">行数</th><th>职责</th></tr>
+      <tr><td><code>core/bridge/HiddenShell.kt</code></td><td>107</td><td>容器与工厂：挂载点、建 WebView、灌 cookie、取 cookie、清理</td></tr>
+      <tr><td><code>core/bridge/HiddenWeb.kt</code></td><td>237</td><td>通用借身份 <code>grab</code> + console 分片解码</td></tr>
+      <tr><td><code>data/.../douyin/DyFeed.kt</code></td><td>282</td><td>推荐流：零开页 byPool → 池空才 byPage 现签</td></tr>
+      <tr><td><code>data/.../douyin/DyPage.kt</code></td><td>187</td><td>开页截签名 URL → 原生复放（评论/主页/单条）</td></tr>
+      <tr><td><code>data/.../douyin/DySearch.kt</code></td><td>162</td><td>搜索（a_bogus 绑 keyword，只能开页）</td></tr>
+      <tr><td><code>data/.../douyin/DyProbe.kt</code></td><td>157</td><td>自定义 hook 手动调试（设置页按钮）</td></tr>
+      <tr><td><code>data/.../douyin/DyPosts.kt</code></td><td>151</td><td>投稿翻页（a_bogus 绑整条 query，只能滚页面收）</td></tr>
+      <tr><td><code>data/.../douyin/DySignPool.kt</code></td><td>91</td><td>签名池 30 分钟 + <code>replay</code> + 抖音开页互斥闸</td></tr>
+      <tr><td><code>data/.../douyin/DouyinWeb.kt</code></td><td>63</td><td>门面</td></tr>
+      <tr><td><code>data/.../lrts/LrtsWeb.kt</code></td><td>103</td><td>懒人听书现签 m4a 直链</td></tr>
+    </table>
+    <p class="note">全工程最大文件从「<code>DeclarativeSource</code> 1,453 / <code>HiddenWeb</code> 1,329」变成
+    只剩 <code>DeclarativeSource</code> 一个千行以上（<code>MvPlayerScreen</code> 1,309、<code>VideoScreen</code> 1,200 仍在，
+    属 UI 拆分，另起一轮）。</p>
+  </div>
+
+  <h2>3. 验证</h2>
+  <div class="card">
+    <table>
+      <tr><th style="width:150px">项</th><th>结果</th></tr>
+      <tr><td>编译</td><td class="ok">:app:compileReleaseKotlin 1m14s 通过</td></tr>
+      <tr><td>单测</td><td class="ok">50 项：48 通过、2 跳过（xmfwav 503 / ccmixter 空 body，与 0.18.48 一致）、0 失败</td></tr>
+      <tr><td>出包</td><td>0.18.49-12260706 · vc234 · 3,724,125 B · 5m10s</td></tr>
+      <tr><td>行为回归</td><td class="warn">纯搬家，未改任何请求/解析逻辑；真机尚未跑这一版的抖音现签与懒人听书取流（下一条）</td></tr>
+    </table>
+  </div>
+
+  <h2>4. 过程复盘：R8 又僵了一次</h2>
+  <div class="card">
+    <p>第一次出包（06:49 起）在 <code>:app:minifyReleaseWithR8</code> 停了 15 分钟：可用内存只剩 10 MB、
+    utime 一分钟只涨 1 tick —— 就是之前记过的换页死循环。处理：<code>kill -9</code> 掉 daemon，
+    <code>build-release.sh --locks-only</code> 清 13 个锁，可用内存回到 3,355 MB，重跑 5m10s 一次过。</p>
+    <table>
+      <tr><th>时间</th><th>任务</th><th style="width:80px">秒</th><th>结果</th></tr>
+      <tr><td>06:38</td><td>:app:assembleRelease（0.18.48）</td><td>297</td><td class="ok">ok</td></tr>
+      <tr><td>07:05</td><td>:app:assembleRelease（本轮第一次）</td><td>637</td><td class="bad">僵住后 kill</td></tr>
+      <tr><td>07:11</td><td>:app:assembleRelease（重跑）</td><td>311</td><td class="ok">ok</td></tr>
+    </table>
+    <p class="note">这条债的根因是「一次构建里连着编 Kotlin 又跑 R8」，本轮是先 compile+单测、<code>--stop</code>、
+    再单独出包，仍然撞上；说明 <code>build-release.sh</code> 内部先编后 R8 是同一次构建，还得再拆。</p>
+  </div>
+
+  <h2>5. 下一步（按你说的顺序）</h2>
+  <div class="card">
+    <ul>
+      <li><b>WebIdentity 身份池</b>：把 <code>DySignPool</code> 那套泛化成「按域名存 cookie + UA + 签名，30 分钟」，
+          抖音继续用自己的，B 站/喜马拉雅这类新站直接复用。</li>
+      <li><b>grab 优先用池</b>：池空才开页；再加轻页模式（同域 <code>robots.txt</code>/<code>about:blank</code>），
+          把「每次搜索 +1.5s」压成「每 30 分钟 +1.5s」。</li>
+      <li><b>UI 两个千行文件</b>（MvPlayerScreen / VideoScreen）单独一轮拆，不和源层混。</li>
+      <li>真机验收：本版抖音 feed/搜索/评论、懒人听书取流、via 的喜马拉雅，都还没在真机上跑过。</li>
+    </ul>
+  </div>
+
+  <p class="note" style="margin-top:26px">报告由 0.18.49 构建过程日志生成 · 数字来自
+  <code>buildlogs/1226-0705-_app_assembleRelease.log</code>、<code>data/build/test-results</code>、<code>buildlogs/times.tsv</code>。</p>
+
+</div>
+</body>
+</html>

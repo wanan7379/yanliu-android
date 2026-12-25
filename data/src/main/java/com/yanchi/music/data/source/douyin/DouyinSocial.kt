@@ -1,6 +1,5 @@
 package com.yanchi.music.data.source.douyin
 
-import com.yanchi.music.core.bridge.HiddenWeb
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
@@ -38,7 +37,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object DouyinSocial {
 
-    /** 签名缓存：和应用侧签名池统一 30 分钟（[com.yanchi.music.core.bridge.HiddenWeb.DY_SIGN_TTL_MS]） */
+    /** 签名缓存：和应用侧签名池统一 30 分钟（[com.yanchi.music.data.source.douyin.DouyinWeb.SIGN_TTL_MS]） */
     private const val URL_TTL_MS = 30 * 60 * 1000L
 
     /**
@@ -183,14 +182,14 @@ object DouyinSocial {
 
     /**
      * 用户投稿（`aweme/post`）。这条接口的 a_bogus 绑整条 query，换 `max_cursor` 一个字就 403，
-     * 所以第 2 页起只能让作者页自己滚出来再截（见 `HiddenWeb.douyinCollectPosts`）。
+     * 所以第 2 页起只能让作者页自己滚出来再截（见 `DouyinWeb.collectPosts`）。
      * 第一页 URL 池里有就直接复放，没有才开页面；第二页不给开页面 —— 由这里显式调收集器，
      * 免得一次翻页开两次窗。
      */
     suspend fun posts(secUid: String, cursor: Long = 0L): DouyinPage? {
         var body = postPage(secUid, cursor)
         if (body == null && cursor != 0L) {
-            val got = HiddenWeb.douyinCollectPosts(secUid) ?: 0
+            val got = DouyinWeb.collectPosts(secUid) ?: 0
             if (got > 0) body = postPage(secUid, cursor)
         }
         if (body == null) return null
@@ -208,7 +207,7 @@ object DouyinSocial {
 
     /** 取某一页的响应体：先看池子，池子没有才走「首屏截一条」那条老路（只对 cursor=0 有效） */
     private suspend fun postPage(secUid: String, cursor: Long): String? {
-        HiddenWeb.dySigned("post:$secUid:$cursor")?.let { s ->
+        DouyinWeb.pooled("post:$secUid:$cursor")?.let { s ->
             replay(s.url, s.method)?.let { return it }
         }
         if (cursor != 0L) return null
@@ -254,11 +253,11 @@ object DouyinSocial {
 
     /**
      * 抖音搜索（视频）。**签名不可复用**：搜索的 a_bogus 跟 keyword 绑死，换一个词就废，
-     * 所以只能开搜索页让页面自己搜（`HiddenWeb.douyinSearchJson`），读它自己的响应体再解析。
+     * 所以只能开搜索页让页面自己搜（`DouyinWeb.searchJson`），读它自己的响应体再解析。
      * 结构不认识就老老实实返回空 + 把开头一段打进日志，不猜字段。
      */
     suspend fun searchVideos(keyword: String, page: Int = 1, size: Int = 12): List<MvItem> {
-        val raw = HiddenWeb.douyinSearchJson(keyword, "video") ?: return emptyList()
+        val raw = DouyinWeb.searchJson(keyword, "video") ?: return emptyList()
         val root = runCatching { AppJson.parseToJsonElement(raw).jsonObject }.getOrNull()
         if (root == null) {
             YLog.w("douyin", "搜索「$keyword」响应不是 JSON：${raw.take(120)}")
@@ -300,14 +299,14 @@ object DouyinSocial {
             cache.remove(key)
             YLog.i("douyin", "签名 URL 过期或失效，重新截一条（$key）")
         }
-        val got = HiddenWeb.douyinSigned(pageUrl, matches, clickJs = clickJs, mobileUa = false) ?: return null
+        val got = DouyinWeb.signed(pageUrl, matches, clickJs = clickJs, mobileUa = false) ?: return null
         cache[key] = Signed(got.first, got.third, System.currentTimeMillis())
         return got
     }
 
     /**
      * 评论签名（全局一份）。命中就直接复放，不命中才开一次视频页截。
-     * 这一份同时被 feed 借用（[com.yanchi.music.core.bridge.HiddenWeb.douyinFeedJson] 走签名池）。
+     * 这一份同时被 feed 借用（[com.yanchi.music.data.source.douyin.DouyinWeb.feedJson] 走签名池）。
      */
     private suspend fun signedComment(awemeId: String): Triple<String, String, String>? {
         val hit = commentSign
@@ -319,7 +318,7 @@ object DouyinSocial {
             commentSign = null
             YLog.i("douyin", "评论全局签名失效，重新截一条")
         }
-        val got = HiddenWeb.douyinSigned(
+        val got = DouyinWeb.signed(
             "https://www.douyin.com/video/$awemeId",
             listOf("comment/list"),
             clickJs = CLICK_COMMENT,
@@ -407,7 +406,7 @@ object DouyinSocial {
 
     /** 原生复放：GET 原样、POST 补 form 头 + 空 body。短于 300 字节算失败，不把风控包当数据 */
     private suspend fun replay(url: String, method: String = "GET"): String? =
-        HiddenWeb.dyReplay(url, method, ua = Http.UA)?.takeIf { it.length > 300 }
+        DouyinWeb.replay(url, method, ua = Http.UA)?.takeIf { it.length > 300 }
 
     private fun parseComments(root: JsonObject): List<VideoComment> {
         val arr = root["comments"] as? JsonArray ?: return emptyList()
