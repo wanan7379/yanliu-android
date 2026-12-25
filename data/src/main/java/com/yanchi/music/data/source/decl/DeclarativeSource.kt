@@ -67,6 +67,34 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     override fun supportedQualities(): List<Quality> = cfg.qualities
 
     /**
+     * 搜索列表不带时长时补一次（蜻蜓、咪咕）。
+     * 拿不到就 null，界面那一列继续 `--:--`，不编一个数字出来。
+     */
+    override suspend fun enrichDuration(song: Song): Long? = io {
+        val e = cfg.enrich ?: return@io null
+        if (song.durationMs > 0L) return@io song.durationMs
+        val ctx = vars() + songVars(song)
+        val base = fill(e.url, ctx)
+        val url = if (e.params.isEmpty()) base else base +
+            (if (base.contains('?')) "&" else "?") +
+            e.params.entries.joinToString("&") {
+                "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(fill(it.value, ctx), "UTF-8")}"
+            }
+        val resp = runCatching { fetchWith(Http.client, url, e.headers, null) }.getOrElse { ex ->
+            YLog.w(LOG, "$id 补时长失败（${song.title}）：${ex.message}")
+            return@io null
+        }
+        if (!resp.ok) {
+            YLog.w(LOG, "$id 补时长 HTTP ${resp.code}（${song.title}）")
+            return@io null
+        }
+        val root = runCatching { AppJson.parseToJsonElement(resp.body) }.getOrNull() ?: return@io null
+        val raw = JsonPath.text(root, e.durationPath)?.trim()?.toDoubleOrNull() ?: return@io null
+        val ms = if (e.unit.equals("ms", true)) raw else raw * 1000.0
+        ms.toLong().takeIf { it > 0 }
+    }
+
+    /**
      * 歌词：配置里给了 `lyric` 段就走两步（找候选 → 下 LRC），没给就是没有歌词。
      *
      * 全程吞异常返回 null：歌词拿不到不该让播放页报错，和手写源的 `runCatching` 一致。
@@ -223,8 +251,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             val body = resp.body
             if (body.isBlank()) throw Fails.schema("$id 返回了空 body")
 
-            val rows = rowsIn(body, s)
-            val songs = rows.mapNotNull { mapSong(it, s) }
+            val rows = filterRows(rowsIn(body, s), s)
+            val songs = rows.mapNotNull { mapSong(it, s, ctx) }
             val limit = s.limit?.let { fill(it, ctx).toIntOrNull() }
             return if (limit != null && limit > 0) songs.take(limit) else songs
         }
@@ -283,6 +311,25 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         s.regexItems != null -> regexRows(body, s)
         s.domItems != null -> Jsoup.parse(body).select(s.domItems).map { Row.Dom(it) }
         else -> emptyList()
+    }
+
+    /**
+     * 配置了 `filter` 就按那条规则筛行。
+     *
+     * 只对 json 行生效：正则行和 dom 行没有路径可查，原样放行（那种站本来也不会混排）。
+     * 筛完一条不剩时打一行日志——这通常是规则写窄了，而不是站点真空了。
+     */
+    private fun filterRows(rows: List<Row>, s: SearchConfig): List<Row> {
+        val f = s.filter ?: return rows
+        val kept = rows.filter { row ->
+            val json = (row as? Row.Json)?.el ?: return@filter true
+            f.accept(JsonPath.text(json, f.path))
+        }
+        if (kept.size != rows.size) YLog.i(LOG, "$id 过滤 ${f.path} -> ${kept.size}/${rows.size} 条")
+        if (kept.isEmpty() && rows.isNotEmpty()) {
+            YLog.w(LOG, "$id 过滤后一条不剩（${f.path} 的取值可能变了）")
+        }
+        return kept
     }
 
     /** 按字段名取一个值：`rawOf` 取原始串，再用该字段的规则加工（`mapSong` 也走这条） */
@@ -379,15 +426,56 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             "offset" to "0",
             "size" to "200",
         )
-        val body = fetchWithRetry(s, ctx)
-        val songs = rowsIn(body, s).mapNotNull { mapSong(it, s) }
+
+        // 1) 容器信息先取：写了 info 就从另一个接口拿（蜻蜓的频道信息和节目列表是两个 URL），
+        //    没写就用曲目那份响应。info 拉失败不阻断展开——曲目比标题重要
+        val infoBody = d.info?.let { i ->
+            runCatching { fetchWithRetry(i, ctx) }.getOrElse { e ->
+                YLog.w(LOG, "$id 展开 ${spec.kind} 取容器信息失败：${e.message}")
+                null
+            }
+        }
+        val infoRoot = infoBody?.let { b ->
+            runCatching { AppJson.parseToJsonElement(b) }.getOrNull()
+        }
+        // `meta` 里的每条路径顺便当变量暴露成 `${info.<键>}`：
+        // 节目行里没有频道名和封面，那两个值只能从这份响应引进来
+        val infoVars = d.meta.mapNotNull { (k, p) ->
+            if (p.startsWith("text:")) return@mapNotNull null
+            infoRoot?.let { JsonPath.text(it, p) }?.let { "info.$k" to it }
+        }.toMap()
+
+        // 2) 曲目：可能要多页（蜻蜓频道一页 30 集，首屏要 3 页）。按 id 去重，页数不够不报错
+        val songs = LinkedHashMap<String, Song>()
+        val pages = d.pages.coerceIn(1, 20)
+        var firstBody: String? = null
+        for (p in 1..pages) {
+            val pageCtx = ctx + infoVars + mapOf("page" to (p - 1).toString(), "page1" to p.toString())
+            val body = runCatching { fetchWithRetry(s, pageCtx) }.getOrElse { e ->
+                if (p == 1) throw e
+                YLog.w(LOG, "$id 展开 ${spec.kind} 第 $p 页失败：${e.message}")
+                break
+            }
+            if (p == 1) firstBody = body
+            val got = filterRows(rowsIn(body, s), s).mapNotNull { mapSong(it, s, pageCtx) }
+            if (got.isEmpty()) {
+                if (p > 1) YLog.i(LOG, "$id 展开 ${spec.kind} 第 $p 页没有曲目，提前收")
+                break
+            }
+            got.forEach { songs.putIfAbsent(it.id, it) }
+            if (got.size < 10 && p < pages) break   // 这一页都不满，后面更不会有
+        }
+
         if (songs.isEmpty() && d.meta.isEmpty()) return null
-        val root = runCatching { AppJson.parseToJsonElement(body) }.getOrNull()
+        val root = infoRoot ?: firstBody?.let { b ->
+            runCatching { AppJson.parseToJsonElement(b) }.getOrNull()
+        }
         fun meta(key: String): String? = d.meta[key]?.let { p ->
             // `text:` 开头是写死的说明（如「接口只给首屏 10 集」），不当路径查
             if (p.startsWith("text:")) p.removePrefix("text:")
             else root?.let { JsonPath.text(it, p) }
         }
+        val list = songs.values.toList()
         return AlbumDetail(
             id = albumId,
             name = meta("name") ?: "",
@@ -396,8 +484,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
             sourceId = id,
             kind = spec.kind,
             description = meta("description").orEmpty(),
-            totalCount = meta("total")?.toLongOrNull() ?: songs.size.toLong(),
-            songs = songs,
+            totalCount = meta("total")?.toLongOrNull() ?: list.size.toLong(),
+            songs = list,
             note = meta("note").orEmpty(),
         )
     }
@@ -411,12 +499,18 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         "size" to size.toString(),
     )
 
-    private fun mapSong(row: Row, s: SearchConfig): Song? {
+    private fun mapSong(row: Row, s: SearchConfig, ctx: Map<String, String> = emptyMap()): Song? {
         val f = s.fields
 
         fun value(key: String): String? {
             val rule = f[key] ?: return null
-            rule.fixed?.let { return it }
+            // `fixed` 也填模板：蜻蜓的节目行里没有频道名/封面，那两个值在频道详情那份响应里，
+            // 靠 `${info.name}` / `${info.cover}` 引进来
+            rule.fixed?.let { fx ->
+                // 填完模板照样过一遍加工（`${info.cover}` 还得 http→https、去 `!200` 尾巴）
+                val v = fillSoft(fx, ctx)
+                return clean(v, rule) ?: v
+            }
             val raw = rawOf(row, rule) ?: return rule.default
             return clean(raw, rule) ?: rule.default
         }
@@ -441,7 +535,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         // extra 结构化：配置里给了 extraFields 就把这几条路径拼成 JSON，否则沿用单串 value("extra")
         val extra = if (s.extraFields.isNotEmpty()) {
             val obj = s.extraFields.mapValues { (_, r) ->
-                rawOf(row, r)?.let { clean(it, r) }.orEmpty()
+                r.fixed?.let { fillSoft(it, ctx) }
+                    ?: rawOf(row, r)?.let { clean(it, r) }.orEmpty()
             }
             buildString {
                 append('{')
@@ -600,6 +695,21 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         val s = cfg.stream ?: return@io null
         ensureBoot()
         val seed = vars() + songVars(song)
+
+        // 直播：界面造的 `live:<频率 id>`，地址是固定模板，没有节目接口可查
+        s.live?.let { live ->
+            if (song.extra.startsWith(live.prefix)) {
+                val url = fill(live.url, seed)
+                YLog.i(LOG, "$id 直播 ${song.extra} -> $url")
+                return@io StreamInfo(
+                    url = url,
+                    quality = live.quality,
+                    sizeBytes = 0L,
+                    format = live.format,
+                    headers = live.headers.ifEmpty { s.playHeaders },
+                )
+            }
+        }
         // 前置请求（歌曲宝：详情页里才有 play_id），失败就当这首歌取不到
         val prep = if (s.prepare == null) emptyMap() else {
             runCatching { runStep(s.prepare, seed) }.getOrElse { e ->
@@ -1270,6 +1380,11 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     private fun md5(s: String): String =
         MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /** 模板填充的宽容版：变量没定义就原样留着，别让一个可选字段把整次搜索炸掉 */
+    private fun fillSoft(tpl: String, ctx: Map<String, String>): String =
+        if (!tpl.contains("\${")) tpl
+        else runCatching { fill(tpl, ctx) }.getOrElse { tpl }
 
     /** 一行候选数据。三种站点形态收敛到这一层，上面的取值逻辑就不用各写一遍。 */
     private sealed interface Row {

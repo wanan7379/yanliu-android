@@ -78,7 +78,15 @@ data class SourceConfig(
      * 「必须登录才有」的那一步（取流）自己会因为空值/默认值失败，日志里有接口回的原话。
      */
     val cookieVars: Map<String, CookieVar> = emptyMap(),
+    /**
+     * 搜索结果缺时长时怎么补：拿一行 Song 的变量（含 `${extra.*}`）再打一次接口取秒数。
+     *
+     * 蜻蜓的搜索项里没有时长，咪咕的列表也没有——界面那一列就一直显示 `--:--`，
+     * 只能靠每首单独问一次详情。默认不写 = 这个源不补。
+     */
+    val enrich: EnrichSpec? = null,
 ) {
+
     fun spec(): SourceSpec = SourceSpec(
         id = id,
         displayName = displayName,
@@ -232,6 +240,50 @@ data class SearchConfig(
      * `min` 是「首轮少于几条才补」，不写就总是补。
      */
     val fallbacks: List<FallbackSpec> = emptyList(),
+
+    /**
+     * 列表行的过滤条件：一个响应里混了多种东西时，只留想要的那类。
+     *
+     * 蜻蜓的搜索 `all.data` 是节目和频道混排的（`type` 有 `program_ondemand` 和
+     * `channel_ondemand`），不过滤就会把频道 id 当节目 id 拿去取流。
+     * 只对 json 行生效（正则/dom 行没有路径可查，原样放行）。
+     */
+    val filter: FilterSpec? = null,
+)
+
+/**
+ * 一行要不要留：取 [path] 的值，任一条给了的规则都没被违反才算过。
+ * 例：`{"path":"type","startsWith":"program"}`。
+ */
+data class FilterSpec(
+    val path: String,
+    val startsWith: String? = null,
+    val contains: String? = null,
+    val notContains: String? = null,
+    val equals: String? = null,
+) {
+    fun accept(v: String?): Boolean {
+        val s = v.orEmpty()
+        if (startsWith != null && !s.startsWith(startsWith)) return false
+        if (contains != null && !s.contains(contains)) return false
+        if (notContains != null && s.contains(notContains)) return false
+        if (equals != null && s != equals) return false
+        return true
+    }
+}
+
+/**
+ * 补一次时长（见 [SourceConfig.enrich]）。只有「搜索列表不带时长」的站需要。
+ */
+data class EnrichSpec(
+    /** 要打的那个接口，模板里可以用 `${extra.*}` / `${songIdBare}` */
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val params: Map<String, String> = emptyMap(),
+    /** 时长在响应里的路径（`programInfo.duration`） */
+    val durationPath: String,
+    /** 该值的单位：`s`（默认，乘 1000）或 `ms` */
+    val unit: String = "s",
 )
 
 /**
@@ -329,6 +381,25 @@ data class StreamConfig(
      * 直链取最后一步 `take` 里唯一那个值，或者 `urlPath` 从最后一步响应里取。
      */
     val flow: List<FlowStep> = emptyList(),
+
+    /**
+     * 直播流：`Song.extra` 以 [prefix] 开头时，不发请求直接按 [url] 拼。
+     *
+     * 界面会自己造 `extra = "live:<频率 id>"` 的 Song 交给源（播放器靠这个前缀识别「在放直播、
+     * 不能拖进度」），而直播地址是固定模板，没有节目接口可查。蜻蜓：
+     * `https://lhttp.qtfm.cn/live/<id>/24k.mp3`（实测 200 audio/mpeg，64k 那条 404）。
+     */
+    val live: LiveStream? = null,
+)
+
+/** 见 [StreamConfig.live] */
+data class LiveStream(
+    val prefix: String,
+    /** 模板，`${songIdBare}` 是 `live:123` 去掉前缀后的 `123` */
+    val url: String,
+    val quality: Quality = Quality.STANDARD,
+    val format: String = "mp3",
+    val headers: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -462,6 +533,17 @@ data class AlbumDetailSpec(
     val songs: SearchConfig,
     /** 同一个响应里带回的容器信息：名字/封面/总数/备注，值是 JSON 路径 */
     val meta: Map<String, String> = emptyMap(),
+    /**
+     * 容器信息来自另一个接口时写这里（蜻蜓：频道信息在 `channels/{id}`，
+     * 节目在 `player/channels/{id}/pages/{n}`，两个 URL）。
+     * 给了它，`meta` 就从这份响应里查；`songs` 那一路只管曲目。
+     */
+    val info: SearchConfig? = null,
+    /**
+     * 曲目列表要拉几页再拼起来（`${page1}` 从 1 递增）。
+     * 蜻蜓的频道页一页 30 集，首屏要前 3 页；默认 1 就是原来的单请求行为。
+     */
+    val pages: Int = 1,
 )
 
 /** 补搜一轮：覆盖 `params` / `body` 里的几项，再发一次同样的请求，结果合并去重 */
@@ -583,7 +665,12 @@ object SourceConfigParser {
                     kind = a.str("kind") ?: "album",
                     card = card,
                     detail = a.obj("detail")?.let { d ->
-                        AlbumDetailSpec(songs = parseSearch(d, "json"), meta = d.map("meta"))
+                        AlbumDetailSpec(
+                            songs = parseSearch(d, "json"),
+                            meta = d.map("meta"),
+                            info = d.obj("info")?.let { parseSearch(it, "json", needSongFields = false) },
+                            pages = d.str("pages")?.toIntOrNull()?.coerceIn(1, 20) ?: 1,
+                        )
                     },
                 )
             }?.toMap().orEmpty(),
@@ -602,6 +689,16 @@ object SourceConfigParser {
                 } ?: return@mapNotNull null
                 if (rule.domain.isBlank()) error("cookieVars.$k 缺 domain") else k to rule
             }?.toMap().orEmpty(),
+            enrich = o.obj("enrich")?.let { e ->
+                EnrichSpec(
+                    url = e.str("url")?.takeIf { it.isNotBlank() } ?: error("enrich 缺 url"),
+                    headers = e.map("headers"),
+                    params = e.map("params"),
+                    durationPath = e.str("durationPath")?.takeIf { it.isNotBlank() }
+                        ?: error("enrich 缺 durationPath"),
+                    unit = e.str("unit") ?: "s",
+                )
+            },
             feeds = o.obj("feeds")?.entries?.mapNotNull { (k, v) ->
                 val f = v as? JsonObject ?: return@mapNotNull null
                 val words = f.strOrList("words")
@@ -617,10 +714,15 @@ object SourceConfigParser {
         return cfg
     }
 
-    private fun parseSearch(o: JsonObject, mode: String): SearchConfig {
-        val fields = parseFields(o.obj("fields") ?: error("search.fields 缺失"))
-        require(fields.containsKey("id")) { "search.fields 缺 id" }
-        require(fields.containsKey("title")) { "search.fields 缺 title" }
+    private fun parseSearch(o: JsonObject, mode: String, needSongFields: Boolean = true): SearchConfig {
+        // `albumDetail.info` 这类只取容器信息的请求没有 fields（它不产 Song），放行
+        val fieldsObj = o.obj("fields")
+        if (needSongFields) require(fieldsObj != null) { "search.fields 缺失" }
+        val fields = fieldsObj?.let { parseFields(it) }.orEmpty()
+        if (needSongFields) {
+            require(fields.containsKey("id")) { "search.fields 缺 id" }
+            require(fields.containsKey("title")) { "search.fields 缺 title" }
+        }
 
         val regex = o.obj("regex")
         val dom = o.obj("dom")
@@ -656,6 +758,16 @@ object SourceConfigParser {
                     min = f.str("min")?.toIntOrNull(),
                 )
             }.orEmpty(),
+            filter = o.obj("filter")?.let { f ->
+                val p = f.str("path")?.takeIf { it.isNotBlank() } ?: return@let null
+                FilterSpec(
+                    path = p,
+                    startsWith = f.str("startsWith")?.takeIf { it.isNotBlank() },
+                    contains = f.str("contains")?.takeIf { it.isNotBlank() },
+                    notContains = f.str("notContains")?.takeIf { it.isNotBlank() },
+                    equals = f.str("equals")?.takeIf { it.isNotBlank() },
+                )
+            },
         )
     }
 
@@ -737,6 +849,17 @@ object SourceConfigParser {
         }.orEmpty(),
         follow = o.str("follow")?.toBooleanStrictOrNull() ?: false,
         followNotHost = o.str("followNotHost")?.takeIf { it.isNotBlank() },
+        live = o.obj("live")?.let { l ->
+            LiveStream(
+                prefix = l.str("prefix")?.takeIf { it.isNotBlank() } ?: "live:",
+                url = l.str("url")?.takeIf { it.isNotBlank() } ?: error("stream.live 缺 url"),
+                quality = l.str("quality")
+                    ?.let { runCatching { Quality.valueOf(it.uppercase()) }.getOrNull() }
+                    ?: Quality.STANDARD,
+                format = l.str("format") ?: "mp3",
+                headers = l.map("headers"),
+            )
+        },
     )
 
     /** `lyric` 段：两步。字段名写死，不搞「任意步数」——两步够用，三步开始就没人看得懂配置了 */

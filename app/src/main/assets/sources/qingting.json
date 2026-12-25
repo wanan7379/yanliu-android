@@ -1,0 +1,260 @@
+{
+  "schema": 1,
+  "id": "qingting",
+  "displayName": "蜻蜓FM",
+  "group": "其他",
+  "note": "电台/听书。搜索是节目与频道混排（按 type 前缀过滤），频道页一次拉 3 页节目（一页 30 集），节目直链要向节目详情要一次带签名的 302，直播频率是固定模板 lhttp.qtfm.cn/live/<id>/24k.mp3",
+  "probeUrl": "https://www.qingting.fm",
+  "musicdlClient": "QingtingMusicClient",
+  "login": false,
+  "kinds": [
+    "AUDIOBOOK",
+    "RADIO"
+  ],
+  "qualities": [
+    "HIGH",
+    "STANDARD"
+  ],
+  "search": {
+    "url": "https://webapi.qingting.fm/api/mobile/search/keyword/${keyword:path}",
+    "method": "GET",
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+      "Referer": "https://www.qingting.fm/",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "listPath": "all.data",
+    "filter": {
+      "path": "type",
+      "startsWith": "program"
+    },
+    "fields": {
+      "id": {
+        "path": "id_str"
+      },
+      "title": {
+        "path": "title"
+      },
+      "artist": {
+        "path": "description",
+        "replace": [
+          [
+            "来自专辑",
+            ""
+          ],
+          [
+            "《",
+            ""
+          ],
+          [
+            "》",
+            ""
+          ]
+        ],
+        "trim": true,
+        "default": "蜻蜓FM"
+      },
+      "cover": {
+        "path": "cover",
+        "before": "!",
+        "replace": [
+          [
+            "http://",
+            "https://"
+          ]
+        ]
+      },
+      "duration": {
+        "path": "duration",
+        "unit": "s"
+      }
+    },
+    "extraFields": {
+      "ch": {
+        "path": "parent_id"
+      },
+      "pid": {
+        "path": "id_str"
+      }
+    },
+    "limit": "${size}"
+  },
+  "enrich": {
+    "url": "https://webapi.qingting.fm/api/mobile/channels/${extra.ch}/programs/${extra.pid}",
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+      "Referer": "https://www.qingting.fm/",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "durationPath": "programInfo.duration",
+    "unit": "s"
+  },
+  "stream": {
+    "method": "GET",
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+      "Referer": "https://www.qingting.fm/",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "quality": "HIGH",
+    "format": "m4a",
+    "live": {
+      "prefix": "live:",
+      "url": "https://lhttp.qtfm.cn/live/${songIdBare}/24k.mp3",
+      "quality": "STANDARD",
+      "format": "mp3",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+        "Referer": "https://www.qingting.fm/"
+      }
+    },
+    "prepare": {
+      "url": "https://webapi.qingting.fm/api/mobile/channels/${extra.ch}/programs/${extra.pid}",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+        "Referer": "https://www.qingting.fm/",
+        "Accept": "application/json, text/plain, */*"
+      },
+      "take": {
+        "audio": "programInfo.audioUrl",
+        "sale": "programInfo.saleStatus"
+      }
+    },
+    "url": "${p.audio}",
+    "follow": true
+  },
+  "albums": {
+    "AUDIOBOOK": {
+      "kind": "audiobook",
+      "card": {
+        "url": "https://webapi.qingting.fm/api/mobile/search/keyword/${keyword:path}",
+        "method": "GET",
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+          "Referer": "https://www.qingting.fm/",
+          "Accept": "application/json, text/plain, */*"
+        },
+        "listPath": "channels.data",
+        "fields": {
+          "id": {
+            "path": "id_str"
+          },
+          "title": {
+            "path": "title"
+          },
+          "artist": {
+            "path": "podcaster"
+          },
+          "cover": {
+            "path": "cover",
+            "before": "!",
+            "replace": [
+              [
+                "http://",
+                "https://"
+              ]
+            ]
+          }
+        },
+        "limit": "${size}"
+      },
+      "detail": {
+        "pages": 3,
+        "info": {
+          "url": "https://webapi.qingting.fm/api/mobile/channels/${albumId}",
+          "method": "GET",
+          "headers": {
+            "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+            "Referer": "https://www.qingting.fm/",
+            "Accept": "application/json, text/plain, */*"
+          }
+        },
+        "meta": {
+          "name": "channel.title",
+          "cover": "channel.cover",
+          "artist": "channel.podcasters[0].name",
+          "description": "channel.description",
+          "total": "channel.program_count"
+        },
+        "url": "https://webapi.qingting.fm/api/mobile/player/channels/${albumId}/pages/${page1}",
+        "method": "GET",
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+          "Referer": "https://www.qingting.fm/",
+          "Accept": "application/json, text/plain, */*"
+        },
+        "listPath": "programs",
+        "fields": {
+          "id": {
+            "path": "programId"
+          },
+          "title": {
+            "path": "title"
+          },
+          "artist": {
+            "fixed": "${info.artist}"
+          },
+          "album": {
+            "fixed": "${info.name}"
+          },
+          "cover": {
+            "fixed": "${info.cover}",
+            "replace": [
+              [
+                "http://",
+                "https://"
+              ]
+            ]
+          },
+          "duration": {
+            "path": "duration",
+            "unit": "s"
+          }
+        },
+        "extraFields": {
+          "ch": {
+            "fixed": "${albumId}"
+          },
+          "pid": {
+            "path": "programId"
+          }
+        }
+      }
+    },
+    "RADIO": {
+      "kind": "radio",
+      "card": {
+        "url": "https://webapi.qingting.fm/api/mobile/radio",
+        "method": "GET",
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+          "Referer": "https://www.qingting.fm/",
+          "Accept": "application/json, text/plain, */*"
+        },
+        "listPath": "channels",
+        "fields": {
+          "id": {
+            "path": "id"
+          },
+          "title": {
+            "path": "name"
+          },
+          "artist": {
+            "path": "desc"
+          },
+          "cover": {
+            "path": "cover",
+            "before": "!",
+            "replace": [
+              [
+                "http://",
+                "https://"
+              ]
+            ]
+          }
+        },
+        "limit": "${size}"
+      }
+    }
+  }
+}

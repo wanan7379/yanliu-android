@@ -1089,4 +1089,60 @@ class DeclarativeSourceTest {
         val logText = com.yanchi.music.core.log.YLog.entries().joinToString("\n") { it.message }
         assertTrue("下载接口那步必须拿到夸克分享（Cookie 罐生效）：\n$logText", logText.contains("流程 down -> pwdId="))
     }
+
+    /**
+     * 蜻蜓：搜索 `all.data` 节目与频道混排要过滤、频道页要多页合并、
+     * 容器信息在另一个接口（`${info.*}` 变量）、节目直链走 prepare + follow 拿 302 末端。
+     *
+     * 一次压四个新能力，哪一条没写对都会在这里露出来。
+     */
+    @Test
+    fun 蜻蜓_过滤多页与跨接口容器信息() = runBlocking {
+        val s = source("qingting.json")
+        val songs = s.search("晴天", 0, 10)
+        dump("qingting", songs)
+        logs("qingting")
+
+        assertTrue("蜻蜓应搜到节目", songs.isNotEmpty())
+        songs.forEach {
+            assertTrue("id 是纯 programId：${it.id}", it.id.all { c -> c.isDigit() })
+            assertTrue("artist 不该带「来自专辑」：${it.artist}", !it.artist.contains("来自专辑"))
+            assertTrue("extra 要有 ch/pid：${it.extra}", it.extra.contains("\"ch\":") && it.extra.contains("\"pid\":"))
+        }
+
+        // 频道卡（搜索里的频道，不是节目）
+        val cards = s.albumCards(com.yanchi.music.data.source.MediaKind.AUDIOBOOK, "晴天", 5)
+        println("   频道卡 ${cards.size}：${cards.take(3).joinToString { "${it.id}/${it.name}/${it.artist}" }}")
+        assertTrue("蜻蜓应有频道卡", cards.isNotEmpty())
+        assertTrue("封面不该带 !200：${cards.first().coverUrl}", !cards.first().coverUrl.orEmpty().contains("!"))
+
+        // 频道页：3 页合并 + 频道名/封面从 info 那份响应来
+        val ch = cards.first().id
+        val detail = s.albumDetail(ch) ?: error("频道 $ch 没展开")
+        println("   频道 ${detail.name} | ${detail.artist} | ${detail.totalCount} 集 | 给了 ${detail.songs.size} 集")
+        detail.songs.take(3).forEach { println("     ${it.id} | ${it.title} | ${it.artist} | ${it.durationMs}ms") }
+        logs("qingting-detail", 60)
+
+        assertTrue("频道名应从 channel.title 来：${detail.name}", detail.name.isNotBlank())
+        assertTrue("曲目不能只给 1 页（30 集）：给了 ${detail.songs.size}", detail.songs.size > 30)
+        assertTrue("曲目歌手应是节目主播（channel.podcasters[0].name）：${detail.songs.first().artist}", detail.songs.first().artist == detail.artist)
+        assertTrue("曲目封面要补上：${detail.songs.first().coverUrl}", !detail.songs.first().coverUrl.isNullOrBlank())
+        assertTrue("曲目要有时长（秒→毫秒）：${detail.songs.first().durationMs}", detail.songs.first().durationMs > 0)
+
+        // 节目直链：prepare 拿带签名的 redirect 地址，follow 跳到 302 末端
+        val st = runCatching { s.resolveStream(detail.songs.first(), Quality.HIGH) }
+        println("   取流 -> ${st.getOrNull()?.url ?: ("失败：" + st.exceptionOrNull()?.message)}")
+        assertTrue("节目该拿到直链：${st.exceptionOrNull()?.message}", st.getOrNull() != null)
+        val url = st.getOrNull()!!.url
+        assertTrue("直链应是 302 末端（不再停在 audiostream/redirect）：$url", !url.contains("audiostream/redirect"))
+
+        // 直播：extra=live:<id> 走固定模板，不发请求
+        val live = com.yanchi.music.data.model.Song(
+            id = "live:339", sourceId = "qingting", title = "北京新闻广播", artist = "",
+            album = "", coverUrl = null, durationMs = 0L, extra = "live:339",
+        )
+        val ls = s.resolveStream(live, Quality.STANDARD)
+        println("   直播 -> ${ls?.url}")
+        assertEquals("https://lhttp.qtfm.cn/live/339/24k.mp3", ls?.url)
+    }
 }

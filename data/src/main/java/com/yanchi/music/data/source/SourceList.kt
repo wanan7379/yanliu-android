@@ -57,8 +57,13 @@ object SourceList {
         // 它的 uin 来自本地登录 Cookie，靠配置里的 cookieVars 每次现读。
         // 0.13.26：两个原来判「不可达 / 要解析器」的站，按实际结构接回来
         // jbsou 已改走 assets/sources/jbsou.json（声明式），不再有手写实现。
-        // 0.13.27：蜻蜓 FM（免登录搜索 + 节目直链）
-        { com.yanchi.music.data.source.qingting.QingtingSource() },
+        // 蜻蜓FM（qingting）已改走 assets/sources/qingting.json（声明式）：
+        // 搜索 `all.data` 节目与频道混排靠 `filter` 只留 program_*；频道页一页 30 集，
+        // 靠 `detail.pages: 3` 拉三页合并；频道名/封面在 `channels/<id>` 另一份响应里，
+        // 靠 `detail.info` + `${info.*}` 变量引进来；节目直链是 `prepare` 拿到带签名的
+        // redirect 地址再 `follow` 跳 302；直播频率 `live:<id>` 走 `stream.live` 模板。
+        // 手写 QingtingSource（492 行）已删除，只剩发现页的分类/地区导航留在
+        // QingtingDiscover（那部分是页面结构，不属于源能力）。
         // 0.13.33：懒人听书（搜索/章节走 HTTP，取流走隐藏 WebView 现签）
         { com.yanchi.music.data.source.lrts.LrtsSource() },
     )

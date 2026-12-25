@@ -128,7 +128,11 @@ LOG="$LOG_DIR/$(date +%m%d-%H%M)-${TASK//[:\/]/_}.log"
 
 # 不再传 --no-daemon：它会让每次构建都现起一个用完就退的 JVM，
 # 于是下一次照旧「无 daemon 可复用」，永远冷启动。要不要复用交给 Gradle 自己判。
-ARGS=("$TASK" --console=plain)
+# Kotlin 在独立 daemon 里编译时默认只给 448 MB（为了给 R8 让内存），
+# 编 :ui 这种大模块会直接 `java.lang.OutOfMemoryError: Java heap space`。
+# 改成在 gradle daemon 进程内编译：吃的就是那份 2816 MB 的堆，
+# 而 R8 跑的时候 Kotlin 已经编完了，两边不抢（0.18.46 实测）。
+ARGS=("$TASK" --console=plain "-Pkotlin.compiler.execution.strategy=in-process")
 if [ "$WITH_LINT" -eq 0 ]; then
   # 只有 release 变体有 lintVital；debug 包不受影响。
   # 三个任务都得排掉：只排 Analyze 的话，lintVitalReportRelease 会自己再分析一遍，

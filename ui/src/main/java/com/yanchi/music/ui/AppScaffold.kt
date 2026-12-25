@@ -520,7 +520,7 @@ fun AppScaffold(
                         mvCat = state.discoverMvCat,
                         mvCats = com.yanchi.music.data.source.bilibili.BilibiliSource.MV_CATS,
                         bookCat = state.discoverBookCat,
-                        bookCats = com.yanchi.music.data.source.qingting.QingtingSource.BOOK_CATS,
+                        bookCats = com.yanchi.music.data.source.qingting.QingtingDiscover.BOOK_CATS,
                         bookModules = state.discoverBookModules,
                         hosts = state.discoverHosts,
                         radios = state.discoverRadios,

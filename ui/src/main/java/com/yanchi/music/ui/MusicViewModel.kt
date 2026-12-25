@@ -350,8 +350,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         if (snapshot().discoverBookCat == catId) return
         update { it.copy(discoverBookCat = catId, discoverBookModules = emptyList(), discoverLoading = true) }
         viewModelScope.launch {
-            val qt = sources.firstOrNull { it is com.yanchi.music.data.source.qingting.QingtingSource }
-                as? com.yanchi.music.data.source.qingting.QingtingSource
+            val qt: com.yanchi.music.data.source.qingting.QingtingDiscover? =
+                com.yanchi.music.data.source.qingting.QingtingDiscover
             val modules = if (qt == null) emptyList() else runCatching {
                 if (catId == "hot") listOf("热销榜" to qt.hotBooks()) else qt.categoryContent(catId)
             }.getOrDefault(emptyList())
@@ -363,8 +363,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         if (snapshot().discoverRadioRegion == regionId) return
         update { it.copy(discoverRadios = emptyList(), discoverRadioRegion = regionId, discoverLoading = true) }
         viewModelScope.launch {
-            val qt = sources.firstOrNull { it is com.yanchi.music.data.source.qingting.QingtingSource }
-                as? com.yanchi.music.data.source.qingting.QingtingSource
+            val qt: com.yanchi.music.data.source.qingting.QingtingDiscover? =
+                com.yanchi.music.data.source.qingting.QingtingDiscover
             val list = if (qt == null) emptyList() else runCatching { qt.radioByRegion(regionId) }.getOrDefault(emptyList())
             update { it.copy(discoverRadios = list, discoverLoading = false) }
         }
@@ -395,8 +395,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 DiscoverTab.BOOK -> {
-                    val qt = sources.firstOrNull { it is com.yanchi.music.data.source.qingting.QingtingSource }
-                        as? com.yanchi.music.data.source.qingting.QingtingSource
+                    val qt: com.yanchi.music.data.source.qingting.QingtingDiscover? =
+                com.yanchi.music.data.source.qingting.QingtingDiscover
                     val modules = if (qt == null) emptyList() else runCatching {
                         if (st.discoverBookCat == "hot") listOf("热销榜" to qt.hotBooks()) else qt.categoryContent(st.discoverBookCat)
                     }.getOrDefault(emptyList())
@@ -411,8 +411,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 DiscoverTab.RADIO -> {
-                    val qt = sources.firstOrNull { it is com.yanchi.music.data.source.qingting.QingtingSource }
-                        as? com.yanchi.music.data.source.qingting.QingtingSource
+                    val qt: com.yanchi.music.data.source.qingting.QingtingDiscover? =
+                com.yanchi.music.data.source.qingting.QingtingDiscover
                     // 主播流不再写死荔枝：谁在这一类里、并且能「换一批」，就各自交自己的
                     val hostSrcs = com.yanchi.music.data.source.SourceRegistry.enabled(MediaKind.RADIO)
                     val radios = if (qt == null) emptyList() else runCatching { qt.radioByRegion(st.discoverRadioRegion) }.getOrDefault(emptyList())
