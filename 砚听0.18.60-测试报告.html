@@ -1,0 +1,55 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>砚听 0.18.60 测试报告</title>
+<style>
+:root{--bg:#0e0e10;--card:#17171a;--line:#242428;--txt:#ececf0;--dim:#9a9aa3;--acc:#FF6A1A;--ok:#3ecf8e;--bad:#ff5f56}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:40px 20px 80px}
+h1{font-size:30px;margin:0 0 6px;letter-spacing:-.5px}.sub{color:var(--dim);font-size:13px;margin-bottom:26px}
+h2{font-size:19px;margin:36px 0 14px;padding-left:11px;border-left:3px solid var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.kpi b{display:block;font-size:26px}.kpi span{color:var(--dim);font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-size:12px;font-weight:600}
+code{background:#000;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:13px;color:#ffb37a}
+pre{background:#000;border:1px solid var(--line);border-radius:10px;padding:14px;overflow-x:auto;font-size:12.5px;line-height:1.6;color:#c9c9d2}
+.tag{display:inline-block;font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid}
+.ok{color:var(--ok);border-color:#245c43;background:#10241b}.bad{color:var(--bad);border-color:#5c2422;background:#241211}
+.warn{color:#ffcf5c;border-color:#5c4a1f;background:#241f10}
+ul{padding-left:20px}li{margin:6px 0}
+</style></head><body>
+<h1>砚听 0.18.60 · 内容源页收短</h1>
+<div class="sub">0.18.60-12270227 · vc245 · 3,741,867 B · 2026-12-27 02:31</div>
+
+<div class="grid">
+<div class="kpi"><b>≈33 行</b><span>折叠后省掉的版面</span></div>
+<div class="kpi"><b>10</b><span>默认显示的源（已开启）</span></div>
+<div class="kpi"><b>102</b><span>单测（未新增，数据层未动）</span></div>
+<div class="kpi"><b>298s</b><span>出包耗时</span></div>
+</div>
+
+<h2>四处改动</h2>
+<table>
+<tr><th>区域</th><th>以前</th><th>现在</th></tr>
+<tr><td>顶部说明</td><td>4 行常驻</td><td>2 行 + 点一下展开全文</td></tr>
+<tr><td>登录态/配置按钮</td><td>换行占两行</td><td>一行横向滚动</td></tr>
+<tr><td>分类主力源</td><td>5 行 + 全部候选常驻（音乐一行 29 个）</td><td>5 行摘要；点哪行展开哪行，选完自动收</td></tr>
+<tr><td>已接入列表</td><td>31 行全列</td><td>默认「只看已开启」+ 搜源名 + 切「全部 N 个」</td></tr>
+</table>
+
+<h2>交互细节</h2>
+<div class="card">
+<ul>
+<li>主力源折叠行：左边类别、中间当前源、右边「换 / 收起」；整行可点。</li>
+<li>「（指定的「酷狗音乐」没开）」仍在，折叠状态也看得见，不静默替换。</li>
+<li>「恢复默认（kugou）」只在展开时出现，并写清默认值是谁。</li>
+<li>搜索同时匹配显示名和 id；「只看已开启」与五个类别筛子叠加生效。</li>
+<li>列表空了会提示「关掉「只看已开启」或换个条件试试」，不是干巴巴一句「没有源」。</li>
+</ul>
+</div>
+
+<h2>没动的</h2>
+<div class="card"><p>源行本身的开关 / 试一下 / 登录逻辑一行没改；这一版只调版面与过滤，不碰数据层，所以单测沿用上一轮的 102 项结果（0 失败 / 1 跳过）。</p></div>
+</div></body></html>

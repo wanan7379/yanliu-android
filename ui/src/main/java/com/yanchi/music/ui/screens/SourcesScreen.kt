@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -468,13 +470,21 @@ fun SourcesScreen(
                 .padding(horizontal = 20.dp),
         ) {
         Spacer(Modifier.height(6.dp))
+        var introOpen by remember { mutableStateOf(false) }
         Text(
             "关掉的源不参与搜索、视频流、MV 和热歌；登录类源用内嵌浏览器登录，只取 Cookie，不做模拟登录。" +
-                "能不能用一律以这台手机的实测为准，服务端替它下结论没有意义。",
+                if (introOpen) "能不能用一律以这台手机的实测为准，服务端替它下结论没有意义。" else "",
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = if (introOpen) Int.MAX_VALUE else 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clickable { introOpen = !introOpen },
         )
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 四个入口一行横滚：以前它们会换行占两行，把下面的主力源再往下顶一屏
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(
                 "导出登录态",
                 fontSize = 12.sp,
@@ -582,6 +592,10 @@ fun SourcesScreen(
         // 筛选：20+ 行平铺时最常问的就是「哪些还要登录」和「哪些能放视频」
         var srcFilter by remember { mutableStateOf("全部") }
         val filters = listOf("全部", "仅未登录", "音频", "视频", "有声书", "电台")
+        // 31 个源平铺下来要滚好几屏，而日常真正会动的只有开着的那十来个。
+        // 默认「只看已开启」，关掉的源折叠在「全部」里，需要时再切过去。
+        var onlyEnabled by remember { mutableStateOf(true) }
+        var srcQuery by remember { mutableStateOf("") }
         androidx.compose.foundation.layout.FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -604,6 +618,30 @@ fun SourcesScreen(
                 )
             }
         }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = srcQuery,
+                onValueChange = { srcQuery = it },
+                placeholder = { Text("搜源名", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(12.dp),
+            )
+            val on = onlyEnabled
+            Text(
+                if (on) "只看已开启" else "全部 ${SourceRegistry.all().size} 个",
+                fontSize = 12.sp,
+                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { onlyEnabled = !onlyEnabled }
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+            )
+        }
         Spacer(Modifier.height(10.dp))
 
         // 需要登录但还没登的源：只有它才吃「仅未登录」这个筛子
@@ -620,6 +658,11 @@ fun SourcesScreen(
         // srcTick 一变（导入/移除源配置）就重新取一遍注册表，列表当场变
         val allSources = remember(srcTick) { SourceRegistry.all() }
         val shownSources = allSources.filter { src ->
+            val srcOn = toggles[src.id] ?: SourceToggle.isEnabled(src.id)
+            (if (onlyEnabled) srcOn else true) &&
+                (srcQuery.isBlank() ||
+                    src.displayName.contains(srcQuery.trim(), ignoreCase = true) ||
+                    src.id.contains(srcQuery.trim(), ignoreCase = true)) &&
             when (srcFilter) {
                 "仅未登录" -> needsLoginUnlogged(src.id)
                 "音频" -> com.yanchi.music.data.source.MediaKind.AUDIO in src.kinds
@@ -644,7 +687,7 @@ fun SourcesScreen(
         ) {
             if (shownSources.isEmpty()) {
                 Text(
-                    "这个筛子下没有源（换个条件看看）",
+                    "这里没有源（关掉「只看已开启」或换个条件试试）",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
@@ -1072,6 +1115,9 @@ private fun LoginGroup(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
+    // 折叠态：默认只占五行「类别 → 当前源」，点哪一行才展开哪一类的候选。
+    // 音乐一类就有二十九个候选，全展开时光候选就占八行，一进页面要先划过半屏设置。
+    var open by remember(tick) { mutableStateOf<SourceSlot?>(null) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -1079,13 +1125,16 @@ private fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
             .padding(horizontal = 14.dp, vertical = 13.dp),
     ) {
-        Text("分类主力源", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("分类主力源", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+            Spacer(Modifier.weight(1f))
+            Text("点一行换", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(2.dp))
         Text(
-            "每一类各挑一个站当头：搜索它排第一、热歌开头放它的榜、分类首屏也用它。没挑过的类按默认走。",
+            "搜索它排第一、热歌开头放它的榜、分类首屏也用它。",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            lineHeight = 16.sp,
         )
         SourceSlot.entries.forEach { slot ->
             val cands = remember(tick) { SourceRegistry.candidates(slot) }
@@ -1095,48 +1144,66 @@ private fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
             // 否则用户看到的是「音乐主力源 = B站」，会以为自己从没选过、设置没保存
             val want = remember(tick) { PrimarySource.of(slot) }
             val fellBack = cur != want
-            Spacer(Modifier.height(11.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            val expanded = open == slot
+            Spacer(Modifier.height(9.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { open = if (expanded) null else slot }
+                    .padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(slot.label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onBackground)
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
                 Text(
                     (SourceRegistry.byId(cur)?.displayName ?: cur) +
                         if (fellBack) "（指定的「${SourceRegistry.byId(want)?.displayName ?: want}」没开）" else "",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                Text(
+                    if (expanded) "收起" else "换",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (expanded) {
                 if (!PrimarySource.isDefault(slot)) {
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.height(5.dp))
                     Text(
-                        "恢复默认",
+                        "恢复默认（${SourceRegistry.byId(slot.fallback)?.displayName ?: slot.fallback}）",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(MaterialTheme.colorScheme.surface)
-                            .clickable { PrimarySource.reset(slot); onChanged() }
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .clickable { PrimarySource.reset(slot); onChanged(); open = null }
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
                     )
                 }
-            }
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                cands.forEach { src ->
-                    val on = src.id == cur
-                    Text(
-                        text = src.displayName,
-                        fontSize = 12.sp,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
-                            .clickable { PrimarySource.set(slot, src.id); onChanged() }
-                            .padding(horizontal = 11.dp, vertical = 5.dp),
-                    )
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    cands.forEach { src ->
+                        val on = src.id == cur
+                        Text(
+                            text = src.displayName,
+                            fontSize = 12.sp,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+                                .clickable { PrimarySource.set(slot, src.id); onChanged(); open = null }
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                        )
+                    }
                 }
             }
         }
