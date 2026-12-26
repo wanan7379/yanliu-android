@@ -176,6 +176,12 @@ internal class DeclStream(
                     }
                     if (parts.any { it == null }) null else parts.joinToString(s.join)
                 }
+                s.urlPaths.isNotEmpty() -> {
+                    val root = runCatching { AppJson.parseToJsonElement(body) }.getOrNull()
+                    s.urlPaths.firstNotNullOfOrNull { path ->
+                        root?.let { JsonPath.text(it, path) }?.takeIf { it.isNotBlank() }
+                    }
+                }
                 (tier.urlPath ?: s.urlPath) != null -> runCatching {
                     JsonPath.text(AppJson.parseToJsonElement(body), tier.urlPath ?: s.urlPath!!)
                 }.getOrNull()

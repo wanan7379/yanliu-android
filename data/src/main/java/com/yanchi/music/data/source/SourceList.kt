@@ -24,7 +24,11 @@ object SourceList {
         // 它由下面 registerAll 的第二段从配置装配，所以不在这里占位。
         // 咪咕（migu）已改走 assets/sources/migu.json（声明式），不再有手写实现。
         // 它的响应加密由配置里的 `decode: "migu"` 解，算法仍在 core/crypto/MiguCrypto。
-        { com.yanchi.music.data.source.ximalaya.XimalayaSource() },
+        // 喜马拉雅（ximalaya）已改走 assets/sources/ximalaya.json（声明式）：
+        // 搜索/专辑走 www 的 revision 接口，取流走 m 站 tracks/{id}.json（免费集免签名）。
+        // 手写那份的 xm-sign（AES-CBC + CRC32 + base62 + 查表 XOR）只为付费集的 180 秒试听服务，
+        // 迁成配置后付费集取不到流——这是有意的取舍，不是漏迁。
+        // `urlPaths` 这个配置能力（play_path_64 → play_path_32 → play_path 取第一个非空）就是为它加的。
         // 荔枝FM（lizhi）已改走 assets/sources/lizhi.json（声明式）。
         // 它的主播卡/主播详情靠配置里的 `albums.RADIO`（多类型那层），不再是手写特权。
         // QQMP3（mitu）已改走 assets/sources/mitu.json（声明式），不再有手写实现。

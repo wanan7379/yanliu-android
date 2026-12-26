@@ -208,6 +208,7 @@ object SourceConfigParser {
         raw = o.str("raw")?.toBooleanStrictOrNull() ?: false,
         cookie = o.str("cookie")?.toBooleanStrictOrNull() ?: true,
         urlPath = o.str("urlPath"),
+        urlPaths = o.strList("urlPaths").filter { it.isNotBlank() },
         match = o.strOrList("match"),
         join = o.str("join").orEmpty(),
         direct = o.str("direct"),

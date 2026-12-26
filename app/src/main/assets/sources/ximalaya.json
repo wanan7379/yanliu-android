@@ -1,0 +1,165 @@
+{
+  "schema": 1,
+  "id": "ximalaya",
+  "displayName": "喜马拉雅",
+  "group": "其他",
+  "note": "有声书/电台。搜索与专辑走 revision 接口；取流走 m 站 tracks/{id}.json——免费集直接给直链，不需要 xm-sign",
+  "probeUrl": "https://www.ximalaya.com",
+  "musicdlClient": "XimalayaMusicClient",
+  "login": true,
+  "kinds": [
+    "AUDIOBOOK"
+  ],
+  "qualities": [
+    "STANDARD"
+  ],
+  "search": {
+    "url": "https://www.ximalaya.com/revision/search",
+    "method": "GET",
+    "params": {
+      "core": "track",
+      "kw": "${keyword}",
+      "page": "${page1}",
+      "rows": "${size}",
+      "spellchecker": "true",
+      "condition": "relation",
+      "device": "web"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+      "Referer": "https://www.ximalaya.com/",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "raw": true,
+    "listPath": "data.result.response.docs",
+    "fields": {
+      "id": {
+        "path": "id"
+      },
+      "title": {
+        "path": "title"
+      },
+      "artist": {
+        "path": "nickname"
+      },
+      "album": {
+        "path": "album_title"
+      },
+      "cover": {
+        "path": "cover_path",
+        "prefix": "https:"
+      },
+      "duration": {
+        "path": "duration"
+      }
+    }
+  },
+  "albums": {
+    "AUDIOBOOK": {
+      "kind": "audiobook",
+      "card": {
+        "url": "https://www.ximalaya.com/revision/search",
+        "method": "GET",
+        "params": {
+          "core": "album",
+          "kw": "${keyword}",
+          "page": "1",
+          "rows": "${size}",
+          "device": "web",
+          "spellchecker": "true",
+          "condition": "relation"
+        },
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+          "Referer": "https://www.ximalaya.com/",
+          "Accept": "application/json, text/plain, */*"
+        },
+        "raw": true,
+        "listPath": "data.result.response.docs",
+        "fields": {
+          "id": {
+            "path": "id"
+          },
+          "title": {
+            "path": "title"
+          },
+          "cover": {
+            "path": "cover_path",
+            "prefix": "https:"
+          },
+          "artist": {
+            "path": "nickname"
+          },
+          "size": {
+            "path": "tracks"
+          }
+        }
+      },
+      "detail": {
+        "url": "https://www.ximalaya.com/revision/album",
+        "method": "GET",
+        "params": {
+          "albumId": "${albumId}"
+        },
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+          "Referer": "https://www.ximalaya.com/",
+          "Accept": "application/json, text/plain, */*"
+        },
+        "raw": true,
+        "listPath": "data.tracksInfo.tracks",
+        "fields": {
+          "id": {
+            "path": "trackId"
+          },
+          "title": {
+            "path": "title"
+          },
+          "artist": {
+            "path": "anchorName"
+          },
+          "album": {
+            "path": "albumTitle"
+          },
+          "cover": {
+            "path": "albumCoverPath",
+            "prefix": "https://imagev2.xmcdn.com/"
+          },
+          "duration": {
+            "path": "duration"
+          }
+        },
+        "meta": {
+          "name": "data.mainInfo.albumTitle",
+          "cover": "data.mainInfo.cover",
+          "artist": "data.anchorInfo.anchorName",
+          "description": "data.mainInfo.shortIntro",
+          "total": "data.tracksInfo.trackTotalCount"
+        }
+      }
+    }
+  },
+  "stream": {
+    "url": "https://m.ximalaya.com/tracks/${songIdBare}.json",
+    "method": "GET",
+    "cookie": false,
+    "headers": {
+      "User-Agent": "ting_6.7.9(GM1900,Android29)",
+      "Referer": "https://m.ximalaya.com/sound/${songIdBare}"
+    },
+    "raw": true,
+    "urlPaths": [
+      "play_path_64",
+      "play_path_32",
+      "play_path"
+    ],
+    "quality": "STANDARD",
+    "format": "m4a",
+    "formatFromUrl": true,
+    "probe": true,
+    "playHeaders": {
+      "User-Agent": "ting_6.7.9(GM1900,Android29)",
+      "Referer": "https://www.ximalaya.com/"
+    }
+  }
+}

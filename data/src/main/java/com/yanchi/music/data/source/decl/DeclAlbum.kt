@@ -155,7 +155,7 @@ internal class DeclAlbum(
         fun meta(key: String): String? = d.meta[key]?.let { p ->
             // `text:` 开头是写死的说明（如「接口只给首屏 10 集」），不当路径查
             if (p.startsWith("text:")) p.removePrefix("text:")
-            else root?.let { JsonPath.text(it, p) }
+            else root?.let { JsonPath.text(it, p) }?.let(::absUrl)
         }
         val list = songs.values.toList()
         return AlbumDetail(
@@ -171,6 +171,14 @@ internal class DeclAlbum(
             note = meta("note").orEmpty(),
         )
     }
+
+    /**
+     * 容器封面补协议：喜马拉雅的 `mainInfo.cover` 是 `//imagev2.xmcdn.com/…`（协议相对）。
+     *
+     * `meta` 只能写「路径 → 值」，没有 prefix/replace 那一套，而封面不带协议在界面上就是一张白图。
+     * 只对 `//` 开头这一种畸形补，其它原样返回，不会把已经完整的地址拼坏。
+     */
+    private fun absUrl(v: String): String = if (v.startsWith("//")) "https:$v" else v
 
     private fun rowsIn(body: String, s: SearchConfig): List<DeclText.Row> = DeclText.rowsIn(body, s, id)
 

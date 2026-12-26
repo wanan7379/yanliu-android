@@ -1165,4 +1165,43 @@ class DeclarativeSourceTest {
             assertTrue("同 id 撞在同一个源：$id", list.map { it.sourceId }.toSet().size > 1)
         }
     }
+
+    @Test
+    fun 喜马拉雅_搜索出有声书且封面带协议() = runBlocking {
+        val s = source("ximalaya.json")
+        val list = s.search("鬼吹灯", 0, 5)
+        println("[xm.search] ${list.size} 条")
+        list.forEach { println("   ${it.id} | ${it.title.take(26)} | ${it.artist} | ${it.durationMs}ms | ${it.coverUrl}") }
+        assertTrue("搜索空了", list.isNotEmpty())
+        val cover = list.first().coverUrl
+        assertTrue("封面协议没拼上：$cover", cover != null && cover.startsWith("https://"))
+        assertTrue("时长没解析：${list.first().durationMs}", list.first().durationMs > 60_000)
+    }
+
+    @Test
+    fun 喜马拉雅_听书专辑卡与展开() = runBlocking {
+        val s = source("ximalaya.json")
+        val cards = s.albumCards(com.yanchi.music.data.source.MediaKind.AUDIOBOOK, "鬼吹灯", 3)
+        println("[xm.cards] ${cards.size} 张")
+        cards.forEach { println("   ${it.id} | ${it.name.take(26)} | ${it.artist} | ${it.size} 集") }
+        assertTrue("专辑卡空了", cards.isNotEmpty())
+        val d = s.albumDetail(cards.first().id)
+        assertTrue("展开为空", d != null)
+        println("[xm.detail] ${d!!.name.take(30)} | ${d.songs.size} 集 / 总 ${d.totalCount} | ${d.artist} | ${d.coverUrl?.take(48)}")
+        println("   首集 ${d.songs.first().id} | ${d.songs.first().title.take(24)} | ${d.songs.first().durationMs}ms")
+        assertTrue("曲目为空", d.songs.isNotEmpty())
+        assertTrue("总数没取到", d.totalCount > 0)
+    }
+
+    @Test
+    fun 喜马拉雅_免费集能取到直链() = runBlocking {
+        val s = source("ximalaya.json")
+        val song = s.search("鬼吹灯", 0, 1).firstOrNull()
+        Assume.assumeTrue("搜索无结果，跳过取流", song != null)
+        val info = s.resolveStream(song!!, Quality.STANDARD)
+        println("[xm.stream] ${info?.url}")
+        println("   音质 ${info?.quality} 格式 ${info?.format}")
+        assertTrue("取流为空", info != null)
+        assertTrue("直链不像地址：${info!!.url}", info.url.startsWith("http"))
+    }
 }

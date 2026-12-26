@@ -34,6 +34,14 @@ data class StreamConfig(
     val cookie: Boolean = true,
     val urlPath: String?,
     /**
+     * 候选取值路径：按顺序试，取第一个非空。
+     *
+     * 喜马拉雅一份 JSON 里同时给 `play_path_64` / `play_path_32` / `play_path`，
+     * 付费集前两个是空串、只有 `play_path` 可能有值。单个 `urlPath` 表达不了这种退化，
+     * 而用 tiers 表达会让同一份响应被请求三次。给了它就以它为准，`urlPath` 不看。
+     */
+    val urlPaths: List<String> = emptyList(),
+    /**
      * 从响应体里抓直链，写一个就是单段；写数组就是多段按顺序拼。
      *
      * htqyy 必须多段：播放页把地址拆成 `fileHost` 和 `mp3` 两半
