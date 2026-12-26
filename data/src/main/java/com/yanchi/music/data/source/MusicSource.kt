@@ -54,11 +54,16 @@ interface MusicSource {
     /** 主业是不是音乐：只有它才该出现在「音乐主力源」候选中、才该往热歌池里交歌 */
     val isMusicSite: Boolean get() = primaryKind == MediaKind.AUDIO
 
-    /** 这个源在该分类下能给的「专辑 / 频道 / 主播」卡；默认没有，不支持的源返回空 */
-    suspend fun albumCards(kind: MediaKind, keyword: String, size: Int = 6): List<AlbumHit> = emptyList()
+    /**
+     * 这个源在该分类下能给的「专辑 / 频道 / 主播」卡；默认没有，不支持的源返回空。
+     *
+     * `page` 从 0 起。卡片以前没有分页参数，等于「这一类永远只有第一屏」——
+     * 中间层要按页补量时只能重复拿同一批，去重后补不出东西。默认 0 让老实现不用改签名以外的任何东西。
+     */
+    suspend fun albumCards(kind: MediaKind, keyword: String, size: Int = 6, page: Int = 0): List<AlbumHit> = emptyList()
 
-    /** 歌手卡：只有音频站有，默认没有 */
-    suspend fun artistCards(keyword: String, size: Int = 6): List<ArtistHit> = emptyList()
+    /** 歌手卡：只有音频站有，默认没有。`page` 从 0 起，理由同 [albumCards] */
+    suspend fun artistCards(keyword: String, size: Int = 6, page: Int = 0): List<ArtistHit> = emptyList()
 
     /**
      * 音乐人页：热门歌曲 + 简介 + 专辑（通常两次请求）。

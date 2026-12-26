@@ -129,9 +129,9 @@ class LrtsSource : HttpSource() {
      * （extra="book"），所以直接拿 search 的结果转成 AlbumHit；点进去走 [bookDetail]。
      * 未登录时 search 必然是 485 → 这里返回空，听书栏就只剩喜马拉雅/蜻蜓的卡。
      */
-    override suspend fun albumCards(kind: MediaKind, keyword: String, size: Int): List<AlbumHit> =
+    override suspend fun albumCards(kind: MediaKind, keyword: String, size: Int, page: Int): List<AlbumHit> =
         if (kind == MediaKind.AUDIOBOOK) {
-            search(keyword, 0, size).map { s ->
+            search(keyword, page, size).map { s ->
                 AlbumHit(
                     id = s.id,
                     name = s.title,

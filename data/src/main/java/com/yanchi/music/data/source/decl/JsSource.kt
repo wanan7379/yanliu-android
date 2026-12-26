@@ -153,11 +153,17 @@ class JsSource(
         return songs
     }
 
-    override suspend fun albumCards(kind: MediaKind, keyword: String, size: Int): List<com.yanchi.music.data.model.AlbumHit> {
+    override suspend fun albumCards(
+        kind: MediaKind,
+        keyword: String,
+        size: Int,
+        page: Int,
+    ): List<com.yanchi.music.data.model.AlbumHit> {
         val arg = buildJsonObject {
             put("kind", kind.name)
             put("keyword", keyword)
             put("size", size)
+            put("page", page)
         }
         val arr = arrayOf(call("albumCards", arg), "albumCards") ?: return emptyList()
         return arr.mapNotNull { el ->

@@ -34,9 +34,9 @@ internal class DeclAlbum(
      * 这一类内容的卡。配置里 `albums.RADIO.card` 就是一套缩小的 search：
      * `id` 当卡片 id、`title` 当名字、`cover`/`artist`/`size` 选填。
      */
-    suspend fun albumCards(kind: MediaKind, keyword: String, size: Int): List<AlbumHit> {
+    suspend fun albumCards(kind: MediaKind, keyword: String, size: Int, page: Int = 0): List<AlbumHit> {
         val spec = cfg.albums[kind.name] ?: return emptyList()
-        return cardsOf(spec, keyword, size)
+        return cardsOf(spec, keyword, size, page)
     }
 
     /**
@@ -45,7 +45,7 @@ internal class DeclAlbum(
      */
     suspend fun albumFeed(kind: MediaKind, page: Int, size: Int): List<AlbumHit> {
         val spec = cfg.albums[kind.name] ?: return emptyList()
-        val feed = cfg.feeds[kind.name] ?: return cardsOf(spec, "", size)
+        val feed = cfg.feeds[kind.name] ?: return cardsOf(spec, "", size, page)
         val words = feed.words
         if (words.isEmpty()) return emptyList()
         val per = feed.perPage.coerceIn(1, words.size)
@@ -57,9 +57,14 @@ internal class DeclAlbum(
         return out.values.toList()
     }
 
-    private suspend fun cardsOf(spec: AlbumSpec, keyword: String, size: Int): List<AlbumHit> {
+    private suspend fun cardsOf(
+        spec: AlbumSpec,
+        keyword: String,
+        size: Int,
+        page: Int = 0,
+    ): List<AlbumHit> {
         val s = spec.card
-        val ctx = vars.ctxFor(keyword, 0, size)
+        val ctx = vars.ctxFor(keyword, page, size)
         return runCatching {
             val body = net.fetchWithRetry(s, ctx)
             rowsIn(body, s).mapNotNull { row ->

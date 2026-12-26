@@ -113,59 +113,47 @@ class SearchController(
             )
         }
         scope.launch {
-            // 内容源里被关掉的源不参与搜索。听书模式只让音频站出手，
-            // 否则「鬼吹灯」这种词会把一堆同名歌搜出来，结果里全是歌不是书
-            val active = sourcesFor(read())
-            val outcomes = runCatching {
-                coroutineScope {
-                    active.map { src ->
-                        async(Dispatchers.IO) {
-                            runCatching {
-                                src.search(q, size = if (src.id == "netease") 20 else 12)
-                            }
-                        }
-                    }.awaitAll()
-                }
-            }.getOrNull().orEmpty()
-
-            // 异常不能被吞掉：区分「请求失败」与「确实没搜到」，也把原因写进日志。
-            // 0.13.87：源这边开始抛 SourceFail（登录/风控/接口变/没结果分得开），这里按 kind 归拢
-            val fails = mutableListOf<Pair<String, com.yanchi.music.core.source.SourceFail>>()
-            outcomes.forEachIndexed { i, r ->
-                val srcId = active[i].id
-                val err = r.exceptionOrNull()
-                val n = r.getOrNull()?.size ?: 0
-                if (err != null) {
-                    val fail = com.yanchi.music.core.source.Fails.of(err)
-                    fails += srcId to fail
-                    // 源自己抛的 SourceFail 是预期内的失败，堆栈只会把日志刷成一片；
-                    // 只有认不出的异常才把堆栈留着，方便查是真 bug 还是接口变了
-                    val tr = if (fail.isFromSource) null else err
-                    YLog.w("search", "$srcId 请求失败[${fail.kind.label}]: $q · ${fail.detail}", tr)
-                } else if (n == 0) {
-                    YLog.w("search", "$srcId 无结果: $q")
-                } else {
-                    YLog.i("search", "$srcId -> $n 条: $q")
-                }
+            // 内容源里被关掉的源不参与搜索。听书模式只让听书站出手，
+            // 否则「鬼吹灯」这种词会把一堆同名歌搜出来，结果里全是歌不是书。
+            //
+            // 合并、去重、主力优先、备用补量、分页状态全部交给 ContentHub：
+            // 这里只负责「要第 0 页、多少条」和把结果写进状态。
+            val mode = read().searchMode
+            val slot = when (mode) {
+                SearchMode.AUDIOBOOK -> com.yanchi.music.core.source.SourceSlot.AUDIOBOOK
+                SearchMode.RADIO -> com.yanchi.music.core.source.SourceSlot.RADIO
+                else -> com.yanchi.music.core.source.SourceSlot.MUSIC
             }
-            val merged = outcomes.mapNotNull { it.getOrNull() }.flatten()
-                // 同名同歌手只留前一个，保持网易云优先
-                .distinctBy { it.title.trim() + "|" + it.artist.trim() }
+            com.yanchi.music.data.discover.ContentHub.reset()
+            val paged = runCatching {
+                com.yanchi.music.data.discover.ContentHub.songs(
+                    slot = slot,
+                    keyword = q,
+                    page = 0,
+                    size = 20,
+                    sources = sourcesFor(read()),
+                )
+            }.getOrElse { e ->
+                YLog.w("search", "hub 搜「$q」整体失败: ${e.message}", e)
+                null
+            }
+            val merged = paged?.items.orEmpty()
 
             write {
                 it.copy(
                     results = merged,
                     loading = false,
+                    hasMore = paged?.hasMore ?: false,
                     notice = when {
                         merged.isNotEmpty() -> null
                         // 有源是真失败了就按失败原因说，别退回「没有搜到结果」——
                         // 以前只要还有一个源「成功但 0 条」，整句话就变成没搜到，原因全丢了
-                        fails.isNotEmpty() -> searchFailNotice(fails, active.size)
+                        !paged?.issues.isNullOrEmpty() -> hubFailNotice(paged!!.issues)
                         else -> Notice(NoticeKind.Info, "没有搜到结果")
                     },
                 )
             }
-            fillMissingDurations(merged)
+            if (merged.isNotEmpty()) fillMissingDurations(merged)
 
             // 综合页分区：音乐走网易云歌手/专辑；听书走喜马拉雅专辑；电台没有歌手/专辑分区
             if (read().searchMode == SearchMode.VIDEO) {
@@ -270,23 +258,27 @@ class SearchController(
                 }
             } else if (read().searchMode == SearchMode.RADIO) {
                 // 电台卡：CardHub 统一「按类取源 + 并发问 + 轮转混合」，这里不再自己 flatMap
-                val cards = com.yanchi.music.data.discover.CardHub.albums(MediaKind.RADIO, q, size = 12)
+                val cards = com.yanchi.music.data.discover.ContentHub
+                    .albums(MediaKind.RADIO, q, page = 0, size = 12).items
                 write { it.copy(artists = emptyList(), albums = cards) }
                 YLog.i("search", "电台卡: ${cards.size} 张（${cards.map { it.sourceId }.distinct().joinToString("/")}）: $q")
             } else if (read().searchMode == SearchMode.AUDIOBOOK) {
                 // 听书专辑：同样交给 CardHub，喜马拉雅 / 蜻蜓 / 懒人听书谁配了 albums 段谁就上
-                val cards = com.yanchi.music.data.discover.CardHub.albums(MediaKind.AUDIOBOOK, q, size = 12)
+                val cards = com.yanchi.music.data.discover.ContentHub
+                    .albums(MediaKind.AUDIOBOOK, q, page = 0, size = 12).items
                 write { it.copy(artists = emptyList(), albums = cards) }
                 YLog.i("search", "听书专辑: ${cards.size} 张（${cards.map { it.sourceId }.distinct().joinToString("/")}）: $q")
             } else {
                 // 综合分区：音频类源各自交歌手卡/专辑卡，视频类源交 MV，全部按开关过滤
                 coroutineScope {
                     // 歌手卡与专辑卡各问一次，走同一个 CardHub：同类源、同样轮转、同样去重
+                    // 分区卡也走中间层：同一套「主力优先 + 备用补量 + 去重 + 分页」，
+                    // 界面不再按源轮转、也不再自己 flatMap
                     val artistsJob = async(Dispatchers.IO) {
-                        com.yanchi.music.data.discover.CardHub.artists(q, size = 6)
+                        com.yanchi.music.data.discover.ContentHub.artists(q, page = 0, size = 6).items
                     }
                     val albumsJob = async(Dispatchers.IO) {
-                        com.yanchi.music.data.discover.CardHub.albums(MediaKind.AUDIO, q, size = 12)
+                        com.yanchi.music.data.discover.ContentHub.albums(MediaKind.AUDIO, q, page = 0, size = 12).items
                     }
                     val artists = artistsJob.await()
                     val albums = albumsJob.await()
@@ -301,7 +293,7 @@ class SearchController(
         }
     }
 
-    /** 搜索结果翻页：各源同一关键词的下一页，去重后追加到列表尾部 */
+    /** 搜索结果翻页：页码交给 ContentHub，它记着每个源翻到第几页，不会重拿第一页 */
     fun loadMore() {
         val st = read()
         if (st.loading || st.loadingMore || !st.hasMore) return
@@ -310,30 +302,29 @@ class SearchController(
         val next = st.page + 1
         write { it.copy(loadingMore = true) }
         scope.launch {
-            val active = sourcesFor(st)
-            val outcomes = runCatching {
-                coroutineScope {
-                    active.map { src ->
-                        async(Dispatchers.IO) {
-                            runCatching { src.search(q, page = next, size = 12) }
-                        }
-                    }.awaitAll()
-                }
-            }.getOrNull().orEmpty()
-
-            val got = outcomes.mapNotNull { it.getOrNull() }.flatten()
-            val seen = read().results.map { it.title.trim() + "|" + it.artist.trim() }.toSet()
-            val fresh = got
-                .distinctBy { it.title.trim() + "|" + it.artist.trim() }
-                .filter { (it.title.trim() + "|" + it.artist.trim()) !in seen }
-            val exhausted = got.isEmpty() || fresh.isEmpty()
-            YLog.i("search", "翻到第 ${next + 1} 页: 取回 ${got.size} 条, 新增 ${fresh.size} 条${if (exhausted) "（没有更多了）" else ""}")
+            val mode = st.searchMode
+            val slot = when (mode) {
+                SearchMode.AUDIOBOOK -> com.yanchi.music.core.source.SourceSlot.AUDIOBOOK
+                SearchMode.RADIO -> com.yanchi.music.core.source.SourceSlot.RADIO
+                else -> com.yanchi.music.core.source.SourceSlot.MUSIC
+            }
+            val paged = runCatching {
+                com.yanchi.music.data.discover.ContentHub.songs(
+                    slot = slot, keyword = q, page = next, size = 20, sources = sourcesFor(st),
+                )
+            }.getOrNull()
+            val fresh = paged?.items.orEmpty()
+            YLog.i(
+                "search",
+                "翻到第 ${next + 1} 页: +${fresh.size} 条（${paged?.answered?.joinToString("/").orEmpty()}）" +
+                    if (paged?.hasMore == false) "（没有更多了）" else "",
+            )
             write {
                 it.copy(
                     results = it.results + fresh,
                     loadingMore = false,
                     page = next,
-                    hasMore = !exhausted,
+                    hasMore = paged?.hasMore ?: false,
                 )
             }
             if (fresh.isNotEmpty()) fillMissingDurations(fresh)
@@ -429,5 +420,42 @@ class SearchController(
         val who = if (totalActive > 0 && fails.size >= totalActive) "全部 ${fails.size} 个源都没成"
         else "${fails.size} 个源没成（另有源通了但 0 条）"
         return Notice(kind, "$who：$body$hint", actionLabel, onAction)
+    }
+
+    /**
+     * 中间层给的失败清单 → 一句人话。
+     *
+     * 和 [searchFailNotice] 的区别不是写法，是来源：那边要 `SourceFail` 异常对象，
+     * 这边只要 `ContentHub` 收敛过的 `SourceIssue`（源 id + 名字 + 分类 + 原文），
+     * 界面这一侧再也不用 catch 各源的异常类型。
+     */
+    private fun hubFailNotice(issues: List<com.yanchi.music.data.discover.SourceIssue>): Notice {
+        if (issues.isEmpty()) return Notice(NoticeKind.Network, "所有源都请求失败了（网络或接口异常）")
+        val groups = issues.groupBy { it.label }.toList().sortedByDescending { it.second.size }
+        val body = groups.take(3).joinToString("；") { (label, list) ->
+            val top = list.take(3).joinToString("、") { it.displayName }
+            val more = if (list.size > 3) " 等 ${list.size} 个" else ""
+            "$label $top$more"
+        }
+        val first = groups.first().second.first()
+        val kind = when (first.label) {
+            com.yanchi.music.core.source.FailKind.Login.label -> NoticeKind.Login
+            com.yanchi.music.core.source.FailKind.Paid.label -> NoticeKind.Paid
+            com.yanchi.music.core.source.FailKind.Schema.label -> NoticeKind.Schema
+            com.yanchi.music.core.source.FailKind.Empty.label -> NoticeKind.Info
+            else -> NoticeKind.Network
+        }
+        val hint = when (kind) {
+            NoticeKind.Login -> "，去「内容源」页登录后重搜"
+            NoticeKind.Schema -> "，可能是接口改版了"
+            else -> ""
+        }
+        val label = if (kind == NoticeKind.Login) null else "重试"
+        return Notice(
+            kind,
+            "${issues.size} 个源没成：$body$hint",
+            label,
+            if (label == null) null else ({ search() }),
+        )
     }
 }

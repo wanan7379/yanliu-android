@@ -238,7 +238,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             YLog.i("album", "打开专辑 $albumId ($sourceId)")
             // 详情交给源自己：专辑 / 主播 / 频道 / 听书各家的形状不一样，但入口是同一个方法。
             // 以前这里是一串 `when (sourceId)`，每接一种内容就要回来改一次界面。
-            val detail = com.yanchi.music.data.source.SourceRegistry.byId(sourceId)?.albumDetail(albumId)
+            // 先问「卡片所属源」，问不到再由 hub 按顺序兜底；界面不再自己 byId + 直调
+            val detail = com.yanchi.music.data.discover.ContentHub.albumDetail(albumId, sourceId)
             update {
                 it.copy(
                     albumLoading = false,
@@ -263,6 +264,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
      * 之前是「打开就还是上次那批结果」，容易让人以为搜过了。
      */
     fun resetSearch() {
+        // 中间层的翻页游标跟着一起清：不清的话下次打开搜索页输同一个词，
+        // 第一页拿到的会是上次翻到一半的续页
+        com.yanchi.music.data.discover.ContentHub.reset()
         update {
             it.copy(
                 query = "", results = emptyList(), artists = emptyList(), albums = emptyList(),
@@ -536,28 +540,16 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 音乐人页：点搜索结果里的歌手卡进来。
      *
-     * 这里**不再点名网易云**：按音乐源优先级挨个问（主力源第一，其余按 priority），
-     * 谁先给得出完整数据就用谁。原因是两家的门槛天差地别——网易云那套要登录才过风控
-     * （未登录回 -462），而声明式源（酷狗等）免登录就能给；写死网易云等于关掉它这一页就废。
+     * 取数交给 `ContentHub`：它先问「这张卡来自哪个源」（[fromSourceId]），问不到再按主力顺序兜底。
+     * 界面这一层不再关心有几家能给、谁先谁后，也不再认识任何具体源类。
      */
-    fun openArtist(artistId: String) {
+    fun openArtist(artistId: String, fromSourceId: String? = null) {
         update { it.copy(artistLoading = true) }
         viewModelScope.launch {
-            val order = SourceRegistry.primaryFirst(SourceSlot.MUSIC, SourceRegistry.enabledMusicSites())
-            var detail: com.yanchi.music.data.model.ArtistDetail? = null
-            var from: String? = null
-            for (src in order) {
-                val got = runCatching { src.artistDetail(artistId) }.getOrElse {
-                    YLog.w("artist", "${src.displayName} 拉音乐人 $artistId 失败: ${it.message}")
-                    null
-                }
-                if (got != null) { detail = got; from = src.displayName; break }
-            }
+            val detail = com.yanchi.music.data.discover.ContentHub.artistDetail(artistId, fromSourceId)
             update { it.copy(artistDetail = detail, artistLoading = false) }
-            if (detail != null) {
-                YLog.i("artist", "音乐人 ${detail.name}($artistId) 来自 $from")
-            } else {
-                YLog.w("artist", "音乐人 $artistId 没拿到数据：${order.size} 个音乐源都没给（网易云未登录会 -462，其余源可能不支持歌手 id）")
+            if (detail == null) {
+                YLog.w("artist", "音乐人 $artistId 没拿到数据：来源=$fromSourceId，兜底也都没给")
             }
         }
     }

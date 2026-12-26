@@ -15,6 +15,14 @@ data class ArtistHit(
     val alias: String = "",
     val songCount: Long = 0,
     val albumCount: Long = 0,
+    /**
+     * 这个歌手 id 属于哪个源。
+     *
+     * 必须有：各站的歌手 id 都是裸数字或短串，**跨站会撞**——酷狗 3520 是周杰伦，
+     * 网易云 3520 是不是同一个人没有任何保证。少了这个字段，「点歌手卡」就只能靠猜
+     * 哪个源认得这个 id，猜错会打开一个同名/完全不同的人。
+     */
+    val sourceId: String = "",
 )
 
 data class AlbumHit(

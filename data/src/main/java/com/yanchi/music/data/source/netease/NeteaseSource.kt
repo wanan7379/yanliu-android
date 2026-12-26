@@ -45,11 +45,19 @@ class NeteaseSource : HttpSource() {
         probeUrl = "https://music.163.com",
         login = true,
     )
-    override suspend fun albumCards(kind: MediaKind, keyword: String, size: Int): List<com.yanchi.music.data.model.AlbumHit> =
-        if (kind == MediaKind.AUDIO) searchAlbums(keyword, size) else emptyList()
+    override suspend fun albumCards(
+        kind: MediaKind,
+        keyword: String,
+        size: Int,
+        page: Int,
+    ): List<com.yanchi.music.data.model.AlbumHit> =
+        if (kind == MediaKind.AUDIO) searchAlbums(keyword, size, page) else emptyList()
 
-    override suspend fun artistCards(keyword: String, size: Int): List<com.yanchi.music.data.model.ArtistHit> =
-        searchArtists(keyword, size)
+    override suspend fun artistCards(
+        keyword: String,
+        size: Int,
+        page: Int,
+    ): List<com.yanchi.music.data.model.ArtistHit> = searchArtists(keyword, size, page)
 
 
     override fun supportedQualities(): List<Quality> = Quality.fallbackChain
@@ -167,9 +175,9 @@ class NeteaseSource : HttpSource() {
 
 
     /** 综合页「歌手」分区：同一个 cloudsearch，type=100 */
-    suspend fun searchArtists(keyword: String, limit: Int = 6): List<ArtistHit> =
+    suspend fun searchArtists(keyword: String, limit: Int = 6, page: Int = 0): List<ArtistHit> =
         io {
-            val root = postSearch(keyword, "100", limit) ?: return@io emptyList()
+            val root = postSearch(keyword, "100", limit, page * limit) ?: return@io emptyList()
             val artists = root["result"]?.jsonObject?.get("artists")?.jsonArray ?: return@io emptyList()
             artists.mapNotNull { el ->
                 val o = el.jsonObject
@@ -183,14 +191,15 @@ class NeteaseSource : HttpSource() {
                     }.orEmpty(),
                     songCount = o["musicSize"]?.jsonPrimitive?.longOrNull ?: 0L,
                     albumCount = o["albumSize"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    sourceId = this@NeteaseSource.id,
                 )
             }
         }
 
     /** 综合页「专辑」分区：同一个 cloudsearch，type=10 */
-    suspend fun searchAlbums(keyword: String, limit: Int = 6): List<AlbumHit> =
+    suspend fun searchAlbums(keyword: String, limit: Int = 6, page: Int = 0): List<AlbumHit> =
         io {
-            val root = postSearch(keyword, "10", limit) ?: return@io emptyList()
+            val root = postSearch(keyword, "10", limit, page * limit) ?: return@io emptyList()
             val albums = root["result"]?.jsonObject?.get("albums")?.jsonArray ?: return@io emptyList()
             albums.mapNotNull { el ->
                 val o = el.jsonObject
@@ -207,12 +216,12 @@ class NeteaseSource : HttpSource() {
         }
 
     /** 搜索类请求的公共壳：失败只记日志、返回 null，不把异常抛给上层分区 */
-    private fun postSearch(keyword: String, type: String, limit: Int): JsonObject? {
+    private fun postSearch(keyword: String, type: String, limit: Int, offset: Int = 0): JsonObject? {
         val form = FormBody.Builder()
             .add("s", keyword)
             .add("type", type)
             .add("limit", limit.toString())
-            .add("offset", "0")
+            .add("offset", offset.toString())
             .build()
         return runCatching {
             Http.newCall(SEARCH_URL, mapOf("Referer" to "https://music.163.com/"), body = form).execute().use { resp ->

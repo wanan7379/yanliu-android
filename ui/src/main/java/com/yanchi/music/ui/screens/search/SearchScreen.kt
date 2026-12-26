@@ -91,7 +91,7 @@ fun SearchScreen(
      */
     onSelectMode: (com.yanchi.music.ui.SearchMode) -> Unit = {},
     /** 点歌手卡：进独立的音乐人页（对齐汽水那套头图+简介+歌曲+专辑），不再只是把名字丢回搜索框 */
-    onOpenArtist: (String) -> Unit = {},
+    onOpenArtist: (String, String) -> Unit = { _, _ -> },
     /** 点专辑：直接进专辑页，不再把专辑名丢回搜索框 */
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
     /** 切到「视频」：同样是 B 站那条线，但关键词不补 "MV" */
@@ -256,7 +256,7 @@ fun SearchScreen(
 
             // 音乐人 / 专辑：优先用网易云的真实艺人/专辑结果；拿不到才退回按歌曲字段聚合
             tab == "音乐人" -> if (state.artists.isNotEmpty()) {
-                ArtistList(state.artists) { hit -> onOpenArtist(hit.id) }
+                ArtistList(state.artists) { hit -> onOpenArtist(hit.id, hit.sourceId) }
             } else GroupList(
                 label = tab,
                 results = state.results,
@@ -306,7 +306,7 @@ fun SearchScreen(
                     ) {
                         if (tab == "综合" && state.artists.isNotEmpty()) {
                             item(key = "__artists") {
-                                ArtistStrip(state.artists) { hit -> onOpenArtist(hit.id) }
+                                ArtistStrip(state.artists) { hit -> onOpenArtist(hit.id, hit.sourceId) }
                             }
                         }
                         if (tab == "综合" && state.mvItems.isNotEmpty()) {

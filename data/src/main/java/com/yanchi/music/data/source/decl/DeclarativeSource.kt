@@ -113,8 +113,8 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     private val album: DeclAlbum by lazy { DeclAlbum(cfg, id, v, net) }
 
-    override suspend fun albumCards(kind: MediaKind, keyword: String, size: Int): List<AlbumHit> =
-        io { album.albumCards(kind, keyword, size) }
+    override suspend fun albumCards(kind: MediaKind, keyword: String, size: Int, page: Int): List<AlbumHit> =
+        io { album.albumCards(kind, keyword, size, page) }
 
     override suspend fun albumFeed(kind: MediaKind, page: Int, size: Int): List<AlbumHit> =
         io { album.albumFeed(kind, page, size) }

@@ -169,7 +169,7 @@ fun AppScaffold(
     onPlayLiveRadio: (String, String, String?) -> Unit = { _, _, _ -> },
     onMarkQueueKind: (String) -> Unit = {},
     onCloseAlbum: () -> Unit = {},
-    onOpenArtist: (String) -> Unit = {},
+    onOpenArtist: (String, String) -> Unit = { _, _ -> },
     onCloseArtist: () -> Unit = {},
     darkTheme: Boolean = true,
     onToggleTheme: (Boolean) -> Unit = {},
