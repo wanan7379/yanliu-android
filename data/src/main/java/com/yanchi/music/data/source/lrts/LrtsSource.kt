@@ -13,6 +13,7 @@ import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MusicSource
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -79,6 +80,18 @@ class LrtsSource : HttpSource() {
             // 上层只会当成「这个源什么都没搜到」
             if (root["apiStatus"]?.jsonPrimitive?.intOrNull == 485) {
                 YLog.w("lrts", "搜索要登录态（apiStatus=485），先登录懒人听书再搜")
+                return@io emptyList()
+            }
+            // apiStatus=0 但 data=null：登录态是有效的（不是 485），接口就是没给结果。
+            // 实测 2026-12-26 带真实 Cookie 裸打：{"apiStatus":0,"data":null,"msg":"","status":0} 恰好 47 B，
+            // page=0 / 加 size / 去掉 type 四种组合全一样 —— 缺的不是分页参数。别把这句写成「0 条」，
+            // 那会让人以为是关键词没结果。
+            if (root["data"] == null || root["data"] is JsonNull) {
+                YLog.w(
+                    "lrts",
+                    "搜索 $keyword 回了空 data（apiStatus=${root["apiStatus"]?.jsonPrimitive?.contentOrNull}）" +
+                        "：登录态有效但接口没给结果，不是「关键词搜不到」",
+                )
                 return@io emptyList()
             }
             val data = root["data"]?.jsonObject ?: return@io emptyList()

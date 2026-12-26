@@ -133,6 +133,11 @@ LOG="$LOG_DIR/$(date +%m%d-%H%M)-${TASK//[:\/]/_}.log"
 # 改成在 gradle daemon 进程内编译：吃的就是那份 2816 MB 的堆，
 # 而 R8 跑的时候 Kotlin 已经编完了，两边不抢（0.18.46 实测）。
 ARGS=("$TASK" --console=plain "-Pkotlin.compiler.execution.strategy=in-process")
+# 4) minifyReleaseWithR8 连续卡死四次（daemon 起来就不动、utime 不涨、load 18 但 CPU 0%）
+#    的真因不是 R8 慢，是 daemon 堆 2816 MB 把 4 GB 机器的余量挤没了：R8 阶段
+#    Memory manager 和 C2 抢不动，进程掉进 D 状态空转。堆压到 2200 MB 之后
+#    同一条命令 6m47s 一次通过（0.18.52），RSS 峰值 2.7 GB，available 还剩 540 MB。
+ARGS+=("-Dorg.gradle.jvmargs=-Xmx2200m -XX:MaxMetaspaceSize=640m")
 if [ "$WITH_LINT" -eq 0 ]; then
   # 只有 release 变体有 lintVital；debug 包不受影响。
   # 三个任务都得排掉：只排 Analyze 的话，lintVitalReportRelease 会自己再分析一遍，
