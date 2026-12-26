@@ -4,6 +4,7 @@ import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.source.PrimarySource
 import com.yanchi.music.core.source.SourceSlot
 import com.yanchi.music.core.source.SourceToggle
+import com.yanchi.music.data.model.ArtistDetail
 import com.yanchi.music.data.model.AlbumDetail
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.ArtistHit
@@ -58,6 +59,17 @@ interface MusicSource {
 
     /** 歌手卡：只有音频站有，默认没有 */
     suspend fun artistCards(keyword: String, size: Int = 6): List<ArtistHit> = emptyList()
+
+    /**
+     * 音乐人页：热门歌曲 + 简介 + 专辑（通常两次请求）。
+     *
+     * 以前这一页是 `MusicViewModel` 直接抓 `NeteaseSource.artistDetail` —— 界面认识具体源，
+     * 于是「音乐人页只有网易云能开，网易云关掉就空白」，而酷狗这类免登录就能给的源反而没机会。
+     * 现在能力落在接口上：谁能给谁实现，UI 按优先级问一圈。
+     *
+     * 默认 null = 这个源没有这一页，调用方继续问下一个。
+     */
+    suspend fun artistDetail(artistId: String): ArtistDetail? = null
 
     /**
      * 专辑 / 主播 / 频道 / 听书专辑的详情（展开成曲目列表）。

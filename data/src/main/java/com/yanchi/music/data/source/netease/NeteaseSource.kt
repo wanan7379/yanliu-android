@@ -235,7 +235,7 @@ class NeteaseSource : HttpSource() {
      * 注意不要用 /api/album/{id}，那个直接 -462 风控。
      */
     /** 音乐人页：热门歌曲 + 简介 + 专辑。接口带登录 Cookie 才过风控，未登录会回 -462 */
-    suspend fun artistDetail(artistId: String): ArtistDetail? = io {
+    override suspend fun artistDetail(artistId: String): ArtistDetail? = io {
         // 局部名原来叫 fetch，和基类新增的 suspend fetch() 撞名——非 suspend 上下文里调基类那个
         // 会编译不过，改名 load：这里本来就是「GET 一个 path 当 JsonObject」
         fun load(path: String): JsonObject? {

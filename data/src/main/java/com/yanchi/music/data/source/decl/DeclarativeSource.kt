@@ -79,6 +79,12 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     private val query: DeclQuery by lazy { DeclQuery(cfg, id, v, net) }
 
+    private val artist: DeclArtist by lazy { DeclArtist(cfg, id, v, net) }
+
+    /** 配置里写了 `artist` 段才有这一页；没写就返回 null，让 UI 去问下一个源 */
+    override suspend fun artistDetail(artistId: String): com.yanchi.music.data.model.ArtistDetail? =
+        io { artist.artistDetail(artistId) }
+
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
         io { query.search(keyword, page, size) }
 

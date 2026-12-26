@@ -90,6 +90,7 @@ object SourceConfigParser {
                     },
                 )
             }?.toMap().orEmpty(),
+            artist = o.obj("artist")?.let { parseArtist(it) },
             decode = o.str("decode")?.trim()?.takeIf { it.isNotEmpty() },
             cookieVars = o.obj("cookieVars")?.entries?.mapNotNull { (k, v) ->
                 val rule = when (v) {
@@ -292,6 +293,23 @@ object SourceConfigParser {
             )
         },
     )
+
+    /**
+     * `artist` 段：主体 + 热门歌曲（+ 专辑墙）。
+     *
+     * 三段都按 `json` 解析：音乐人接口给的都是 JSON，没见过后两种形态。
+     * `info` / `albums` 不产 Song，所以放开「必须有 id/title」那两条硬要求。
+     */
+    private fun parseArtist(o: JsonObject): ArtistSpec {
+        val info = o.obj("info") ?: error("artist 缺 info 段")
+        val songs = o.obj("songs") ?: error("artist 缺 songs 段")
+        return ArtistSpec(
+            info = parseSearch(info, "json", needSongFields = false),
+            infoPath = info.str("path")?.takeIf { it.isNotBlank() },
+            songs = parseSearch(songs, "json"),
+            albums = o.obj("albums")?.let { parseSearch(it, "json", needSongFields = false) },
+        )
+    }
 
     /** `lyric` 段：两步。字段名写死，不搞「任意步数」——两步够用，三步开始就没人看得懂配置了 */
     private fun parseLyric(o: JsonObject): LyricConfig {

@@ -533,19 +533,32 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         return SourceRegistry.enabled(MediaKind.VIDEO).firstOrNull { it is BilibiliSource } as? BilibiliSource
     }
 
-    /** 音乐人页：点搜索结果里的歌手卡进来。数据走网易云 artist 接口，未登录会回 -462 */
+    /**
+     * 音乐人页：点搜索结果里的歌手卡进来。
+     *
+     * 这里**不再点名网易云**：按音乐源优先级挨个问（主力源第一，其余按 priority），
+     * 谁先给得出完整数据就用谁。原因是两家的门槛天差地别——网易云那套要登录才过风控
+     * （未登录回 -462），而声明式源（酷狗等）免登录就能给；写死网易云等于关掉它这一页就废。
+     */
     fun openArtist(artistId: String) {
         update { it.copy(artistLoading = true) }
         viewModelScope.launch {
-            val netease = enabledOf<NeteaseSource>(MediaKind.AUDIO)
-            val detail = if (netease != null) {
-                runCatching { netease.artistDetail(artistId) }.getOrElse {
-                    YLog.w("artist", "音乐人 $artistId 拉取失败: ${it.message}")
+            val order = SourceRegistry.primaryFirst(SourceSlot.MUSIC, SourceRegistry.enabledMusicSites())
+            var detail: com.yanchi.music.data.model.ArtistDetail? = null
+            var from: String? = null
+            for (src in order) {
+                val got = runCatching { src.artistDetail(artistId) }.getOrElse {
+                    YLog.w("artist", "${src.displayName} 拉音乐人 $artistId 失败: ${it.message}")
                     null
                 }
-            } else null
+                if (got != null) { detail = got; from = src.displayName; break }
+            }
             update { it.copy(artistDetail = detail, artistLoading = false) }
-            if (detail == null) YLog.w("artist", "音乐人 $artistId 没拿到数据（未登录网易云时接口会 -462）")
+            if (detail != null) {
+                YLog.i("artist", "音乐人 ${detail.name}($artistId) 来自 $from")
+            } else {
+                YLog.w("artist", "音乐人 $artistId 没拿到数据：${order.size} 个音乐源都没给（网易云未登录会 -462，其余源可能不支持歌手 id）")
+            }
         }
     }
 

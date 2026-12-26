@@ -50,6 +50,8 @@ data class SourceConfig(
     val boot: BootSpec? = null,
     /** 按内容类别（`AUDIO`/`RADIO`/`AUDIOBOOK`/`VIDEO`）声明「卡 + 详情」怎么取 */
     val albums: Map<String, AlbumSpec> = emptyMap(),
+    /** 音乐人页（热门歌曲 + 简介 + 专辑）。不写 = 这个源没有这一页 */
+    val artist: ArtistSpec? = null,
     /** 按内容类别声明「换一批」用的热词表 */
     val feeds: Map<String, FeedSpec> = emptyMap(),
     /**
@@ -236,4 +238,36 @@ data class ChartSpec(
     val name: String,
     /** 取数描述：`url`/`params`/`listPath`/`fields`/`extraFields` 等，和 `search` 段同构 */
     val search: SearchConfig,
+)
+
+/**
+ * 音乐人页的配置（`artist` 段）：两到三次请求，各自还是 `search` 那套写法。
+ *
+ * 为什么不是「一个 url 加一堆字段」：音乐人页的响应天然是两份——主体（名字/简介/计数）
+ * 里带一份热门歌曲，专辑挂在另一个接口上。硬塞进一个请求就得写死某个站的 JSON 结构，
+ * 换个站全废。三段分开写，各用 `listPath` / `fields`，等于把这一页变成三张表。
+ *
+ * ```json
+ * "artist": {
+ *   "info": { "url": "…/singer/info", "params": {"singerid": "${id}"},
+ *             "path": "data",
+ *             "fields": { "name": "singername", "cover": …, "brief": "profile",
+ *                         "songCount": "songcount", "albumCount": "albumcount" } },
+ *   "songs":  { "url": "…/singer/song", "params": {"singerid": "${id}"},
+ *               "listPath": "data.info", "fields": {"id": …, "title": …} },
+ *   "albums": { "url": "…/singer/album", "listPath": "data.info",
+ *               "fields": {"id": "albumid", "name": "albumname"} }
+ * }
+ * ```
+ *
+ * 变量：`${id}` 是这个音乐人的裸 id（`enabledMusicSites` 里那个源自己的 id 形态）。
+ */
+data class ArtistSpec(
+    /** 主体：名字/简介/计数。`path` 指向主体对象，字段相对它取值 */
+    val info: SearchConfig,
+    val infoPath: String? = null,
+    /** 热门歌曲：和 `search` 完全同形，产 `Song`（所以能直接进播放队列） */
+    val songs: SearchConfig,
+    /** 专辑墙：可选。不复用 `albums` 段——那一层是按内容类别分的，音乐人页没有类别 */
+    val albums: SearchConfig? = null,
 )

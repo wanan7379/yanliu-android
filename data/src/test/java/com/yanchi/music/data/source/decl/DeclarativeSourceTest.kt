@@ -1230,4 +1230,28 @@ class DeclarativeSourceTest {
         assertTrue("热歌池空了", songs.isNotEmpty())
         assertEquals("kugou", songs.first().sourceId)
     }
+
+    /**
+     * 音乐人页走配置：酷狗这套接口免登录就能给（网易云那套不带 Cookie 直接 -462）。
+     *
+     * 这条用例锁三件事：`artist.info` 的 `${id}` 能被填进去、`filename` 里抠歌名/歌手的两条正则对得上、
+     * 出来的 `Song` 带 `extra.hash/hq/sq`（不带就没法走酷狗取流）。
+     */
+    @Test
+    fun 音乐人页_酷狗声明式配置能给出主体与热门歌曲() {
+        val cfg = configOf("kugou.json")
+        assertTrue("kugou.json 应该有 artist 段", cfg.artist != null)
+        val d = runBlocking { source("kugou.json").artistDetail("3520") }
+        println("[artist] ${d?.name} | 歌曲 ${d?.songs?.size} | 专辑 ${d?.albums?.size} | 简介 ${d?.brief?.length} 字")
+        d?.let { a ->
+            println("   封面=${a.coverUrl}")
+            a.songs.take(3).forEach { println("   ${it.id} | ${it.title} | ${it.artist} | ${it.album} | ${it.durationMs}ms") }
+            a.albums.take(2).forEach { println("   专辑 ${it.id} | ${it.name} | ${it.coverUrl}") }
+        }
+        assertTrue("主体名字不该为空", !d?.name.isNullOrBlank())
+        assertTrue("热门歌曲不该为空", (d?.songs?.size ?: 0) > 0)
+        assertTrue("歌曲 id 要带源前缀", d?.songs?.first()?.id?.startsWith("kugou:") == true)
+        assertTrue("歌曲要带取流用的 hash", d?.songs?.first()?.extra?.contains("hash") == true)
+        assertTrue("专辑墙不该为空", (d?.albums?.size ?: 0) > 0)
+    }
 }

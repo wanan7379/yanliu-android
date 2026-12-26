@@ -1,0 +1,94 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>砚听 0.18.64 测试报告</title>
+<style>
+:root{--bg:#0e0e10;--card:#17171a;--line:#242428;--txt:#ececf0;--dim:#9a9aa3;--acc:#FF6A1A;--ok:#3ecf8e;--bad:#ff5f56}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:40px 20px 80px}
+h1{font-size:30px;margin:0 0 6px;letter-spacing:-.5px}.sub{color:var(--dim);font-size:13px;margin-bottom:26px}
+h2{font-size:19px;margin:36px 0 14px;padding-left:11px;border-left:3px solid var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.kpi b{display:block;font-size:26px}.kpi span{color:var(--dim);font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-size:12px;font-weight:600}
+code{background:#000;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:13px;color:#ffb37a}
+pre{background:#000;border:1px solid var(--line);border-radius:10px;padding:14px;overflow-x:auto;font-size:12.5px;line-height:1.6;color:#c9c9d2}
+.tag{display:inline-block;font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid}
+.ok{color:var(--ok);border-color:#245c43;background:#10241b}.bad{color:var(--bad);border-color:#5c2422;background:#241211}
+.warn{color:#ffcf5c;border-color:#5c4a1f;background:#241f10}
+ul{padding-left:20px}li{margin:6px 0}
+</style></head><body>
+<h1>砚听 0.18.64 · 音乐人页进配置</h1>
+<div class="sub">0.18.64-12270406 · vc249 · 3,742,083 B · 2026-12-27 04:10</div>
+
+<div class="grid">
+<div class="kpi"><b>1 → 2</b><span>能开音乐人页的源（原来只有网易云）</span></div>
+<div class="kpi"><b>0 行</b><span>UI 里剩下的源具体类引用</span></div>
+<div class="kpi"><b>110</b><span>单测 / 0 失败 / 1 跳过</span></div>
+<div class="kpi"><b>真接口</b><span>周杰伦 / 20 首 / 12 张专辑</span></div>
+</div>
+
+<h2>先看这一页原来是怎么废的</h2>
+<div class="card">
+<pre>MusicViewModel.openArtist
+  → enabledOf&lt;NeteaseSource&gt;().artistDetail(id)</pre>
+<p>界面点名具体源类。后果两条：<strong>网易云关掉，音乐人页就白</strong>；<strong>酷狗明明免登录就能给，也没机会</strong>。而网易云那条路本身还要过风控——不带 Cookie 直接 -462。</p>
+</div>
+
+<h2>改法：能力上接口，配置能表达</h2>
+<div class="card">
+<p><strong>① 接口加方法</strong></p>
+<pre>suspend fun artistDetail(artistId: String): ArtistDetail? = null</pre>
+<p>默认 null = 这个源没有这一页，调用方继续问下一个。网易云改成 <code>override</code>，行为不变。</p>
+
+<p><strong>② 配置新增 <code>artist</code> 段</strong>——三段各自还是 <code>search</code> 那套写法：</p>
+<pre>"artist": {
+  "info":   { "url": "…/singer/info",  "path": "data",  "fields": { "name": "singername", … } },
+  "songs":  { "url": "…/singer/song",   "listPath": "data.info", "fields": {...}, "extraFields": {...} },
+  "albums": { "url": "…/singer/album",  "listPath": "data.info", "fields": {...} }
+}</pre>
+<p>不塞进一个请求：音乐人页天然是两份响应（主体带热门歌曲、专辑挂另一个接口），写死某个站的 JSON 结构等于换个站全废。</p>
+
+<p><strong>③ UI 改成问一圈</strong></p>
+<pre>SourceRegistry.primaryFirst(MUSIC, enabledMusicSites())
+  → 挨个 src.artistDetail(id)，谁先给得出就用谁</pre>
+<p>日志会写「音乐人 X 来自 酷狗音乐」，拿不到时说明问过几个源。</p>
+</div>
+
+<h2>真实数据（JVM 单测，走宿主机网络）</h2>
+<div class="card">
+<pre>[artist] 周杰伦 | 歌曲 20 | 专辑 12 | 简介 1455 字
+封面=http://singerimg.kugou.com/uploadpic/softhead/240/20260324/20260324203006202058.jpg
+kugou:5FA340B158C2E385E64338177384CFD7 | 圣诞星 (feat. 杨瑞代) | 周杰伦 | 圣诞星 (feat. 杨瑞代) | 182000ms
+kugou:1F7E7659B9FFF4FB6F71562A61BBC25F | 发如雪 | 周杰伦 | 十一月的萧邦 | 299000ms
+kugou:B3A52A7A958BF0AED0EBFBA2E9A818B7 | 晴天 | 周杰伦 | 叶惠美 | 269000ms
+专辑 179652761 | 太阳之子 | http://imge.kugou.com/stdmusic/240/20260319/…jpg</pre>
+<p>歌名/歌手是从 <code>filename</code>（<code>周杰伦 - 圣诞星 (feat. 杨瑞代)</code>）用两条正则拆的；<code>extra</code> 带 <code>hash/hq/sq</code>，所以这些歌点下去能直接走酷狗取流，不是只能看。</p>
+</div>
+
+<h2>新增/改动</h2>
+<table>
+<tr><th>文件</th><th>改动</th></tr>
+<tr><td>MusicSource.kt</td><td>加 <code>artistDetail()</code> 默认 null</td></tr>
+<tr><td>SourceConfig.kt</td><td>加 <code>ArtistSpec</code>（info / infoPath / songs / albums）</td></tr>
+<tr><td>SourceConfigParser.kt</td><td>解析 <code>artist</code> 段，两段放开「必须有 id/title」</td></tr>
+<tr><td>DeclArtist.kt（新）</td><td>执行器：主体标量 + 热门歌曲走 <code>mapSong</code> + 专辑墙</td></tr>
+<tr><td>DeclarativeSource.kt</td><td>有 <code>artist</code> 段才实现 <code>artistDetail</code></td></tr>
+<tr><td>NeteaseSource.kt</td><td>方法改 <code>override</code>，逻辑不动</td></tr>
+<tr><td>MusicViewModel.kt</td><td><code>openArtist</code> 不再点名网易云，按优先级问一圈并记来源</td></tr>
+<tr><td>kugou.json</td><td>新增 <code>artist</code> 段（真实接口，实测通过）</td></tr>
+</table>
+
+<h2>顺手记下的两条</h2>
+<div class="card" style="border-color:#5c4a1f;background:#241f10">
+<p style="margin:0 0 8px"><strong>酷狗 <code>singer/songs</code> 是 Access Deny</strong>，<code>singer/song</code> 才是能用的那个；<code>singer/hot_songs</code>、<code>singer/audios</code> 同样被拒。<code>mobilecdn.kugou.com</code> 整域从这台机器连不上，换 <code>mobileservice.kugou.com</code> 才通。</p>
+<p style="margin:0"><strong>网易云 <code>artistDetail</code> 仍未迁</strong>：它的两个接口本身是明文 GET，配置能表达；让它继续留手写的原因是整套 eapi 取流没通，拆一半反而更难对账。这一步只保证「关掉网易云，音乐人页不废」。</p>
+</div>
+
+<h2>真机验</h2>
+<div class="card" style="margin-bottom:0">
+<p style="margin:0">① 音乐主力设酷狗 → 搜「周杰伦」→ 点歌手卡，页面上应有简介 + 20 首 + 12 张专辑，封面正常；② 日志里能看到「音乐人 周杰伦(3520) 来自 酷狗音乐」；③ 在内容源里把酷狗关掉、网易云也关掉，再点歌手卡 → 应给出「没拿到数据」而不是空白页卡住。</p>
+</div>
+</div></body></html>
