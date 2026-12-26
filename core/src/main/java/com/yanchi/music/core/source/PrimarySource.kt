@@ -41,25 +41,43 @@ object PrimarySource {
     private const val PREFS = "yanting_primary"
     @Volatile private var prefs: SharedPreferences? = null
 
+    /**
+     * 内存镜像：key = [SourceSlot.key]。
+     *
+     * 读写都先走它、再落盘，有两个原因：
+     * 1. 设置页点一下要**立刻**生效，不能等 `apply()` 的异步回写；
+     * 2. 取源发生在 IO 线程和 Compose 组合里，重复读 `SharedPreferences` 可能拿到「刚写还没落盘」的旧值。
+     */
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     fun init(context: Context) {
         if (prefs == null) synchronized(this) {
-            if (prefs == null) prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs == null) {
+                val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                // 先把落盘的值灌进镜像，之后的读全走镜像
+                p.all.forEach { (k, v) -> (v as? String)?.takeIf { it.isNotBlank() }?.let { cache[k] = it } }
+                prefs = p
+            }
         }
     }
 
     /** 这个槽位当前指定的源 id（可能是用户选的，也可能是默认值；不代表该源一定可用） */
-    fun of(slot: SourceSlot): String =
-        prefs?.getString(slot.key, null)?.takeIf { it.isNotBlank() } ?: slot.fallback
+    fun of(slot: SourceSlot): String = cache[slot.key] ?: slot.fallback
 
-    fun isDefault(slot: SourceSlot): Boolean =
-        prefs?.getString(slot.key, null).isNullOrBlank()
+    fun isDefault(slot: SourceSlot): Boolean = !cache.containsKey(slot.key)
 
     fun set(slot: SourceSlot, sourceId: String) {
+        if (sourceId.isBlank()) return
+        cache[slot.key] = sourceId
         prefs?.edit()?.putString(slot.key, sourceId)?.apply()
     }
 
-    /** 恢复默认：删掉这一项，回退到 fallback */
+    /** 恢复默认：清掉这一项，回退到 fallback */
     fun reset(slot: SourceSlot) {
+        cache.remove(slot.key)
         prefs?.edit()?.remove(slot.key)?.apply()
     }
+
+    /** 单测用：清空内存镜像（不动已落盘的值） */
+    fun clearCacheForTest() = cache.clear()
 }

@@ -6,6 +6,7 @@ import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.data.source.MusicSource
+import com.yanchi.music.core.source.SourceSlot
 import com.yanchi.music.data.source.SourceRegistry
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -48,12 +49,33 @@ object CardHub {
      * @param perSource 每个源最多出几张（默认 6：一屏三列两行）
      * @param sources   参与聚合的源；默认按 `kind` 与开关取。单测可显式传，避免污染注册表
      */
+    /**
+     * 默认参与聚合的源：按类取、并且**把这一类的主力源排第一**。
+     *
+     * 综合页的专辑/主播/歌手卡以前只按注册顺序轮转，用户把喜马拉雅设成听书主力，
+     * 卡片第一张仍然是别的站——「主力源」在卡片这一块等于没生效。
+     */
+    fun defaultSources(kind: com.yanchi.music.data.source.MediaKind): List<MusicSource> {
+        val slot = when (kind) {
+            com.yanchi.music.data.source.MediaKind.AUDIO -> SourceSlot.MUSIC
+            com.yanchi.music.data.source.MediaKind.AUDIOBOOK -> SourceSlot.AUDIOBOOK
+            com.yanchi.music.data.source.MediaKind.RADIO -> SourceSlot.RADIO
+            com.yanchi.music.data.source.MediaKind.VIDEO -> SourceSlot.VIDEO
+        }
+        val pool = if (kind == com.yanchi.music.data.source.MediaKind.AUDIO) {
+            SourceRegistry.enabledSongSources()
+        } else {
+            SourceRegistry.enabled(kind)
+        }
+        return SourceRegistry.primaryFirst(slot, pool)
+    }
+
     suspend fun albums(
         kind: MediaKind,
         keyword: String,
         size: Int = 12,
         perSource: Int = 6,
-        sources: List<MusicSource> = SourceRegistry.enabled(kind),
+        sources: List<MusicSource> = defaultSources(kind),
     ): List<AlbumHit> = io {
         if (sources.isEmpty()) return@io emptyList<AlbumHit>()
         val slices = coroutineScope {
@@ -86,7 +108,7 @@ object CardHub {
         keyword: String,
         size: Int = 6,
         perSource: Int = 6,
-        sources: List<MusicSource> = SourceRegistry.enabled(MediaKind.AUDIO),
+        sources: List<MusicSource> = defaultSources(MediaKind.AUDIO),
     ): List<ArtistHit> = io {
         if (sources.isEmpty()) return@io emptyList<ArtistHit>()
         val slices = coroutineScope {
@@ -113,7 +135,7 @@ object CardHub {
         page: Int = 0,
         size: Int = 12,
         perSource: Int = 12,
-        sources: List<MusicSource> = SourceRegistry.enabled(kind),
+        sources: List<MusicSource> = defaultSources(kind),
     ): List<AlbumHit> = io {
         if (sources.isEmpty()) return@io emptyList<AlbumHit>()
         val slices = coroutineScope {

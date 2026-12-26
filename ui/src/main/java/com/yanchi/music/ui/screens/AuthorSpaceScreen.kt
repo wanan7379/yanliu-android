@@ -71,7 +71,14 @@ fun AuthorSpaceScreen(
     onOpenMv: (MvItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val src = remember { BilibiliSource() }
+    // 以前这里 `BilibiliSource()` 直接 new：绕过注册表、绕过「内容源」开关，也绕过「视频主力源」。
+    // 用户把 B 站关掉、或把视频主力换成别的站，点进 UP 主页照样在请求 B 站——开关等于没关。
+    val src = remember {
+        (com.yanchi.music.data.source.SourceRegistry.primary(com.yanchi.music.core.source.SourceSlot.VIDEO)
+            as? BilibiliSource)
+            ?: (com.yanchi.music.data.source.SourceRegistry.enabled(com.yanchi.music.data.source.MediaKind.VIDEO)
+                .firstOrNull { it is BilibiliSource } as? BilibiliSource)
+    }
     val dy = douyinSecUid?.takeIf { it.isNotBlank() }
     val key = dy ?: mid.toString()
     var user by remember(key) { mutableStateOf<SpaceUser?>(null) }
@@ -109,6 +116,12 @@ fun AuthorSpaceScreen(
                 // 资料读到了、投稿是空：多说明一句到底是有 0 条作品，还是签名没截到
                 error = "抖音主页读到了，但投稿一条都没返回（可能确实 0 作品，也可能那条签名没截到，详见运行日志）"
             }
+            return@LaunchedEffect
+        }
+        if (src == null) {
+            loading = false
+            error = "B 站在「内容源」里被关掉了，UP 主页取不到数据"
+            YLog.w("space", "mid=$mid 视频源不可用（B 站被关或没注册）")
             return@LaunchedEffect
         }
         val u = runCatching { src.spaceUser(mid) }.getOrNull()
@@ -150,7 +163,8 @@ fun AuthorSpaceScreen(
         if (!nearBottom) return@LaunchedEffect
         loadingMore = true
         val next = page + 1
-        val more = runCatching { src.spaceVideos(mid, next, 20) }.getOrNull().orEmpty()
+        val more = if (src == null) emptyList()
+        else runCatching { src.spaceVideos(mid, next, 20) }.getOrNull().orEmpty()
         if (more.isNotEmpty()) {
             videos = videos + more
             page = next
