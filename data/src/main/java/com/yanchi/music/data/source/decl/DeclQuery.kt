@@ -132,6 +132,8 @@ internal class DeclQuery(
             val resp = net.callRaw(
                 s.url, s.method, params, s.headers, s.raw, ctx, s.sign, bodyMap, s.contentType,
                 via = s.via,
+                // 搜索段自己能决定「别挂登录态」——QQ 搜索带 cookie 直接 500（见 SearchConfig.cookie）
+                withCookie = s.cookie,
             )
             // 「搜不到」被站点写成 404 时按空结果处理，别让列表页弹出红色的接口故障
             if (!resp.ok) {

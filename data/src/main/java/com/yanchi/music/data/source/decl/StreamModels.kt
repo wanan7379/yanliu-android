@@ -30,6 +30,8 @@ data class StreamConfig(
     val params: Map<String, String>,
     val headers: Map<String, String>,
     val raw: Boolean,
+    /** 这条取流请求要不要挂登录态 Cookie，语义见 [SearchConfig.cookie]。默认要 */
+    val cookie: Boolean = true,
     val urlPath: String?,
     /**
      * 从响应体里抓直链，写一个就是单段；写数组就是多段按顺序拼。

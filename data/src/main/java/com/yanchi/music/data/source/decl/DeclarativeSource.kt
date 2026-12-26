@@ -147,8 +147,10 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         contentType: String? = null,
         bodyJson: String? = null,
         client: okhttp3.OkHttpClient? = null,
+        withCookie: Boolean = true,
     ): String = net.call(
-        urlTpl, method, params, headers, raw, ctx, probe, sign, body, contentType, bodyJson, client,
+        urlTpl, method, params, headers, raw, ctx, probe, sign, body, contentType, bodyJson,
+        client, withCookie,
     )
 
     private suspend fun callRaw(
@@ -166,9 +168,10 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         via: ViaSpec? = null,
         identityCookie: String? = null,
         identityUa: String? = null,
+        withCookie: Boolean = true,
     ): Resp = net.callRaw(
         urlTpl, method, params, headers, raw, ctx, sign, body, contentType, bodyJson,
-        client, via, identityCookie, identityUa,
+        client, via, identityCookie, identityUa, withCookie,
     )
 
     // ---------------- 变量与引导（实现全在 DeclVars） ----------------

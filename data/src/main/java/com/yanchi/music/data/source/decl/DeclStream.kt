@@ -134,6 +134,7 @@ internal class DeclStream(
                     net.callRaw(
                         tpl, s.method, tierParams, s.headers + ("Range" to "bytes=0-1"),
                         s.raw, combined, s.sign, s.body, s.contentType,
+                        withCookie = s.cookie,
                     )
                 }.getOrElse { e ->
                     YLog.w(log, "$id 取流跳转失败，降一档：${e.message}")
@@ -158,7 +159,7 @@ internal class DeclStream(
             val body = runCatching {
                 net.call(
                     tpl, s.method, tierParams, s.headers, s.raw, combined, probe = s.probe, sign = s.sign,
-                    body = s.body, contentType = s.contentType,
+                    body = s.body, contentType = s.contentType, withCookie = s.cookie,
                 )
             }
                 .getOrElse { e ->

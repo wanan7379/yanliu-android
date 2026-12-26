@@ -82,11 +82,15 @@ internal class DeclNet(
             return call(
                 s.url, s.method, s.params, s.headers, s.raw, ctx,
                 sign = s.sign, body = s.body, contentType = s.contentType,
+                withCookie = s.cookie,
             )
         }
         var lastCode = 0
         repeat(s.retryTimes.coerceIn(1, 5)) { i ->
-            val resp = callRaw(s.url, s.method, s.params, s.headers, s.raw, ctx, s.sign, s.body, s.contentType)
+            val resp = callRaw(
+                s.url, s.method, s.params, s.headers, s.raw, ctx, s.sign, s.body, s.contentType,
+                withCookie = s.cookie,
+            )
             if (resp.ok) {
                 if (resp.body.isBlank()) throw Fails.schema("$id 返回了空 body")
                 return resp.body
@@ -115,8 +119,13 @@ internal class DeclNet(
         contentType: String? = null,
         bodyJson: String? = null,
         client: okhttp3.OkHttpClient? = null,
+        /** 挂不挂登录态 Cookie；源里某一段「带了反而更糟」时关掉（见 [SearchConfig.cookie]） */
+        withCookie: Boolean = true,
     ): String {
-        val resp = callRaw(urlTpl, method, params, headers, raw, ctx, sign, body, contentType, bodyJson, client)
+        val resp = callRaw(
+            urlTpl, method, params, headers, raw, ctx, sign, body, contentType, bodyJson, client,
+            withCookie = withCookie,
+        )
         if (!resp.ok) throw Fails.http(id, resp.code, resp.body)
         if (resp.body.isBlank()) throw Fails.schema("$id 返回了空 body")
         if (probe && resp.code !in 200..299) throw Fails.http(id, resp.code, resp.body)
@@ -142,6 +151,8 @@ internal class DeclNet(
         identityCookie: String? = null,
         /** 借来的浏览器 UA；只为让请求看起来和页面一致 */
         identityUa: String? = null,
+        /** 挂不挂登录态 Cookie；false = 这条请求按匿名发 */
+        withCookie: Boolean = true,
     ): HttpSource.Resp {
         if (via != null) {
             // 先试原生直连：带这份身份（CookieManager + CookieStore 合并）走 OkHttp，
@@ -229,8 +240,11 @@ internal class DeclNet(
         identityUa?.let {
             if (it.isNotBlank() && hs.keys.none { k -> k.equals("User-Agent", ignoreCase = true) }) hs["User-Agent"] = it
         }
-        // 引导取到的 Cookie 拼到每个请求上；配置自己写了 Cookie 就以配置为准（那是登录态，不能被覆盖）
-        cookie()?.let { if (hs.keys.none { k -> k.equals("Cookie", ignoreCase = true) }) hs["Cookie"] = it }
+        // 引导取到的 Cookie 拼到每个请求上；配置自己写了 Cookie 就以配置为准（那是登录态，不能被覆盖）。
+        // withCookie=false 时整段不挂 —— 有些接口带登录态反而 500（QQ 搜索，实测见 SearchConfig.cookie）
+        if (withCookie) {
+            cookie()?.let { if (hs.keys.none { k -> k.equals("Cookie", ignoreCase = true) }) hs["Cookie"] = it }
+        }
         // 引导到的登录态也可以放请求头（有些站只认头，不认 Cookie）；配置自己写了同名头就不覆盖
         extraHeaders().forEach { (name, value) ->
             if (hs.keys.none { k -> k.equals(name, ignoreCase = true) }) hs[name] = value

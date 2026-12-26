@@ -21,6 +21,18 @@ data class SearchConfig(
     val params: Map<String, String>,
     val headers: Map<String, String>,
     val raw: Boolean,
+    /**
+     * 这条搜索请求要不要挂登录态 Cookie。默认要。
+     *
+     * 关掉的理由只有一个：**带了反而更糟**。QQ 音乐老搜索接口
+     * `client_search_cp` 实测——带 `c.y.qq.com` 的登录 Cookie 回 500 空 body，
+     * 同一个 URL 不带 Cookie 回 200 和 19KB JSON。它的 cookie 得配 `g_tk`/`skey`
+     * 那套签名参数才认，只挂一枚裸 Cookie 是被拒的。
+     *
+     * 所以「登录了反而搜不到」不是登录没生效，是登录态挂错了请求：
+     * 取流要登录（要高品质），搜索不能带。开关按段开，不按源开。
+     */
+    val cookie: Boolean = true,
     /** 结果条数上限，模板，通常写 `"${size}"` */
     val limit: String?,
     val fields: Map<String, FieldRule>,

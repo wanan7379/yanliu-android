@@ -7,9 +7,15 @@
   "probeUrl": "https://y.qq.com",
   "musicdlClient": "QQMusicClient",
   "login": true,
-  "kinds": ["AUDIO"],
-  "qualities": ["LOSSLESS", "EXHIGH", "HIGH", "STANDARD"],
-
+  "kinds": [
+    "AUDIO"
+  ],
+  "qualities": [
+    "LOSSLESS",
+    "EXHIGH",
+    "HIGH",
+    "STANDARD"
+  ],
   "cookieVars": {
     "uin": {
       "domain": "y.qq.com",
@@ -18,7 +24,6 @@
       "default": "0"
     }
   },
-
   "search": {
     "url": "https://c.y.qq.com/soso/fcgi-bin/client_search_cp",
     "method": "GET",
@@ -34,24 +39,41 @@
       "Referer": "https://y.qq.com/"
     },
     "raw": true,
-    "retryOn": [500, 502, 503],
+    "retryOn": [
+      500,
+      502,
+      503
+    ],
     "retryTimes": 3,
     "retryDelayMs": 1500,
     "listPath": "data.song.list",
     "fields": {
-      "id": { "path": "songmid", "prefix": "qq:" },
-      "title": { "path": "songname", "stripTags": true },
-      "artist": { "path": "singer[*].name", "join": " / ", "default": "未知歌手" },
+      "id": {
+        "path": "songmid",
+        "prefix": "qq:"
+      },
+      "title": {
+        "path": "songname",
+        "stripTags": true
+      },
+      "artist": {
+        "path": "singer[*].name",
+        "join": " / ",
+        "default": "未知歌手"
+      },
       "album": "albumname",
       "cover": {
         "path": "albummid",
         "prefix": "https://y.gtimg.cn/music/photo_new/T002R300x300M000",
         "suffix": ".jpg"
       },
-      "duration": { "path": "interval", "unit": "sec" }
-    }
+      "duration": {
+        "path": "interval",
+        "unit": "sec"
+      }
+    },
+    "cookie": false
   },
-
   "stream": {
     "url": "https://u.y.qq.com/cgi-bin/musicu.fcg",
     "method": "GET",
@@ -72,7 +94,6 @@
       "Referer": "https://y.qq.com/"
     }
   },
-
   "lyric": {
     "download": {
       "url": "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg",
