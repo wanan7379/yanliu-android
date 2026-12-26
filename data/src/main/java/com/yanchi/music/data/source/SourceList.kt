@@ -96,6 +96,17 @@ object SourceList {
 
         // 本地源只解析本地曲目，不参与在线搜索，也不出现在「内容源」里
         SourceRegistry.register(com.yanchi.music.data.source.local.LocalSource())
+
+        // 脚本源（engine = js）：能力写在 assets/sources/js/<id>.js 里，在站点自己的页面里执行。
+        // 装载失败只跳过那一个源，不影响上面的手写与声明式源。
+        if (ctx != null) {
+            val jsSources = runCatching {
+                com.yanchi.music.data.source.decl.SourcePack.loadJs(ctx)
+            }.onFailure {
+                com.yanchi.music.core.log.YLog.w("sourcepack", "脚本源装载失败：${it.message}")
+            }.getOrDefault(emptyList())
+            jsSources.forEach { SourceRegistry.register(it) }
+        }
     }
 }
 

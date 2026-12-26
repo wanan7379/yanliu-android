@@ -1,0 +1,151 @@
+package com.yanchi.music.core.bridge
+
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.yanchi.music.core.log.YLog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+
+/**
+ * 在目标站点自己的页面里跑一段 JS，拿它 return 的结果。
+ *
+ * 为什么不是「随便找个地方跑 JS」：JS 里的 `fetch` 受同源策略约束。抖音、喜马拉雅那些接口
+ * 要么校验 `Referer`/`Origin`，要么要页面 JS 现算的签名头（`a_bogus`、`xm-sign`、`wbi`）。
+ * 只有在**该站自己的 origin** 里发请求，这些东西天然成立——这也是 0.18.50 定下的「借页面身份」。
+ *
+ * 回传为什么走 console：`evaluateJavascript` 的返回值在几十 KB 上会回 null（HiddenWeb 里
+ * 踩过一次），所以和那边用同一套分片协议（`JSB|总片数` + `JS|序号|总片数|内容`）。
+ *
+ * 安全边界：脚本是**可执行代码**，谁写谁负责。厂内脚本随包走；外置那份只能由用户自己导入，
+ * 导入入口就等于「安装一个源插件」，不做任何联网拉取。
+ */
+object JsRunner {
+
+    private const val LOG = "js"
+
+    /** 分片大小：console 单条消息太长会被截，4KB 是实测稳的 */
+    private const val SEND_JS = """
+        window.__vgSend=function(v){var s=(v===null||v===undefined)?'null':String(v);
+        var CH=4000,n=Math.max(1,Math.ceil(s.length/CH));
+        console.log('JSB|'+n);
+        for(var i=0;i<n;i++){console.log('JS|'+i+'|'+n+'|'+s.slice(i*CH,(i+1)*CH));}};
+        window.__vgDone=function(r){try{__vgSend(JSON.stringify(r===undefined?null:r))}catch(e){__vgSend(JSON.stringify({__error:'结果无法序列化: '+e}))}};
+        window.__vgFail=function(e){var m=(e&&e.message)?e.message:String(e);__vgSend(JSON.stringify({__error:m}))};
+    """.trimIndent()
+
+    /**
+     * 执行 [call] 并等结果。
+     *
+     * @param pageUrl 在该页面的 origin 里跑；一般给站点的首页或某个轻页面
+     * @param script 脚本全文（定义 `VG` 之类对象），每次调用都会重新注入
+     * @param call 要执行的表达式，如 `VG.search({keyword:'晴天',page:0,size:20})`；可返回 Promise
+     * @param cookieHost 需要灌哪一份登录态，null 表示不灌
+     * @return 脚本 JSON 化后的结论文本；失败/超时返回 null
+     */
+    suspend fun run(
+        pageUrl: String,
+        script: String,
+        call: String,
+        cookieHost: String? = null,
+        mobileUa: Boolean = true,
+        timeoutMs: Long = 30_000,
+    ): String? = withContext(Dispatchers.Main) {
+        val box = HiddenShell.host()
+        val ctx = box.context.applicationContext
+        withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine<String?> { cont ->
+                val web = HiddenShell.makeWeb(
+                    ctx,
+                    if (mobileUa) HiddenShell.UA_ANDROID else HiddenShell.UA_DESKTOP,
+                )
+                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+                var done = false
+                var want = 0
+                val parts = LinkedHashMap<Int, String>()
+                val t0 = System.currentTimeMillis()
+
+                fun finish(v: String?, why: String) {
+                    if (done) return
+                    done = true
+                    YLog.i(LOG, "js 结束（$why）：${v?.length ?: 0} 字节，${System.currentTimeMillis() - t0}ms")
+                    if (v != null && v.trimStart().startsWith("{\"__error\"")) {
+                        YLog.w(LOG, "脚本报错：${v.take(300)}")
+                    }
+                    if (cont.isActive) cont.resume(v)
+                    HiddenShell.cleanup(web)
+                }
+
+                web.webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(m: ConsoleMessage): Boolean {
+                        val s = m.message() ?: return true
+                        if (s.startsWith("JSB|")) {
+                            want = s.removePrefix("JSB|").trim().toIntOrNull() ?: 0
+                            return true
+                        }
+                        if (!s.startsWith("JS|")) return true
+                        val seg = s.split('|', limit = 4)
+                        if (seg.size == 4) {
+                            val k = seg[1].toIntOrNull() ?: return true
+                            parts[k] = seg[3]
+                            if (want > 0 && parts.size >= want) {
+                                finish((1..want).mapNotNull { parts[it] }.joinToString(""), "拿到结果")
+                            }
+                        }
+                        return true
+                    }
+                }
+
+                web.webViewClient = object : WebViewClient() {
+                    override fun onRenderProcessGone(
+                        view: WebView,
+                        detail: android.webkit.RenderProcessGoneDetail,
+                    ): Boolean {
+                        finish(null, "renderer 崩了 didCrash=${detail.didCrash()}")
+                        return true
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): WebResourceResponse? = null
+
+                    override fun onPageFinished(view: WebView, url: String) {
+                        if (done) return
+                        val js = buildString {
+                            append(SEND_JS).append('\n')
+                            append(script).append('\n')
+                            append("(function(){try{Promise.resolve(")
+                            append(call)
+                            append(").then(function(r){__vgDone(r)}).catch(function(e){__vgFail(e)})")
+                            append("}catch(e){__vgFail(e)}})();")
+                        }
+                        view.evaluateJavascript(js) { r ->
+                            if (r == null || r == "null") YLog.w(LOG, "注入返回 $r（脚本语法错或页面已跳走）")
+                        }
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView,
+                        request: WebResourceRequest,
+                        error: android.webkit.WebResourceError,
+                    ) {
+                        YLog.w(LOG, "页面错误 ${error.errorCode} ${error.description} ${request.url}")
+                    }
+                }
+
+                cont.invokeOnCancellation { HiddenShell.cleanup(web) }
+                cookieHost?.let { HiddenShell.injectCookies(it) }
+                HiddenShell.attach(box, web)
+                YLog.i(LOG, "打开 $pageUrl 后执行 $call")
+                web.loadUrl(pageUrl)
+            }
+        }
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "id": "ximalaya_js",
+  "name": "喜马拉雅·脚本",
+  "page": "https://www.ximalaya.com/",
+  "script": "ximalaya_js.js",
+  "cookieHost": "www.ximalaya.com",
+  "group": "聚合",
+  "note": "脚本源引擎验证：搜索走 JS，在站点 origin 里发请求",
+  "login": false,
+  "kinds": ["audio"],
+  "timeoutMs": 30000,
+  "mobileUa": false
+}

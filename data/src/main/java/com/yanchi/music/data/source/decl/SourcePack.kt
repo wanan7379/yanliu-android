@@ -2,6 +2,10 @@ package com.yanchi.music.data.source.decl
 
 import android.content.Context
 import com.yanchi.music.core.log.YLog
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import com.yanchi.music.data.source.MediaKind
 import java.io.File
 
 /**
@@ -56,6 +60,68 @@ object SourcePack {
             YLog.i(LOG, "声明式配置 ${merged.size} 个：${merged.keys.joinToString(",")}")
         }
         return merged.values.toList()
+    }
+
+
+    // ---------------- 脚本源（engine = js）----------------
+
+    /**
+     * 脚本源的目录：`assets/sources/js/`。
+     *
+     * 一个源两个文件：`<id>.json` 写元信息（在哪个页面里跑、灌哪份登录态、公告、超时），
+     * `<id>.js` 写 `VG` 对象。分开放是为了让配置文件能像别的源一样被导出、导入、对比，
+     * 而脚本本体不跟 JSON 混在一起（否则一个坏字符就把整份配置弄成非法 JSON）。
+     *
+     * 读不到脚本一律跳过这个源并留痕：脚本源没有「退回手写实现」这条路，
+     * 因为它是把一个源整条迁过来的，缺脚本就是缺源。
+     */
+    fun loadJs(ctx: Context): List<JsSource> {
+        val names = runCatching {
+            ctx.assets.list("$DIR/js")?.filter { it.endsWith(".json", ignoreCase = true) }.orEmpty()
+        }.getOrDefault(emptyList())
+        if (names.isEmpty()) return emptyList()
+        val out = mutableListOf<JsSource>()
+        for (name in names) {
+            runCatching {
+                val meta = ctx.assets.open("$DIR/js/$name").use { input ->
+                    com.yanchi.music.core.json.AppJson.parseToJsonElement(
+                        input.bufferedReader().readText(),
+                    ).jsonObject
+                }
+                fun str(k: String) = meta[k]?.jsonPrimitive?.contentOrNull
+                val id = str("id") ?: error("缺 id")
+                val page = str("page") ?: error("缺 page")
+                val scriptFile = str("script") ?: "$id.js"
+                val script = ctx.assets.open("$DIR/js/$scriptFile").use { it.bufferedReader().readText() }
+                if (!script.contains("VG")) error("$scriptFile 里没有 VG 对象")
+                val kinds = (meta["kinds"] as? kotlinx.serialization.json.JsonArray)
+                    ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                    ?.mapNotNull { runCatching { MediaKind.valueOf(it.uppercase()) }.getOrNull() }
+                    ?.toSet()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: setOf(MediaKind.AUDIO)
+                val src = JsSource(
+                    id = id,
+                    displayName = str("name") ?: id,
+                    pageUrl = page,
+                    script = script,
+                    cookieHost = str("cookieHost"),
+                    group = str("group") ?: com.yanchi.music.data.source.SourceSpec.GROUP_AGGREGATE,
+                    note = str("note") ?: "脚本源",
+                    login = str("login")?.toBooleanStrictOrNull() ?: false,
+                    kinds = kinds,
+                    timeoutMs = str("timeoutMs")?.toLongOrNull() ?: 30_000,
+                    mobileUa = str("mobileUa")?.toBooleanStrictOrNull() ?: true,
+                )
+                out += src
+                src
+            }.onSuccess {
+                YLog.i(LOG, "脚本源 ${it.id}（${it.displayName}）已装载")
+            }.onFailure {
+                YLog.w(LOG, "脚本源 $name 装载失败，跳过：${it.message}")
+            }
+        }
+        return out
     }
 
     /** 启动时把外置目录建出来，adb push 的时候不用自己 mkdir */
