@@ -272,9 +272,7 @@ private fun VideoPagerList(
 
     var pageW by remember { mutableIntStateOf(1) }
     // 视频流自己的设置面板（0.16.3）
-    var feedSettings by remember { mutableStateOf(false) }
     // B0：总线调试面板。启动参数 `--es yanting_panel bus` 时自动打开一次
-    var busOpen by remember { mutableStateOf(com.yanchi.music.ui.screens.mv.BusPanelAutoOpen.take()) }
     // 实例所有权在 VideoEngine：feed 和全屏页共用这一个，不再各建一个（0.16.2）
     val player = remember(context) { VideoEngine.instance(context) }
 
@@ -1050,151 +1048,19 @@ private fun VideoPagerList(
             modifier = Modifier.fillMaxSize().padding(top = 90.dp, bottom = 160.dp),
         )
 
-        // 播放器设置入口：视频流这一栏也能调设置，不用非得进全屏页（0.16.3）
-        Box(
-            Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = bottomPad + 118.dp)
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(Color(0x66000000))
-                .clickable { feedSettings = true },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                androidx.compose.material.icons.Icons.Rounded.Settings,
-                contentDescription = "播放设置",
-                tint = Color.White,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-
-        if (feedSettings) {
-            com.yanchi.music.ui.screens.mv.VideoSettingsPanel(
-                danmakuOn = social.danmakuOn,
-                danmakuOpacity = social.danmakuOpacity,
-                danmakuArea = social.danmakuArea,
-                danmakuSize = social.danmakuSize,
-                danmakuSpeed = social.danmakuSpeed,
-                onToggleDanmaku = { socialActions.onToggleDanmaku() },
-                onOpacity = { socialActions.onDanmakuOpacity(it) },
-                onArea = { socialActions.onDanmakuArea(it) },
-                onSize = { socialActions.onDanmakuSize(it) },
-                onSpeed = { socialActions.onDanmakuSpeed(it) },
-                onClose = { feedSettings = false },
-                timerMin = social.timerMin,
-                autoNext = social.autoNext,
-                repeat = social.repeat,
-                pauseAtEnd = social.pauseAtEnd,
-                bgAudio = social.bgAudio,
-                autoRotate = social.autoRotate,
-                onTimer = { socialActions.onTimer(it) },
-                onEndAction = { a, b, c -> socialActions.onEndAction(a, b, c) },
-                onBgAudio = { socialActions.onBgAudio() },
-                onAutoRotate = { socialActions.onAutoRotate(it) },
-                onOpenBus = { feedSettings = false; busOpen = true },
-                side = false,
-            )
-        }
-
-        if (busOpen) {
-            com.yanchi.music.ui.screens.mv.BusDebugPanel(
-                onClose = { busOpen = false },
-                side = false,
-                bottomSpace = 92.dp,
-            )
-        }
-
-        // 右侧评论入口：站在最下（抖音竖列的最下就是评论），全屏钮让到它上面一格。
-        // 有真实条数就写条数，没有就只留图标
-        Row(
-            Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = bottomPad + 4.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color(0x66000000))
-                .clickable { socialActions.onOpenComments() }
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.Rounded.Forum,
-                contentDescription = "评论",
-                tint = Color.White,
-                modifier = Modifier.size(16.dp),
-            )
-            if (social.commentCount > 0) {
-                Spacer(Modifier.width(5.dp))
-                Text(social.commentCount.toString(), color = Color.White, fontSize = 11.sp)
-            }
-        }
-
-        // 横向拖动时把落点和总时长摆在画面中间，和底部进度条同一个时间轴
-        scrubMs?.let { target ->
-            Text(
-                text = com.yanchi.music.ui.format.formatPlayTime(target) + "  /  " + formatMvDuration(durMs),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xCC000000))
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-            )
-        }
-
-        // 长按 2 倍速期间一直挂着，不跟其它控件一起收
-        if (speedHint) {
-            Row(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 56.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0xCC000000))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("2x", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Palette.Amber)
-                Spacer(Modifier.width(6.dp))
-                Text("倍速播放中 · 松手回 1x", fontSize = 11.sp, color = Color.White)
-            }
-        }
-
-        // 底部一条细进度条，抖音那样贴底，不铺黑底也不带按钮行
-        ThinSeekBar(
-            // 横向拖动时进度条跟着手指动，指纹位置和数字一起变
-            positionMs = scrubMs ?: posMs,
-            durationMs = durMs,
+        VideoFeedOverlays(
+            social = social,
+            socialActions = socialActions,
+            bottomPad = bottomPad,
+            posMs = posMs,
+            durMs = durMs,
+            scrubMs = scrubMs,
+            speedHint = speedHint,
             onSeek = { target ->
                 PlaybackHub.seekTo(target)
                 posMs = target
                 PlaybackHub.play()
             },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
         )
-
-        if (social.commentsOpen) {
-            CommentsPanel(
-                comments = social.comments,
-                loading = social.commentsLoading,
-                error = social.commentsError,
-                count = social.commentCount,
-                platform = social.platform,
-                onClose = { socialActions.onCloseComments() },
-                moreLoading = social.commentsMore,
-                hasMore = social.commentsHasMore,
-                replies = social.replies,
-                repliesLoading = social.repliesLoading,
-                emoteRev = social.emoteRev,
-                onLoadMore = { socialActions.onLoadMoreComments() },
-                onLoadReplies = { socialActions.onLoadReplies(it) },
-                onCollapseReplies = { socialActions.onCollapseReplies(it) },
-                onOpenUser = { socialActions.onOpenUser(it) },
-            )
-        }
     }
 }

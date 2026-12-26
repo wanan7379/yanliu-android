@@ -173,10 +173,6 @@ fun MvPlayerScreen(
     var player by remember(mv.id) { mutableStateOf<ExoPlayer?>(null) }
     var playWhenReady by remember(mv.id) { mutableStateOf(true) }
     var positionTick by remember(mv.id) { mutableIntStateOf(0) }
-    var qualitySheet by remember(mv.id) { mutableStateOf(false) }
-    var pageSheet by remember(mv.id) { mutableStateOf(false) }
-    var nodeSheet by remember(mv.id) { mutableStateOf(false) }
-    var speedSheet by remember(mv.id) { mutableStateOf(false) }
     // 默认倍速从偏好读：以前每条视频都要重新选一次 1.25x / 1.5x（B14）
     var playbackSpeed by remember(mv.id) {
         mutableFloatStateOf(com.yanchi.music.data.local.VideoPlayPrefs.speed())
@@ -790,520 +786,106 @@ fun MvPlayerScreen(
         // 底部：进度条 + 一排功能入口。画质/倍速/后台播放都收在这条里，
         // 顶栏只留标题、节点和旋转——节点是"这条流的来源"，本来就不该跟画质混在一起
         if (controlsVisible) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0xC0000000)),
-                        )
-                    )
-                    .navigationBarsPadding()
-                    .padding(start = 14.dp, end = 14.dp, top = 30.dp, bottom = 6.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ActionChip(
-                        icon = Icons.Rounded.Forum,
-                        label = if (social.commentCount > 0) "${social.commentCount} 条评论" else "评论",
-                        onClick = {
-                            socialActions.onOpenComments()
-                            lastAction = System.currentTimeMillis()
-                        },
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    ActionChip(
-                        icon = Icons.Rounded.Forum,
-                        label = if (social.danmakuOn) "弹幕 开" else "弹幕 关",
-                        active = social.danmakuOn,
-                        onClick = {
-                            socialActions.onToggleDanmaku()
-                            lastAction = System.currentTimeMillis()
-                        },
-                    )
-                    Spacer(Modifier.weight(1f))
-                    ActionChip(
-                        icon = Icons.Rounded.Settings,
-                        label = "设置",
-                        onClick = {
-                            settingsPanel = true
-                            lastAction = System.currentTimeMillis()
-                        },
-                    )
-                }
-                PlayerSeekBar(
-                    // 横向拖动时进度条跟着手指走（以前只有中间那个时间气泡在动）
-                    positionMs = scrubMs ?: posMs,
-                    durationMs = durMs,
-                    onSeek = { target ->
-                        PlaybackHub.seekTo(target)
-                        posMs = target
+            MvBottomBar(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                quality = quality,
+                variants = variants,
+                pages = pages,
+                pageIndex = pageIndex,
+                playing = playWhenReady,
+                positionMs = posMs,
+                durationMs = durMs,
+                scrubMs = scrubMs,
+                playbackSpeed = playbackSpeed,
+                scaleMode = scaleMode,
+                effectiveScale = effectiveScale,
+                commentCount = social.commentCount,
+                danmakuOn = social.danmakuOn,
+                onTogglePlay = {
+                    player?.let {
+                        playWhenReady = !playWhenReady
+                        it.playWhenReady = playWhenReady
                         positionTick++
-                        lastAction = System.currentTimeMillis()
-                    },
-                    // 拖的过程中就一直在刷新计时，否则拖到一半控件自己收起来
-                    onInteract = { lastAction = System.currentTimeMillis() },
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = {
-                            player?.let {
-                                playWhenReady = !playWhenReady
-                                it.playWhenReady = playWhenReady
-                                positionTick++
-                                lastAction = System.currentTimeMillis()
-                            }
-                        },
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(
-                            if (playWhenReady) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playWhenReady) "暂停" else "播放",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
                     }
-                    Spacer(Modifier.width(6.dp))
-                    if (variants.size > 1) {
-                        Box {
-                            Text(
-                                text = quality.ifBlank { "画质" },
-                                fontSize = 11.sp,
-                                color = Color.White,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color(0x66000000))
-                                    .clickable {
-                                        qualitySheet = true
-                                        lastAction = System.currentTimeMillis()
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                            )
-                            DropdownMenu(
-                                expanded = qualitySheet,
-                                onDismissRequest = { qualitySheet = false },
-                            ) {
-                                variants.forEach { v ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(v.label + if (v.label == quality) " · 当前" else "")
-                                        },
-                                        onClick = {
-                                            qualitySheet = false
-                                            // 记住这次选的档位，这条视频不用下次再从最高档开始（B14）
-                                            if (com.yanchi.music.data.local.VideoPlayPrefs.rememberQuality()) {
-                                                com.yanchi.music.data.local.VideoPlayPrefs.setQualityLabel(v.label)
-                                            }
-                                            onPickQuality(v)
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    if (pages.size > 1) {
-                        Box {
-                            Text(
-                                text = "P$pageIndex/${pages.size}",
-                                fontSize = 11.sp,
-                                color = if (pageIndex > 1) Palette.Amber else Color.White,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color(0x66000000))
-                                    .clickable {
-                                        pageSheet = true
-                                        lastAction = System.currentTimeMillis()
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                            )
-                            DropdownMenu(
-                                expanded = pageSheet,
-                                onDismissRequest = { pageSheet = false },
-                            ) {
-                                pages.forEach { p ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "P${p.page} " + p.part.ifBlank { "第 ${p.page} 段" } +
-                                                    if (p.page == pageIndex) " · 当前" else "",
-                                                fontSize = 12.sp,
-                                                maxLines = 1,
-                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                            )
-                                        },
-                                        onClick = {
-                                            pageSheet = false
-                                            if (p.page != pageIndex) onPickPage(p)
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Box {
-                        Text(
-                            text = if (playbackSpeed == 1f) "倍速" else trimSpeed(playbackSpeed) + "x",
-                            fontSize = 11.sp,
-                            color = if (playbackSpeed == 1f) Color.White else Palette.Amber,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Color(0x66000000))
-                                .clickable {
-                                    speedSheet = true
-                                    lastAction = System.currentTimeMillis()
-                                }
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
-                        )
-                        DropdownMenu(
-                            expanded = speedSheet,
-                            onDismissRequest = { speedSheet = false },
-                        ) {
-                            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { v ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(trimSpeed(v) + "x" + if (v == playbackSpeed) " · 当前" else "")
-                                    },
-                                    onClick = {
-                                        speedSheet = false
-                                        playbackSpeed = v
-                                        com.yanchi.music.data.local.VideoPlayPrefs.setSpeed(v)
-                                        PlaybackHub.setSpeed(v)
-                                        lastAction = System.currentTimeMillis()
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    // 视窗：铺满 / 适应 / 拉伸 可调，点一下换下一档（挪到最右，和后台播放换了位）
-                    Text(
-                        text = if (scaleMode == com.yanchi.music.data.model.VideoScale.AUTO) {
-                            "视窗 自动·" + effectiveScale.label
-                        } else {
-                            "视窗 " + scaleMode.label
-                        },
-                        fontSize = 11.sp,
-                        color = if (scaleMode == com.yanchi.music.data.model.VideoScale.AUTO) Color.White else Palette.Amber,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0x66000000))
-                            .clickable {
-                                val next = scaleMode.next()
-                                scaleMode = next
-                                com.yanchi.music.data.local.VideoViewPrefs.setScale(next)
-                                lastAction = System.currentTimeMillis()
-                            }
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                    )
-                }
-            }
+                },
+                onSeek = { target ->
+                    PlaybackHub.seekTo(target)
+                    posMs = target
+                    positionTick++
+                },
+                onPickQuality = onPickQuality,
+                onPickPage = onPickPage,
+                onSpeed = { v ->
+                    playbackSpeed = v
+                    com.yanchi.music.data.local.VideoPlayPrefs.setSpeed(v)
+                    PlaybackHub.setSpeed(v)
+                },
+                onCycleScale = {
+                    val next = scaleMode.next()
+                    scaleMode = next
+                    com.yanchi.music.data.local.VideoViewPrefs.setScale(next)
+                },
+                onOpenComments = { socialActions.onOpenComments() },
+                onToggleDanmaku = { socialActions.onToggleDanmaku() },
+                onOpenSettings = { settingsPanel = true },
+                onInteract = { lastAction = System.currentTimeMillis() },
+            )
         }
 
         playbackError?.let { err ->
-            Column(
-                Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = "这条播不动（$err）",
-                    fontSize = 13.sp,
-                    color = Color.White.copy(alpha = 0.8f),
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "重试",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Palette.Amber)
-                        .clickable {
-                            playbackError = null
-                            onRetryPlay()
-                        }
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
+            MvErrorOverlay(
+                error = err,
+                onRetry = {
+                    playbackError = null
+                    onRetryPlay()
+                },
+            )
         }
 
         if (controlsVisible) {
-        // 顶部标题条：黑底半透明，免得压在亮画面上看不清
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0x99000000))
-                .statusBarsPadding()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Rounded.ArrowBack, contentDescription = "关闭", tint = Color.White)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = mv.title,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = buildString {
-                        val src = com.yanchi.music.ui.sourceLabel(mv.sourceId)
-                        if (mv.author.isNotBlank()) append(mv.author).append(" · ")
-                        append(src)
-                        val q = quality.removePrefix("抖音 ").trim()
-                        if (q.isNotBlank()) append(" · ").append(q)
-                    },
-                    fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.65f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (nodes.size > 1) {
-                Box {
-                    Text(
-                        text = "节点",
-                        fontSize = 11.sp,
-                        color = Color.White,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0x66000000))
-                            .clickable {
-                                nodeSheet = true
-                                lastAction = System.currentTimeMillis()
-                            }
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                    )
-                    DropdownMenu(
-                        expanded = nodeSheet,
-                        onDismissRequest = { nodeSheet = false },
-                    ) {
-                        nodes.forEachIndexed { i, u ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        "节点 ${i + 1} · " + (runCatching { java.net.URI(u).host }.getOrNull() ?: u) +
-                                            if (u == url) " · 当前" else "",
-                                        fontSize = 12.sp,
-                                    )
-                                },
-                                onClick = {
-                                    nodeSheet = false
-                                    if (u != url) onPickNode(u)
-                                },
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.width(6.dp))
-            }
-            IconButton(
-                onClick = {
+            MvTopBar(
+                title = mv.title,
+                subtitle = buildString {
+                    val src = com.yanchi.music.ui.sourceLabel(mv.sourceId)
+                    if (mv.author.isNotBlank()) append(mv.author).append(" · ")
+                    append(src)
+                    val q = quality.removePrefix("抖音 ").trim()
+                    if (q.isNotBlank()) append(" · ").append(q)
+                },
+                nodes = nodes,
+                currentUrl = url,
+                isLandscape = isLandscape,
+                immersive = immersive,
+                onClose = onClose,
+                onPickNode = onPickNode,
+                onRotate = {
                     val target = !isLandscape
                     manualLandscape = target
                     applyOrientation(target)
                 },
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ScreenRotation,
-                    contentDescription = if (isLandscape) "转成竖屏" else "转成横屏",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            IconButton(
-                onClick = {
-                    // 进沉浸：藏系统栏 + 收控件；再点一次（或点画面）回来
+                onToggleImmersive = {
                     immersive = !immersive
                     controlsVisible = !immersive
                     lastAction = System.currentTimeMillis()
                 },
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(
-                    imageVector = if (immersive) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                    contentDescription = if (immersive) "退出沉浸" else "进入沉浸",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-        }
+                onTouch = { lastAction = System.currentTimeMillis() },
+            )
         }
         // 沉浸态里控件全收，给一个「轻点任意处退出沉浸」的提示，免得人以为卡住
-        if (immersive) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = immersive,
-                enter = androidx.compose.animation.fadeIn(),
-                exit = androidx.compose.animation.fadeOut(),
-            ) {
-                Text(
-                    text = "轻点屏幕退出沉浸",
-                    fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.6f),
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0x66000000))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
-        }
+        MvImmersiveHint(immersive)
 
-        if (social.commentsOpen) {
-            CommentsPanel(
-                // 横屏时右侧抽屉，左边留画面（0.16.3）
-                side = isLandscape,
-                comments = social.comments,
-                loading = social.commentsLoading,
-                error = social.commentsError,
-                count = social.commentCount,
-                platform = social.platform,
-                onClose = { socialActions.onCloseComments() },
-                moreLoading = social.commentsMore,
-                hasMore = social.commentsHasMore,
-                replies = social.replies,
-                repliesLoading = social.repliesLoading,
-                emoteRev = social.emoteRev,
-                onLoadMore = { socialActions.onLoadMoreComments() },
-                onLoadReplies = { socialActions.onLoadReplies(it) },
-                onCollapseReplies = { socialActions.onCollapseReplies(it) },
-                onOpenUser = { socialActions.onOpenUser(it) },
-            )
-        }
-        if (settingsPanel) {
-            VideoSettingsPanel(
-                side = isLandscape,
-                danmakuOn = social.danmakuOn,
-                danmakuOpacity = social.danmakuOpacity,
-                danmakuArea = social.danmakuArea,
-                danmakuSize = social.danmakuSize,
-                danmakuSpeed = social.danmakuSpeed,
-                onToggleDanmaku = { socialActions.onToggleDanmaku() },
-                onOpacity = { socialActions.onDanmakuOpacity(it) },
-                onArea = { socialActions.onDanmakuArea(it) },
-                onSize = { socialActions.onDanmakuSize(it) },
-                onSpeed = { socialActions.onDanmakuSpeed(it) },
-                onClose = { settingsPanel = false },
-                timerMin = social.timerMin,
-                autoNext = social.autoNext,
-                repeat = social.repeat,
-                pauseAtEnd = social.pauseAtEnd,
-                bgAudio = social.bgAudio,
-                autoRotate = social.autoRotate,
-                onTimer = { socialActions.onTimer(it) },
-                onEndAction = { a, b, c -> socialActions.onEndAction(a, b, c) },
-                onBgAudio = { socialActions.onBgAudio() },
-                onAutoRotate = { socialActions.onAutoRotate(it) },
-                onOpenBus = { settingsPanel = false; busOpen = true },
-            )
-        }
-        if (busOpen) {
-            BusDebugPanel(
-                onClose = { busOpen = false },
-                side = isLandscape,
-            )
-        }
+        MvPanelsHost(
+            social = social,
+            socialActions = socialActions,
+            isLandscape = isLandscape,
+            settingsOpen = settingsPanel,
+            busOpen = busOpen,
+            onCloseSettings = { settingsPanel = false },
+            onCloseBus = { busOpen = false },
+            onOpenBus = {
+                settingsPanel = false
+                busOpen = true
+            },
+        )
     }
-}
-
-/**
- * 两侧的亮度/音量控件：图标和百分比常驻，在它身上上下滑就调值。
- *
- * 以前整屏有一层 MediaGestureLayer，左右边缘竖滑改亮度/音量；那样会跟「点画面暂停、
- * 上下滑翻页、横向拖动 seek」抢手势。现在只让这两个图标自己接手势，屏幕中间保持干净。
- */
-@Composable
-private fun EdgeDrag(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    name: String,
-    percent: Int,
-    modifier: Modifier = Modifier,
-    /** 每次位移给出的比例（正数 = 往右/上滑动带来的增量） */
-    onDelta: (Float) -> Unit,
-) {
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
-        .let { with(density) { it.dp.toPx() } }
-    Column(
-        modifier
-            .width(58.dp)
-            .pointerInput(screenH) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var lastY = down.position.y
-                    var moved = false
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!ch.pressed) break
-                        val dy = ch.position.y - lastY
-                        lastY = ch.position.y
-                        if (!moved && abs(ch.position.y - down.position.y) > 12f) moved = true
-                        if (moved) {
-                            onDelta(-dy / screenH * 1.2f)
-                            ch.consume()
-                        }
-                    }
-                }
-            }
-            .clip(RoundedCornerShape(50))
-            .background(Color(0x33000000))
-            .padding(horizontal = 8.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, "$name 上下滑", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(18.dp))
-        Spacer(Modifier.height(4.dp))
-        Text("$name $percent%", color = Color.White.copy(alpha = 0.7f), fontSize = 9.sp)
-    }
-}
-
-@Composable
-private fun ActionChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    active: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (active) Palette.Amber else Color(0x66000000))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(13.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(label, color = Color.White, fontSize = 11.sp)
-    }
-}
-
-/** 1.0 -> "1"、1.25 -> "1.25" */
-private fun trimSpeed(v: Float): String =
-    if (v == v.toInt().toFloat()) v.toInt().toString() else v.toString().trimEnd('0')
-
-/** Compose 的 LocalContext 可能被包一层，找真正的 Activity 才能改方向 */
-private fun Context.findActivity(): android.app.Activity? {
-    var ctx = this
-    while (ctx is ContextWrapper) {
-        if (ctx is android.app.Activity) return ctx
-        ctx = ctx.baseContext
-    }
-    return null
 }
