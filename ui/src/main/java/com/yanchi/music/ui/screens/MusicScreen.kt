@@ -61,7 +61,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.yanchi.music.core.lyrics.LyricLine
+import com.yanchi.music.core.source.SourceSlot
 import com.yanchi.music.data.model.Song
+import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.components.verticalSwipeSwitch
 import com.yanchi.music.ui.theme.Palette
 
@@ -125,7 +127,7 @@ fun MusicScreen(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = when (hotState) {
-                    com.yanchi.music.ui.HotState.SourceOff -> "网易云在内容源里被关掉了"
+                    com.yanchi.music.ui.HotState.SourceOff -> "音乐类源一个都没开"
                     com.yanchi.music.ui.HotState.Failed -> "热歌没拉下来"
                     else -> "正在准备今日热歌"
                 },
@@ -166,7 +168,7 @@ fun MusicScreen(
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = when (hotState) {
-                                com.yanchi.music.ui.HotState.SourceOff -> "去内容源打开网易云 ›"
+                                com.yanchi.music.ui.HotState.SourceOff -> "去内容源挑一个音乐源 ›"
                                 com.yanchi.music.ui.HotState.Failed -> "点这里重试"
                                 else -> "热歌榜正在路上"
                             },
@@ -178,9 +180,9 @@ fun MusicScreen(
                             text = if (hotState == com.yanchi.music.ui.HotState.Failed) {
                                 "网络或登录态没就绪，点一下重新拉一次热歌榜"
                             } else if (hotState == com.yanchi.music.ui.HotState.SourceOff) {
-                                "热歌榜来自网易云，源被关掉就不会自动铺歌。去「内容源」打开再回来"
+                                "热歌跟着「音乐主力源」走，一个源都没开就不会自动铺歌。去「内容源」挑一个再回来"
                             } else {
-                                "网易云热歌榜，拉下来就直接开播，不用自己去搜"
+                                "按你的音乐主力源铺一屏，拉下来就直接开播，不用自己去搜"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

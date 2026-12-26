@@ -5,6 +5,7 @@ import com.yanchi.music.core.coroutines.io
 import android.content.Context
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.source.SourceSlot
+import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Song
@@ -64,8 +65,11 @@ object HotSongs {
      * 哪一路失败都只当空——一个站挂了不该让音乐页打不开。
      */
     suspend fun load(context: Context, limit: Int = 40): Hit? = io {
+        // 网易云关掉之后，它那一路榜不再请求；剩下的跨源榜 + 推荐照样能铺一屏。
+        // 以前这里无条件拉网易云榜，用户一关源首页就空，看着像「关了网易云 App 就废了」。
+        val neteaseOn = SourceToggle.isEnabled("netease")
         val (hot, cross) = coroutineScope {
-            val hotJob = async { loadHot(context, limit) }
+            val hotJob = async { if (!neteaseOn) null else loadHot(context, limit) }
             val crossJob = async {
                 runCatching { ChartHub.hot(24) }
                     .onFailure { YLog.w("hot", "跨源热榜失败：${it.message}") }
@@ -79,10 +83,12 @@ object HotSongs {
         val mixed = mix(base, cross, rec)
         YLog.i(
             "hot",
-            "进页曲库 网易云榜${base.size} + 跨平台${cross.size}（${cross.map { it.sourceId }.distinct().joinToString("/")}）" +
+            "进页曲库 网易云榜${base.size}${if (neteaseOn) "" else "（源已关，跳过）"} + 跨平台${cross.size}（${cross.map { it.sourceId }.distinct().joinToString("/")}）" +
                 " + 推荐${rec.size} -> ${mixed.size} 首",
         )
-        Hit(hot?.title ?: "热歌", hot?.coverUrl, mixed)
+        // 网易云榜没来时，标题就写「哪个源的热歌」——用户点开设置后一眼能看出首页现在是谁在出歌
+        val who = SourceRegistry.primary(SourceSlot.MUSIC)?.displayName
+        Hit(hot?.title ?: (who?.let { "$it 热歌" } ?: "热歌"), hot?.coverUrl, mixed)
     }
 
     /**

@@ -374,8 +374,13 @@ class PlaybackController(
         if (s.current != null || s.queue.isNotEmpty()) return
         if (s.hotState == HotState.Failed) return
         hotJob = scope.launch {
-            if (!SourceRegistry.isEnabledKind("netease", MediaKind.AUDIO)) {
-                YLog.i("hot", "网易云在内容源里被关掉了，不铺热歌")
+            // 判断依据是「音乐主力源还在不在」，不是「网易云有没有开」。
+            // 网易云已经降级成普通源：用户把它关掉是合法操作，首页该改用主力源出歌，
+            // 而不是弹一张「去打开网易云」的卡片逼人把它开回来。
+            val musicSource = com.yanchi.music.data.source.SourceRegistry
+                .primary(com.yanchi.music.core.source.SourceSlot.MUSIC)
+            if (musicSource == null) {
+                YLog.w("hot", "音乐类一个源都没开，不铺热歌")
                 write { it.copy(hotState = HotState.SourceOff) }
                 return@launch
             }

@@ -4,6 +4,7 @@ import com.yanchi.music.core.coroutines.io
 
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.source.MusicSource
+import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
@@ -46,9 +47,12 @@ object Recommend {
      * 队列补出来的东西才不像「只装了一个 App」。跨源那一路失败就当空，不影响补队列。
      */
     suspend fun load(limit: Int = 20, sources: List<MusicSource>? = null): List<Song> = io {
+        // 网易云被关掉之后就不能再偷偷请求它：用户关源是为了不看见这个站的内容，
+        // 继续在补队列时塞网易云的歌，等于开关只关了个样子。
+        val neteaseOn = SourceToggle.isEnabled("netease")
         val (fresh, top, cross) = coroutineScope {
-            val a = async { runCatching { newsong(limit) }.getOrDefault(emptyList()) }
-            val b = async { runCatching { topSlice() }.getOrDefault(emptyList()) }
+            val a = async { if (!neteaseOn) emptyList() else runCatching { newsong(limit) }.getOrDefault(emptyList()) }
+            val b = async { if (!neteaseOn) emptyList() else runCatching { topSlice() }.getOrDefault(emptyList()) }
             val c = async {
                 runCatching { ChartHub.shuffle(limit, sources) }
                     .onFailure { YLog.w("hot", "跨源推荐失败：${it.message}") }

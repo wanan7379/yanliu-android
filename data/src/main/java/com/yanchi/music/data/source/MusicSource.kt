@@ -143,6 +143,9 @@ object SourceRegistry {
     fun candidates(slot: SourceSlot): List<MusicSource> = when (slot) {
         SourceSlot.MUSIC -> ofKind(MediaKind.AUDIO)
             .filter { MediaKind.AUDIOBOOK !in it.kinds && MediaKind.RADIO !in it.kinds }
+            // 按优先级排，不按注册顺序：注册顺序会让 B 站这种「顺带能搜歌」的视频源
+            // 排在酷狗/QQ 前面，用户来选音乐主力时第一眼看到的是一堆视频站
+            .sortedBy { priority(it.id) }
         else -> ofKind(kindOf(slot))
     }
 
@@ -156,7 +159,9 @@ object SourceRegistry {
         val pool = if (slot == SourceSlot.MUSIC) enabledSongSources() else enabled(kindOf(slot))
         if (pool.isEmpty()) return null
         val want = PrimarySource.of(slot)
-        return pool.firstOrNull { it.id == want } ?: pool.first()
+        // 兜底也要按优先级挑，不能 `pool.first()`：那是注册顺序，会掉到 B 站这种视频源头上
+        // ——真机上就出现过「音乐主力源显示 B 站」，因为默认的酷狗被用户关掉了。
+        return pool.firstOrNull { it.id == want } ?: pool.minByOrNull { priority(it.id) }
     }
 
     /** 把某个槽位的主力源排到最前，其余保持原序 */

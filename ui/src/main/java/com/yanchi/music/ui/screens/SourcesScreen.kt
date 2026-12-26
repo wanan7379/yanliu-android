@@ -1091,12 +1091,17 @@ private fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
             val cands = remember(tick) { SourceRegistry.candidates(slot) }
             if (cands.isEmpty()) return@forEach
             val cur = remember(tick) { SourceRegistry.primary(slot)?.id ?: PrimarySource.of(slot) }
+            // 指定的那个源被关掉（或被删掉）时会退回同类第一个源，这里必须说出来：
+            // 否则用户看到的是「音乐主力源 = B站」，会以为自己从没选过、设置没保存
+            val want = remember(tick) { PrimarySource.of(slot) }
+            val fellBack = cur != want
             Spacer(Modifier.height(11.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(slot.label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onBackground)
                 Spacer(Modifier.weight(1f))
                 Text(
-                    SourceRegistry.byId(cur)?.displayName ?: cur,
+                    (SourceRegistry.byId(cur)?.displayName ?: cur) +
+                        if (fellBack) "（指定的「${SourceRegistry.byId(want)?.displayName ?: want}」没开）" else "",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.primary,
                 )
