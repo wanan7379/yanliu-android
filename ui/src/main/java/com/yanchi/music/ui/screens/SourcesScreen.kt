@@ -222,6 +222,10 @@ private fun probeBudgetFor(id: String): Long = when (id) {
 
 /** 在手机本机对单个源真搜一次，返回给人看的结论 */
 private suspend fun probeSource(src: com.yanchi.music.data.source.MusicSource): String {
+    // 视频站不能拿搜歌去探：抖音根本没有「按关键词搜歌」，拿「周杰伦 晴天」去问
+    // 永远是空，界面上就写成「✓ 通但 0 条」——等于把「不支持」说成「没数据」。
+    val videoOnly = com.yanchi.music.data.source.MediaKind.AUDIO !in src.kinds &&
+        com.yanchi.music.data.source.MediaKind.VIDEO in src.kinds
     // 抖音不是搜索源：它的「试一下」等于让页面现签一次 feed，结论看条目数
     if (src.id == "soda") return probeDouyinFeed()
     val t0 = System.currentTimeMillis()
@@ -230,11 +234,11 @@ private suspend fun probeSource(src: com.yanchi.music.data.source.MusicSource): 
     val budget = probeBudgetFor(src.id)
     return try {
         val first = kotlinx.coroutines.withTimeoutOrNull(budget) {
-            src.search(probeKeywordFor(src.id), 0, 10)
+            if (videoOnly) src.videoSearch("周杰伦", 0, 10) else src.search(probeKeywordFor(src.id), 0, 10)
         }
         // 超时再给一次机会：一次抖动不该在清单里留个「✗ 超时」的假结论
         val list = first ?: kotlinx.coroutines.withTimeoutOrNull(budget) {
-            src.search(probeKeywordFor(src.id), 0, 10)
+            if (videoOnly) src.videoSearch("周杰伦", 0, 10) else src.search(probeKeywordFor(src.id), 0, 10)
         } ?: return "✗ 超时（${budget / 1000}s × 2）"
         val ms = System.currentTimeMillis() - t0
         if (list.isEmpty()) {
@@ -243,7 +247,7 @@ private suspend fun probeSource(src: com.yanchi.music.data.source.MusicSource): 
             val spec = com.yanchi.music.core.auth.LoginSpecs.every.firstOrNull { it.sourceId == src.id }
             if (spec != null && !loggedIn(spec)) "△ 需登录（未登录回 485） · ${ms}ms"
             else "✓ 通但 0 条 · ${ms}ms"
-        } else "✓ ${list.size} 条 · ${ms}ms"
+        } else "✓ ${list.size} ${if (videoOnly) "支" else "条"} · ${ms}ms"
     } catch (e: Throwable) {
         // 试一下的结果要说清是哪一类失败，别只把异常文案截 40 字贴上来
         val fail = com.yanchi.music.core.source.Fails.of(e)

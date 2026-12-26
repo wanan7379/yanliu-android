@@ -76,7 +76,19 @@ interface MusicSource {
      * 默认空 = 这个源不是视频站。只给一页的源（比如签名跟关键词绑死的抖音）
      * 第 0 页之后返回空即可，中间层会把它当「到底」。
      */
-    suspend fun videoSearch(keyword: String, page: Int = 0, size: Int = 12): List<MvItem> = emptyList()
+    suspend fun videoSearch(
+        keyword: String,
+        page: Int = 0,
+        size: Int = 12,
+        /**
+         * 要不要把范围收成「音乐视频」。
+         *
+         * 搜索页的「视频」和「MV」是两个 tab：前者是「这个词的普通视频」，后者是「这个词的 MV」。
+         * 以前这件事靠调用方传 `appendMvSuffix` 给 B 站，中间层接管后变成了槽位语义——
+         * `SourceSlot.MV` 就是 mvOnly，界面不用知道 B 站会往关键词后面补什么。
+         */
+        mvOnly: Boolean = false,
+    ): List<MvItem> = emptyList()
 
     /**
      * 发现页「MV / 视频」这一栏的默认流（榜单式，可按页续接）。

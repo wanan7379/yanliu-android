@@ -59,6 +59,7 @@ import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.search.HotWords
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.UiState
+import com.yanchi.music.ui.sourceLabel
 import com.yanchi.music.ui.components.SearchField
 import com.yanchi.music.ui.components.SongRow
 import com.yanchi.music.ui.format.formatCount
@@ -94,15 +95,15 @@ fun SearchScreen(
     onOpenArtist: (String, String) -> Unit = { _, _ -> },
     /** 点专辑：直接进专辑页，不再把专辑名丢回搜索框 */
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
-    /** 切到「视频」：同样是 B 站那条线，但关键词不补 "MV" */
-    /** 切到 MV 分类：只让 B 站视频这条线出结果 */
+    /** 切到「视频」：普通视频（关键词不补 "MV"） */
+    /** 切到 MV 分类：音乐视频（关键词按源自己的约定补 "MV"） */
     /** 点一支 MV：盖一层视频页把它放出来 */
     onOpenMv: (MvItem) -> Unit = {},
     /** 视频 / MV 结果滚到底续一页（以前没有，是个死列表） */
     onLoadMoreMv: () -> Unit = {},
 ) {
     var tab by remember { mutableStateOf("综合") }
-    // 热门搜索改吃真实热搜（B 站搜索广场），拉到之前先别装作有榜
+    // 热门搜索改吃真实热搜（走 HotWords，拿不到就先不装作有榜）
     var hot by remember { mutableStateOf<HotWords.Result?>(null) }
     LaunchedEffect(Unit) { if (hot == null) hot = HotWords.load() }
     // 每次出现新结果就重读一次历史，chips 才会是最新的
@@ -205,11 +206,12 @@ fun SearchScreen(
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
             }
 
-            // 视频：和 MV 同一条 B 站搜索线，只是关键词不补 "MV" —— 出来的是普通视频
+            // 视频：问的是「这个词的普通视频」，MV tab 问的是「这个词的 MV」——
+            // 差别由中间层按槽位转给源（B 站会补 / 不补 "MV"），界面不再关心
             tab == "视频" -> if (state.videoItems.isNotEmpty()) {
                 MvList(
                     items = state.videoItems,
-                    sourceLabel = if (com.yanchi.music.core.source.SourceToggle.isEnabled("soda")) "B 站 · 抖音" else "B 站",
+                    sourceLabel = videoSourceLabels(),
                     hasMore = state.videoSearchHasMore,
                     loadingMore = state.loadingMore,
                     onLoadMore = onLoadMoreMv,
@@ -218,10 +220,9 @@ fun SearchScreen(
                 Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
                     Text(
                         text = when {
-                            state.query.isBlank() -> "搜点东西，视频走 B 站那条线"
-                            // 源被关掉和「关键词没命中」是两件事，说清楚，别让用户去改关键词
-                            state.notice?.kind == com.yanchi.music.ui.NoticeKind.SourceOff ->
-                                "B 站现在是关着的，视频搜索没有第二条线"
+                            state.query.isBlank() -> "搜点东西：视频会按「视频主力源 → 其余」依次问"
+                            // 「源全关了」和「关键词没命中」是两件事。前者由中间层收敛成
+                            // SourceOff 提示显示在上面那条 notice 里，这里不重复第二份判断
                             else -> "没有搜到视频"
                         },
                         fontSize = 13.sp,
@@ -230,11 +231,11 @@ fun SearchScreen(
                 }
             }
 
-            // MV：只走 B 站视频搜索，别的站拿不到可播地址
+            // MV：同一套视频搜索，但范围收成音乐视频（槽位是 MV）
             tab == "MV" -> if (state.mvItems.isNotEmpty()) {
                 MvList(
                     items = state.mvItems,
-                    sourceLabel = if (com.yanchi.music.core.source.SourceToggle.isEnabled("soda")) "B 站 · 抖音" else "B 站",
+                    sourceLabel = videoSourceLabels(),
                     hasMore = state.mvSearchHasMore,
                     loadingMore = state.loadingMore,
                     onLoadMore = onLoadMoreMv,
@@ -243,9 +244,7 @@ fun SearchScreen(
                 Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) {
                     Text(
                         text = when {
-                            state.query.isBlank() -> "搜点东西，MV 走 B 站那条线"
-                            state.notice?.kind == com.yanchi.music.ui.NoticeKind.SourceOff ->
-                                "B 站现在是关着的，MV 搜索没有第二条线"
+                            state.query.isBlank() -> "搜点东西：MV 会按「MV 主力源 → 其余」依次问"
                             else -> "没有搜到 MV"
                         },
                         fontSize = 13.sp,
@@ -381,3 +380,14 @@ fun SearchScreen(
     }
 }
 
+/**
+ * 这一屏结果可能来自哪些视频站：按**已开启的源**算。
+ *
+ * 以前这里写死 `if (soda 开着) "B 站 · 抖音" else "B 站"`——把 B 站关了、只留抖音，
+ * 列表头上仍然写「B 站 · 抖音」，空态还会说「B 站现在是关着的」。
+ */
+private fun videoSourceLabels(): String {
+    val on = com.yanchi.music.data.source.SourceRegistry
+        .enabled(com.yanchi.music.data.source.MediaKind.VIDEO)
+    return if (on.isEmpty()) "没有开着的视频站" else on.joinToString(" · ") { sourceLabel(it.id) }
+}

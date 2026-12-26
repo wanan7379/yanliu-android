@@ -233,10 +233,11 @@ class BilibiliSource : HttpSource() {
     /**
      * 中间层要的「视频搜索」：内部把 0 起页码换成 B 站 1 起的 `page`。
      *
-     * `appendMvSuffix = false`：视频 tab 搜的是「这个词的视频」，不该被补成「词 MV」。
+     * `mvOnly` 决定补不补 "MV" 后缀：视频 tab 搜「这个词的视频」，MV tab 搜「这个词的 MV」。
+     * 这个差别以前写在 `SearchController` 的两个分支里，中间层接管后由槽位决定。
      */
-    override suspend fun videoSearch(keyword: String, page: Int, size: Int): List<MvItem> =
-        searchMvs(keyword, page + 1, size, appendMvSuffix = false)
+    override suspend fun videoSearch(keyword: String, page: Int, size: Int, mvOnly: Boolean): List<MvItem> =
+        searchMvs(keyword, page + 1, size, appendMvSuffix = mvOnly)
 
     /**
      * 发现页「MV」分类的列表。

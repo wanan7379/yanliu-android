@@ -51,7 +51,8 @@ class DouyinSource : MusicSource {
      * 也拿不到第二页 —— 第 1 页之后返回空，中间层会把它当「到底」，
      * 视频搜索的续页只能靠 B 站顶（这一点以前写在 `SearchController` 的注释里，现在归到源上）。
      */
-    override suspend fun videoSearch(keyword: String, page: Int, size: Int): List<MvItem> =
+    override suspend fun videoSearch(keyword: String, page: Int, size: Int, mvOnly: Boolean): List<MvItem> =
+        // 抖音不补后缀：它的搜索不支持「MV」这种范围限定，多一个字反而搜不到东西
         if (page > 0) emptyList() else DouyinSocial.searchVideos(keyword, 1, size)
 
     /** 发现页「MV」一栏：现签一次 `tab/feed`，只有第一页（换一批靠重新现签，不靠页码） */

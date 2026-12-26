@@ -188,7 +188,7 @@ object ContentHub {
         size = size,
         list = sources ?: defaultSources(slot),
         idOf = { "${it.sourceId}|${it.id}" },
-    ) { src, p, n -> src.videoSearch(keyword, p, n) }.also { r ->
+    ) { src, p, n -> src.videoSearch(keyword, p, n, mvOnly = slot == SourceSlot.MV) }.also { r ->
         if (r.items.isNotEmpty() || r.issues.isNotEmpty()) {
             YLog.i(
                 LOG,

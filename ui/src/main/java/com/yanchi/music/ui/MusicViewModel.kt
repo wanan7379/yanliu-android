@@ -8,7 +8,6 @@ import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.source.SourceSlot
 import com.yanchi.music.data.local.Favorites
 import com.yanchi.music.data.local.LocalLibrary
-import com.yanchi.music.data.discover.Recommend
 import com.yanchi.music.data.model.AlbumDetail
 import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.Quality
@@ -480,8 +479,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 DiscoverTab.RECOMMEND -> {
-                    val rec = runCatching { Recommend.load(20) }.getOrDefault(emptyList())
-                    update { it.copy(results = if (rec.isNotEmpty()) rec else it.results, discoverLoading = false, discoverRefreshing = false, discoverLoadedFor = st.discoverTab) }
+                    // 推荐栏的数据在 `DiscoverScreen` 自己手里（HotRecommend 卡片 + 缓存），
+                    // 这里**不要**再往 `results` 里写：`results` 是搜索结果字段，
+                    // 写进去等于「进一次发现页，搜索页的结果被推荐歌单顶掉」。
+                    // 以前这里还白跑一次 `Recommend.load(20)`，结果没人读。
+                    update { it.copy(discoverLoading = false, discoverRefreshing = false, discoverLoadedFor = st.discoverTab, discoverHasMore = false) }
                 }
             }
         }
@@ -517,12 +519,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             DiscoverTab.BOOK, DiscoverTab.RADIO -> update { it.copy(discoverLoading = false) }
-            DiscoverTab.RECOMMEND -> {
-                update { it.copy(discoverLoading = true) }
-                viewModelScope.launch {
-                    update { it.copy(discoverLoading = false) }
-                }
-            }
+            // 推荐栏没有「下一页」：卡片是本地缓存 + 一次热词拉取，没有分页语义。
+            // 以前这里空转一个 loading 又立刻关掉，用户看到转圈却什么都不会加载。
+            DiscoverTab.RECOMMEND -> Unit
         }
     }
 

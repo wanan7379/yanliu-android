@@ -58,6 +58,8 @@ import com.yanchi.music.data.local.Favorites
 import com.yanchi.music.data.local.PlaylistStore
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.source.SourceRegistry
+import com.yanchi.music.ui.libSourceCount
+import com.yanchi.music.ui.libSourceNames
 import com.yanchi.music.ui.theme.Palette
 
 /**
@@ -466,7 +468,10 @@ fun MineScreen(
 
             Spacer(Modifier.height(20.dp))
             Text(
-                text = "砚听 ${versionName.substringBefore('-')} · 曲库来自网易云、酷我、咪咕等 ${SourceRegistry.online().size} 个源，直链实时解析。",
+                // 别写死「网易云、酷我、咪咕」：用户可能已经把其中一个关掉了，
+                // 那句版权式的文案就变成「说有个你关掉的源」。按实际开着的源取前三个名字。
+                text = "砚听 ${versionName.substringBefore('-')} · 曲库来自" +
+                    libSourceNames() + " ${libSourceCount()} 个源，直链实时解析。",
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.42f),

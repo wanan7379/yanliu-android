@@ -89,7 +89,10 @@ fun ArtistScreen(
                 Text("拉不到这个音乐人的资料", fontSize = 16.sp, color = MaterialTheme.colorScheme.onBackground)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "网易云的艺人接口未登录会回 -462 风控，先去「内容源」登录网易云再来",
+                    // 这一页现在会按主力顺序问一圈，不再是「只有网易云能给」：
+                    // 写死一句「登录网易云」会把「酷狗没开」「全网都在风控」都说成登录问题
+                    "已按主力源顺序问过所有能给的源。可能是未登录、被风控，或这个 id 属于别的站——" +
+                        "去「内容源」看一眼登录态和开关，具体原因在运行日志里",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

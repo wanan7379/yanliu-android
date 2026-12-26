@@ -164,8 +164,17 @@ class ContentHubTest {
         override suspend fun lyric(song: Song): String? = null
         override suspend fun search(keyword: String, page: Int, size: Int): List<Song> = emptyList()
 
-        override suspend fun videoSearch(keyword: String, page: Int, size: Int): List<com.yanchi.music.data.model.MvItem> {
+        /** 记下每次问的是不是「只要 MV」，用来验槽位语义 */
+        val mvOnlyAsked = mutableListOf<Boolean>()
+
+        override suspend fun videoSearch(
+            keyword: String,
+            page: Int,
+            size: Int,
+            mvOnly: Boolean,
+        ): List<com.yanchi.music.data.model.MvItem> {
             asked += page
+            mvOnlyAsked += mvOnly
             fail?.let { throw it }
             if (page >= pages) return emptyList()
             return (0 until perPage).map { i ->
@@ -277,5 +286,16 @@ class ContentHubTest {
         println("first=${first.items.size} again=${again.items.size}")
         assertEquals(6, first.items.size)
         assertEquals("换一批不能空", 6, again.items.size)
+    }
+
+    @Test
+    fun MV槽位把范围收成音乐视频_视频槽位不收() {
+        // 搜索页「视频」和「MV」是两个 tab：同一个词，前者要普通视频，后者只要 MV。
+        // 这件事以前由 SearchController 分别传 `appendMvSuffix` 给 B 站，现在由槽位决定。
+        val src = VideoFake("vt", perPage = 2, pages = 2)
+        runBlocking { ContentHub.videos(SourceSlot.VIDEO, "晴天", 0, 2, listOf(src)) }
+        runBlocking { ContentHub.videos(SourceSlot.MV, "晴天", 0, 2, listOf(src)) }
+        println("mvOnlyAsked=${src.mvOnlyAsked}")
+        assertEquals(listOf(false, true), src.mvOnlyAsked)
     }
 }

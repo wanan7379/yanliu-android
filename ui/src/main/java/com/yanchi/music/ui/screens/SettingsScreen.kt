@@ -71,6 +71,7 @@ import com.yanchi.music.data.source.douyin.DouyinWeb
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.webview.DouyinHook
 import com.yanchi.music.data.source.SourceRegistry
+import com.yanchi.music.ui.libSourceNames
 import com.yanchi.music.ui.theme.Palette
 import kotlinx.coroutines.launch
 
@@ -458,7 +459,8 @@ fun SettingsScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "曲库来自网易云、酷我、咪咕等 $sourceCount 个源，直链实时解析，拿不到就换源找同款。",
+                text = "曲库来自" + libSourceNames() +
+                    " $sourceCount 个源，直链实时解析，拿不到就换源找同款。",
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.42f),
