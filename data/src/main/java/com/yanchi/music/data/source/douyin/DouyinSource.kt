@@ -1,6 +1,7 @@
 package com.yanchi.music.data.source.douyin
 
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -44,6 +45,18 @@ class DouyinSource : MusicSource {
 
     /** 视频推荐流没有关键词搜索，别让聚合搜索把它当空结果源反复打 */
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> = emptyList()
+
+    /**
+     * 视频搜索：抖音的 `a_bogus` **跟关键词绑死**，换一个词就废，所以只能让页面自己搜一次，
+     * 也拿不到第二页 —— 第 1 页之后返回空，中间层会把它当「到底」，
+     * 视频搜索的续页只能靠 B 站顶（这一点以前写在 `SearchController` 的注释里，现在归到源上）。
+     */
+    override suspend fun videoSearch(keyword: String, page: Int, size: Int): List<MvItem> =
+        if (page > 0) emptyList() else DouyinSocial.searchVideos(keyword, 1, size)
+
+    /** 发现页「MV」一栏：现签一次 `tab/feed`，只有第一页（换一批靠重新现签，不靠页码） */
+    override suspend fun mvFeed(page: Int, size: Int): List<MvItem> =
+        if (page > 0) emptyList() else feed(size)?.items.orEmpty()
 
     /** 视频直链由视频流那条链路自己取（`MusicViewModel` 按 `mv.sourceId == "douyin"` 走现签） */
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? = null

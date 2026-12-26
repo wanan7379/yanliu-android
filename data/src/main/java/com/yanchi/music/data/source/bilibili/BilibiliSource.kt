@@ -231,6 +231,14 @@ class BilibiliSource : HttpSource() {
         }
 
     /**
+     * 中间层要的「视频搜索」：内部把 0 起页码换成 B 站 1 起的 `page`。
+     *
+     * `appendMvSuffix = false`：视频 tab 搜的是「这个词的视频」，不该被补成「词 MV」。
+     */
+    override suspend fun videoSearch(keyword: String, page: Int, size: Int): List<MvItem> =
+        searchMvs(keyword, page + 1, size, appendMvSuffix = false)
+
+    /**
      * 发现页「MV」分类的列表。
      *
      * 实测 2026-12-10（免登录仅 buvid3）：
@@ -240,7 +248,7 @@ class BilibiliSource : HttpSource() {
      *    以「返回空」作为到底），用来续接懒加载。
      * 两条都要 `Cookie: buvid3=` + Referer，否则 412。
      */
-    suspend fun mvFeed(page: Int, size: Int = 20): List<MvItem> = io {
+    override suspend fun mvFeed(page: Int, size: Int): List<MvItem> = io {
         warmIdentity()
         val url = if (page <= 0) {
             "https://api.bilibili.com/x/web-interface/ranking/v2?rid=3&type=all"

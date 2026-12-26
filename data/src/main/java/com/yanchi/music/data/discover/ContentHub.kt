@@ -1,5 +1,6 @@
 package com.yanchi.music.data.discover
 
+import com.yanchi.music.core.coroutines.io
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.source.Fails
 import com.yanchi.music.core.source.SourceSlot
@@ -8,10 +9,14 @@ import com.yanchi.music.data.model.AlbumDetail
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.ArtistDetail
 import com.yanchi.music.data.model.ArtistHit
+import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.data.source.SourceRegistry
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 /** 一次列表请求里的一个失败。界面拿它分辨「真没有」和「都挂了」，不用认识各源异常类型 */
 data class SourceIssue(
@@ -142,8 +147,8 @@ object ContentHub {
         key = "albums|${kind.name}|${keyword.trim()}",
         page = page,
         size = size,
-        list = sources ?: defaultSources(SourceSlot.MUSIC).filter { kind in it.kinds },
-        idOf = { it.id },
+        list = (sources ?: defaultSources(slotOf(kind))).filter { kind in it.kinds },
+        idOf = { "${it.sourceId}|${it.id}" },
     ) { src, p, n -> src.albumCards(kind, keyword, n, p) }
 
     suspend fun artists(
@@ -158,6 +163,81 @@ object ContentHub {
         list = sources ?: defaultSources(SourceSlot.MUSIC),
         idOf = { "${it.sourceId}|${it.id}" },
     ) { src, p, n -> src.artistCards(keyword, n, p) }
+
+    // ---------------- 视频 / MV ----------------
+
+    /**
+     * 视频 / MV 搜索。
+     *
+     * 以前这两个 tab 是**唯一没进中间层**的列表：`SearchController` 自己并发问
+     * B 站与抖音、自己 `distinctBy { id }`、自己算 `hasMore = biliVideos.size >= 18`。
+     * 后果是「抖音开着、B 站关掉」时那一屏翻不动（hasMore 只看 B 站），
+     * 而两家 id 空间（bvid / aweme_id）本来不撞，去重却要靠调用方记得写。
+     *
+     * @param slot 视频还是 MV：两个槽各有自己的主力源与游标，互不串页
+     */
+    suspend fun videos(
+        slot: SourceSlot,
+        keyword: String,
+        page: Int,
+        size: Int,
+        sources: List<MusicSource>? = null,
+    ): Paged<MvItem> = fill(
+        key = "videos|${slot.key}|${keyword.trim()}",
+        page = page,
+        size = size,
+        list = sources ?: defaultSources(slot),
+        idOf = { "${it.sourceId}|${it.id}" },
+    ) { src, p, n -> src.videoSearch(keyword, p, n) }.also { r ->
+        if (r.items.isNotEmpty() || r.issues.isNotEmpty()) {
+            YLog.i(
+                LOG,
+                "videos/${slot.key} p$page 「$keyword」-> ${r.items.size} 条 " +
+                    "(${r.answered.joinToString("/").ifEmpty { "无" }}) hasMore=${r.hasMore}",
+            )
+        }
+    }
+
+    /** 发现页「MV / 视频」这一栏的默认流（跟视频搜索同一套补量与去重，只是问的是 [MusicSource.mvFeed]） */
+    suspend fun mvFeed(
+        slot: SourceSlot,
+        page: Int,
+        size: Int,
+        sources: List<MusicSource>? = null,
+    ): Paged<MvItem> = fanOut(
+        key = "mvfeed|${slot.key}",
+        page = page,
+        size = size,
+        list = sources ?: defaultSources(slot),
+        perSource = size,
+        idOf = { "${it.sourceId}|${it.id}" },
+    ) { src, p, n -> src.mvFeed(p, n) }
+
+    // ---------------- 发现页的流（听书 / 电台 / 视频） ----------------
+
+    /**
+     * 发现页「默认流」：每源各问一次、再**轮转混合**。
+     *
+     * 和 [albums] 的差别不是参数，是策略：搜索只要够数（主力源先给满），
+     * 发现页是浏览场景，一家给满一屏会让「换一批」看起来永远只来自一个平台。
+     * 所以这里保留各平台都露脸的混合，但**游标、去重、失败收敛和别的列表共用一套**。
+     *
+     * @param perSource 每个源这一页最多出几张（默认 12：主力给半屏，其余分剩下的）
+     */
+    suspend fun feed(
+        kind: MediaKind,
+        page: Int,
+        size: Int,
+        sources: List<MusicSource>? = null,
+        perSource: Int = 12,
+    ): Paged<AlbumHit> = fanOut(
+        key = "feed|${kind.name}",
+        page = page,
+        size = size,
+        list = sources ?: defaultSources(slotOf(kind)),
+        perSource = perSource,
+        idOf = { "${it.sourceId}|${it.kind}|${it.id}" },
+    ) { src, p, n -> src.albumFeed(kind, p, n) }
 
     // ---------------- 单个对象：先问 id 的来源，再按主力顺序兜底 ----------------
 
@@ -209,6 +289,14 @@ object ContentHub {
     }
 
     // ---------------- 内部 ----------------
+
+    /** 数据层的类 → 配置上的槽位。`VIDEO` 归视频槽（MV 是它的另一档，只是配了不同的主力源） */
+    private fun slotOf(kind: MediaKind): SourceSlot = when (kind) {
+        MediaKind.AUDIO -> SourceSlot.MUSIC
+        MediaKind.VIDEO -> SourceSlot.VIDEO
+        MediaKind.AUDIOBOOK -> SourceSlot.AUDIOBOOK
+        MediaKind.RADIO -> SourceSlot.RADIO
+    }
 
     private fun defaultSources(slot: SourceSlot): List<MusicSource> = SourceRegistry.primaryFirst(
         slot,
@@ -279,12 +367,88 @@ object ContentHub {
                 // 出过数据就立刻记「这一页它答了」——不能等 while 走完再记：
                 // 给了 2 条就到底的源会走 continue 分支，末尾那句永远轮不到它
                 if (fresh > 0 && answered.lastOrNull() != src.id) answered += src.id
-                if (got.size < size) cur.exhausted += src.id
+                if (got.size < size) {
+                    // 不满一页 = 这个源到底了，立刻收队：下面那轮「整页全是重复」的重试是给
+                    // 「满页但全撞车」留的余地，对一个已经到底的源再问一次只会白打一次网络
+                    cur.exhausted += src.id
+                    continue@loop
+                }
                 if (fresh == 0) continue@loop
             }
         }
 
         val hasMore = out.size >= size || cur.order.any { !cur.done(it) }
         return Paged(out, page, size, hasMore, answered, issues)
+    }
+
+    /**
+     * 扇出 + 轮转混合（发现页的流用）。
+     *
+     * 和 [fill] 的分工：那边是「主力源先给满，不够才找下一家」（搜索），
+     * 这边是「每家各交一批，然后第 1 轮各取 1 张、第 2 轮再各取 1 张」（浏览）。
+     *
+     * 共用的仍是同一套：源顺序按调用方给的列表、去重键跨页记忆、失败收敛成 [SourceIssue]。
+     * 各源**并发**问：发现页有两三家源，串行会让首屏等两三倍。
+     */
+    private suspend fun <T> fanOut(
+        key: String,
+        page: Int,
+        size: Int,
+        list: List<MusicSource>,
+        perSource: Int,
+        idOf: (T) -> String,
+        ask: suspend (MusicSource, Int, Int) -> List<T>,
+    ): Paged<T> = io {
+        if (list.isEmpty()) return@io Paged(emptyList(), page, size, hasMore = false)
+        // 这里**不用**跨页的 emitted：发现页的 page 0 是可以被「换一批」再问一次的，
+        // 跨页记住会把它整页过滤成空。页内去重足够——不同页码本来就该是不同内容。
+        val seen = HashSet<String>()
+        val sequence = list
+
+        val issues = ArrayList<SourceIssue>()
+        val answered = ArrayList<String>()
+        // 保序并发：结果按源的顺序排，混合时「第一家的第一张」在左
+        val slices = coroutineScope {
+            sequence.map { src ->
+                async {
+                    runCatching { ask(src, page, perSource) }
+                        .onFailure { e ->
+                            val f = Fails.of(e)
+                            synchronized(issues) {
+                                issues += SourceIssue(src.id, src.displayName, f.kind.label, f.detail)
+                            }
+                            YLog.w(LOG, "${src.id} 「$key」第 $page 页失败[${f.kind.label}]：${f.detail}")
+                        }
+                        .getOrDefault(emptyList())
+                }
+            }.awaitAll()
+        }
+
+        var anyFull = false
+        slices.forEachIndexed { i, got ->
+            if (got.isEmpty()) return@forEachIndexed
+            if (got.size >= perSource) anyFull = true
+            answered += sequence[i].id
+        }
+
+        val out = ArrayList<T>(size)
+        val ptr = IntArray(slices.size)
+        var progressed = true
+        while (progressed && out.size < size) {
+            progressed = false
+            for (i in slices.indices) {
+                val s = slices[i]
+                while (ptr[i] < s.size) {
+                    val item = s[ptr[i]++]
+                    if (seen.add(idOf(item))) {
+                        out += item
+                        progressed = true
+                        break
+                    }
+                }
+                if (out.size >= size) break
+            }
+        }
+        Paged(out, page, size, hasMore = anyFull, answered = answered, issues = issues)
     }
 }

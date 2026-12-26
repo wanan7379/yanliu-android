@@ -1085,7 +1085,7 @@ class DeclarativeSourceTest {
     }
 
     /**
-     * 卡片聚合：两家源各出一批主播/电台卡，CardHub 要能并存 + 轮转。
+     * 卡片聚合：两家源各出一批主播/电台卡，中间层要能并存 + 轮转。
      *
      * 这条钉的是「跨源混卡」这件事本身：只要有一家交卡，界面就有东西点；
      * 两家的卡都要带上自己的 `sourceId`——点进去要按它分派详情，串了就是点开别人家的专辑。
@@ -1094,13 +1094,13 @@ class DeclarativeSourceTest {
     fun 卡片聚合_电台主播两家并存且归属正确() = runBlocking {
         val lizhi = DeclarativeSource(configOf("lizhi.json"))
         val qingting = DeclarativeSource(configOf("qingting.json"))
-        val cards = com.yanchi.music.data.discover.CardHub.feed(
+        val cards = com.yanchi.music.data.discover.ContentHub.feed(
             com.yanchi.music.data.source.MediaKind.RADIO,
             page = 0,
             size = 8,
             perSource = 4,
             sources = listOf(lizhi, qingting),
-        )
+        ).items
         println("[card.RADIO] ${cards.size} 张")
         cards.forEach { println("   ${it.sourceId} | ${it.id} | ${it.name} | ${it.artist} | ${it.coverUrl}") }
         assertTrue("电台/主播卡应有结果（实际 ${cards.size} 张）", cards.isNotEmpty())
@@ -1113,13 +1113,13 @@ class DeclarativeSourceTest {
     @Test
     fun 卡片聚合_听书专辑能取到() = runBlocking {
         val qingting = DeclarativeSource(configOf("qingting.json"))
-        val cards = com.yanchi.music.data.discover.CardHub.albums(
+        val cards = com.yanchi.music.data.discover.ContentHub.albums(
             com.yanchi.music.data.source.MediaKind.AUDIOBOOK,
             keyword = "鬼吹灯",
+            page = 0,
             size = 6,
-            perSource = 6,
             sources = listOf(qingting),
-        )
+        ).items
         println("[card.AUDIOBOOK] ${cards.size} 张")
         cards.forEach { println("   ${it.sourceId} | ${it.id} | ${it.name} | ${it.artist}") }
         // 蜻蜓对关键词的结果不做强断言（站点侧可能空），但至少要有日志口径

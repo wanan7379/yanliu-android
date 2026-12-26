@@ -9,6 +9,7 @@ import com.yanchi.music.data.model.AlbumDetail
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.ChartBrief
+import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -64,6 +65,27 @@ interface MusicSource {
 
     /** 歌手卡：只有音频站有，默认没有。`page` 从 0 起，理由同 [albumCards] */
     suspend fun artistCards(keyword: String, size: Int = 6, page: Int = 0): List<ArtistHit> = emptyList()
+
+    /**
+     * 视频 / MV 搜索。`page` 从 0 起，每页 [size] 条。
+     *
+     * 以前视频和 MV 这两类不在源的契约里：`SearchController` 直接 `bili.searchMvs()` +
+     * `DouyinSocial.searchVideos()`，合并、去重、翻页各写一份。现在收进接口，
+     * 中间层才能像对待歌曲一样对待视频——主力源先给、备用源补量、失败收敛。
+     *
+     * 默认空 = 这个源不是视频站。只给一页的源（比如签名跟关键词绑死的抖音）
+     * 第 0 页之后返回空即可，中间层会把它当「到底」。
+     */
+    suspend fun videoSearch(keyword: String, page: Int = 0, size: Int = 12): List<MvItem> = emptyList()
+
+    /**
+     * 发现页「MV / 视频」这一栏的默认流（榜单式，可按页续接）。
+     *
+     * 和 [videoSearch] 分工：那边回答「搜这个词有什么」，这边回答「这一栏现在有什么」。
+     * **不是**短视频的上下滑推荐池——那是我行我素的「每次进来换一批」，没有页码语义。
+     * 默认空 = 这个源没有这一栏。
+     */
+    suspend fun mvFeed(page: Int = 0, size: Int = 20): List<MvItem> = emptyList()
 
     /**
      * 音乐人页：热门歌曲 + 简介 + 专辑（通常两次请求）。

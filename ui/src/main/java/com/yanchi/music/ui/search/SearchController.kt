@@ -1,6 +1,9 @@
 package com.yanchi.music.ui.search
 
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.core.source.SourceSlot
+import com.yanchi.music.data.discover.ContentHub
+import com.yanchi.music.data.discover.SourceIssue
 import com.yanchi.music.data.local.SearchHistory
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.source.MediaKind
@@ -34,11 +37,11 @@ class SearchController(
 ) {
 
     /**
-     * 视频 / MV 搜索翻页。以前这两个 tab 根本没有翻页 —— 结果页是个固定列表，
-     * 用户滚到底就只能看到第一页，看着像"加载不出来"。
+     * 视频 / MV 搜索翻页。
      *
-     * 抖音开着时也会并一页进来（`DouyinSocial.searchVideos`），失败就只出 B 站那一份，
-     * 不把整页结果弄成空。
+     * 以前这里自己并发问 B 站与抖音、自己 `filter { none { it.id == m.id } }`、
+     * 自己算 `hasMore = more.isNotEmpty()`——两个 tab 各抄一份，且「抖音开着、B 站关掉」时
+     * 翻页直接停住（续页只问 B 站）。现在页码交给中间层：谁还能给、给到第几页，都是它的事。
      */
     fun loadMoreSearchMv() {
         val st = read()
@@ -50,26 +53,19 @@ class SearchController(
                 write { it.copy(loadingMore = true) }
                 scope.launch {
                     val page = st.videoSearchPage + 1
-                    val bili = bili()
-                    val more = if (bili != null) {
-                        runCatching { bili.searchMvs(q, page, 18, appendMvSuffix = false) }
-                            .getOrDefault(emptyList())
-                    } else {
-                        emptyList()
-                    }
-                    val dy = runCatching {
-                        com.yanchi.music.data.source.douyin.DouyinSocial.searchVideos(q, 1, 12)
-                    }.getOrDefault(emptyList())
-                    val add = (more + dy).filter { m -> read().videoItems.none { it.id == m.id } }
+                    val paged = runCatching {
+                        ContentHub.videos(SourceSlot.VIDEO, q, page, 18)
+                    }.getOrNull()
+                    val add = paged?.items.orEmpty()
                     write {
                         it.copy(
                             videoItems = it.videoItems + add,
                             videoSearchPage = page,
-                            videoSearchHasMore = more.isNotEmpty() || dy.isNotEmpty(),
+                            videoSearchHasMore = paged?.hasMore == true,
                             loadingMore = false,
                         )
                     }
-                    YLog.i("search", "视频第 $page 页 +${add.size}（B站 ${more.size} / 抖音 ${dy.size}）: $q")
+                    YLog.i("search", "视频第 $page 页 +${add.size}（${paged?.answered?.joinToString("/").orEmpty()}）: $q")
                 }
             }
             SearchMode.MV -> {
@@ -77,25 +73,19 @@ class SearchController(
                 write { it.copy(loadingMore = true) }
                 scope.launch {
                     val page = st.mvSearchPage + 1
-                    val bili = bili()
-                    val more = if (bili != null) {
-                        runCatching { bili.searchMvs(q, page, 12) }.getOrDefault(emptyList())
-                    } else {
-                        emptyList()
-                    }
-                    val dy = runCatching {
-                        com.yanchi.music.data.source.douyin.DouyinSocial.searchVideos(q, 1, 12)
-                    }.getOrDefault(emptyList())
-                    val add = (more + dy).filter { m -> read().mvItems.none { it.id == m.id } }
+                    val paged = runCatching {
+                        ContentHub.videos(SourceSlot.MV, q, page, 12)
+                    }.getOrNull()
+                    val add = paged?.items.orEmpty()
                     write {
                         it.copy(
                             mvItems = it.mvItems + add,
                             mvSearchPage = page,
-                            mvSearchHasMore = more.isNotEmpty() || dy.isNotEmpty(),
+                            mvSearchHasMore = paged?.hasMore == true,
                             loadingMore = false,
                         )
                     }
-                    YLog.i("search", "MV 第 $page 页 +${add.size}（B站 ${more.size} / 抖音 ${dy.size}）: $q")
+                    YLog.i("search", "MV 第 $page 页 +${add.size}（${paged?.answered?.joinToString("/").orEmpty()}）: $q")
                 }
             }
             else -> Unit
@@ -155,137 +145,70 @@ class SearchController(
             }
             if (merged.isNotEmpty()) fillMissingDurations(merged)
 
-            // 综合页分区：音乐走网易云歌手/专辑；听书走喜马拉雅专辑；电台没有歌手/专辑分区
+            // 综合页分区：音乐走歌手/专辑卡；听书走听书专辑；电台没有歌手/专辑分区；
+            // 视频与 MV 走同一套中间层的视频列表（源在接口上申报能力，界面不认识任何具体源类）
             if (read().searchMode == SearchMode.VIDEO) {
-                // B 站被关掉就当作没有这个源，别让 MV 列表假装空
-                val bili = bili()
-                // 这里原来是 runCatching{}.getOrDefault(emptyList())，异常被吞成 0 条，
-                // 界面上只剩一句「没有搜到视频」——412 风控和接口改版长得一模一样。现在把原因记出来。
-                // 两个源并发：B 站是快的那个，抖音要开页面现签（十几秒），串行会让整页等太久
-                val dyOn = com.yanchi.music.core.source.SourceToggle.isEnabled("soda")
-                val dyDefer = async(Dispatchers.IO) {
-                    if (!dyOn) emptyList()
-                    else runCatching {
-                        com.yanchi.music.data.source.douyin.DouyinSocial.searchVideos(q, 1, 12)
-                    }.getOrDefault(emptyList())
-                }
-                val vres = if (bili != null) {
-                    runCatching { bili.searchMvs(q, 18, appendMvSuffix = false) }
-                } else {
-                    Result.failure(IllegalStateException("B 站源被关掉或不可用"))
-                }
-                val biliVideos = vres.getOrDefault(emptyList())
-                val dyVideos = dyDefer.await()
-                // 去重后并起来：B 站打头，抖音跟在后面
-                val videos = (biliVideos + dyVideos).distinctBy { it.id }
-                val vfail = vres.exceptionOrNull()
-                // 视频结果以前是死列表：只拉一页、也没有"还有没有下一页"，
-                // 所以 B 站开着时滚到底也翻不动。这里把游标和 hasMore 记上。
+                val paged = runCatching { ContentHub.videos(SourceSlot.VIDEO, q, 0, 18) }.getOrNull()
+                val videos = paged?.items.orEmpty()
                 write {
                     it.copy(
                         artists = emptyList(), albums = emptyList(), videoItems = videos,
-                        // 「还有没有下一页」只看 B 站那一份：抖音搜索不复用签名，每次都要开页，
-                        // 翻页只能靠 B 站顶，不然每滚一下都要等十几秒
-                        videoSearchPage = 1, videoSearchHasMore = biliVideos.size >= 18,
+                        videoSearchPage = 0, videoSearchHasMore = paged?.hasMore == true,
                     )
                 }
-                if (vfail != null && bili == null && dyVideos.isEmpty()) {
-                    // 空列表本身没有信息量：用户看到的是「没有搜到视频」，会以为关键词有问题，
-                    // 其实是这条线只有 B 站一个源，而它在内容源里被关掉了。
-                    write {
-                        it.copy(
-                            notice = Notice(
-                                NoticeKind.SourceOff,
-                                "B 站和抖音现在都关着 —— 至少打开一个，视频搜索才有源",
-                            ),
-                        )
-                    }
-                }
-                if (vfail == null) {
-                    YLog.i("search", "视频: ${videos.size} 条（B站 ${biliVideos.size} / 抖音 ${dyVideos.size}）: $q")
+                if (videos.isEmpty()) {
+                    write { it.copy(notice = videoEmptyNotice(paged?.issues.orEmpty(), "视频")) }
                 } else {
-                    val f = com.yanchi.music.core.source.Fails.of(vfail)
-                    YLog.w(
+                    YLog.i(
                         "search",
-                        "视频失败[${f.kind.label}]: $q · ${f.detail}",
-                        if (f.isFromSource) null else vfail,
+                        "视频: ${videos.size} 条（${paged?.answered?.joinToString("/").orEmpty()}）: $q",
                     )
                 }
             } else if (read().searchMode == SearchMode.MV) {
-                // B 站被关掉就当作没有这个源，别让 MV 列表假装空
-                val bili = bili()
-                val dyOnMv = com.yanchi.music.core.source.SourceToggle.isEnabled("soda")
-                val dyDeferMv = async(Dispatchers.IO) {
-                    if (!dyOnMv) emptyList()
-                    else runCatching {
-                        com.yanchi.music.data.source.douyin.DouyinSocial.searchVideos(q, 1, 12)
-                    }.getOrDefault(emptyList())
-                }
-                val mres = if (bili != null) {
-                    runCatching { bili.searchMvs(q, 12) }
-                } else {
-                    Result.failure(IllegalStateException("B 站源被关掉或不可用"))
-                }
-                val biliMvs = mres.getOrDefault(emptyList())
-                val dyMvs = dyDeferMv.await()
-                val mvs = (biliMvs + dyMvs).distinctBy { it.id }
-                val mfail = mres.exceptionOrNull()
+                val paged = runCatching { ContentHub.videos(SourceSlot.MV, q, 0, 12) }.getOrNull()
+                val mvs = paged?.items.orEmpty()
                 write {
                     it.copy(
                         artists = emptyList(), albums = emptyList(), mvItems = mvs,
-                        mvSearchPage = 1, mvSearchHasMore = biliMvs.size >= 12,
+                        mvSearchPage = 0, mvSearchHasMore = paged?.hasMore == true,
                     )
                 }
-                if (mfail != null && bili == null && dyMvs.isEmpty()) {
-                    write {
-                        it.copy(
-                            notice = Notice(
-                                NoticeKind.SourceOff,
-                                "B 站和抖音现在都关着 —— 至少打开一个，MV 搜索才有源",
-                            ),
-                        )
-                    }
-                }
-                if (mfail == null) {
-                    YLog.i("search", "MV: ${mvs.size} 支（B站 ${biliMvs.size} / 抖音 ${dyMvs.size}）: $q")
+                if (mvs.isEmpty()) {
+                    write { it.copy(notice = videoEmptyNotice(paged?.issues.orEmpty(), "MV")) }
                 } else {
-                    val f = com.yanchi.music.core.source.Fails.of(mfail)
-                    YLog.w(
+                    YLog.i(
                         "search",
-                        "MV 失败[${f.kind.label}]: $q · ${f.detail}",
-                        if (f.isFromSource) null else mfail,
+                        "MV: ${mvs.size} 支（${paged?.answered?.joinToString("/").orEmpty()}）: $q",
                     )
                 }
             } else if (read().searchMode == SearchMode.RADIO) {
-                // 电台卡：CardHub 统一「按类取源 + 并发问 + 轮转混合」，这里不再自己 flatMap
+                // 电台卡：中间层统一「按类取源 + 主力优先 + 去重 + 分页」，这里不再自己 flatMap
                 val cards = com.yanchi.music.data.discover.ContentHub
                     .albums(MediaKind.RADIO, q, page = 0, size = 12).items
                 write { it.copy(artists = emptyList(), albums = cards) }
                 YLog.i("search", "电台卡: ${cards.size} 张（${cards.map { it.sourceId }.distinct().joinToString("/")}）: $q")
             } else if (read().searchMode == SearchMode.AUDIOBOOK) {
-                // 听书专辑：同样交给 CardHub，喜马拉雅 / 蜻蜓 / 懒人听书谁配了 albums 段谁就上
+                // 听书专辑：同一套中间层，喜马拉雅 / 蜻蜓 / 懒人听书谁配了 albums 段谁就上
                 val cards = com.yanchi.music.data.discover.ContentHub
                     .albums(MediaKind.AUDIOBOOK, q, page = 0, size = 12).items
                 write { it.copy(artists = emptyList(), albums = cards) }
                 YLog.i("search", "听书专辑: ${cards.size} 张（${cards.map { it.sourceId }.distinct().joinToString("/")}）: $q")
             } else {
-                // 综合分区：音频类源各自交歌手卡/专辑卡，视频类源交 MV，全部按开关过滤
+                // 综合分区：音频类源各交歌手卡/专辑卡，视频站交 MV —— 三块都问中间层，
+                // 界面不认识任何具体源类，也不再自己 flatMap / 按注册顺序排队
                 coroutineScope {
-                    // 歌手卡与专辑卡各问一次，走同一个 CardHub：同类源、同样轮转、同样去重
-                    // 分区卡也走中间层：同一套「主力优先 + 备用补量 + 去重 + 分页」，
-                    // 界面不再按源轮转、也不再自己 flatMap
                     val artistsJob = async(Dispatchers.IO) {
-                        com.yanchi.music.data.discover.ContentHub.artists(q, page = 0, size = 6).items
+                        ContentHub.artists(q, page = 0, size = 6).items
                     }
                     val albumsJob = async(Dispatchers.IO) {
-                        com.yanchi.music.data.discover.ContentHub.albums(MediaKind.AUDIO, q, page = 0, size = 12).items
+                        ContentHub.albums(MediaKind.AUDIO, q, page = 0, size = 12).items
+                    }
+                    val mvsJob = async(Dispatchers.IO) {
+                        ContentHub.videos(SourceSlot.MV, q, 0, 6).items
                     }
                     val artists = artistsJob.await()
                     val albums = albumsJob.await()
-                    val bili = bili()
-                    val mvs = if (bili != null) {
-                        runCatching { bili.searchMvs(q, 6) }.getOrDefault(emptyList())
-                    } else emptyList()
+                    val mvs = mvsJob.await()
                     write { it.copy(artists = artists, albums = albums, mvItems = mvs) }
                     YLog.i("search", "分区: 歌手 ${artists.size} / 专辑 ${albums.size} / MV ${mvs.size}: $q")
                 }
@@ -377,6 +300,23 @@ class SearchController(
                 }
             }
         }
+    }
+
+    /**
+     * 视频 / MV 一栏为空时说什么。
+     *
+     * 三种情况要分开：视频站全被关掉（去内容源打开）、源是真的失败了（带原因和重试）、
+     * 就是没有这个词的视频。以前只剩最后一种，前两种都长得像「关键词有问题」。
+     */
+    private fun videoEmptyNotice(issues: List<SourceIssue>, noun: String): Notice {
+        if (SourceRegistry.enabled(MediaKind.VIDEO).isEmpty()) {
+            return Notice(
+                NoticeKind.SourceOff,
+                "视频站现在都关着 —— 至少打开一个，$noun 搜索才有源",
+            )
+        }
+        if (issues.isNotEmpty()) return hubFailNotice(issues)
+        return Notice(NoticeKind.Info, "没有搜到$noun")
     }
 
     /**

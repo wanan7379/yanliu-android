@@ -341,13 +341,21 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(discoverMvCat = cat, discoverMv = emptyList(), discoverLoading = true, discoverHasMore = true)
         }
         viewModelScope.launch {
-            val src = biliSource()
-            val list = when {
-                src == null -> emptyList()
-                cat == "推荐" -> runCatching { src.mvFeed(0, 20) }.getOrDefault(emptyList())
-                else -> runCatching { src.searchMvs(cat, 0, 20, true) }.getOrDefault(emptyList())
+            val paged = runCatching {
+                if (cat == "推荐") {
+                    com.yanchi.music.data.discover.ContentHub.mvFeed(SourceSlot.MV, page = 0, size = 20)
+                } else {
+                    com.yanchi.music.data.discover.ContentHub.videos(SourceSlot.MV, cat, page = 0, size = 20)
+                }
+            }.getOrNull()
+            update {
+                it.copy(
+                    discoverMv = paged?.items.orEmpty(),
+                    discoverMvPage = 0,
+                    discoverLoading = false,
+                    discoverHasMore = paged?.hasMore == true,
+                )
             }
-            update { it.copy(discoverMv = list, discoverLoading = false, discoverHasMore = list.isNotEmpty()) }
         }
     }
 
@@ -387,12 +395,16 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             when (st.discoverTab) {
                 DiscoverTab.MV -> {
-                    val src = biliSource()
-                    val list = when {
-                        src == null -> emptyList()
-                        st.discoverMvCat == "推荐" -> runCatching { src.mvFeed(0, 20) }.getOrDefault(emptyList())
-                        else -> runCatching { src.searchMvs(st.discoverMvCat, 0, 20, true) }.getOrDefault(emptyList())
-                    }
+                    // 视频站不再单独走 B 站：源在接口上申报 videoSearch/videoFeed，
+                    // 主力优先、备用补量、去重、失败收敛全归中间层（B 站关掉时抖音也能顶出来）
+                    val paged = runCatching {
+                        if (st.discoverMvCat == "推荐") {
+                            com.yanchi.music.data.discover.ContentHub.mvFeed(SourceSlot.MV, page = 0, size = 20)
+                        } else {
+                            com.yanchi.music.data.discover.ContentHub.videos(SourceSlot.MV, st.discoverMvCat, page = 0, size = 20)
+                        }
+                    }.getOrNull()
+                    val list = paged?.items.orEmpty()
                     update {
                         it.copy(
                             discoverMv = list,
@@ -400,8 +412,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                             discoverLoading = false,
                             discoverRefreshing = false,
                             discoverLoadedFor = st.discoverTab,
-                            discoverHasMore = list.isNotEmpty(),
+                            discoverHasMore = paged?.hasMore == true,
                         )
+                    }
+                    if (list.isEmpty() && !paged?.issues.isNullOrEmpty()) {
+                        update { it.copy(discoverError = hubIssueText(paged!!.issues)) }
                     }
                 }
                 DiscoverTab.BOOK -> {
@@ -410,13 +425,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     val primary = SourceRegistry.primary(SourceSlot.AUDIOBOOK)
                     val cards = if (primary != null && primary.id != QINGTING) {
                         runCatching {
-                            com.yanchi.music.data.discover.CardHub.feed(
-                                MediaKind.AUDIOBOOK, 0, size = 24,
+                            com.yanchi.music.data.discover.ContentHub.feed(
+                                MediaKind.AUDIOBOOK, page = 0, size = 24,
                                 sources = SourceRegistry.primaryFirst(
                                     SourceSlot.AUDIOBOOK,
                                     SourceRegistry.enabled(MediaKind.AUDIOBOOK),
                                 ),
-                            )
+                            ).items
                         }.getOrDefault(emptyList())
                     } else emptyList()
                     val qt: com.yanchi.music.data.source.qingting.QingtingDiscover? =
@@ -445,13 +460,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     val qt: com.yanchi.music.data.source.qingting.QingtingDiscover? =
                         if (primary == null || primary.id == QINGTING) com.yanchi.music.data.source.qingting.QingtingDiscover else null
                     // 主播流不再写死荔枝：谁在这一类里、并且能「换一批」，就各自交自己的。
-                    // 混合与去重交给 CardHub（和搜索页的卡同一套），这里只关心「这一屏要几张」
+                    // 混合、去重、分页游标都归中间层（和搜索页的卡同一套），这里只关心「这一屏要几张」
                     val radios = if (qt == null) emptyList() else runCatching { qt.radioByRegion(st.discoverRadioRegion) }.getOrDefault(emptyList())
                     val regions = if (qt == null) emptyList() else runCatching { qt.radioRegions() }.getOrDefault(emptyList())
-                    val hosts = com.yanchi.music.data.discover.CardHub.feed(
-                        MediaKind.RADIO, 0, size = 24,
+                    val hosts = com.yanchi.music.data.discover.ContentHub.feed(
+                        MediaKind.RADIO, page = 0, size = 24,
                         sources = SourceRegistry.primaryFirst(SourceSlot.RADIO, SourceRegistry.enabled(MediaKind.RADIO)),
-                    )
+                    ).items
                     update {
                         it.copy(
                             discoverRadios = radios,
@@ -476,7 +491,32 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val s = snapshot()
         if (s.discoverLoading || s.discoverRefreshing || !s.discoverHasMore) return
         when (s.discoverTab) {
-            DiscoverTab.MV, DiscoverTab.BOOK, DiscoverTab.RADIO -> update { it.copy(discoverLoading = false) }
+            DiscoverTab.MV -> {
+                // MV 一栏以前是「一次到底」：滚到底没有下一页，也没有 hasMore 的出处。
+                // 现在页码交给中间层，各源自己的游标在那边记着，不会重拿第一页。
+                val next = s.discoverMvPage + 1
+                update { it.copy(discoverLoading = true) }
+                viewModelScope.launch {
+                    val paged = runCatching {
+                        if (s.discoverMvCat == "推荐") {
+                            com.yanchi.music.data.discover.ContentHub.mvFeed(SourceSlot.MV, next, 20)
+                        } else {
+                            com.yanchi.music.data.discover.ContentHub.videos(SourceSlot.MV, s.discoverMvCat, next, 20)
+                        }
+                    }.getOrNull()
+                    val add = paged?.items.orEmpty()
+                    update {
+                        it.copy(
+                            discoverMv = it.discoverMv + add,
+                            discoverMvPage = next,
+                            discoverLoading = false,
+                            discoverHasMore = paged?.hasMore == true,
+                        )
+                    }
+                    YLog.i("discover", "MV 第 $next 页 +${add.size}（${paged?.answered?.joinToString("/").orEmpty()}）")
+                }
+            }
+            DiscoverTab.BOOK, DiscoverTab.RADIO -> update { it.copy(discoverLoading = false) }
             DiscoverTab.RECOMMEND -> {
                 update { it.copy(discoverLoading = true) }
                 viewModelScope.launch {
@@ -535,6 +575,20 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         (SourceRegistry.primary(SourceSlot.MV) as? BilibiliSource)?.let { return it }
         (SourceRegistry.primary(SourceSlot.VIDEO) as? BilibiliSource)?.let { return it }
         return SourceRegistry.enabled(MediaKind.VIDEO).firstOrNull { it is BilibiliSource } as? BilibiliSource
+    }
+
+    /**
+     * 中间层给的失败清单 → 一句人话（发现页的错误条用）。
+     * 界面只认 `SourceIssue`（源名 + 分类 + 原文），不 catch 各源异常类型。
+     */
+    private fun hubIssueText(issues: List<com.yanchi.music.data.discover.SourceIssue>): String {
+        val body = issues.groupBy { it.label }.toList().sortedByDescending { it.second.size }
+            .take(2).joinToString("；") { (label, list) ->
+                val top = list.take(3).joinToString("、") { it.displayName }
+                val more = if (list.size > 3) " 等 ${list.size} 个" else ""
+                "$label $top$more"
+            }
+        return "${issues.size} 个源没成：$body"
     }
 
     /**
