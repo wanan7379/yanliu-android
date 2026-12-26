@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>砚听 0.18.54 测试报告 · 脚本源引擎（JS + WebView）</title>
+<style>
+:root{--bg:#0F0F11;--card:#17171A;--line:#26262B;--fg:#E9E9EC;--dim:#8E8E96;--orange:#FF6A1A;--ok:#3ED598;--warn:#FFB020;--bad:#FF4D4F}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:15px/1.78 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:28px 18px 64px}
+.wrap{max-width:880px;margin:0 auto}
+h1{font-size:26px;letter-spacing:-.3px;margin-bottom:6px}
+h1 span{color:var(--orange)}
+.sub{color:var(--dim);font-size:13px;margin-bottom:26px}
+h2{font-size:18px;margin:34px 0 12px;padding-left:11px;border-left:3px solid var(--orange)}
+h3{font-size:15px;margin:20px 0 8px;color:#CFCFD6}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:12px 0}
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500;font-size:12.5px}
+td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+code{background:#22222A;border-radius:5px;padding:1px 6px;font-size:12.5px;color:#FFC9A6;font-family:ui-monospace,Menlo,monospace}
+.pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600}
+.ok{background:rgba(62,213,152,.14);color:var(--ok)}
+.warn{background:rgba(255,176,32,.14);color:var(--warn)}
+.bad{background:rgba(255,77,79,.14);color:var(--bad)}
+.big{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+.kpi{flex:1 1 150px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.kpi b{display:block;font-size:23px;color:var(--orange);letter-spacing:-.5px}
+.kpi i{font-style:normal;color:var(--dim);font-size:12.5px}
+ul,ol{margin:8px 0 8px 20px}li{margin:4px 0}
+.flow{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:#CFCFD6;background:#101014;border:1px dashed var(--line);border-radius:10px;padding:12px 14px;white-space:pre;overflow-x:auto}
+.dim{color:var(--dim)}
+</style></head><body><div class="wrap">
+
+<h1>砚听 <span>0.18.54</span> · 脚本源引擎</h1>
+<div class="sub">com.yanchi.music · vc239 · 0.18.54-12262119 · 3,739,853 B · 2026-12-26 · 构建 296s</div>
+
+<div class="big">
+  <div class="kpi"><b>5 → 5</b><i>单测总数 / 失败（2 跳过）</i></div>
+  <div class="kpi"><b>5 / 5</b><i>宿主机真实浏览器验证：脚本取到真实条目</i></div>
+  <div class="kpi"><b>0</b><i>本轮新增可执行代码的单元覆盖（WebView 不可用）</i></div>
+  <div class="kpi"><b>+18 KB</b><i>包体增量（JsRunner + JsSource + 脚本）</i></div>
+</div>
+
+<h2>一、这一版回答的那个问题</h2>
+<div class="card">
+<p><b>问：声明源的能力能不能改成「配置里写 JS，通过 WebView 执行返回结果」？</b></p>
+<p style="margin-top:8px"><b>能，而且这一版已经落地成可运行的引擎，并跑通了第一个源。</b>原因不是「JS 更灵活」这种空话，而是配置语言有一个硬边界：
+它只能表达「一条请求 → 一份字段映射」。一旦遇到 <code>a_bogus</code>、<code>xm-sign</code>、<code>wbi</code> 这种<b>要页面自己算</b>的签名，
+或者 eapi 那种<b>加密请求体 + 解密响应</b>，声明式只能停在原地等一个「算法钩子」。JS 在这一层的意义，是把「钩子」变成「源作者自己能写的东西」。</p>
+<p style="margin-top:8px">代价也写清楚了，不藏着：脚本必须在<b>目标站点的同源页面</b>里跑（否则 CORS 直接拦死）；每次调用有 1–1.5s 的页面冷启动；
+脚本即代码，导入外部脚本等于允许远程代码执行；JS 源在 JVM 单测里跑不了（没有 WebView），只能真机验证。</p>
+</div>
+
+<h2>二、落地了什么</h2>
+<div class="flow">UI 调用 MusicSource.search()
+   → JsSource.search()            参数 JSON 化（keyword/page/size）
+   → JsRunner.run(pageUrl, script, "VG.search({...})")
+        · HiddenShell.host() 借容器、灌 cookieHost 的登录态
+        · loadUrl(站点页) → onPageFinished 注入脚本 + 执行入口
+        · 结果走 console 分片回传（JSB|总片数 + JS|序号|总片数|内容）
+        · 超时 30s / renderer 崩溃 / 脚本抛错 → 一律 null + 日志留痕
+   → JsSource 把 JSON 映射成 Song
+   → 交给原有播放链路</div>
+
+<h3>新增/改动的文件</h3>
+<table>
+<tr><th>文件</th><th>内容</th><th>行数</th></tr>
+<tr><td><code>core/bridge/JsRunner.kt</code></td><td>同源页面注入执行器：借 <code>HiddenShell</code> 容器、灌登录态、<code>console</code> 分片回传、超时与崩溃兜底</td><td class="n">约 190</td></tr>
+<tr><td><code>data/source/decl/JsSource.kt</code></td><td><code>MusicSource</code> 实现：<code>search / albumCards / albumDetail / resolveStream / lyric</code> 转发成一次 JS 调用，返回 JSON 映射成模型</td><td class="n">约 300</td></tr>
+<tr><td><code>data/source/decl/SourcePack.kt</code></td><td>新增 <code>loadJs()</code>：扫 <code>assets/sources/js/*.json</code>，按元信息装配脚本源；缺脚本/坏 JSON 只跳过那一个源</td><td class="n">+70</td></tr>
+<tr><td><code>data/source/SourceList.kt</code></td><td><code>registerAll</code> 增加脚本源注册段（装载失败不影响其他源）</td><td class="n">+12</td></tr>
+<tr><td><code>assets/sources/js/ximalaya_js.json</code> + <code>.js</code></td><td>第一个脚本源：喜马拉雅搜索（<code>revision/search</code>，无签名）</td><td class="n">46 + 66</td></tr>
+</table>
+
+<h2>三、验证到哪一步（这点必须说清）</h2>
+<table>
+<tr><th>项</th><th>方式</th><th>结果</th></tr>
+<tr><td>脚本逻辑本身</td><td>宿主机真实 Chrome（Playwright）打开 <code>www.ximalaya.com</code>，注入同一份 <code>ximalaya_js.js</code>，执行 <code>VG.search({keyword:'鬼吹灯',size:5})</code></td><td><span class="pill ok">通过</span> 返回 5 条真实数据：<code>907232183 / 说书的刘老汉 / 刘老汉讲鬼故事</code>，封面临时域 <code>imagev2.xmcdn.com</code>，时长 470s 秒数正确；请求 URL 与配置参数逐字一致</td></tr>
+<tr><td>Kotlin 编译</td><td><code>:data:compileReleaseKotlin</code></td><td><span class="pill ok">通过</span> 14s</td></tr>
+<tr><td>单元测试</td><td><code>:data:testDebugUnitTest</code></td><td><span class="pill warn">90 项 / 2 失败 / 2 跳过</span> 两条失败均为站点侧变更，见下</td></tr>
+<tr><td>出包</td><td><code>tools/build-release.sh</code></td><td><span class="pill ok">通过</span> 296s，R8 一次过</td></tr>
+<tr><td><b>App 内 JS 源真跑</b></td><td>—</td><td><span class="pill bad">未验证</span> 需要真机/模拟器打开 App 搜一次「鬼吹灯」，看日志 <code>js/js 结束（拿到结果）</code> 与 <code>js/ximalaya_js 搜「…」-&gt; N 条</code></td></tr>
+</table>
+
+<div class="card">
+<p><b>两条红灯不是这一版弄坏的。</b>它们的失败信息与站点现状对得上，先查了站点再下结论：</p>
+<ul>
+<li><code>yinyueku_POST表单三段</code> → <code>网络不通：timeout</code>。<code>https://www.yinyueku.com/</code> 现在 <b>301</b> 跳到裸域 <code>https://yinyueku.com/</code>，页面已换成 Nuxt SPA（<code>importmap</code> + <code>/_nuxt/</code>），原配置打的地址不再直接出内容。</li>
+<li><code>歌曲海_base64分享字段</code> → <code>HTTP 403 · gequhai 要登录</code>。<code>https://www.gequhai.com/s/晴天</code> 现在 <b>301</b> 到 <code>/search?s=</code>，且跟随后返回 <b>503</b>（91 B，风控页）。</li>
+</ul>
+<p style="margin-top:8px">两条都属于「站点改路由/改渲染方式」，要修得改源结构（不是改一行 URL 就能绿），本轮没顺手改——没有真实验证过新结构就改配置，就是猜。</p>
+</div>
+
+<h2>四、下一步的顺序（我的判断）</h2>
+<ol>
+<li><b>先用真机确认引擎</b>：搜「鬼吹灯」看 <code>js</code> 日志。如果 WebView 里 <code>fetch</code> 被拦（真机 UA 与桌面不同，站点可能返回不同结构），先修这一处，引擎才谈得上可靠。</li>
+<li><b>喜马拉雅补全</b>：<code>stream</code>（免费走 <code>m.ximalaya.com/tracks/{id}.json</code>；会员走 <code>playUrlList</code> 解密 + <code>xm-sign</code>——这个签名正好是 JS 的主场，页面里直接算）。</li>
+<li><b>网易云</b>：搜索明文表单可以直接配置；<code>eapi</code> 那一步（<code>encodeType=mp4/flac</code> 加密体 + 解密）写进 JS，<code>DOLBY</code> 档位才不会丢。</li>
+<li><b>B 站 / 抖音</b>：弹幕 varint 解析、评论共用签名、feed 滚动在 JS 里是可表达的（WebCrypto/DataView/DOM 点按都有），但那是「平台页面能力」量级，建议在喜马拉雅 + 网易云两个源真机稳定后再开。</li>
+<li><b>lrts</b>：搜索被滑块人机验证拦死，绕不过去也不该绕。可以只把「点章节取 24h 直链」这段搬进 JS（它本来就是 DOM 点击 + 劫 URL），搜索留空并写进 note。</li>
+</ol>
+
+<h2>五、已知风险</h2>
+<ul>
+<li><b>同源约束</b>：每个脚本源必须配一个该站页面（<code>page</code>）。页面对像 <code>about:blank</code> 跑 fetch 会被 CORS 拒绝，这是设计约束，不是缺陷。</li>
+<li><b>冷启动</b>：首次调用 1–1.5s 起（开页面 + 注入）。身份池能缓解重复开页，但 JS 源天然比原生 HTTP 慢。</li>
+<li><b>安全边界</b>：脚本是可执行代码。厂内脚本随包走没问题；「导入源配置」若将来支持导入 <code>.js</code>，等于让用户装插件，入口必须明确提示。</li>
+<li><b>可测性</b>：JVM 单测跑不了 JS 源（无 WebView），验收只能看真机日志。这会让「红灯即回归」的保护对脚本源失效，需要在验收清单里单列。</li>
+<li><b>本轮 R8 又死过一次</b>：第一次出包时 daemon 在 <code>minifyReleaseWithR8</code> 消失，原因是同时留着 Playwright Chrome + 单测 daemon，可用内存只剩 1.5 GB。杀掉后 3.3 GB 可用，296s 通过。结论不变：出包前先看 <code>free -m</code>。</li>
+</ul>
+
+<p class="dim" style="margin-top:26px">报告按实测写，未验证项一律标红，不写成「已完成」。</p>
+</div></body></html>

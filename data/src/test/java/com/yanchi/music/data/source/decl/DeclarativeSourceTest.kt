@@ -1039,4 +1039,98 @@ class DeclarativeSourceTest {
         println("   直播 -> ${ls?.url}")
         assertEquals("https://lhttp.qtfm.cn/live/339/24k.mp3", ls?.url)
     }
+
+    // ---------------- 榜单（charts）：热歌 / 推荐 的跨平台来源 ----------------
+
+    /**
+     * 榜单能不能真拉到、字段有没有对上。
+     *
+     * 这条用例存在的理由：热歌与推荐以前只有网易云，现在靠各源配置里的 `charts` 段供歌。
+     * 榜单拉不到，界面不会报错，只会「热歌里永远只有网易云那几家」——静默降级，
+     * 所以必须有一条真实联网的用例把它钉住。
+     */
+    @Test
+    fun 酷狗榜单_TOP500出歌且带取流hash() = runBlocking {
+        val src = source("kugou.json")
+        val charts = src.charts()
+        println("[kugou.charts] ${charts.map { it.name }}")
+        assertTrue("酷狗应至少声明一个榜", charts.isNotEmpty())
+        val songs = src.chartSongs(charts.first().id, 10)
+        dump("kugou.榜.${charts.first().name}", songs)
+        assertTrue("酷狗榜应出歌（实际 ${songs.size} 条）", songs.isNotEmpty())
+        val first = songs.first()
+        assertEquals("kugou", first.sourceId)
+        assertTrue("id 应带 kugou: 前缀，实际 ${first.id}", first.id.startsWith("kugou:"))
+        assertTrue("标题不能为空", first.title.isNotBlank())
+        // 取流要 `${extra.hash}`，榜单这条路上 extra 必须跟着一起来
+        assertTrue("extra 里应带 hash 才能取流，实际 ${first.extra}", first.extra.contains("hash"))
+    }
+
+    @Test
+    fun QQ榜单_热歌榜出歌且mid对得上取流() = runBlocking {
+        val src = source("qq.json")
+        val charts = src.charts()
+        println("[qq.charts] ${charts.map { it.name }}")
+        assertTrue("QQ 应至少声明一个榜", charts.isNotEmpty())
+        val songs = src.chartSongs(charts.first().id, 10)
+        dump("qq.榜.${charts.first().name}", songs)
+        assertTrue("QQ 榜应出歌（实际 ${songs.size} 条）", songs.isNotEmpty())
+        val first = songs.first()
+        assertEquals("qq", first.sourceId)
+        // qq.json 的 stream 用 `${songIdBare}` = songmid，所以 id 必须是 qq:<songmid>
+        assertTrue("id 应是 qq:<songmid>，实际 ${first.id}", first.id.startsWith("qq:"))
+        assertTrue("songmid 长度像样", first.id.removePrefix("qq:").length >= 10)
+        assertTrue("标题不能为空", first.title.isNotBlank())
+        assertTrue("时长应是秒×1000（正数），实际 ${first.durationMs}", first.durationMs > 0)
+    }
+
+    /**
+     * 卡片聚合：两家源各出一批主播/电台卡，CardHub 要能并存 + 轮转。
+     *
+     * 这条钉的是「跨源混卡」这件事本身：只要有一家交卡，界面就有东西点；
+     * 两家的卡都要带上自己的 `sourceId`——点进去要按它分派详情，串了就是点开别人家的专辑。
+     */
+    @Test
+    fun 卡片聚合_电台主播两家并存且归属正确() = runBlocking {
+        val lizhi = DeclarativeSource(configOf("lizhi.json"))
+        val qingting = DeclarativeSource(configOf("qingting.json"))
+        val cards = com.yanchi.music.data.discover.CardHub.feed(
+            com.yanchi.music.data.source.MediaKind.RADIO,
+            page = 0,
+            size = 8,
+            perSource = 4,
+            sources = listOf(lizhi, qingting),
+        )
+        println("[card.RADIO] ${cards.size} 张")
+        cards.forEach { println("   ${it.sourceId} | ${it.id} | ${it.name} | ${it.artist} | ${it.coverUrl}") }
+        assertTrue("电台/主播卡应有结果（实际 ${cards.size} 张）", cards.isNotEmpty())
+        val owners = cards.map { it.sourceId }.distinct()
+        println("   归属源: $owners")
+        assertTrue("每张卡都要带本源 id", owners.all { it == "lizhi" || it == "qingting" })
+        assertTrue("不能出现重复卡", cards.map { it.sourceId + "|" + it.id }.distinct().size == cards.size)
+    }
+
+    @Test
+    fun 卡片聚合_听书专辑能取到() = runBlocking {
+        val qingting = DeclarativeSource(configOf("qingting.json"))
+        val cards = com.yanchi.music.data.discover.CardHub.albums(
+            com.yanchi.music.data.source.MediaKind.AUDIOBOOK,
+            keyword = "鬼吹灯",
+            size = 6,
+            perSource = 6,
+            sources = listOf(qingting),
+        )
+        println("[card.AUDIOBOOK] ${cards.size} 张")
+        cards.forEach { println("   ${it.sourceId} | ${it.id} | ${it.name} | ${it.artist}") }
+        // 蜻蜓对关键词的结果不做强断言（站点侧可能空），但至少要有日志口径
+        assertTrue("卡里若出现条目必须带本源 id", cards.all { it.sourceId == "qingting" })
+    }
+
+    @Test
+    fun 实体清洗_CDATA与数字实体() {
+        val got = DeclText.polish("薯仔]]>&#x1f954;<![CDATA[", FieldRule(), "test").orEmpty()
+        val cps = got.codePoints().toArray().toList()
+        println("[polish] len=" + got.length + " cps=" + cps.joinToString(","))
+        assertEquals(listOf(0x85AF, 0x4ED4, 0x1F954), cps)
+    }
 }

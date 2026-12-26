@@ -110,5 +110,112 @@
       "contentPath": "lyric",
       "mustContain": "[0"
     }
-  }
+  },
+  "charts": [
+    {
+      "id": "26",
+      "name": "热歌榜",
+      "url": "https://u.y.qq.com/cgi-bin/musicu.fcg",
+      "method": "GET",
+      "params": {
+        "format": "json",
+        "data": "{\"req_1\": {\"module\": \"musicToplist.ToplistInfoServer\", \"method\": \"GetDetail\", \"param\": {\"topId\": 26, \"offset\": 0, \"num\": ${size}, \"period\": \"\"}}, \"comm\": {\"ct\": 24, \"cv\": 0}}"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://y.qq.com/"
+      },
+      "cookie": false,
+      "listPath": "req_1.data.songInfoList",
+      "fields": {
+        "id": {
+          "path": "mid",
+          "prefix": "qq:"
+        },
+        "title": "title",
+        "artist": {
+          "path": "singer[*].name",
+          "join": " / ",
+          "default": "未知歌手"
+        },
+        "album": "album.name",
+        "cover": {
+          "path": "album.mid",
+          "prefix": "https://y.qq.com/music/photo_new/T002R300x300M000",
+          "suffix": ".jpg"
+        },
+        "duration": "interval"
+      }
+    },
+    {
+      "id": "27",
+      "name": "新歌榜",
+      "url": "https://u.y.qq.com/cgi-bin/musicu.fcg",
+      "method": "GET",
+      "params": {
+        "format": "json",
+        "data": "{\"req_1\": {\"module\": \"musicToplist.ToplistInfoServer\", \"method\": \"GetDetail\", \"param\": {\"topId\": 27, \"offset\": 0, \"num\": ${size}, \"period\": \"\"}}, \"comm\": {\"ct\": 24, \"cv\": 0}}"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://y.qq.com/"
+      },
+      "cookie": false,
+      "listPath": "req_1.data.songInfoList",
+      "fields": {
+        "id": {
+          "path": "mid",
+          "prefix": "qq:"
+        },
+        "title": "title",
+        "artist": {
+          "path": "singer[*].name",
+          "join": " / ",
+          "default": "未知歌手"
+        },
+        "album": "album.name",
+        "cover": {
+          "path": "album.mid",
+          "prefix": "https://y.qq.com/music/photo_new/T002R300x300M000",
+          "suffix": ".jpg"
+        },
+        "duration": "interval"
+      }
+    },
+    {
+      "id": "4",
+      "name": "飙升榜",
+      "url": "https://u.y.qq.com/cgi-bin/musicu.fcg",
+      "method": "GET",
+      "params": {
+        "format": "json",
+        "data": "{\"req_1\": {\"module\": \"musicToplist.ToplistInfoServer\", \"method\": \"GetDetail\", \"param\": {\"topId\": 4, \"offset\": 0, \"num\": ${size}, \"period\": \"\"}}, \"comm\": {\"ct\": 24, \"cv\": 0}}"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://y.qq.com/"
+      },
+      "cookie": false,
+      "listPath": "req_1.data.songInfoList",
+      "fields": {
+        "id": {
+          "path": "mid",
+          "prefix": "qq:"
+        },
+        "title": "title",
+        "artist": {
+          "path": "singer[*].name",
+          "join": " / ",
+          "default": "未知歌手"
+        },
+        "album": "album.name",
+        "cover": {
+          "path": "album.mid",
+          "prefix": "https://y.qq.com/music/photo_new/T002R300x300M000",
+          "suffix": ".jpg"
+        },
+        "duration": "interval"
+      }
+    }
+  ]
 }

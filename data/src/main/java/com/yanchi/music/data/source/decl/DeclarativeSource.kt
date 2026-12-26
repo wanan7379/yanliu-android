@@ -14,6 +14,7 @@ import com.yanchi.music.data.model.AlbumDetail
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.data.model.Quality
+import com.yanchi.music.data.model.ChartBrief
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.HttpSource
@@ -80,6 +81,20 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
         io { query.search(keyword, page, size) }
+
+    /** 配置里写了几个 `charts` 就有几个榜；没写就是没有 */
+    override suspend fun charts(): List<ChartBrief> =
+        cfg.charts.map { ChartBrief(id = it.id, name = it.name, sourceId = cfg.id) }
+
+    override suspend fun chartSongs(chartId: String, limit: Int): List<Song> {
+        val chart = cfg.charts.firstOrNull { it.id == chartId } ?: return emptyList()
+        // 榜单不需要关键词，`${size}` 交给配置里的 params（酷狗 pagesize、QQ num 都用它）
+        val songs = io { query.searchWith(chart.search, keyword = "", page = 0, size = limit) }
+        // 混队列时按 sourceId 分派取流，归属必须写成本源，否则会串源取流
+        val owned = songs.map { if (it.sourceId == cfg.id) it else it.copy(sourceId = cfg.id) }
+        YLog.i("decl", "${cfg.id} 榜 ${chart.name} -> ${owned.size} 首")
+        return owned
+    }
 
     override suspend fun enrichDuration(song: Song): Long? = io { query.enrichDuration(song) }
 

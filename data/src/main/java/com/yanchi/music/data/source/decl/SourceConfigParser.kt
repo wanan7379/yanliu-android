@@ -115,6 +115,16 @@ object SourceConfigParser {
                     unit = e.str("unit") ?: "s",
                 )
             },
+            charts = (o["charts"] as? JsonArray)?.mapNotNull { el ->
+                val c = el as? JsonObject ?: return@mapNotNull null
+                val cid = c.str("id")?.trim().takeIf { !it.isNullOrEmpty() } ?: return@mapNotNull null
+                val cmode = when {
+                    c.obj("regex") != null -> "regex"
+                    c.obj("dom") != null -> "dom"
+                    else -> "json"
+                }
+                ChartSpec(id = cid, name = c.str("name") ?: cid, search = parseSearch(c, cmode))
+            }.orEmpty(),
             feeds = o.obj("feeds")?.entries?.mapNotNull { (k, v) ->
                 val f = v as? JsonObject ?: return@mapNotNull null
                 val words = f.strOrList("words")

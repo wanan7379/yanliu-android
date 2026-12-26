@@ -5,6 +5,7 @@ import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.model.AlbumDetail
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.ArtistHit
+import com.yanchi.music.data.model.ChartBrief
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
@@ -74,6 +75,23 @@ interface MusicSource {
 
     /** 可尝试的音质档位，用于 UI 展示「能拿到什么」 */
     fun supportedQualities(): List<Quality>
+
+    /**
+     * 这个源自己能提供的「榜」。
+     *
+     * 热歌与推荐以前只有网易云一家能贡献（写死在 `HotSongs` / `Recommend` 里），
+     * 现在由各源自己申报：声明式源在配置里写 `charts` 段，手写源在实现里返回。
+     * 默认空 = 这个源没有榜，聚合时跳过。
+     */
+    suspend fun charts(): List<ChartBrief> = emptyList()
+
+    /**
+     * 拉某个榜的前 [limit] 首。
+     *
+     * 拿不到就返回空，不要抛：一个源挂了不该让「热歌」整块变空。
+     * 返回的 `Song.sourceId` 必须是本源 id——这些歌会被混进队列，播放时按它分派取流。
+     */
+    suspend fun chartSongs(chartId: String, limit: Int = 30): List<Song> = emptyList()
 }
 
 object SourceRegistry {

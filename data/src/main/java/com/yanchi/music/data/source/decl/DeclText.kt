@@ -236,6 +236,11 @@ internal object DeclText {
     fun polish(raw: String, r: FieldRule, sourceId: String): String? {
         var s = raw
         if (r.stripTags) s = s.replace(TAG, "")
+        // 荔枝的主播名长这样：`薯仔]]>&#x1f954;<![CDATA[`——XML 的 CDATA 边界没被切干净，
+        // 后面还跟着 HTML 数字实体。以前这些卡没人聚到一起看，乱码就一直躺在列表里；
+        // 名字是给人看的字段，这类边界标记一律剥掉、数字实体解成真正的字符。
+        if (s.contains("CDATA") || s.contains("]]>")) s = s.replace("<![CDATA[", "").replace("]]>", "")
+        if (s.contains("&#")) s = decodeNumEntities(s)
         if (s.contains('&')) s = s.replace(AMP, "&").replace(QUOT, "\"").replace(APOS, "'").replace(NBSP, " ")
         r.before?.let { b -> s = s.substringBefore(b) }
         r.replace.forEach { (from, to) -> s = s.replace(from, to) }
@@ -248,6 +253,17 @@ internal object DeclText {
         if (r.trim) s = s.trim()
         if (s.isEmpty()) return null
         return r.prefix + s + r.suffix
+    }
+
+    /** `&#x1f954;` / `&#128512;` 这类数字实体解回字符；非法码点原样留着，不吞内容 */
+    private val NUM_ENTITY = Regex("&#(x?)([0-9a-fA-F]+);")
+
+    private fun decodeNumEntities(raw: String): String = NUM_ENTITY.replace(raw) { m ->
+        val hex = m.groupValues[1].isNotEmpty()
+        val cp = runCatching {
+            if (hex) m.groupValues[2].toInt(16) else m.groupValues[2].toInt()
+        }.getOrNull()
+        if (cp == null || cp <= 0 || cp > 0x10FFFF) m.value else String(Character.toChars(cp))
     }
 
     /** 字段级解码，白名单只有 base64：先按标准字母表试，不中再按 URL-safe 试 */

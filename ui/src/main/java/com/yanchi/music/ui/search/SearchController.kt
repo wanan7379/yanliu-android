@@ -269,34 +269,24 @@ class SearchController(
                     )
                 }
             } else if (read().searchMode == SearchMode.RADIO) {
-                // 电台卡按「电台类 + 开关」取源，谁有就给谁，不再写死荔枝 + 蜻蜓
-                val radioSrcs = com.yanchi.music.data.source.SourceRegistry.enabled(MediaKind.RADIO)
-                val cards = radioSrcs.mapNotNull { src ->
-                    runCatching { src.albumCards(MediaKind.RADIO, q, 6) }.getOrNull()
-                }.flatten()
+                // 电台卡：CardHub 统一「按类取源 + 并发问 + 轮转混合」，这里不再自己 flatMap
+                val cards = com.yanchi.music.data.discover.CardHub.albums(MediaKind.RADIO, q, size = 12)
                 write { it.copy(artists = emptyList(), albums = cards) }
-                YLog.i("search", "电台卡: ${cards.size} 张（${radioSrcs.joinToString { it.id }}）: $q")
+                YLog.i("search", "电台卡: ${cards.size} 张（${cards.map { it.sourceId }.distinct().joinToString("/")}）: $q")
             } else if (read().searchMode == SearchMode.AUDIOBOOK) {
-                // 听书卡同样按「有声书类 + 开关」取源：喜马拉雅、蜻蜓都在这一类里
-                val bookSrcs = com.yanchi.music.data.source.SourceRegistry.enabled(MediaKind.AUDIOBOOK)
-                val cards = bookSrcs.mapNotNull { src ->
-                    runCatching { src.albumCards(MediaKind.AUDIOBOOK, q, 6) }.getOrNull()
-                }.flatten()
+                // 听书专辑：同样交给 CardHub，喜马拉雅 / 蜻蜓 / 懒人听书谁配了 albums 段谁就上
+                val cards = com.yanchi.music.data.discover.CardHub.albums(MediaKind.AUDIOBOOK, q, size = 12)
                 write { it.copy(artists = emptyList(), albums = cards) }
-                YLog.i("search", "听书专辑: ${cards.size} 张（${bookSrcs.joinToString { it.id }}）: $q")
+                YLog.i("search", "听书专辑: ${cards.size} 张（${cards.map { it.sourceId }.distinct().joinToString("/")}）: $q")
             } else {
                 // 综合分区：音频类源各自交歌手卡/专辑卡，视频类源交 MV，全部按开关过滤
                 coroutineScope {
-                    val audioSrcs = com.yanchi.music.data.source.SourceRegistry.enabled(MediaKind.AUDIO)
+                    // 歌手卡与专辑卡各问一次，走同一个 CardHub：同类源、同样轮转、同样去重
                     val artistsJob = async(Dispatchers.IO) {
-                        audioSrcs.mapNotNull { src ->
-                            runCatching { src.artistCards(q, 6) }.getOrNull()
-                        }.flatten()
+                        com.yanchi.music.data.discover.CardHub.artists(q, size = 6)
                     }
                     val albumsJob = async(Dispatchers.IO) {
-                        audioSrcs.mapNotNull { src ->
-                            runCatching { src.albumCards(MediaKind.AUDIO, q, 6) }.getOrNull()
-                        }.flatten()
+                        com.yanchi.music.data.discover.CardHub.albums(MediaKind.AUDIO, q, size = 12)
                     }
                     val artists = artistsJob.await()
                     val albums = albumsJob.await()

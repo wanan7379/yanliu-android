@@ -7,9 +7,15 @@
   "probeUrl": "https://www.kugou.com",
   "musicdlClient": "KugouMusicClient",
   "login": true,
-  "kinds": ["AUDIO"],
-  "qualities": ["LOSSLESS", "EXHIGH", "HIGH", "STANDARD"],
-
+  "kinds": [
+    "AUDIO"
+  ],
+  "qualities": [
+    "LOSSLESS",
+    "EXHIGH",
+    "HIGH",
+    "STANDARD"
+  ],
   "search": {
     "url": "https://songsearch.kugou.com/song_search_v2",
     "method": "GET",
@@ -30,37 +36,97 @@
       "sq": "SQFileHash"
     },
     "fields": {
-      "id": { "path": "FileHash", "prefix": "kugou:" },
-      "title": { "path": "SongName", "stripTags": true },
-      "artist": { "path": "SingerName", "replace": [["、", " / "]], "default": "未知歌手" },
+      "id": {
+        "path": "FileHash",
+        "prefix": "kugou:"
+      },
+      "title": {
+        "path": "SongName",
+        "stripTags": true
+      },
+      "artist": {
+        "path": "SingerName",
+        "replace": [
+          [
+            "、",
+            " / "
+          ]
+        ],
+        "default": "未知歌手"
+      },
       "album": "AlbumName",
-      "cover": { "path": "AlbumImage" },
-      "duration": { "path": "Duration", "unit": "sec" }
+      "cover": {
+        "path": "AlbumImage"
+      },
+      "duration": {
+        "path": "Duration",
+        "unit": "sec"
+      }
     }
   },
-
   "stream": {
     "url": "https://m.kugou.com/app/i/getSongInfo.php",
     "method": "GET",
-    "params": { "cmd": "playInfo", "hash": "${hash}" },
+    "params": {
+      "cmd": "playInfo",
+      "hash": "${hash}"
+    },
     "headers": {
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
       "Referer": "https://m.kugou.com/"
     },
     "raw": true,
     "tiers": [
-      { "params": { "hash": "${extra.sq}" }, "quality": "LOSSLESS", "format": "flac" },
-      { "params": { "hash": "${extra.hq}" }, "quality": "EXHIGH", "format": "mp3" },
-      { "params": { "hash": "${extra.hash}" }, "quality": "STANDARD", "format": "mp3" }
+      {
+        "params": {
+          "hash": "${extra.sq}"
+        },
+        "quality": "LOSSLESS",
+        "format": "flac"
+      },
+      {
+        "params": {
+          "hash": "${extra.hq}"
+        },
+        "quality": "EXHIGH",
+        "format": "mp3"
+      },
+      {
+        "params": {
+          "hash": "${extra.hash}"
+        },
+        "quality": "STANDARD",
+        "format": "mp3"
+      }
     ],
     "tryAllTiers": true,
     "urlPath": "url",
     "qualityBy": [
-      { "path": "bitRate", "min": 900, "quality": "LOSSLESS" },
-      { "path": "extName", "equals": "flac", "quality": "LOSSLESS" },
-      { "path": "bitRate", "min": 300, "quality": "EXHIGH" },
-      { "path": "bitRate", "min": 190, "quality": "HIGH" },
-      { "path": "bitRate", "min": 0, "quality": "STANDARD" }
+      {
+        "path": "bitRate",
+        "min": 900,
+        "quality": "LOSSLESS"
+      },
+      {
+        "path": "extName",
+        "equals": "flac",
+        "quality": "LOSSLESS"
+      },
+      {
+        "path": "bitRate",
+        "min": 300,
+        "quality": "EXHIGH"
+      },
+      {
+        "path": "bitRate",
+        "min": 190,
+        "quality": "HIGH"
+      },
+      {
+        "path": "bitRate",
+        "min": 0,
+        "quality": "STANDARD"
+      }
     ],
     "formatFrom": "extName",
     "sizeFrom": "fileSize",
@@ -69,7 +135,6 @@
       "Referer": "https://www.kugou.com/"
     }
   },
-
   "lyric": {
     "search": {
       "url": "https://lyrics.kugou.com/search",
@@ -107,5 +172,154 @@
       "base64": true,
       "mustContain": "[0"
     }
-  }
+  },
+  "charts": [
+    {
+      "id": "8888",
+      "name": "TOP500",
+      "url": "http://mobilecdn.kugou.com/api/v3/rank/song",
+      "method": "GET",
+      "params": {
+        "rankid": "8888",
+        "page": "1",
+        "pagesize": "${size}",
+        "version": "9108"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36",
+        "Referer": "https://www.kugou.com/"
+      },
+      "listPath": "data.info",
+      "extraFields": {
+        "hash": "hash",
+        "hq": "hash_high",
+        "sq": "sqhash"
+      },
+      "fields": {
+        "id": {
+          "path": "hash",
+          "prefix": "kugou:"
+        },
+        "title": "songname",
+        "artist": {
+          "path": "authors[*].author_name",
+          "join": " / ",
+          "default": "未知歌手"
+        },
+        "album": "album_name",
+        "cover": {
+          "path": "album_sizable_cover",
+          "replace": [
+            [
+              "{size}",
+              "400"
+            ],
+            [
+              "http://",
+              "https://"
+            ]
+          ]
+        },
+        "duration": "duration"
+      }
+    },
+    {
+      "id": "6666",
+      "name": "飙升榜",
+      "url": "http://mobilecdn.kugou.com/api/v3/rank/song",
+      "method": "GET",
+      "params": {
+        "rankid": "6666",
+        "page": "1",
+        "pagesize": "${size}",
+        "version": "9108"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36",
+        "Referer": "https://www.kugou.com/"
+      },
+      "listPath": "data.info",
+      "extraFields": {
+        "hash": "hash",
+        "hq": "hash_high",
+        "sq": "sqhash"
+      },
+      "fields": {
+        "id": {
+          "path": "hash",
+          "prefix": "kugou:"
+        },
+        "title": "songname",
+        "artist": {
+          "path": "authors[*].author_name",
+          "join": " / ",
+          "default": "未知歌手"
+        },
+        "album": "album_name",
+        "cover": {
+          "path": "album_sizable_cover",
+          "replace": [
+            [
+              "{size}",
+              "400"
+            ],
+            [
+              "http://",
+              "https://"
+            ]
+          ]
+        },
+        "duration": "duration"
+      }
+    },
+    {
+      "id": "74534",
+      "name": "新歌榜",
+      "url": "http://mobilecdn.kugou.com/api/v3/rank/song",
+      "method": "GET",
+      "params": {
+        "rankid": "74534",
+        "page": "1",
+        "pagesize": "${size}",
+        "version": "9108"
+      },
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36",
+        "Referer": "https://www.kugou.com/"
+      },
+      "listPath": "data.info",
+      "extraFields": {
+        "hash": "hash",
+        "hq": "hash_high",
+        "sq": "sqhash"
+      },
+      "fields": {
+        "id": {
+          "path": "hash",
+          "prefix": "kugou:"
+        },
+        "title": "songname",
+        "artist": {
+          "path": "authors[*].author_name",
+          "join": " / ",
+          "default": "未知歌手"
+        },
+        "album": "album_name",
+        "cover": {
+          "path": "album_sizable_cover",
+          "replace": [
+            [
+              "{size}",
+              "400"
+            ],
+            [
+              "http://",
+              "https://"
+            ]
+          ]
+        },
+        "duration": "duration"
+      }
+    }
+  ]
 }

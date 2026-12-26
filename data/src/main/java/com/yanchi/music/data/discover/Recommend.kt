@@ -6,6 +6,8 @@ import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -36,11 +38,30 @@ object Recommend {
     private val TOP_IDS = listOf(19723756L, 3779629L, 2884035L, 3778678L)
 
 
+    /**
+     * 推荐池：网易云新歌 + 网易云随机榜一段 + **其他平台榜的一段**（[ChartHub.shuffle]）。
+     *
+     * 补队列这条路上，单靠网易云会一直往队列里塞同几家的歌；掺上酷狗/QQ 的榜，
+     * 队列补出来的东西才不像「只装了一个 App」。跨源那一路失败就当空，不影响补队列。
+     */
     suspend fun load(limit: Int = 20): List<Song> = io {
-        val fresh = runCatching { newsong(limit) }.getOrDefault(emptyList())
-        val top = runCatching { topSlice() }.getOrDefault(emptyList())
-        val all = (fresh + top).distinctBy { it.id }
-        YLog.i("hot", "推荐池 ${all.size} 首（新歌 ${fresh.size} + 榜 ${top.size}）")
+        val (fresh, top, cross) = coroutineScope {
+            val a = async { runCatching { newsong(limit) }.getOrDefault(emptyList()) }
+            val b = async { runCatching { topSlice() }.getOrDefault(emptyList()) }
+            val c = async {
+                runCatching { ChartHub.shuffle(limit) }
+                    .onFailure { YLog.w("hot", "跨源推荐失败：${it.message}") }
+                    .getOrDefault(emptyList())
+            }
+            Triple(a.await(), b.await(), c.await())
+        }
+        // 去重键带源：不同平台的同名单曲是两条可播资源，不能互相顶掉
+        val all = (fresh + top + cross).distinctBy { it.sourceId + "|" + it.id }
+        YLog.i(
+            "hot",
+            "推荐池 ${all.size} 首（新歌 ${fresh.size} + 网易云榜 ${top.size} + 跨平台 ${cross.size}" +
+                (if (cross.isEmpty()) "" else "：${cross.map { it.sourceId }.distinct().joinToString("/")}") + "）",
+        )
         all
     }
 

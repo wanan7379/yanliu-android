@@ -7,6 +7,8 @@ import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -51,24 +53,50 @@ object HotSongs {
         }
 
     /**
-     * 进音乐页用的曲库：热歌榜 + 网易云推荐新音乐，混合去重后再打散。
-     * 只拉热榜的话每次都是同一批歌、同一首开播，掺一批推荐就不会每次撞脸。
+     * 进音乐页用的曲库：网易云热歌榜 + **其他平台自己的榜**（酷狗 TOP500 / QQ 热歌…）+ 推荐新音乐。
+     *
+     * 以前只有网易云一家：同一批歌、同一个站，别的平台明明有榜也没人去问。
+     * 现在跨平台那一路由 [ChartHub] 出，各源轮转混合、每首仍归它自己的源，播放时按源取流。
+     *
+     * 热榜与跨源榜**并发**拉：多打两个请求，但不能让进页多等一轮。
+     * 哪一路失败都只当空——一个站挂了不该让音乐页打不开。
      */
     suspend fun load(context: Context, limit: Int = 40): Hit? = io {
-        val hot = loadHot(context, limit) ?: return@io null
-        val rec = Recommend.load(20)
-        val mixed = mix(hot.songs, rec)
-        YLog.i("hot", "进页曲库 热榜${hot.songs.size} + 推荐${rec.size} -> ${mixed.size} 首")
-        Hit(hot.title, hot.coverUrl, mixed)
+        val (hot, cross) = coroutineScope {
+            val hotJob = async { loadHot(context, limit) }
+            val crossJob = async {
+                runCatching { ChartHub.hot(24) }
+                    .onFailure { YLog.w("hot", "跨源热榜失败：${it.message}") }
+                    .getOrDefault(emptyList())
+            }
+            hotJob.await() to crossJob.await()
+        }
+        val rec = runCatching { Recommend.load(20) }.getOrDefault(emptyList())
+        val base = hot?.songs.orEmpty()
+        if (base.isEmpty() && cross.isEmpty() && rec.isEmpty()) return@io null
+        val mixed = mix(base, cross, rec)
+        YLog.i(
+            "hot",
+            "进页曲库 网易云榜${base.size} + 跨平台${cross.size}（${cross.map { it.sourceId }.distinct().joinToString("/")}）" +
+                " + 推荐${rec.size} -> ${mixed.size} 首",
+        )
+        Hit(hot?.title ?: "热歌", hot?.coverUrl, mixed)
     }
 
-    /** 热歌榜前 12 首打散放开头（有名气但不固定顺序），后面先插推荐、再接热榜剩余 */
-    private fun mix(hot: List<Song>, rec: List<Song>): List<Song> {
+    /**
+     * 排列顺序：网易云榜前 12 首打散开头（有名气但不固定顺序）→ 跨平台榜（轮转已排好）→ 推荐 → 榜剩余。
+     *
+     * 去重键改成 `sourceId + id`：同一首歌在酷狗和 QQ 是两条**不同**的可播资源，
+     * 归到一个键上会白白砍掉一条，跨平台就成了「看起来接了、其实只剩一家」。
+     */
+    private fun mix(hot: List<Song>, cross: List<Song>, rec: List<Song>): List<Song> {
         val rnd = java.util.Random(System.currentTimeMillis())
-        val hotUnique = hot.distinctBy { it.id }.shuffled(rnd)
-        val hotIds = hot.map { it.id }.toSet()
-        val recUnique = rec.distinctBy { it.id }.filter { it.id !in hotIds }.shuffled(rnd)
-        return (hotUnique.take(12) + recUnique + hotUnique.drop(12)).distinctBy { it.id }
+        fun key(s: Song) = s.sourceId + "|" + s.id
+        val hotUnique = hot.distinctBy(::key).shuffled(rnd)
+        val seen = hotUnique.map(::key).toHashSet()
+        val crossUnique = cross.filter { seen.add(key(it)) }
+        val recUnique = rec.filter { seen.add(key(it)) }.shuffled(rnd)
+        return (hotUnique.take(12) + crossUnique + recUnique + hotUnique.drop(12)).distinctBy(::key)
     }
 
     /** 拉热歌榜，取前 [limit] 首；失败返回 null（会回退到半小时缓存） */

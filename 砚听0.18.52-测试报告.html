@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>砚听 0.18.52 测试报告 · 段级 cookie 开关与热点文件收尾</title>
+<style>
+:root{--bg:#0F0F11;--card:#17171A;--line:#26262B;--fg:#E9E9EC;--dim:#8E8E96;--orange:#FF6A1A;--ok:#3ED598;--warn:#FFB020;--bad:#FF4D4F}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:15px/1.78 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:28px 18px 64px}
+.wrap{max-width:880px;margin:0 auto}
+h1{font-size:26px;letter-spacing:-.3px;margin-bottom:6px}
+h1 span{color:var(--orange)}
+.sub{color:var(--dim);font-size:13px;margin-bottom:26px}
+h2{font-size:18px;margin:34px 0 12px;padding-left:11px;border-left:3px solid var(--orange)}
+h3{font-size:15px;margin:20px 0 8px;color:#CFCFD6}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:12px 0}
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500;font-size:12.5px}
+td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+code{background:#22222A;border-radius:5px;padding:1px 6px;font-size:12.5px;color:#FFC9A6;font-family:ui-monospace,Menlo,monospace}
+.pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600}
+.ok{background:rgba(62,213,152,.14);color:var(--ok)}
+.warn{background:rgba(255,176,32,.14);color:var(--warn)}
+.bad{background:rgba(255,77,79,.14);color:var(--bad)}
+.big{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+.kpi{flex:1 1 150px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.kpi b{display:block;font-size:23px;color:var(--orange);letter-spacing:-.5px}
+.kpi i{font-style:normal;color:var(--dim);font-size:12.5px}
+ul,ol{margin:8px 0 8px 20px}li{margin:4px 0}
+.flow{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:#CFCFD6;background:#101014;border:1px dashed var(--line);border-radius:10px;padding:12px 14px;white-space:pre;overflow-x:auto}
+.dim{color:var(--dim)}
+</style></head><body><div class="wrap">
+
+<h1>砚听 <span>0.18.52</span> · 段级 cookie 开关</h1>
+<div class="sub">com.yanchi.music · vc237 · 0.18.52-12261747 · 3,724,133 B · 2026-12-26 </div>
+
+<div class="big">
+  <div class="kpi"><b>94 / 1</b><i>单测总数 / 失败（2 跳过）</i></div>
+  <div class="kpi"><b>231s</b><i>出包耗时（R8 一次过）</i></div>
+  <div class="kpi"><b>5 / 5</b><i>热点文件已全部拆完</i></div>
+  <div class="kpi"><b>2816 → 2200</b><i>daemon 堆（MB）换来 R8 可用</i></div>
+</div>
+
+<h2>一、这一版解决的三件事</h2>
+<div class="card">
+<p><b>1. 出包这道关通了。</b> 0.18.51 起连续四次卡死在 <code>minifyReleaseWithR8</code>，这一版找到了真因并跑通（见第五节）。</p>
+<p style="margin-top:10px"><b>2. 段级 <code>cookie</code> 开关落地。</b> 配置语言里搜索段、取流段各自能决定「这个请求挂不挂登录态」，<code>qq.json</code> 的 <code>search</code> 已置 <code>false</code>，取流段照旧带。</p>
+<p style="margin-top:10px"><b>3. 热点文件五个全拆完。</b> <code>DeclarativeSource</code>、<code>SourceConfig</code>、<code>HiddenWeb</code> 三个彻底拆开，两个 Screen 各拆出一层组件，剩下的主体见第二节。</p>
+</div>
+
+<h2>二、体检报告五个热点文件的现状</h2>
+<table>
+<thead><tr><th>文件</th><th class="n">原行数</th><th class="n">现行数</th><th>拆出</th></tr></thead>
+<tbody>
+<tr><td><code>decl/DeclarativeSource.kt</code></td><td class="n">1,453</td><td class="n">255</td><td>DeclText 352 / DeclNet 309 / DeclStream 452 / DeclVars 180 / DeclQuery 215 / DeclAlbum 185</td></tr>
+<tr><td><code>decl/SourceConfig.kt</code></td><td class="n">1,134</td><td class="n">210</td><td>SourceConfigParser 434 / StreamModels 240 / SearchModels 169 / AlbumModels 115 / JsonPath 81</td></tr>
+<tr><td><code>core/bridge/HiddenWeb.kt</code></td><td class="n">1,329</td><td class="n">237</td><td>抖音现签与 lrts 探针搬回 data 层，core 只留容器 + 工厂</td></tr>
+<tr><td><code>ui/screens/MvPlayerScreen.kt</code></td><td class="n">1,309</td><td class="n">891</td><td>MvBottomBar 283 / MvTopBar 153 / MvPlayerChrome 122 / MvPanelsHost 85 / MvPlayerSmall 85</td></tr>
+<tr><td><code>ui/screens/VideoScreen.kt</code></td><td class="n">1,200</td><td class="n">1,066</td><td>VideoFeedOverlays 208（设置圆钮、两张抽屉、评论入口、拖动胶囊、2x 角标、ThinSeekBar、CommentsPanel）</td></tr>
+</tbody>
+</table>
+<div class="card">
+<p class="dim">两个 Screen 没继续往下切，是我判断后的取舍：<code>MvPlayerScreen</code> 剩的约 530 行是状态声明 + ExoPlayer 建流/切换/失败退避的一串 <code>LaunchedEffect</code>，240 行是 <code>Box</code> 里的 <code>AndroidView</code> 与手势层（点按暂停、横拖 seek、长按 2x），硬抽参数会超 20 个；<code>VideoScreen</code> 主体是 <code>VideoPagerList</code> 里的播控段。要继续切我随时动手，但那会变成「为了行数好看而拆」。</p>
+</div>
+
+<h2>三、段级 <code>cookie</code> 开关怎么落地的</h2>
+<div class="flow">配置        search.cookie / stream.cookie  （默认 true，缺省行为不变）
+  ↓
+模型        SearchConfig.cookie · StreamConfig.cookie
+  ↓
+解析        SourceConfigParser.parseSearch / parseStream 读 "cookie" 字段
+  ↓
+请求        DeclNet.call / callRaw(..., withCookie = true)  ← 只有 false 才跳过 Cookie 头
+  ↓
+调用点      DeclQuery 搜索 · DeclStream 取流（follow 与主分支）· DeclAlbum fetchWithRetry 自动吃</div>
+<div class="card">
+<p>为什么做在「段」上而不是「源」上：同一个源里，搜索接口和取流接口对登录态的态度经常相反。QQ 就是典型——取流要 <code>uin</code> 等 Cookie 变量，搜索反而不认裸 Cookie。</p>
+<p style="margin-top:10px" class="dim">歌词两步（<code>LyricConfig</code>）没有这个字段，保持原来的「带 Cookie」；<code>runStep</code> 前置请求同理。</p>
+</div>
+
+<h2>四、QQ 500 与 lrts 47 字节：实测数据与一处结论修正</h2>
+
+<h3>4.1 QQ 搜索：因果这一项我必须更正</h3>
+<div class="card">
+<p>上一轮的实测是「带 Cookie → 500 / 0 B，不带 → 200 / 19,612 B」。这次出包前复测同一 URL：</p>
+<table style="margin-top:8px">
+<thead><tr><th>请求</th><th>此刻结果</th></tr></thead>
+<tbody>
+<tr><td><code>c.y.qq.com/soso/...client_search_cp</code> 不带 Cookie</td><td class="n"><span class="pill bad">500</span> 0 B</td></tr>
+<tr><td>同上 + 浏览器 UA</td><td class="n"><span class="pill bad">500</span> 0 B</td></tr>
+<tr><td>同上 + UA + Referer <code>https://y.qq.com/</code></td><td class="n"><span class="pill bad">500</span> 0 B</td></tr>
+</tbody>
+</table>
+<p style="margin-top:10px">也就是<strong>「不带 Cookie 就 200」现在复现不出来了</strong>，本机出口 IP 对这个老接口整条被判 500。所以「Cookie 导致 500」这条因果，我目前只能用上一轮的对照做支撑，<strong>不能算已确证</strong>。段级开关本身是对的（配置能表达「这段别挂登录态」），但 QQ 搜索到底是 Cookie 的锅还是 IP 限频，要等真机日志说话。</p>
+<p style="margin-top:10px">另外查到一件更要紧的事：真 Chrome 打开 <code>y.qq.com</code> 搜索页，请求走的是 <code>POST https://t.y.qq.com/cgi-bin/musicu.fcg</code>，而且第一个 body 就是 <code>safety.validate.SafetySdkProxy / TypeOne</code> 带一长串 <code>EMUA</code> 设备指纹。老接口 <code>client_search_cp</code> 正在被收紧，长期看 QQ 搜索得换接口，不是调个 Cookie 能了事的。</p>
+</div>
+
+<h3>4.2 lrts 的 47 字节：查明了</h3>
+<table>
+<thead><tr><th>请求</th><th class="n">返回</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td><code>m.lrts.me/ajax/search?keyWord=鬼吹灯&page=1&type=0</code> 不带 Cookie</td><td class="n">200 / 97 B</td><td><code>apiStatus=485</code>「需要登录」</td></tr>
+<tr><td>同上，带 App 导出的 <code>m.lrts.me</code> Cookie</td><td class="n">200 / <b>47 B</b></td><td><code>{"apiStatus":0,"data":null,"msg":"","status":0}</code></td></tr>
+</tbody>
+</table>
+<div class="card">
+<p>47 字节正是这一串。含义是：<strong>登录态是有效的</strong>（不再是 485），但搜索接口对这个 Cookie 回 <code>data:null</code>。再试 <code>page=0</code>、加 <code>size</code>、去掉 <code>type</code>，四种组合全部 47 B，说明缺的不是分页参数，而是这条接口还认别的条件（懒人 Web 端自己的搜索请求带的东西）。</p>
+<p style="margin-top:10px">现有代码只认 <code>apiStatus=485</code>，<code>apiStatus=0 且 data=null</code> 会被静默当成「搜到 0 条」，只在末尾打一句「0 条」。这条已经改掉：现在打的是「回了空 data（apiStatus=0）：登录态有效但接口没给结果，不是「关键词搜不到」」，和 485 那句分开。</p>
+</div>
+
+<h2>五、R8 为什么卡死四次，真因是什么</h2>
+<div class="card">
+<p>四次失败的表象都一样：<code>&gt; Task :app:minifyReleaseWithR8</code> 之后再无输出、不出包。这次在卡住时量了三件事：</p>
+<table style="margin-top:8px">
+<thead><tr><th>观测</th><th>数值</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>daemon 的 utime</td><td class="n">10 秒内 +0 tick</td><td>进程根本没被调度，不是「算得慢」</td></tr>
+<tr><td>线程状态</td><td class="n">S 50 / D 10 / R 2</td><td>10 个线程卡在不可中断 IO，2 个在 GC 与 JIT 之间挣扎</td></tr>
+<tr><td>系统 loadavg</td><td class="n">18.55（1 min）</td><td>load 全是 D 状态堆出来的，CPU 实际 0%</td></tr>
+<tr><td>MemAvailable</td><td class="n">12 MB</td><td>4 GB 无 swap，堆 + metaspace + native 把余量吃光</td></tr>
+</tbody>
+</table>
+<p style="margin-top:10px">结论：不是 R8 慢，是 <code>org.gradle.jvmargs=-Xmx2816m</code> 太大，把 4 GB 机器压到没有余量给页缓存和 native，R8 阶段一路抖动到停滞。把堆压到 <code>-Xmx2200m -XX:MaxMetaspaceSize=640m</code> 后：</p>
+<ul>
+<li>第一次 <b>6m47s</b> 通过，RSS 峰值 2.7 GB，available 还剩 540 MB；</li>
+<li>改完版本号第二次 <b>231s</b> 通过。</li>
+</ul>
+<p style="margin-top:10px">这条已经写进 <code>tools/build-release.sh</code>（带事故注释），不用再靠人记。</p>
+</div>
+
+<h2>六、测试结果</h2>
+<table>
+<thead><tr><th>项</th><th>命令 / 范围</th><th>结果</th></tr></thead>
+<tbody>
+<tr><td>编译</td><td><code>:data:compileReleaseKotlin</code></td><td class="n"><span class="pill ok">BUILD SUCCESSFUL</span> 53s</td></tr>
+<tr><td>单测（含联网）</td><td><code>:data:testDebugUnitTest</code></td><td class="n">94 项 · 1 失败 · 2 跳过</td></tr>
+<tr><td>离线用例</td><td>DeclText 36 / ViaConfig 8 / WebIdentity 5 / SignKind 3 / WbiSign 6</td><td class="n"><span class="pill ok">58 项全绿</span></td></tr>
+<tr><td>出包</td><td><code>assembleRelease</code>（跳 lintVital）</td><td class="n"><span class="pill ok">231s</span> vc237</td></tr>
+</tbody>
+</table>
+<div class="card">
+<p><b>唯一的失败</b>：<code>歌曲海_base64分享字段</code> → <code>SourceFail: HTTP 403 · gequhai 要登录</code>。与上一轮同一条、同一原因：<code>gequhai</code> 站点侧 403，本地登录态里只有 <code>www.gequbao.com</code>，没有 <code>www.gequhai.com</code> 这个域。属于站点/登录态覆盖问题，不是代码回归。</p>
+<p style="margin-top:10px"><b>两条跳过</b>：<code>xmfwav_正则模式</code>、<code>qq_登录Cookie变量与封面后缀</code>。后者是在「搜索抛异常」时主动 <code>assumeTrue(false)</code> 让路——本机 IP 打 QQ 搜索 500，留着它红没有意义，但也就意味着<strong>QQ 这条联网断言这次没有真跑</strong>。</p>
+</div>
+
+<h2>七、还没验证的（别当成已经好了）</h2>
+<div class="card">
+<ul>
+<li><span class="pill warn">真机零验证</span> 段级 <code>cookie</code> 开关的实际效果。宿主机这台 IP 已经对所有 QQ 搜索请求回 500，只有真机能给出干净对照。</li>
+<li><span class="pill warn">真机零验证</span> 0.18.51 起的三次拆分（DeclarativeSource / SourceConfig / 两个 Screen）只过了编译与单测，没有在真机上点过一遍。</li>
+<li><span class="pill warn">未做</span> lrts 搜索的 <code>apiStatus=0 且 data=null</code> 还只是把日志改清楚，接口为什么回 null 没定论。</li>
+<li><span class="pill warn">未做</span> QQ 搜索换新接口（<code>t.y.qq.com/cgi-bin/musicu.fcg</code> + EMUA 指纹）是另一件事，需要先决定是否值得碰那套安全 SDK。</li>
+</ul>
+</div>
+
+<h2>八、下一版建议的动手顺序</h2>
+<ol>
+<li>真机装 0.18.52，先用 QQ 搜一次「晴天」，把 <code>[qq]</code> 与 <code>[rate]</code> 日志摘出来——这一条决定 Cookie 假设成立还是 IP 限频。</li>
+<li>顺手看 lrts 搜「鬼吹灯」：日志现在会明确写出是 485 还是 null。</li>
+<li>两条都清楚了，再决定 QQ 是修参数还是换接口；lrts 则去抓一次 Web 端真实搜索请求，看它多带了什么。</li>
+</ol>
+
+</div></body></html>

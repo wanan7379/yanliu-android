@@ -85,6 +85,17 @@ data class SourceConfig(
      * 只能靠每首单独问一次详情。默认不写 = 这个源不补。
      */
     val enrich: EnrichSpec? = null,
+    /**
+     * 这个源自己的「榜」：热歌 / TOP500 / 飙升榜 / 新歌榜……
+     *
+     * 热歌与推荐以前只有网易云一家（`HotSongs` + `Recommend` 写死了 `music.163.com`），
+     * 别的平台明明有自己的榜，用户也只能听到网易云那一批。这里把「榜」变成配置：
+     * 一个 chart 就是一段 `search` 式的取数描述，`ChartHub` 会按源轮转混合，
+     * 播放时仍旧走该源自己的取流，所以不同平台的歌不会互相将就。
+     *
+     * 不写 = 这个源没有榜可以贡献，聚合时自动跳过。
+     */
+    val charts: List<ChartSpec> = emptyList(),
 ) {
 
     fun spec(): SourceSpec = SourceSpec(
@@ -207,4 +218,22 @@ data class ViaSpec(
      * 只有确实需要页面现算签名的站（抓不到可复用签名）才写 `"native": false`。
      */
     val native: Boolean = true,
+)
+
+
+/**
+ * 一个「榜」：只比 [SearchConfig] 多一个给人看的名字。
+ *
+ * 为什么复用 `search` 那套而不是另造模型：榜单响应就是「一个数组 + 一堆字段」，
+ * 和搜索同形；复用意味着 `listPath`/`fields`/`extraFields`/`params` 这些能力
+ * （多组同构数组、`${size}`/`${page1}` 变量、翻页、补搜）在榜单一栏直接可用，
+ * 不用为榜单再实现一遍取数、再踩一遍同样的坑。
+ */
+data class ChartSpec(
+    /** 榜的标识，写 `"8888"` / `"top500"` 都行，只要本源内唯一 */
+    val id: String,
+    /** 界面与日志里显示的名字 */
+    val name: String,
+    /** 取数描述：`url`/`params`/`listPath`/`fields`/`extraFields` 等，和 `search` 段同构 */
+    val search: SearchConfig,
 )

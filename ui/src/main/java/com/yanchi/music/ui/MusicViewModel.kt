@@ -413,13 +413,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 DiscoverTab.RADIO -> {
                     val qt: com.yanchi.music.data.source.qingting.QingtingDiscover? =
                 com.yanchi.music.data.source.qingting.QingtingDiscover
-                    // 主播流不再写死荔枝：谁在这一类里、并且能「换一批」，就各自交自己的
-                    val hostSrcs = com.yanchi.music.data.source.SourceRegistry.enabled(MediaKind.RADIO)
+                    // 主播流不再写死荔枝：谁在这一类里、并且能「换一批」，就各自交自己的。
+                    // 混合与去重交给 CardHub（和搜索页的卡同一套），这里只关心「这一屏要几张」
                     val radios = if (qt == null) emptyList() else runCatching { qt.radioByRegion(st.discoverRadioRegion) }.getOrDefault(emptyList())
                     val regions = if (qt == null) emptyList() else runCatching { qt.radioRegions() }.getOrDefault(emptyList())
-                    val hosts = hostSrcs.flatMap { src ->
-                        runCatching { src.albumFeed(MediaKind.RADIO, 0, 12) }.getOrDefault(emptyList())
-                    }.distinctBy { it.id }
+                    val hosts = com.yanchi.music.data.discover.CardHub.feed(MediaKind.RADIO, 0, size = 24)
                     update {
                         it.copy(
                             discoverRadios = radios,

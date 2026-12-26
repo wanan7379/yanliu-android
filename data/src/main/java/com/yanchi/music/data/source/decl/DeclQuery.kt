@@ -110,9 +110,15 @@ internal class DeclQuery(
     }
 
 
-    suspend fun search(keyword: String, page: Int, size: Int): List<Song> {
+    suspend fun search(keyword: String, page: Int, size: Int): List<Song> =
+        searchWith(cfg.search, keyword, page, size)
+
+    /**
+     * 用任意一段 [SearchConfig] 取一次数。搜索走 `cfg.search`，榜单走 `cfg.charts[i].search`，
+     * 两者同形——这也是榜单能白拿翻页、补搜、`extraFields` 的原因。
+     */
+    suspend fun searchWith(s: SearchConfig, keyword: String, page: Int, size: Int): List<Song> {
         vars.ensure()
-        val s = cfg.search
 
         // 返回 null 表示「这个状态码点过名要退避重试」，不是搜索失败
         var lastRetryCode = 0
