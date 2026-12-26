@@ -48,6 +48,7 @@ object SourceConfigParser {
             search.obj("regex") != null -> "regex"
             search.obj("dom") != null -> "dom"
             search.str("listPath") != null -> "json"
+            search.strList("listPaths").isNotEmpty() -> "json"
             else -> error("search 必须给 listPath / regex / dom 之一")
         }
 
@@ -153,6 +154,7 @@ object SourceConfigParser {
             fields = fields,
             coverBase = o.str("coverBase"),
             listPath = if (mode == "json") o.str("listPath") else null,
+            listPaths = if (mode == "json") o.strList("listPaths") else emptyList(),
             regexItems = regex?.str("items"),
             regexDotall = regex?.str("dotall")?.toBooleanStrictOrNull() ?: true,
             regexMultiLine = regex?.str("multiline")?.toBooleanStrictOrNull() ?: true,

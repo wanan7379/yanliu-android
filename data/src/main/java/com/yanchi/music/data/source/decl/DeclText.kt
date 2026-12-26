@@ -64,6 +64,13 @@ internal object DeclText {
 
     /** 把响应体切成一行一行（json 路径 / 正则块 / dom 选择器），search 和 albums 共用 */
     fun rowsIn(body: String, s: SearchConfig, sourceId: String): List<Row> = when {
+        s.listPaths.isNotEmpty() -> {
+            // 多组同构条目按配置顺序拼起来；某一组缺失就当它空，不因为少一组把整页丢掉
+            val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(body) }
+            s.listPaths.flatMap { path ->
+                (JsonPath.pick(root, path) as? JsonArray)?.map { Row.Json(it) } ?: emptyList()
+            }
+        }
         s.listPath != null -> {
             val root = Fails.guard(FailKind.Schema) { AppJson.parseToJsonElement(body) }
             val arr = JsonPath.pick(root, s.listPath) as? JsonArray ?: emptyList()

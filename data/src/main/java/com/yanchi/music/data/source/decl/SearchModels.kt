@@ -41,6 +41,17 @@ data class SearchConfig(
     // ---- json 模式 ----
     val listPath: String?,
 
+    /**
+     * 一次响应里有好几组同类条目时，把它们的路径都写进来，按顺序合并成一张列表。
+     *
+     * 典型形态：搜索响应里并排放着几组同类条目（书 / 专辑 / 朗读，或歌曲 / MV），
+     * 结构完全一样、只是分类不同。只写 `listPath` 就只能拿到其中一类，
+     * 用户搜一样东西却只出现别的类型——这不是「站点只有这些」，是我们自己丢了几份。
+     *
+     * 与 [listPath] 二选一，写了这个就优先用它。
+     */
+    val listPaths: List<String> = emptyList(),
+
     // ---- regex 模式 ----
     val regexItems: String?,
     val regexDotall: Boolean,
