@@ -1,5 +1,7 @@
 package com.yanchi.music.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +95,30 @@ fun CollectionScreen(
     // 「更多」不再是死按钮：播放全部 / 随机播放 / 一次收藏没收藏过的
     var moreOpen by remember { mutableStateOf(false) }
 
+    // 页面入场：轻触反馈 + 从 0.94 推近到 1，同时淡入。
+    // B13 的第三件（打开歌单/专辑的转场）一直没做——以前是从列表直接「切」过去，没有任何过渡。
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+        entered = true
+    }
+    val enterScale by animateFloatAsState(
+        targetValue = if (entered) 1f else 0.94f,
+        animationSpec = tween(240),
+        label = "collectionScale",
+    )
+    val enterAlpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(200),
+        label = "collectionAlpha",
+    )
+    val enterMod = Modifier.graphicsLayer {
+        scaleX = enterScale
+        scaleY = enterScale
+        alpha = enterAlpha
+    }
+
     // 横屏：歌单/专辑改成 Coda 式的封面流（带倒影、随距离倾斜），一屏能横着翻
     val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
         android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -100,7 +127,8 @@ fun CollectionScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(bg),
+                .background(bg)
+                .then(enterMod),
         ) {
             com.yanchi.music.ui.components.CoverFlowRow(
                 songs = songs,
@@ -153,7 +181,8 @@ fun CollectionScreen(
             .fillMaxSize()
             .background(bg)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .then(enterMod),
         contentPadding = PaddingValues(bottom = 96.dp),
     ) {
         // ── 顶部封面区（含返回与更多） ─────────────────────────────

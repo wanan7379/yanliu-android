@@ -109,6 +109,7 @@ fun SettingsScreen(
             .getOrNull() ?: "-"
     }
     // 这两项直接读写本地偏好：播放页每次进都重读，所以设置页改完立刻生效（B14）
+    var vScale by remember { mutableStateOf(com.yanchi.music.data.local.VideoViewPrefs.scale()) }
     var vSpeed by remember { mutableStateOf(com.yanchi.music.data.local.VideoPlayPrefs.speed()) }
     var vRemember by remember { mutableStateOf(com.yanchi.music.data.local.VideoPlayPrefs.rememberQuality()) }
     val vQLabel = remember { com.yanchi.music.data.local.VideoPlayPrefs.qualityLabel() }
@@ -369,6 +370,37 @@ fun SettingsScreen(
                                 .clip(RoundedCornerShape(50))
                                 .background(if (videoTimerMin == v) Palette.Amber else MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable { onVideoTimer(v) }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+                // 画面缩放：默认档决定每条视频进播放页时怎么填屏。
+                // 以前这档只在播放页临时点，退出就靠「上次记住的」猜，设置里根本没有入口。
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "画面缩放",
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    com.yanchi.music.data.model.VideoScale.entries.forEach { v ->
+                        val on = vScale == v
+                        Text(
+                            text = v.label,
+                            fontSize = 11.sp,
+                            color = if (on) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .padding(start = 6.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (on) Palette.Amber else MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable {
+                                    vScale = v
+                                    com.yanchi.music.data.local.VideoViewPrefs.setScale(v)
+                                    YLog.i("settings", "画面缩放 -> ${v.label}")
+                                }
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }

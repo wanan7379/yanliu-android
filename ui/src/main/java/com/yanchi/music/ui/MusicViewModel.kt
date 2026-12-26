@@ -292,7 +292,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun setSearchMode(mode: SearchMode) {
         if (snapshot().searchMode == mode) return
-        update { it.copy(searchMode = mode) }
+        // 切 tab 先清掉上一条提示：搜歌失败的红条不该挂在「视频」tab 上，
+        // 那是上一次查询的结果，跟这一栏没关系。清完再按新档位重搜。
+        update { it.copy(searchMode = mode, notice = null) }
         if (snapshot().query.isNotBlank()) search()
     }
 
@@ -347,12 +349,15 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     com.yanchi.music.data.discover.ContentHub.videos(SourceSlot.MV, cat, page = 0, size = 20)
                 }
             }.getOrNull()
+            val items = paged?.items.orEmpty()
+            val issues = paged?.issues.orEmpty()
             update {
                 it.copy(
-                    discoverMv = paged?.items.orEmpty(),
+                    discoverMv = items,
                     discoverMvPage = 0,
                     discoverLoading = false,
                     discoverHasMore = paged?.hasMore == true,
+                    discoverError = if (items.isEmpty() && issues.isNotEmpty()) hubIssueText(issues) else null,
                 )
             }
         }
@@ -364,10 +369,15 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val qt: com.yanchi.music.data.source.qingting.QingtingDiscover? =
                 com.yanchi.music.data.source.qingting.QingtingDiscover
+            var err: String? = null
             val modules = if (qt == null) emptyList() else runCatching {
                 if (catId == "hot") listOf("热销榜" to qt.hotBooks()) else qt.categoryContent(catId)
+            }.onFailure {
+                err = "这个分类没拉到：${it.message?.take(60) ?: it::class.simpleName}"
+                YLog.w("discover", "听书分类 $catId 失败：${it.message}")
             }.getOrDefault(emptyList())
-            update { it.copy(discoverBookModules = modules, discoverLoading = false) }
+            // 只有「请求失败」才报原因；请求成功但真没内容，不编一个错误出来
+            update { it.copy(discoverBookModules = modules, discoverLoading = false, discoverError = if (modules.isEmpty()) err else null) }
         }
     }
 
@@ -377,8 +387,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val qt: com.yanchi.music.data.source.qingting.QingtingDiscover? =
                 com.yanchi.music.data.source.qingting.QingtingDiscover
-            val list = if (qt == null) emptyList() else runCatching { qt.radioByRegion(regionId) }.getOrDefault(emptyList())
-            update { it.copy(discoverRadios = list, discoverLoading = false) }
+            var err: String? = null
+            val list = if (qt == null) emptyList() else runCatching { qt.radioByRegion(regionId) }
+                .onFailure {
+                    err = "这个地区的电台没拉到：${it.message?.take(60) ?: it::class.simpleName}"
+                    YLog.w("discover", "电台地区 $regionId 失败：${it.message}")
+                }.getOrDefault(emptyList())
+            update { it.copy(discoverRadios = list, discoverLoading = false, discoverError = if (list.isEmpty()) err else null) }
         }
     }
 
@@ -390,7 +405,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadDiscover(refresh: Boolean) {
         val st = snapshot()
-        update { it.copy(discoverLoading = !refresh, discoverRefreshing = refresh) }
+        // 上一轮的失败提示不能带进这一轮：换 tab / 下拉刷新都要从干净状态开始算
+        update { it.copy(discoverLoading = !refresh, discoverRefreshing = refresh, discoverError = null) }
         viewModelScope.launch {
             when (st.discoverTab) {
                 DiscoverTab.MV -> {
@@ -422,7 +438,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     // 听书主力源决定这一屏是谁：蜻蜓提供分类维度的书架，别的源只有卡片流。
                     // 以前这里无条件问蜻蜓——用户把主力换成喜马拉雅，这一屏还是蜻蜓的内容。
                     val primary = SourceRegistry.primary(SourceSlot.AUDIOBOOK)
-                    val cards = if (primary != null && primary.id != QINGTING) {
+                    val hubPaged = if (primary != null && primary.id != QINGTING) {
                         runCatching {
                             com.yanchi.music.data.discover.ContentHub.feed(
                                 MediaKind.AUDIOBOOK, page = 0, size = 24,
@@ -430,19 +446,27 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                                     SourceSlot.AUDIOBOOK,
                                     SourceRegistry.enabled(MediaKind.AUDIOBOOK),
                                 ),
-                            ).items
-                        }.getOrDefault(emptyList())
-                    } else emptyList()
+                            )
+                        }.onFailure { YLog.w("discover", "听书卡片流失败：${it.message}") }.getOrNull()
+                    } else null
+                    val cards = hubPaged?.items.orEmpty()
                     val qt: com.yanchi.music.data.source.qingting.QingtingDiscover? =
                         if (primary == null || primary.id == QINGTING) com.yanchi.music.data.source.qingting.QingtingDiscover else null
+                    // 以前 runCatching{}.getOrDefault(emptyList()) 把失败和「这栏真没内容」混成一件事，
+                    // 用户看到的是空屏、没有任何原因。现在把失败单独记下来，只在屏幕上真的空的时候说。
+                    var qtError: String? = null
                     val modules = when {
                         primary != null && primary.id != QINGTING ->
                             if (cards.isEmpty()) emptyList() else listOf((primary.displayName + " · 热门听书") to cards)
                         qt == null -> emptyList()
                         else -> runCatching {
                             if (st.discoverBookCat == "hot") listOf("热销榜" to qt.hotBooks()) else qt.categoryContent(st.discoverBookCat)
+                        }.onFailure {
+                            qtError = "蜻蜓的分类书架没拉到：${it.message?.take(60) ?: it::class.simpleName}"
+                            YLog.w("discover", "听书分类书架失败：${it.message}")
                         }.getOrDefault(emptyList())
                     }
+                    val hubIssues = hubPaged?.issues.orEmpty()
                     update {
                         it.copy(
                             discoverBookModules = modules,
@@ -450,6 +474,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                             discoverRefreshing = false,
                             discoverLoadedFor = st.discoverTab,
                             discoverHasMore = false,
+                            discoverError = when {
+                                modules.isNotEmpty() -> null
+                                hubIssues.isNotEmpty() -> hubIssueText(hubIssues)
+                                qtError != null -> qtError
+                                else -> null
+                            },
                         )
                     }
                 }
@@ -460,12 +490,21 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                         if (primary == null || primary.id == QINGTING) com.yanchi.music.data.source.qingting.QingtingDiscover else null
                     // 主播流不再写死荔枝：谁在这一类里、并且能「换一批」，就各自交自己的。
                     // 混合、去重、分页游标都归中间层（和搜索页的卡同一套），这里只关心「这一屏要几张」
-                    val radios = if (qt == null) emptyList() else runCatching { qt.radioByRegion(st.discoverRadioRegion) }.getOrDefault(emptyList())
+                    var regionError: String? = null
+                    val radios = if (qt == null) emptyList() else runCatching { qt.radioByRegion(st.discoverRadioRegion) }
+                        .onFailure {
+                            regionError = "蜻蜓的电台架没拉到：${it.message?.take(60) ?: it::class.simpleName}"
+                            YLog.w("discover", "电台地区架失败：${it.message}")
+                        }.getOrDefault(emptyList())
                     val regions = if (qt == null) emptyList() else runCatching { qt.radioRegions() }.getOrDefault(emptyList())
-                    val hosts = com.yanchi.music.data.discover.ContentHub.feed(
-                        MediaKind.RADIO, page = 0, size = 24,
-                        sources = SourceRegistry.primaryFirst(SourceSlot.RADIO, SourceRegistry.enabled(MediaKind.RADIO)),
-                    ).items
+                    val hostPaged = runCatching {
+                        com.yanchi.music.data.discover.ContentHub.feed(
+                            MediaKind.RADIO, page = 0, size = 24,
+                            sources = SourceRegistry.primaryFirst(SourceSlot.RADIO, SourceRegistry.enabled(MediaKind.RADIO)),
+                        )
+                    }.onFailure { YLog.w("discover", "电台主播流失败：${it.message}") }.getOrNull()
+                    val hosts = hostPaged?.items.orEmpty()
+                    val hostIssues = hostPaged?.issues.orEmpty()
                     update {
                         it.copy(
                             discoverRadios = radios,
@@ -475,6 +514,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                             discoverLoading = false,
                             discoverRefreshing = false,
                             discoverLoadedFor = st.discoverTab,
+                            discoverError = when {
+                                radios.isNotEmpty() || hosts.isNotEmpty() -> null
+                                hostIssues.isNotEmpty() -> hubIssueText(hostIssues)
+                                regionError != null -> regionError
+                                else -> null
+                            },
                         )
                     }
                 }
