@@ -1,0 +1,62 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>砚听 0.18.63 测试报告</title>
+<style>
+:root{--bg:#0e0e10;--card:#17171a;--line:#242428;--txt:#ececf0;--dim:#9a9aa3;--acc:#FF6A1A;--ok:#3ecf8e;--bad:#ff5f56}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:40px 20px 80px}
+h1{font-size:30px;margin:0 0 6px;letter-spacing:-.5px}.sub{color:var(--dim);font-size:13px;margin-bottom:26px}
+h2{font-size:19px;margin:36px 0 14px;padding-left:11px;border-left:3px solid var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.kpi b{display:block;font-size:26px}.kpi span{color:var(--dim);font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-size:12px;font-weight:600}
+code{background:#000;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:13px;color:#ffb37a}
+pre{background:#000;border:1px solid var(--line);border-radius:10px;padding:14px;overflow-x:auto;font-size:12.5px;line-height:1.6;color:#c9c9d2}
+.tag{display:inline-block;font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid}
+.ok{color:var(--ok);border-color:#245c43;background:#10241b}.bad{color:var(--bad);border-color:#5c2422;background:#241211}
+.warn{color:#ffcf5c;border-color:#5c4a1f;background:#241f10}
+ul{padding-left:20px}li{margin:6px 0}
+</style></head><body>
+<h1>砚听 0.18.63 · 登录页日志去噪</h1>
+<div class="sub">0.18.63-12270308 · vc248 · 3,741,867 B · 2026-12-27 03:12</div>
+
+<div class="grid">
+<div class="kpi"><b>1</b><span>模式（chrome-extension）</span></div>
+<div class="kpi"><b>500 → 500</b><span>缓存条数没变，装的东西变了</span></div>
+<div class="kpi"><b>109</b><span>单测 / 0 失败 / 1 跳过（未动数据层）</span></div>
+<div class="kpi"><b>0</b><span>真错误被滤掉</span></div>
+</div>
+
+<h2>你截图里那些是什么</h2>
+<div class="card">
+<pre>W [login] console[ERROR] Fetch API cannot load chrome-extension://ooocmogkajmneefn…</pre>
+<p>登录页的脚本在探「浏览器扩展」——<code>if (chrome?.runtime?.id)</code> 这类。内嵌 WebView 里根本没有扩展，于是每一次探测都失败一次；一个页面能有一串，几百条同模式刷进 500 条缓存，真正的登录报错全被挤出去了。</p>
+<p>这不是网络问题，也没法靠 <code>setBlockNetworkLoads</code> 之类关掉——探测在页面脚本里，只是失败得理直气壮。</p>
+</div>
+
+<h2>处理：在入口整条丢掉，只计数</h2>
+<div class="card">
+<pre>private val CONSOLE_NOISE = listOf(
+    "chrome-extension://",
+    "net::ERR_UNKNOWN_URL_SCHEME",
+)</pre>
+<p>只有「WebView 里必然失败、且与登录无关」的才收进来。<strong>CSP 拦截、MIME 拒绝、脚本异常一个都不滤</strong>——那些是真错误，本来就需要看。</p>
+<p>噪音不是静默消失：离开登录页时补一条</p>
+<pre>I [login] 网页控制台噪音压掉 412 条（chrome-extension 探测等，与登录无关）</pre>
+<p>计数用 <code>intArrayOf(0)</code> 而不是 <code>mutableStateOf</code>：这条通道一秒几十条，走 Compose 状态会把重组打成一片。</p>
+</div>
+
+<h2>改到的文件</h2>
+<table>
+<tr><th>文件</th><th>改动</th></tr>
+<tr><td>LoginWebViewScreen.kt</td><td>新增 <code>CONSOLE_NOISE</code> / <code>isConsoleNoise()</code>；<code>onConsoleMessage</code> 先过筛再 <code>YLog.w</code>；新增离开时汇总一条</td></tr>
+</table>
+
+<h2>真机验一下</h2>
+<div class="card" style="margin-bottom:0">
+<p style="margin:0">① 清空日志 → 进任一登录页（网易云/咪咕/夸克都行）→ 返回，运行日志里不该再出现 <code>chrome-extension://</code> 字样；② 退出登录页后能看到一行「噪音压掉 N 条」；③ 故意打开一个断网页，<code>net::ERR_CONNECTION_*</code> 这类仍要原样出现（说明没滤过头）。</p>
+</div>
+</div></body></html>

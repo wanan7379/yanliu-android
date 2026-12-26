@@ -87,6 +87,23 @@ private const val MOBILE_UA =
         "Chrome/120.0.0.0 Mobile Safari/537.36"
 
 /**
+ * 网页控制台里不值得占日志行的模式。
+ *
+ * 只有「WebView 里必然失败、且与登录无关」的才收进来：
+ *  - chrome-extension:// —— 页面脚本在探浏览器扩展，内嵌 WebView 没有扩展，必然报
+ *  - net::ERR_UNKNOWN_URL_SCHEME —— 同一批探测的另一半表现
+ * 真错误一个都不滤：CSP 拦截、MIME 拒绝、脚本异常照旧打进日志。
+ */
+private val CONSOLE_NOISE = listOf(
+    "cannot load chrome-extension://",
+    "chrome-extension://",
+    "net::ERR_UNKNOWN_URL_SCHEME",
+)
+
+private fun isConsoleNoise(msg: String): Boolean =
+    CONSOLE_NOISE.any { msg.contains(it, ignoreCase = true) }
+
+/**
  * 内嵌浏览器登录页，三路取凭据：
  *  1) Cookie — CookieManager.getCookie（arl / oauth_token / sessionid 这类）
  *  2) localStorage / sessionStorage — evaluateJavascript 读（token / session 这类）
@@ -170,6 +187,19 @@ fun LoginWebViewScreen(
         w?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         onDispose {
             if (w != null && old != null) w.setSoftInputMode(old)
+        }
+    }
+
+    // 网页控制台噪音条数。用 int 数组当可变格子：这个消息通道一秒能进几十条，
+    // 走 mutableStateOf 会把重组打成一片。
+    val consoleNoise = remember { intArrayOf(0) }
+
+    // 噪音不是「消失」，是「汇总」：离开页面时补一条，免得以后没人知道这里压过东西
+    DisposableEffect(Unit) {
+        onDispose {
+            if (consoleNoise[0] > 0) {
+                YLog.i("login", "网页控制台噪音压掉 ${consoleNoise[0]} 条（chrome-extension 探测等，与登录无关）")
+            }
         }
     }
 
@@ -602,13 +632,22 @@ fun LoginWebViewScreen(
                         webChromeClient = object : WebChromeClient() {
                             override fun onConsoleMessage(m: ConsoleMessage): Boolean {
                                 val level = m.messageLevel() ?: return true
-                                if (level >= ConsoleMessage.MessageLevel.WARNING) {
-                                    YLog.w(
-                                        "login",
-                                        "console[$level] ${m.message().take(200)} " +
-                                            "@${m.sourceId()?.takeLast(40)}:${m.lineNumber()}",
-                                    )
+                                if (level < ConsoleMessage.MessageLevel.WARNING) return true
+                                val msg = m.message()
+                                // 实测：登录页一打开就刷几百条
+                                //   "Fetch API cannot load chrome-extension://<id>/…"
+                                // （页面自己在探浏览器扩展，WebView 里当然没有），
+                                // 500 条的运行日志被这一个模式占掉大半，真正要看的那几行被挤没了。
+                                // 这类整条丢弃，只计数，离开页面时汇总一条。
+                                if (isConsoleNoise(msg)) {
+                                    consoleNoise[0]++
+                                    return true
                                 }
+                                YLog.w(
+                                    "login",
+                                    "console[$level] ${msg.take(200)} " +
+                                        "@${m.sourceId()?.takeLast(40)}:${m.lineNumber()}",
+                                )
                                 return true
                             }
                         }
