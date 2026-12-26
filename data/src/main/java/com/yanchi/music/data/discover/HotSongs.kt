@@ -156,6 +156,9 @@ object HotSongs {
             arr.put(
                 JSONObject().apply {
                     put("id", s.id)
+                    // 源必须一起存：混进来的酷狗/QQ 歌只有配着自己的源才播得响，
+                    // 存丢了就会在离线重启后被当成网易云去找，必然 404
+                    put("sourceId", s.sourceId)
                     put("title", s.title)
                     put("artist", s.artist)
                     put("album", s.album)
@@ -188,7 +191,7 @@ object HotSongs {
                 val id = s.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 Song(
                     id = id,
-                    sourceId = "netease",
+                    sourceId = s.optString("sourceId").takeIf { it.isNotBlank() } ?: "netease",
                     title = s.optString("title"),
                     artist = s.optString("artist"),
                     album = s.optString("album"),

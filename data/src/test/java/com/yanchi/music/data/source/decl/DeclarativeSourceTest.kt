@@ -1133,4 +1133,36 @@ class DeclarativeSourceTest {
         println("[polish] len=" + got.length + " cps=" + cps.joinToString(","))
         assertEquals(listOf(0x85AF, 0x4ED4, 0x1F954), cps)
     }
+
+    @Test
+    fun 热歌池_酷狗与QQ交替且归属正确() = runBlocking {
+        val hub = com.yanchi.music.data.discover.ChartHub
+        val songs = hub.hot(12, sources = listOf(source("kugou.json"), source("qq.json")))
+        println("[hot] ${songs.size} 首")
+        songs.forEach { println("   ${it.sourceId} | ${it.id} | ${it.title} | ${it.artist}") }
+        assertTrue("热歌池空了", songs.isNotEmpty())
+        val bySource = songs.groupBy { it.sourceId }
+        assertTrue("只有一个源：${bySource.keys}", bySource.size >= 2)
+        // 交替：前 4 首里两个源都出现过
+        assertTrue("没交替：${songs.take(4).map { it.sourceId }}", songs.take(4).map { it.sourceId }.toSet().size == 2)
+    }
+
+    @Test
+    fun 推荐池_掺入跨平台榜且去重带源() = runBlocking {
+        val pool = com.yanchi.music.data.discover.Recommend
+            .load(12, sources = listOf(source("kugou.json"), source("qq.json")))
+        println("[rec] ${pool.size} 首：" + pool.groupBy { it.sourceId }.mapValues { it.value.size })
+        pool.take(12).forEach { println("   ${it.sourceId} | ${it.title} | ${it.artist}") }
+        assertTrue("推荐池空了", pool.isNotEmpty())
+        assertTrue("跨平台没掺进来：${pool.map { it.sourceId }.toSet()}", pool.map { it.sourceId }.toSet().size >= 2)
+        assertTrue("超过 limit：${pool.size}", pool.size <= 12)
+        // 顺序上也必须掺：跨源排在 40 首网易云后面等于白接
+        assertTrue("跨源被挤到队尾：${pool.take(3).map { it.sourceId }}", pool.take(3).any { it.sourceId != "netease" })
+        assertTrue("跨源少于 2 首：${pool.count { it.sourceId != "netease" }}", pool.count { it.sourceId != "netease" } >= 2)
+        // 去重键带源：同 id 不同源应并存（若真撞上）
+        val dupKey = pool.groupBy { it.id }.filterValues { it.size > 1 }
+        dupKey.forEach { (id, list) ->
+            assertTrue("同 id 撞在同一个源：$id", list.map { it.sourceId }.toSet().size > 1)
+        }
+    }
 }

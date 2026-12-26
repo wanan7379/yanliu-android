@@ -4,6 +4,7 @@ import com.yanchi.music.core.coroutines.io
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.model.Song
+import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.data.source.SourceRegistry
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -42,9 +43,11 @@ object ChartHub {
      */
     suspend fun slices(
         perSource: Int = 12,
+        sources: List<MusicSource>? = null,
         pick: (List<com.yanchi.music.data.model.ChartBrief>) -> com.yanchi.music.data.model.ChartBrief? = { it.firstOrNull() },
     ): List<Slice> = io {
-        val sources = SourceRegistry.online().filter { SourceToggle.isEnabled(it.id) }
+        // sources 留了口子：单测要能指定「就问这两家」，不能靠全局注册表碰运气
+        val sources = sources ?: SourceRegistry.online().filter { SourceToggle.isEnabled(it.id) }
         val out = ArrayList<Slice>(sources.size)
         // 逐个源并发问，但每个源内部是串行的：站点限流阀按域名算，一个源只发一次请求
         coroutineScope {
@@ -78,15 +81,15 @@ object ChartHub {
      *
      * @param limit 总共要几首；0 表示不设上限
      */
-    suspend fun hot(limit: Int = 36): List<Song> {
-        val slices = slices(perSource = 12)
+    suspend fun hot(limit: Int = 36, sources: List<MusicSource>? = null): List<Song> {
+        val slices = slices(perSource = 12, sources = sources)
         if (slices.isEmpty()) return emptyList()
         return interleave(slices, limit)
     }
 
     /** 「换一批」：每个源随机挑一个榜，从榜里随机偏移截一段，避免每次都是同一批歌 */
-    suspend fun shuffle(limit: Int = 24): List<Song> = io {
-        val slices = slices(perSource = 30) { briefs ->
+    suspend fun shuffle(limit: Int = 24, sources: List<MusicSource>? = null): List<Song> = io {
+        val slices = slices(perSource = 30, sources = sources) { briefs ->
             if (briefs.isEmpty()) null else briefs.random()
         }.map { s ->
             if (s.songs.size <= limit) s else {

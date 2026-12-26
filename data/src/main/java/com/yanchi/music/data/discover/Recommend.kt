@@ -3,6 +3,7 @@ package com.yanchi.music.data.discover
 import com.yanchi.music.core.coroutines.io
 
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
@@ -44,25 +45,46 @@ object Recommend {
      * 补队列这条路上，单靠网易云会一直往队列里塞同几家的歌；掺上酷狗/QQ 的榜，
      * 队列补出来的东西才不像「只装了一个 App」。跨源那一路失败就当空，不影响补队列。
      */
-    suspend fun load(limit: Int = 20): List<Song> = io {
+    suspend fun load(limit: Int = 20, sources: List<MusicSource>? = null): List<Song> = io {
         val (fresh, top, cross) = coroutineScope {
             val a = async { runCatching { newsong(limit) }.getOrDefault(emptyList()) }
             val b = async { runCatching { topSlice() }.getOrDefault(emptyList()) }
             val c = async {
-                runCatching { ChartHub.shuffle(limit) }
+                runCatching { ChartHub.shuffle(limit, sources) }
                     .onFailure { YLog.w("hot", "跨源推荐失败：${it.message}") }
                     .getOrDefault(emptyList())
             }
             Triple(a.await(), b.await(), c.await())
         }
         // 去重键带源：不同平台的同名单曲是两条可播资源，不能互相顶掉
-        val all = (fresh + top + cross).distinctBy { it.sourceId + "|" + it.id }
+        val net = (fresh + top).distinctBy { it.sourceId + "|" + it.id }
+        val mixed = blend(net, cross.distinctBy { it.sourceId + "|" + it.id }, limit)
         YLog.i(
             "hot",
-            "推荐池 ${all.size} 首（新歌 ${fresh.size} + 网易云榜 ${top.size} + 跨平台 ${cross.size}" +
+            "推荐池 ${mixed.size} 首（新歌 ${fresh.size} + 网易云榜 ${top.size} + 跨平台 ${cross.size}" +
                 (if (cross.isEmpty()) "" else "：${cross.map { it.sourceId }.distinct().joinToString("/")}") + "）",
         )
-        all
+        mixed
+    }
+
+    /**
+     * 网易云为主、跨平台按比例掺：每两首网易云跟一首别的平台的。
+     *
+     * 早先的写法是 `(fresh + top + cross)` 直接拼——跨平台那 12 首被排在 40 多首网易云后面，
+     * 补队列时永远轮不到，等于白接。**混排不能只在数据里混，得在顺序上混。**
+     * 而且拼完必须按 [limit] 截断：不截断的话调用方要 20 首拿到 54 首。
+     */
+    private fun blend(net: List<Song>, cross: List<Song>, limit: Int): List<Song> {
+        if (cross.isEmpty()) return net.take(limit)
+        if (net.isEmpty()) return cross.take(limit)
+        val out = ArrayList<Song>(limit)
+        var i = 0
+        var j = 0
+        while (out.size < limit && (i < net.size || j < cross.size)) {
+            repeat(2) { if (i < net.size && out.size < limit) out += net[i++] }
+            if (j < cross.size && out.size < limit) out += cross[j++]
+        }
+        return out
     }
 
     private fun fetch(url: String): String =
