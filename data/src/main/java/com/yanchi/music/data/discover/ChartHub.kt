@@ -49,10 +49,11 @@ object ChartHub {
         pick: (List<com.yanchi.music.data.model.ChartBrief>) -> com.yanchi.music.data.model.ChartBrief? = { it.firstOrNull() },
     ): List<Slice> = io {
         // sources 留了口子：单测要能指定「就问这两家」，不能靠全局注册表碰运气
-        // 默认只问「歌曲类」的源，并且主力源排第一：
-        // 以前用的是 online()（含听书/视频站），榜单会为根本没榜的源空打一轮请求
+        // 默认只问「主业是音乐」的源，并且主力源排第一：
+        // 以前用的是 online()（含听书/视频站），榜单会为根本没榜的源空打一轮请求；
+        // 更糟的是 B 站这类视频站会把自己的音频条目混进热歌池
         val sources = sources
-            ?: SourceRegistry.primaryFirst(SourceSlot.MUSIC, SourceRegistry.enabledSongSources())
+            ?: SourceRegistry.primaryFirst(SourceSlot.MUSIC, SourceRegistry.enabledMusicSites())
         val out = ArrayList<Slice>(sources.size)
         // 逐个源并发问，但每个源内部是串行的：站点限流阀按域名算，一个源只发一次请求
         coroutineScope {

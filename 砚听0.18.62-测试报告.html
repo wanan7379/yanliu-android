@@ -1,0 +1,85 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>砚听 0.18.62 测试报告</title>
+<style>
+:root{--bg:#0e0e10;--card:#17171a;--line:#242428;--txt:#ececf0;--dim:#9a9aa3;--acc:#FF6A1A;--ok:#3ecf8e;--bad:#ff5f56}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:40px 20px 80px}
+h1{font-size:30px;margin:0 0 6px;letter-spacing:-.5px}.sub{color:var(--dim);font-size:13px;margin-bottom:26px}
+h2{font-size:19px;margin:36px 0 14px;padding-left:11px;border-left:3px solid var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.kpi b{display:block;font-size:26px}.kpi span{color:var(--dim);font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-size:12px;font-weight:600}
+code{background:#000;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:13px;color:#ffb37a}
+pre{background:#000;border:1px solid var(--line);border-radius:10px;padding:14px;overflow-x:auto;font-size:12.5px;line-height:1.6;color:#c9c9d2}
+.tag{display:inline-block;font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid}
+.ok{color:var(--ok);border-color:#245c43;background:#10241b}.bad{color:var(--bad);border-color:#5c2422;background:#241211}
+.warn{color:#ffcf5c;border-color:#5c4a1f;background:#241f10}
+ul{padding-left:20px}li{margin:6px 0}
+</style></head><body>
+<h1>砚听 0.18.62 · 视频站能力标记</h1>
+<div class="sub">0.18.62-12270259 · vc247 · 3,741,871 B · 2026-12-27 03:03</div>
+
+<div class="grid">
+<div class="kpi"><b>kinds ≠ 主业</b><span>把「能干什么」和「是什么」拆开</span></div>
+<div class="kpi"><b>29 → 27</b><span>音乐主力候选少了两个视频站</span></div>
+<div class="kpi"><b>109</b><span>单测 / 0 失败 / 1 跳过</span></div>
+<div class="kpi"><b>0</b><span>模拟器（本机无 KVM，仍未变）</span></div>
+</div>
+
+<h2>问题出在「一个集合回答两个问题」</h2>
+<div class="card">
+<p><code>kinds</code> 本来只回答「能不能」：B 站的 <code>kinds = [AUDIO, VIDEO]</code>，因为它取的是 <code>dash.audio</code> 那条纯音频流，确实能当歌听。</p>
+<p>但「音乐主力候选」「热歌池」「推荐池」拿 <code>kinds</code> 当「是不是音乐站」用，于是 B 站既被允许当音乐主力，又把自己的音频条目掺进热歌池。</p>
+<p>再加一个字段而不是继续在集合上打补丁：</p>
+<pre>val primaryKind: MediaKind      // 主业：这一源首先是干什么的
+val isMusicSite: Boolean        // primaryKind == AUDIO</pre>
+<p>默认推导——一源多类时，含 VIDEO 就当视频站，否则取第一个声明的类；真想申明别的口径的源可以覆写这个 getter。</p>
+</div>
+
+<h2>推导结果核对</h2>
+<table>
+<tr><th>源</th><th>kinds</th><th>primaryKind</th><th>isMusicSite</th></tr>
+<tr><td>B 站</td><td>[AUDIO, VIDEO]</td><td><span class="tag bad">VIDEO</span></td><td>false</td></tr>
+<tr><td>抖音</td><td>[VIDEO]</td><td>VIDEO</td><td>false</td></tr>
+<tr><td>酷狗 / QQ / 酷我 / 咪咕 / 网易云…</td><td>[AUDIO]</td><td>AUDIO</td><td><span class="tag ok">true</span></td></tr>
+<tr><td>喜马拉雅</td><td>[AUDIOBOOK]</td><td>AUDIOBOOK</td><td>false</td></tr>
+<tr><td>荔枝</td><td>[RADIO]</td><td>RADIO</td><td>false</td></tr>
+<tr><td>蜻蜓</td><td>[AUDIOBOOK, RADIO]</td><td>AUDIOBOOK</td><td>false</td></tr>
+</table>
+
+<h2>四处收口</h2>
+<div class="card">
+<p><strong>① <code>enabledMusicSites()</code></strong> —— 新函数：<code>enabledSongSources()</code> 再筛 <code>isMusicSite</code>。两者分工写进注释：前者是「搜索该问谁」（B 站能搜到歌，搜歌范围不缩水），后者是「谁算音乐站」。</p>
+<p><strong>② <code>candidates(MUSIC)</code> / <code>primary(MUSIC)</code></strong> —— 池子换成音乐站。老配置若指着 B 站，<code>primary()</code> 直接判它不在池里，按 <code>priority</code> 回退到真音乐站，而不是继续用 B 站。</p>
+<p><strong>③ 热歌池 / 推荐池 / 综合页卡片 / 换源</strong> —— <code>ChartHub</code>、<code>CardHub</code>、<code>PlaybackController.swapAndRetry</code> 的默认源统一改 <code>enabledMusicSites()</code>。</p>
+<p><strong>④ 设置页提示分两种</strong> —— 以前只有一句「指定的 X 没开」。现在区分：源在候选里但被关 → 「没开」；源根本不是你这一类的（典型就是老版本把 B 站设成音乐主力）→ 「「B 站」不是音乐站，已改用它」。不静默替换。</p>
+</div>
+
+<h2>单测</h2>
+<div class="card">
+<p><span class="tag ok">109 项 / 0 失败 / 1 跳过</span>，<code>PrimarySourceTest</code> 从 5 项加到 7 项：</p>
+<pre>bilibili kinds=[AUDIO, VIDEO] primaryKind=VIDEO isMusicSite=false
+酷狗 primaryKind=AUDIO isMusicSite=true
+喜马拉雅 primaryKind=AUDIOBOOK isMusicSite=false
+老配置=bilibili -&gt; 实际首位=kugou</pre>
+<p>最后一行是这次真正想锁住的行为：配置里写着 B 站，取源也不能落到视频站上。</p>
+</div>
+
+<h2>没动的地方（明确留着）</h2>
+<div class="card" style="border-color:#5c4a1f;background:#241f10">
+<ul>
+<li><strong>B 站搜歌照旧保留。</strong> 搜索页「歌曲」tab 里它还在，只是不再能当音乐主力、不再往热歌池里交歌。</li>
+<li><strong>抖音视频流仍独立。</strong> 它走 <code>VideoController</code> 自己的现签管道，不经过 MV 槽；要接得先抽 <code>MvFeedSource</code> 接口。</li>
+<li><strong>MV 槽候选仍只有 B 站</strong>，<code>AppScaffold</code> 还直接引 <code>BilibiliSource.MV_CATS</code>。</li>
+</ul>
+</div>
+
+<h2>还需真机确认</h2>
+<div class="card">
+<p style="margin:0">① 设置页「音乐」行里 B 站、抖音应已消失，候选从 29 个减到 27 个；② 若你手机上还存着「音乐主力 = B 站」，升级后应自动显示成酷狗（或当前 priority 最高的音乐站），右边带「「B 站」不是音乐站，已改用它」；③ 首页热歌第一首应是音乐站，不再出现 B 站条目。</p>
+</div>
+</div></body></html>

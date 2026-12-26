@@ -63,7 +63,7 @@ object CardHub {
             com.yanchi.music.data.source.MediaKind.VIDEO -> SourceSlot.VIDEO
         }
         val pool = if (kind == com.yanchi.music.data.source.MediaKind.AUDIO) {
-            SourceRegistry.enabledSongSources()
+            SourceRegistry.enabledMusicSites()
         } else {
             SourceRegistry.enabled(kind)
         }

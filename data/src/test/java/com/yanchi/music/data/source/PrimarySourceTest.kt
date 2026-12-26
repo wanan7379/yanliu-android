@@ -95,4 +95,41 @@ class PrimarySourceTest {
         }
         error("找不到配置 $file")
     }
+
+    /**
+     * 「能力」与「主业」分开：B 站 kinds 里确实有 AUDIO（它给的是 dash.audio 纯音频流），
+     * 但它主业是视频，不该当音乐主力、也不该往热歌池里交歌。
+     */
+    @Test
+    fun 视频站不是音乐站() {
+        val bili = com.yanchi.music.data.source.bilibili.BilibiliSource()
+        println("bilibili kinds=${bili.kinds} primaryKind=${bili.primaryKind} isMusicSite=${bili.isMusicSite}")
+        assertTrue("B 站仍应能搜歌", MediaKind.AUDIO in bili.kinds)
+        assertEquals(MediaKind.VIDEO, bili.primaryKind)
+        assertFalse("视频站不该算音乐站", bili.isMusicSite)
+
+        val kugou = DeclarativeSource(configOf("kugou.json"))
+        assertEquals(MediaKind.AUDIO, kugou.primaryKind)
+        assertTrue("酷狗是音乐站", kugou.isMusicSite)
+
+        val xm = DeclarativeSource(configOf("ximalaya.json"))
+        assertEquals(MediaKind.AUDIOBOOK, xm.primaryKind)
+        assertFalse(xm.isMusicSite)
+    }
+
+    /** 主流失：老版本把音乐主力设成 B 站时，取源必须回退到真正的音乐站，而不是继续用 B 站 */
+    @Test
+    fun 老配置指向视频站时回退到音乐站() = kotlinx.coroutines.runBlocking {
+        val list: List<MusicSource> = listOf(
+            com.yanchi.music.data.source.bilibili.BilibiliSource(),
+            DeclarativeSource(configOf("kugou.json")),
+            DeclarativeSource(configOf("qq.json")),
+        )
+        PrimarySource.set(SourceSlot.MUSIC, "bilibili")
+        // 音乐站的池子不含 B 站，所以 B 站不会被排到第一
+        val pool = list.filter { it.isMusicSite }
+        val sorted = SourceRegistry.primaryFirst(SourceSlot.MUSIC, pool)
+        println("老配置=bilibili -> 实际首位=${sorted.first().id}")
+        assertTrue("首位不能是视频站", sorted.first().id != "bilibili")
+    }
 }

@@ -633,7 +633,7 @@ class PlaybackController(
         // 换源也按主力源优先：用户把这站设成音乐主力，出问题时先拿它试，而不是按注册顺序撞
         val next = SourceRegistry.primaryFirst(
             com.yanchi.music.core.source.SourceSlot.MUSIC,
-            SourceRegistry.enabledSongSources(),
+            SourceRegistry.enabledMusicSites(),
         )
             .map { it.id }
             .firstOrNull { it != song.sourceId && it !in swapTried }

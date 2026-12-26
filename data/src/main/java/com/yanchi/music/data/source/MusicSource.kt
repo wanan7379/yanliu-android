@@ -32,6 +32,27 @@ interface MusicSource {
      */
     val kinds: Set<MediaKind> get() = setOf(MediaKind.AUDIO)
 
+    /**
+     * 这个源的**主业**是哪一类——它首先是干什么的。
+     *
+     * `kinds` 回答「能不能」，这里回答「是不是」。B 站 `kinds` 同时含 AUDIO 与 VIDEO：
+     * 它确实能搜到歌，但它是个视频站。以前两件事混在一个集合里，结果是
+     * 「音乐主力源可以选 B 站」「热歌池会掺进 B 站的音频条目」。
+     *
+     * 默认推导：一源多类时，含 VIDEO 就当视频站（B 站、抖音这类顺带出音频的），
+     * 否则取第一个声明的类。真正想申明别的口径的源可以覆写。
+     */
+    val primaryKind: MediaKind
+        get() = when {
+            MediaKind.VIDEO in kinds -> MediaKind.VIDEO
+            MediaKind.AUDIOBOOK in kinds -> MediaKind.AUDIOBOOK
+            MediaKind.RADIO in kinds -> MediaKind.RADIO
+            else -> MediaKind.AUDIO
+        }
+
+    /** 主业是不是音乐：只有它才该出现在「音乐主力源」候选中、才该往热歌池里交歌 */
+    val isMusicSite: Boolean get() = primaryKind == MediaKind.AUDIO
+
     /** 这个源在该分类下能给的「专辑 / 频道 / 主播」卡；默认没有，不支持的源返回空 */
     suspend fun albumCards(kind: MediaKind, keyword: String, size: Int = 6): List<AlbumHit> = emptyList()
 
@@ -131,6 +152,14 @@ object SourceRegistry {
     fun enabledSongSources(): List<MusicSource> =
         enabled(MediaKind.AUDIO).filter { MediaKind.AUDIOBOOK !in it.kinds && MediaKind.RADIO !in it.kinds }
 
+    /**
+     * 主业是音乐的源（不接视频/听书/电台）。
+     *
+     * 和 [enabledSongSources] 的区别：后者是「搜索时该问谁」（B 站也能搜到歌，搜歌范围不该缩水），
+     * 这里是「谁算音乐站」（音乐主力候选、热歌榜、推荐池只有它们有资格）。
+     */
+    fun enabledMusicSites(): List<MusicSource> = enabledSongSources().filter { it.isMusicSite }
+
     /** 槽位 → 数据层的类。MV 和视频在数据层都是 VIDEO，只是配置上分开存 */
     fun kindOf(slot: SourceSlot): MediaKind = when (slot) {
         SourceSlot.MUSIC -> MediaKind.AUDIO
@@ -142,7 +171,7 @@ object SourceRegistry {
     /** 某个槽位可选的源（不看开关，给设置页列候选） */
     fun candidates(slot: SourceSlot): List<MusicSource> = when (slot) {
         SourceSlot.MUSIC -> ofKind(MediaKind.AUDIO)
-            .filter { MediaKind.AUDIOBOOK !in it.kinds && MediaKind.RADIO !in it.kinds }
+            .filter { MediaKind.AUDIOBOOK !in it.kinds && MediaKind.RADIO !in it.kinds && it.isMusicSite }
             // 按优先级排，不按注册顺序：注册顺序会让 B 站这种「顺带能搜歌」的视频源
             // 排在酷狗/QQ 前面，用户来选音乐主力时第一眼看到的是一堆视频站
             .sortedBy { priority(it.id) }
@@ -156,7 +185,9 @@ object SourceRegistry {
      * 配置指向一个被删掉/被关掉的源时不能让这类内容整体空掉，所以一定要有后面的兜底。
      */
     fun primary(slot: SourceSlot): MusicSource? {
-        val pool = if (slot == SourceSlot.MUSIC) enabledSongSources() else enabled(kindOf(slot))
+        // 音乐槽的池子用「音乐站」：以前是 enabledSongSources()，B 站也在里面，
+        // 于是「音乐主力源 = B站」能被判为合法，热歌池也跟着掺进 B 站的音频
+        val pool = if (slot == SourceSlot.MUSIC) enabledMusicSites() else enabled(kindOf(slot))
         if (pool.isEmpty()) return null
         val want = PrimarySource.of(slot)
         // 兜底也要按优先级挑，不能 `pool.first()`：那是注册顺序，会掉到 B 站这种视频源头上

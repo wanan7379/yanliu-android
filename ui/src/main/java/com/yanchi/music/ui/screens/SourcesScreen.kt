@@ -1144,6 +1144,8 @@ private fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
             // 否则用户看到的是「音乐主力源 = B站」，会以为自己从没选过、设置没保存
             val want = remember(tick) { PrimarySource.of(slot) }
             val fellBack = cur != want
+            // 退回来的原因有两种，说法不能混：指定的源「被关了」和「它根本不是这一类的站」
+            val wantUsable = remember(tick) { cands.any { it.id == want } }
             val expanded = open == slot
             Spacer(Modifier.height(9.dp))
             Row(
@@ -1158,7 +1160,13 @@ private fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
                 Spacer(Modifier.width(10.dp))
                 Text(
                     (SourceRegistry.byId(cur)?.displayName ?: cur) +
-                        if (fellBack) "（指定的「${SourceRegistry.byId(want)?.displayName ?: want}」没开）" else "",
+                        when {
+                            !fellBack -> ""
+                            wantUsable -> "（指定的「${SourceRegistry.byId(want)?.displayName ?: want}」没开）"
+                            // 典型：旧版本把 B 站设成了音乐主力。B 站能搜到歌，但主业是视频，
+                            // 现在不再接受它当音乐主力，得把原因写清楚，不然像设置被吞了
+                            else -> "（「${SourceRegistry.byId(want)?.displayName ?: want}」不是${slot.label}站，已改用它）"
+                        },
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
