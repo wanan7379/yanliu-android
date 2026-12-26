@@ -1,6 +1,8 @@
 package com.yanchi.music.data.source
 
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.core.source.PrimarySource
+import com.yanchi.music.core.source.SourceSlot
 import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.model.AlbumDetail
 import com.yanchi.music.data.model.AlbumHit
@@ -129,14 +131,52 @@ object SourceRegistry {
     fun enabledSongSources(): List<MusicSource> =
         enabled(MediaKind.AUDIO).filter { MediaKind.AUDIOBOOK !in it.kinds && MediaKind.RADIO !in it.kinds }
 
+    /** 槽位 → 数据层的类。MV 和视频在数据层都是 VIDEO，只是配置上分开存 */
+    fun kindOf(slot: SourceSlot): MediaKind = when (slot) {
+        SourceSlot.MUSIC -> MediaKind.AUDIO
+        SourceSlot.VIDEO, SourceSlot.MV -> MediaKind.VIDEO
+        SourceSlot.AUDIOBOOK -> MediaKind.AUDIOBOOK
+        SourceSlot.RADIO -> MediaKind.RADIO
+    }
+
+    /** 某个槽位可选的源（不看开关，给设置页列候选） */
+    fun candidates(slot: SourceSlot): List<MusicSource> = when (slot) {
+        SourceSlot.MUSIC -> ofKind(MediaKind.AUDIO)
+            .filter { MediaKind.AUDIOBOOK !in it.kinds && MediaKind.RADIO !in it.kinds }
+        else -> ofKind(kindOf(slot))
+    }
+
     /**
-     * 解析/取源时的优先顺序：网易云库最全、封面统一，先试；大平台其次；聚合小站最后。
-     * 以前这段顺序散在调用方的 `sortedBy { if (id == "netease") ... }` 里。
+     * 槽位当前的主力源。
+     *
+     * 三级回退：用户指定的那个（在这一类里、且没被关掉）→ 同类第一个开着的 → null。
+     * 配置指向一个被删掉/被关掉的源时不能让这类内容整体空掉，所以一定要有后面的兜底。
+     */
+    fun primary(slot: SourceSlot): MusicSource? {
+        val pool = if (slot == SourceSlot.MUSIC) enabledSongSources() else enabled(kindOf(slot))
+        if (pool.isEmpty()) return null
+        val want = PrimarySource.of(slot)
+        return pool.firstOrNull { it.id == want } ?: pool.first()
+    }
+
+    /** 把某个槽位的主力源排到最前，其余保持原序 */
+    fun primaryFirst(slot: SourceSlot, list: List<MusicSource>): List<MusicSource> {
+        val want = primary(slot)?.id ?: PrimarySource.of(slot)
+        if (list.size < 2 || list.first().id == want) return list
+        return list.sortedBy { if (it.id == want) 0 else 1 }
+    }
+
+    /**
+     * 解析/取源时的优先顺序：**用户指定的音乐主力源**先试；网易云作为普通源排在第二档；
+     * 其余大平台；聚合小站最后。
+     *
+     * 以前这里是 `"netease" -> 0` 写死的——用户已经明确要求网易云降级，不再无条件排第一。
      */
     fun priority(id: String): Int = when (id) {
-        "netease" -> 0
-        "kuwo", "qq", "migu", "kugou", "qianqian" -> 1
-        else -> 2
+        PrimarySource.of(SourceSlot.MUSIC) -> 0
+        "netease" -> 1
+        "kuwo", "qq", "migu", "kugou", "qianqian" -> 2
+        else -> 3
     }
 
     fun isEnabledKind(id: String, kind: MediaKind): Boolean =

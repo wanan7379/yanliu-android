@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.core.source.SourceSlot
 import com.yanchi.music.data.local.Favorites
 import com.yanchi.music.data.local.LocalLibrary
 import com.yanchi.music.data.discover.Recommend
@@ -371,6 +372,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 发现页三个分类各自的首屏：MV / 听书 / 电台；RECOMMEND 还是原来的推荐流 */
+    private companion object {
+        /** 蜻蜓：唯一提供「分类书架 / 按地区电台架」的源，首屏结构跟别的源不一样 */
+        const val QINGTING = "qingting"
+    }
+
     fun loadDiscover(refresh: Boolean) {
         val st = snapshot()
         update { it.copy(discoverLoading = !refresh, discoverRefreshing = refresh) }
@@ -395,11 +401,30 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 DiscoverTab.BOOK -> {
+                    // 听书主力源决定这一屏是谁：蜻蜓提供分类维度的书架，别的源只有卡片流。
+                    // 以前这里无条件问蜻蜓——用户把主力换成喜马拉雅，这一屏还是蜻蜓的内容。
+                    val primary = SourceRegistry.primary(SourceSlot.AUDIOBOOK)
+                    val cards = if (primary != null && primary.id != QINGTING) {
+                        runCatching {
+                            com.yanchi.music.data.discover.CardHub.feed(
+                                MediaKind.AUDIOBOOK, 0, size = 24,
+                                sources = SourceRegistry.primaryFirst(
+                                    SourceSlot.AUDIOBOOK,
+                                    SourceRegistry.enabled(MediaKind.AUDIOBOOK),
+                                ),
+                            )
+                        }.getOrDefault(emptyList())
+                    } else emptyList()
                     val qt: com.yanchi.music.data.source.qingting.QingtingDiscover? =
-                com.yanchi.music.data.source.qingting.QingtingDiscover
-                    val modules = if (qt == null) emptyList() else runCatching {
-                        if (st.discoverBookCat == "hot") listOf("热销榜" to qt.hotBooks()) else qt.categoryContent(st.discoverBookCat)
-                    }.getOrDefault(emptyList())
+                        if (primary == null || primary.id == QINGTING) com.yanchi.music.data.source.qingting.QingtingDiscover else null
+                    val modules = when {
+                        primary != null && primary.id != QINGTING ->
+                            if (cards.isEmpty()) emptyList() else listOf((primary.displayName + " · 热门听书") to cards)
+                        qt == null -> emptyList()
+                        else -> runCatching {
+                            if (st.discoverBookCat == "hot") listOf("热销榜" to qt.hotBooks()) else qt.categoryContent(st.discoverBookCat)
+                        }.getOrDefault(emptyList())
+                    }
                     update {
                         it.copy(
                             discoverBookModules = modules,
@@ -411,13 +436,18 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 DiscoverTab.RADIO -> {
+                    // 电台主力源决定首屏：蜻蜓给「按地区」的电台架，别的源只能给卡片流
+                    val primary = SourceRegistry.primary(SourceSlot.RADIO)
                     val qt: com.yanchi.music.data.source.qingting.QingtingDiscover? =
-                com.yanchi.music.data.source.qingting.QingtingDiscover
+                        if (primary == null || primary.id == QINGTING) com.yanchi.music.data.source.qingting.QingtingDiscover else null
                     // 主播流不再写死荔枝：谁在这一类里、并且能「换一批」，就各自交自己的。
                     // 混合与去重交给 CardHub（和搜索页的卡同一套），这里只关心「这一屏要几张」
                     val radios = if (qt == null) emptyList() else runCatching { qt.radioByRegion(st.discoverRadioRegion) }.getOrDefault(emptyList())
                     val regions = if (qt == null) emptyList() else runCatching { qt.radioRegions() }.getOrDefault(emptyList())
-                    val hosts = com.yanchi.music.data.discover.CardHub.feed(MediaKind.RADIO, 0, size = 24)
+                    val hosts = com.yanchi.music.data.discover.CardHub.feed(
+                        MediaKind.RADIO, 0, size = 24,
+                        sources = SourceRegistry.primaryFirst(SourceSlot.RADIO, SourceRegistry.enabled(MediaKind.RADIO)),
+                    )
                     update {
                         it.copy(
                             discoverRadios = radios,
@@ -468,11 +498,19 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 参与搜索/解析的源。**主力源排第一**，其余保持原序。
+     *
+     * 以前这里只按类取，顺序就是注册顺序，等于「谁先注册谁优先」——用户要的「每类指定一个主力源」
+     * 必须在搜索与取流这一步就生效，否则列表里排后面的源永远轮不到。
+     */
     internal fun activeSources(state: UiState): List<MusicSource> = when (state.searchMode) {
-        SearchMode.AUDIOBOOK -> SourceRegistry.enabled(MediaKind.AUDIOBOOK)
-        SearchMode.RADIO -> SourceRegistry.enabled(MediaKind.RADIO)
+        SearchMode.AUDIOBOOK ->
+            SourceRegistry.primaryFirst(SourceSlot.AUDIOBOOK, SourceRegistry.enabled(MediaKind.AUDIOBOOK))
+        SearchMode.RADIO ->
+            SourceRegistry.primaryFirst(SourceSlot.RADIO, SourceRegistry.enabled(MediaKind.RADIO))
         // MV / VIDEO 仍然走「全部歌曲源」：B 站只是综合页多出一栏，搜歌范围不该因此缩水
-        else -> SourceRegistry.enabledSongSources()
+        else -> SourceRegistry.primaryFirst(SourceSlot.MUSIC, SourceRegistry.enabledSongSources())
     }
 
     /**
@@ -482,9 +520,18 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     private inline fun <reified T : MusicSource> enabledOf(kind: MediaKind): T? =
         SourceRegistry.enabled(kind).firstOrNull { it is T } as? T
 
-    /** 视频源：目前只有 B 站这一条解析链路，仍然按「视频类 + 开关」挑出来，不写死 id */
-    internal fun biliSource(): BilibiliSource? =
-        SourceRegistry.enabled(MediaKind.VIDEO).firstOrNull { it is BilibiliSource } as? BilibiliSource
+    /**
+     * 视频 / MV 源。
+     *
+     * 权限链：MV 槽位指定的源 → 视频槽位指定的源 → 视频类里第一个 B 站实现。
+     * 现在只有 B 站实现了「MV feed / 按分类搜 MV / 分P」这套，所以两个槽位实际上都只能选 B 站；
+     * 但取源方式已经是「按用户指定」，以后抖音把 mvFeed 补齐就能直接顶上，不用再改这里。
+     */
+    internal fun biliSource(): BilibiliSource? {
+        (SourceRegistry.primary(SourceSlot.MV) as? BilibiliSource)?.let { return it }
+        (SourceRegistry.primary(SourceSlot.VIDEO) as? BilibiliSource)?.let { return it }
+        return SourceRegistry.enabled(MediaKind.VIDEO).firstOrNull { it is BilibiliSource } as? BilibiliSource
+    }
 
     /** 音乐人页：点搜索结果里的歌手卡进来。数据走网易云 artist 接口，未登录会回 -462 */
     fun openArtist(artistId: String) {

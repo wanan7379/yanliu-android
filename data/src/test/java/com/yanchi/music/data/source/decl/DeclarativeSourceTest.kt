@@ -1204,4 +1204,30 @@ class DeclarativeSourceTest {
         assertTrue("取流为空", info != null)
         assertTrue("直链不像地址：${info!!.url}", info.url.startsWith("http"))
     }
+
+    // ---- 分类主力源（0.18.58）----
+
+    /**
+     * 默认口径：用户要求「网易云降级、不要成主力源」，
+     * 所以默认音乐主力是酷狗（匿名 128k 可播），网易云只是普通二档源。
+     */
+    @Test
+    fun 主力源_默认音乐是酷狗且网易云不再排第一() {
+        val prio = com.yanchi.music.data.source.SourceRegistry
+        println("[priority] kugou=${prio.priority("kugou")} netease=${prio.priority("netease")} qq=${prio.priority("qq")}")
+        assertEquals(0, prio.priority("kugou"))
+        assertEquals(1, prio.priority("netease"))
+        assertEquals("kugou", com.yanchi.music.core.source.PrimarySource.of(com.yanchi.music.core.source.SourceSlot.MUSIC))
+        assertTrue(com.yanchi.music.core.source.PrimarySource.isDefault(com.yanchi.music.core.source.SourceSlot.MUSIC))
+    }
+
+    /** 热歌池的第一首必须是音乐主力源的歌：这就是「指定主力」在界面上能看见的地方 */
+    @Test
+    fun 热歌池_主力源领跑第一首() = runBlocking {
+        val hub = com.yanchi.music.data.discover.ChartHub
+        val songs = hub.hot(16, sources = listOf(source("qq.json"), source("kugou.json")))
+        println("[lead] ${songs.take(3).joinToString { it.sourceId + "|" + it.title }}")
+        assertTrue("热歌池空了", songs.isNotEmpty())
+        assertEquals("kugou", songs.first().sourceId)
+    }
 }

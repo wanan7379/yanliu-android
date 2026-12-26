@@ -66,6 +66,8 @@ import com.yanchi.music.core.auth.AuthPort
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.core.auth.LoginSpecs
 import com.yanchi.music.core.source.SourceCatalog
+import com.yanchi.music.core.source.PrimarySource
+import com.yanchi.music.core.source.SourceSlot
 import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.core.log.YLog
@@ -535,6 +537,8 @@ fun SourcesScreen(
                     .padding(horizontal = 10.dp, vertical = 7.dp),
             )
         }
+        Spacer(Modifier.height(16.dp))
+        PrimarySlots(onChanged = { srcTick++ }, tick = srcTick)
         Spacer(Modifier.height(16.dp))
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1053,6 +1057,82 @@ private fun LoginGroup(
             if (index != specs.lastIndex) {
                 Box(Modifier.padding(start = 16.dp).height(1.dp).fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceVariant))
+            }
+        }
+    }
+}
+
+
+/**
+ * 分类主力源：音乐 / 视频 / MV / 有声书 / 电台，各指定一个站当头。
+ *
+ * 候选来自 `SourceRegistry.candidates(slot)`——只列真正属于这一类的源，选不到「这站根本没有这类内容」。
+ * 点一下立刻落盘，不设保存按钮：这类偏好改完就该马上生效，多一步「保存」只会让人怀疑到底改了没有。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+    ) {
+        Text("分类主力源", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "每一类各挑一个站当头：搜索它排第一、热歌开头放它的榜、分类首屏也用它。没挑过的类按默认走。",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            lineHeight = 16.sp,
+        )
+        SourceSlot.entries.forEach { slot ->
+            val cands = remember(tick) { SourceRegistry.candidates(slot) }
+            if (cands.isEmpty()) return@forEach
+            val cur = remember(tick) { SourceRegistry.primary(slot)?.id ?: PrimarySource.of(slot) }
+            Spacer(Modifier.height(11.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(slot.label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onBackground)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    SourceRegistry.byId(cur)?.displayName ?: cur,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                if (!PrimarySource.isDefault(slot)) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "恢复默认",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .clickable { PrimarySource.reset(slot); onChanged() }
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                cands.forEach { src ->
+                    val on = src.id == cur
+                    Text(
+                        text = src.displayName,
+                        fontSize = 12.sp,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+                            .clickable { PrimarySource.set(slot, src.id); onChanged() }
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                    )
+                }
             }
         }
     }

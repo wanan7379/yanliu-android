@@ -4,6 +4,7 @@ import android.app.Application
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.auth.TokenStore
 import com.yanchi.music.core.auth.UaPrefs
+import com.yanchi.music.core.source.PrimarySource
 import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.local.Favorites
 import com.yanchi.music.data.local.SearchHistory
@@ -20,6 +21,7 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
         com.yanchi.music.core.log.CrashGuard.reportLastCrash(this)
         CookieStore.init(this)
         SourceToggle.init(this)
+        PrimarySource.init(this)
         TokenStore.init(this)
         UaPrefs.init(this)
         // 网络节奏（全局并发 + 同域间隔）：设置页可调，启动时先按上次的值推给两个闸

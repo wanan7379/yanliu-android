@@ -4,6 +4,8 @@ import com.yanchi.music.core.coroutines.io
 
 import android.content.Context
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.core.source.SourceSlot
+import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.Dispatchers
@@ -96,7 +98,14 @@ object HotSongs {
         val seen = hotUnique.map(::key).toHashSet()
         val crossUnique = cross.filter { seen.add(key(it)) }
         val recUnique = rec.filter { seen.add(key(it)) }.shuffled(rnd)
-        return (hotUnique.take(12) + crossUnique + recUnique + hotUnique.drop(12)).distinctBy(::key)
+        // 开头那 12 首以前固定给网易云榜。网易云已降级，改成「音乐主力源的歌先出场」：
+        // 主力源是酷狗时开头就该是酷狗的榜，而不是继续由网易云占了门面。
+        val leadId = SourceRegistry.primary(SourceSlot.MUSIC)?.id
+            ?: com.yanchi.music.core.source.PrimarySource.of(SourceSlot.MUSIC)
+        val rest = (hotUnique + crossUnique)
+        val head = if (leadId == null) hotUnique.take(12)
+        else rest.filter { it.sourceId == leadId }.distinctBy(::key).take(12).ifEmpty { hotUnique.take(12) }
+        return (head + crossUnique + recUnique + hotUnique.drop(12)).distinctBy(::key)
     }
 
     /** 拉热歌榜，取前 [limit] 首；失败返回 null（会回退到半小时缓存） */

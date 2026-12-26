@@ -2,6 +2,8 @@ package com.yanchi.music.data.discover
 
 import com.yanchi.music.core.coroutines.io
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.core.source.PrimarySource
+import com.yanchi.music.core.source.SourceSlot
 import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.source.MusicSource
@@ -82,7 +84,7 @@ object ChartHub {
      * @param limit 总共要几首；0 表示不设上限
      */
     suspend fun hot(limit: Int = 36, sources: List<MusicSource>? = null): List<Song> {
-        val slices = slices(perSource = 12, sources = sources)
+        val slices = lead(slices(perSource = 12, sources = sources))
         if (slices.isEmpty()) return emptyList()
         return interleave(slices, limit)
     }
@@ -98,7 +100,22 @@ object ChartHub {
             }
         }
         if (slices.isEmpty()) return@io emptyList<Song>()
-        interleave(slices, limit)
+        interleave(lead(slices), limit)
+    }
+
+    /**
+     * 把「音乐主力源」那一段排到最前。
+     *
+     * 轮转混合的第一轮第一首就是主力源的歌——「音乐主力源」这个设置才有可见效果；
+     * 以前是网易云天然排第一（榜单顺序就是注册顺序），用户要求网易云降级后不能再靠这个巧合。
+     */
+    private fun lead(slices: List<Slice>): List<Slice> {
+        if (slices.size < 2) return slices
+        // 注册表里查不到（单测直接传 sources、或源还没注册）时，仍然按用户配置的 id 排序：
+        // 「主力源排第一」是配置的事实，不该因为注册表空就静默失效
+        val want = SourceRegistry.primary(SourceSlot.MUSIC)?.id
+            ?: PrimarySource.of(SourceSlot.MUSIC)
+        return slices.sortedBy { if (it.sourceId == want) 0 else 1 }
     }
 
     /**
