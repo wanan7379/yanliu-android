@@ -588,7 +588,7 @@ class PlaybackController(
     }
 
     /**
-     * 歌词：先问曲目自己的源；它没有（酷我、B站、Audius 都不给）就拿「歌名 + 歌手」
+     * 歌词：先问曲目自己的源；它没有（酷我、B站都不给）就拿「歌名 + 歌手」
      * 去别的源找同名曲借歌词——这才是「酷我播的歌也有歌词」的关键。
      */
     private suspend fun fetchLyricWithFallback(song: Song): String? {

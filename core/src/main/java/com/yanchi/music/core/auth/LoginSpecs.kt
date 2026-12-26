@@ -232,15 +232,6 @@ object LoginSpecs {
             optional = true,
         ),
         LoginSpec(
-            sourceId = "audius",
-            displayName = "Audius",
-            loginUrl = "https://audius.co/signin",
-            cookieHost = "https://audius.co",
-            requiredKeys = emptyList(),
-            note = "邮箱登录。Audius 公共曲目本来就免登录可取，登录主要影响关注/收藏",
-            optional = true,
-        ),
-        LoginSpec(
             sourceId = "fivesing",
             displayName = "5sing",
             loginUrl = "https://5sing.kugou.com/index.html",
@@ -308,7 +299,8 @@ object LoginSpecs {
         // 想拿完整曲目要走 amp-api，它无 developer token 直接 401，而 token 只能由 Apple
         // Developer 私钥签发；即便签了，音频也是 FairPlay 加密的 skd:// 流，第三方解不开。
         // 所以这里不给登录入口：登录换不来一秒音频，只会把进度条改成 3:21 然后 30 秒停。
-        "itunes" to "免登录 · 只有 30 秒试听，Apple 完整曲目需 developer JWT + FairPlay，第三方取不到",
+        // 0.18.53：按你的要求整源移除（境外），这条留作结论存档：登录换不来一秒音频。
+
         "buguyy" to "免登录 · 纯下载站，站内无账号",
         "fivesong_quark" to "站内无账号 · 取流要登录夸克网盘（分享链接要转存到自己盘才能拿直链）",
         "kkws" to "站内无账号 · 取流要登录夸克网盘（分享链接要转存到自己盘才能拿直链）",

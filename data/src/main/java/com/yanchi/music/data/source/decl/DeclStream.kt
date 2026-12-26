@@ -89,7 +89,7 @@ internal class DeclStream(
             )
         }
 
-        // 1) direct：不发请求，直接按模板拼（Audius 那种 /tracks/{id}/stream）
+        // 1) direct：不发请求，直接按模板拼（直链可由 id 与固定路径拼出的源属于这类）
         s.direct?.let { tpl ->
             val url = fill(tpl, base)
             val hs = s.headers.mapValues { (_, v) -> fill(v, base) }

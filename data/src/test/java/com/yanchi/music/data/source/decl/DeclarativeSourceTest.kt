@@ -56,41 +56,6 @@ class DeclarativeSourceTest {
         }
     }
 
-    @Test
-    fun itunes_json模式() = runBlocking {
-        val s = source("itunes.json")
-        val songs = s.search("青花瓷", 0, 5)
-        dump("itunes", songs)
-
-        assertTrue("iTunes 应搜到结果", songs.isNotEmpty())
-        songs.forEach {
-            assertTrue("id 不能为空", it.id.isNotBlank())
-            assertTrue("title 不能为空", it.title.isNotBlank())
-            assertEquals("时长照实写 30 秒试听", 30_000L, it.durationMs)
-            assertTrue("previewUrl 必须带出来", it.extra.startsWith("http"))
-            it.coverUrl?.let { c -> assertTrue("封面应换成 600x600：$c", c.contains("600x600")) }
-        }
-
-        val st = s.resolveStream(songs.first(), Quality.STANDARD)!!
-        assertEquals("取流就是 extra 里的试听直链", songs.first().extra, st.url)
-    }
-
-    @Test
-    fun audius_json加直链构造() = runBlocking {
-        val s = source("audius.json")
-        val songs = s.search("lofi", 0, 5)
-        dump("audius", songs)
-
-        assertTrue("Audius 应搜到结果", songs.isNotEmpty())
-        songs.forEach {
-            assertTrue("id 要带 audius: 前缀", it.id.startsWith("audius:"))
-            assertTrue("时长应已从秒换算成毫秒", it.durationMs > 0)
-        }
-
-        val st = s.resolveStream(songs.first(), Quality.EXHIGH)!!
-        assertTrue("直链应是 /stream 接口：${st.url}", st.url.contains("/stream"))
-        assertTrue("直链要带 app_name", st.url.contains("app_name=musicdl"))
-    }
 
     @Test
     fun kuwo_多档降级() = runBlocking {
@@ -161,27 +126,6 @@ class DeclarativeSourceTest {
         assertTrue("播放必须带 Referer，否则 CDN 403", st.headers.containsKey("Referer"))
     }
 
-    /**
-     * iTunes 的时长必须恒为 30 秒。
-     *
-     * 2026-12-21 实测：`trackTimeMillis` 是完整时长（青花瓷 245880ms / 粤语版 201301ms），
-     * 但 `previewUrl` 下回来的文件 ffprobe 只有 30.024s。元数据和音频对不上，
-     * 所以时长写死 30 秒 —— 进度条跟能播的声音一致，不骗人。
-     */
-    @Test
-    fun itunes_时长恒为试听长度() = runBlocking {
-        val s = source("itunes.json")
-        val songs = s.search("青花瓷", 0, 3)
-        dump("itunes", songs)
-
-        assertTrue("iTunes 应搜到结果", songs.isNotEmpty())
-        songs.forEach {
-            assertEquals("时长必须是 30 秒试听，不能拿 trackTimeMillis 的全长", 30_000L, it.durationMs)
-        }
-        val st = s.resolveStream(songs.first(), Quality.STANDARD)!!
-        assertTrue("直链应是 mzstatic 的试用片段：${st.url}", st.url.contains("Preview") || st.url.contains("mzstatic"))
-        println("   iTunes 直链 -> ${st.url.take(80)}… format=${st.format}")
-    }
 
     /**
      * 千千：搜索签名 = 参数按 key 排序拼接 + secret → md5。
@@ -875,64 +819,6 @@ class DeclarativeSourceTest {
         assertEquals("123456", got.trimStart(*rule.trimStart.toCharArray()))
     }
 
-    /**
-     * ccmixter：一条 XSPF 请求里就带着直链（<location>），不用二次取流。
-     * 这里不只看「搜到几条」，还要把那条直链真的拉一段字节下来——搜到但放不了等于没接。
-     */
-    @Test
-    fun ccmixter_XSPF直链() = runBlocking {
-        val s = source("ccmixter.json")
-        val songs = try {
-            s.search("love", 0, 5)
-        } catch (e: Throwable) {
-            // 2026-12-25 复现：站点对同一出口会回 200 + 空 body（不是 4xx，也不是空列表，就是没有字节）。
-            // curl 同证。这不是配置问题，是站点侧，按 skip 记，不假装通过。
-            dump("ccmixter(空 body)", emptyList())
-            logs("ccmixter")
-            org.junit.Assume.assumeTrue("ccmixter 回空 body，站点侧问题，跳过：${e.message}", false)
-            return@runBlocking
-        }
-        dump("ccmixter", songs)
-        logs("ccmixter")
-
-        assertTrue("ccmixter 应搜到结果", songs.isNotEmpty())
-        songs.forEach {
-            assertTrue("id 带前缀：${it.id}", it.id.startsWith("ccmixter:"))
-            assertTrue("title 不该残留 XML 标签：${it.title}", !it.title.contains('<'))
-            assertTrue("extra 应是音频直链：${it.extra}", it.extra.startsWith("https://") && it.extra.length > 30)
-        }
-
-        val first = songs.first()
-        val st = s.resolveStream(first, Quality.STANDARD)
-        assertTrue("direct 取流必须给出直链", st != null)
-        println("   直链 -> ${st!!.format} ${st.url}")
-
-        // 真拉 4KB：不是 200/206、或者一个字节都拿不到，就不算能放
-        var code = 0
-        var type = ""
-        var len = -1L
-        // 这里故意换一只 client（longClient 自带独立连接池）：
-        // 同一条 keep-alive 连接上紧接着发第二个请求，ccmixter 的回包会挂到读超时，
-        // 而新连接 0.6–1.2s 就回 206（curl 同证）。真机播放器本来就是新连接，按新连接验才算数。
-        val call = com.yanchi.music.core.network.Http.newCallWith(
-            com.yanchi.music.core.network.Http.longClient,
-            st.url,
-            st.headers + ("Range" to "bytes=0-1023"),
-        )
-        val resp = call.execute()
-        try {
-            code = resp.code
-            type = resp.header("Content-Type").orEmpty()
-            len = resp.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
-                ?: resp.body?.contentLength()?.takeIf { it > 0 } ?: -1L
-        } finally {
-            resp.close()
-        }
-        println("   直链探测 code=$code type=$type size=$len")
-        assertTrue("直链应回 200/206，实际 $code", code == 200 || code == 206)
-        assertTrue("直链应声明是音频，实际 $type", type.contains("audio", true) || type.contains("mpeg", true))
-        assertTrue("直链应报得出体积，实际 $len", len > 100_000)
-    }
 
     /**
      * 黑山：dom 列表 + 夸克六步。本机没有夸克登录态，所以取流必然停在「查我网盘目录」那步；

@@ -18,7 +18,7 @@ import kotlinx.serialization.json.jsonObject
  */
 /**
  * 取可播放直链。三选一：
- * - **direct**：不发请求，直接按模板拼（Audius 的 `/tracks/{id}/stream`）
+ * - **direct**：不发请求，直接按模板拼（直链可由 id 与固定路径拼出）
  * - **match**：请求后从响应体里正则抓 URL（xmfwav 的详情页 `url: '...'`）
  * - **urlPath**：请求后从 JSON 里取路径（酷我、咪咕）
  *

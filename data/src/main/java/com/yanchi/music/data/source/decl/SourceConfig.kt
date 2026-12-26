@@ -15,7 +15,7 @@ import kotlinx.serialization.json.jsonObject
  * 一个源的**声明式**描述：只写「URL 怎么拼、header 长什么样、字段藏在哪」。
  *
  * 支持三种取数方式，按源的实际形态挑，不要硬套：
- * - **json**：结果在某个数组里（酷我、Audius、咪咕这类）
+ * - **json**：结果在某个数组里（酷我、咪咕这类）
  * - **regex**：整页一个正则 findAll，每个 match 用分组取字段（xmfwav、htqyy 这类老站点）
  * - **dom**：jsoup 选择器（yinyuedao 这类规整的 HTML）
  *
@@ -138,7 +138,7 @@ data class FieldRule(
     val required: Boolean = false,
     /** duration 单位：`sec`（默认）/`ms`/`mmss` */
     val unit: String? = null,
-    /** 不取值，直接写死。iTunes 只给 30 秒试听，时长就照实写 30000，不拿整曲时长骗进度条 */
+    /** 不取值，直接写死。只给试听片段的源就用它把时长照实写死000，不拿整曲时长骗进度条 */
     val fixed: String? = null,
 
     /** 先按 path/regex/selector 取到一段 JSON 文本，再按这个路径进去取一个标量（`window.appData` 那种埋串） */

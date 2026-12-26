@@ -36,7 +36,8 @@ object SourceList {
         { com.yanchi.music.data.source.bilibili.BilibiliSource() },
         // 0.14.10：抖音只出视频推荐流（不能搜歌），注册进来是为了「内容源」有它自己的开关
         { com.yanchi.music.data.source.douyin.DouyinSource() },
-        // iTunes / 小蜜蜂 / 好听音乐 已改走 assets/sources/*.json（正则、多段拼接、登录态字段都能表达）
+        // 小蜜蜂 / 好听音乐 已改走 assets/sources/*.json（正则、多段拼接、登录态字段都能表达）
+        // 0.18.53：Audius / ccmixter / iTunes 三个境外源按用户要求整源移除，配置与用例都已删。
         // 开开无损（kkws）已改走 assets/sources/kkws.json（声明式）：搜索是 dom 列表，
         // 详情页 openModel 的五段参数直接正则取，/getdown 解密出夸克分享，之后走 stream.flow；
         // 「无损站却给 MP3」这件事靠 qualityFromUrl 按直链后缀如实报档。手写 KkwsSource（213 行）已删除。

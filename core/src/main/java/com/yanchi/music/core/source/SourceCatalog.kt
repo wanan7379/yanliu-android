@@ -100,7 +100,9 @@ object SourceCatalog {
      */
     val reasonOf: Map<String, String> = mapOf(
         // ── 实测能接、只是还缺一份配置（不是技术障碍）──
-        "CCMixterMusicClient" to "可接：/api/query 公开接口实测 200，XSPF 的 <location> 里就是直链；缺一份 regex 切块配置",
+        "CCMixterMusicClient" to "0.18.53 已按你的要求移除：境外站（NL，ccmixter.org），配置与用例一并删掉，git 历史里可取回",
+        "AudiusMusicClient" to "0.18.53 已按你的要求移除：境外站（US，api.audius.co 走 Cloudflare），配置与用例一并删掉，git 历史里可取回",
+        "ITunesMusicClient" to "0.18.53 已按你的要求移除：Apple 境外服务，本来就只给 30 秒试听，配置与用例一并删掉，git 历史里可取回",
         "OpenGameArtMusicClient" to "可接：搜索页实测 200，页面里就有 .ogg/.mp3 直链；缺一份 dom 配置（CC0 游戏音乐）",
         "FMAMusicClient" to "半可接：搜索页实测 200（带 Cookiebot 同意脚本），曲目直链要再进详情页解；没验到底",
         "StreetVoiceMusicClient" to "半可接：搜索是 HTML，取流要走 /api/v5/song/{id} 再 POST /hls/file 拿 m3u8；两步 + HLS，播放端得吃 m3u8",
