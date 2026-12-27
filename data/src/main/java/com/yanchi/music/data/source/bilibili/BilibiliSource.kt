@@ -341,7 +341,22 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
         } else emptyList()
         // 推荐打头：fresh_idx 每次都随机，所以首条不再老是热门第一页那一支
         val merged = if (page == 0) (rec + hot + rank) else (rec + hot)
-        merged.distinctBy { it.id }
+        // rcmd 那条要 wbi 签名，失败时是**静默返回 0 条**（code=0、data.item 空），
+        // 不报错也不提示 —— 只从日志能看出来它这一路空。写清楚，免得又像「没数据」。
+        com.yanchi.music.core.log.YLog.i(id, "视频流 p=$page rcmd=${rec.size} popular=${hot.size} rank=${rank.size}")
+        if (merged.isEmpty()) {
+            // 三路全空（wbi 静默空 + popular 被 -352/-412 顶掉）时，用 ranking/v2 兜底：
+            // 实测这条不带任何签名，全站 100 条、分区 93 条，是当前唯一稳定的无签名入口。
+            val fb = runCatching { rankingFeed() }.getOrDefault(emptyList())
+            com.yanchi.music.core.log.YLog.w(
+                id,
+                if (fb.isEmpty()) "视频流三路全空，ranking/v2 兜底也空（真没数据或全被限流）"
+                else "视频流三路全空，改用 ranking/v2 兜底 ${fb.size} 条",
+            )
+            fb.distinctBy { it.id }
+        } else {
+            merged.distinctBy { it.id }
+        }
     }
 
     /** 热门（推荐位）：pn 从 1 开始，实测能翻到 8 页以上 */

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚流 0.22.9 测试报告 · ranking/v2 兜底</title>
+<style>
+:root{--bg:#0F0F12;--card:#17171C;--line:#26262D;--ink:#E8E8EA;--dim:#9AA0A6;--fa:#FF6A1A;--ok:#4CC38A;--warn:#E5A50A;--bad:#E5484D}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,"PingFang SC","Noto Sans SC",sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:36px 22px 80px}
+h1{font-size:26px;margin:0 0 6px}
+h2{font-size:18px;margin:38px 0 12px;padding-left:10px;border-left:3px solid var(--fa)}
+h3{font-size:15px;margin:20px 0 8px;color:var(--fa)}
+.sub{color:var(--dim);font-size:13px}
+.hero{background:linear-gradient(135deg,#1B1B22,#121216);border:1px solid var(--line);border-radius:16px;padding:22px 24px;margin:20px 0 28px}
+.kv{display:grid;grid-template-columns:100px 1fr;gap:6px 14px;font-size:13.5px}
+.kv b{color:var(--dim);font-weight:500}
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0 4px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500;font-size:12.5px;background:#141419}
+code{background:#22222A;border-radius:5px;padding:1px 5px;font-size:12.5px;color:#FFB47A}
+pre{background:#141419;border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow-x:auto;font-size:12px;line-height:1.65;color:#C9CCD1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:14px 0}
+ul,ol{margin:8px 0 8px 20px;padding:0}
+li{margin:5px 0}
+.tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11.5px;margin-right:6px}
+.ok{background:rgba(76,195,138,.16);color:var(--ok)}
+.bad{background:rgba(229,72,77,.16);color:var(--bad)}
+.warn{background:rgba(229,165,10,.16);color:var(--warn)}
+.good{color:var(--ok)}
+.note{border-left:2px solid var(--fa);padding:2px 0 2px 14px;color:#C9CCD1;font-size:13.5px;margin:14px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>砚流 0.22.9 · B 站视频流 ranking/v2 兜底</h1>
+<div class="sub">构建 2026-12-28 02:32 · 本机无 KVM，未跑模拟器</div>
+
+<div class="hero">
+<div class="kv">
+<b>版本</b><span>0.22.9（vc278） <code>0.22.9-12280232</code></span>
+<b>APK</b><span>砚流0.22.9-ranking兜底.apk · 3,839,787 B · md5 <code>57acc3544f5da0ed8de20fbc6f785f2c</code></span>
+<b>dex</b><span>5,914,648 B（0.22.8 为 5,914,140）</span>
+<b>耗时</b><span>出包 303 s（首次失败 1 次，见下）</span>
+</div>
+</div>
+
+<h2>一、先把触发条件说准</h2>
+<p>你觉得「加了兜底视频流就不会空」。我得说清一件事：<b>rcmd 空其实本来不影响</b>——原来就是 <code>rcmd(10) + popular(size) + 首页掺 ranking 12 条</code>，rcmd 那 wbi 那一路静默返回 0 条时，popular 还在撑着。</p>
+<p>真正会空的是：<b>popular 也被 -352/-412 顶掉，加上 rcmd 静默空</b>。So 兜底真正生效的场景是「三路全空」，不是「rcmd 空」。</p>
+<div class="note">没把它包装成「修好了视频流空白」——这条兜底在大多数日子不会触发，但触发时它能把「白屏 + 无提示」换成「100 条有内容」，这是它的全部价值。</div>
+
+<h2>二、改了什么</h2>
+<div class="card">
+<ul>
+<li><b>每页一行诊断日志</b>：<code>视频流 p=N rcmd=… popular=… rank=…</code>。以前 rcmd 静默空完全看不出来，现在三路各多少条一眼可见。</li>
+<li><b>三路全空 → ranking/v2 兜底</b>：<code>x/web-interface/ranking/v2?rid=0&amp;type=all</code>，实测不带任何签名、code=0、100 条。触发时打 <code>W 视频流三路全空，改用 ranking/v2 兜底 N 条</code>。</li>
+<li><b>兜底也空就如实说</b>：<code>W 视频流三路全空，ranking/v2 兜底也空（真没数据或全被限流）</code>，不编内容。</li>
+</ul>
+</div>
+
+<h3>为什么用 rid=0 不用 rid=1</h3>
+<p>全站 100 条 &gt; 分区 93 条，兜底时越多越好。分区维度的活儿交给直播页那套 <code>room/v3</code>，别在两处各做一半。</p>
+
+<h2>三、日志长什么样（装上后可直接对照）</h2>
+<pre>I [bilibili] 视频流 p=0 rcmd=10 popular=20 rank=12      ← 正常
+I [bilibili] 视频流 p=0 rcmd=0 popular=20 rank=12       ← wbi 那条静默空了，但仍有内容
+W [bilibili] 视频流三路全空，改用 ranking/v2 兜底 100 条  ← 兜底真接上了
+W [bilibili] 视频流三路全空，ranking/v2 兜底也空（真没数据或全被限流）</pre>
+
+<h2>四、失败记录（不藏）</h2>
+<p>首次出包失败：新日志用了短名 <code>YLog</code>，而 <code>BilibiliSource.kt</code> 历来写全限定 <code>com.yanchi.music.core.log.YLog</code>，文件里根本没 import。改回全限定后编译通过。这类错该在写的时候就看出来——我漏了文件风格。</p>
+
+<h2>五、限界</h2>
+<ul>
+<li><span class="tag warn">无新增单测</span>网络分支，本机跑不了真请求；也不拿 fixture 假测。</li>
+<li><span class="tag warn">未验</span>兜底是否真触发过——需要哪天 popular 被限流才看得到，日常日志看到 <code>rcmd=0 popular=20</code> 属正常。</li>
+<li><span class="tag warn">未跑模拟器</span>本机无 KVM。</li>
+</ul>
+
+</div>
+</body>
+</html>
