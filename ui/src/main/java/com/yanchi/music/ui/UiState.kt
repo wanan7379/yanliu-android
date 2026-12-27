@@ -263,6 +263,13 @@ data class UiState(
     val liveError: String? = null,
     /** 分区树（一级 + 二级摊平）。空 = 当前源没有分区，界面不画 chip 那排 */
     val liveAreas: List<com.yanchi.music.data.model.LiveArea> = emptyList(),
+    /**
+     * 分区树取回来的时刻（毫秒），0 = 还没取过。
+     *
+     * 以前 `loadAreas()` 只看 `liveAreas` 是不是空的，非空就直接 return ——
+     * 进程内永不过期，等于「新分区要重启 App 才看得到」。见 `LiveController.loadAreas` 的 6 小时 TTL。
+     */
+    val liveAreasAt: Long = 0L,
     /** 选中的一级分区 id。空 = 全站推荐/搜索 */
     val liveParent: String = "",
     /** 选中的二级分区 id。空 = 这个一级下的全部 */

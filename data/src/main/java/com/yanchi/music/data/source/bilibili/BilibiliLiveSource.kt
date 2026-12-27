@@ -65,8 +65,25 @@ class BilibiliLiveSource : LiveSource {
         return com.yanchi.music.core.json.AppJson.parseToJsonElement(body).jsonObject
     }
 
+    /**
+     * 推荐流只取前三页（page 0..2）。
+     *
+     * `get_user_recommend?page=n` **不是稳定分页，是「换一批」**：同一个 page 换一天再问，
+     * 回来的是另一批。要继续翻，第 4 页之后返回的仍是这个池子里抽出来的东西，
+     * 和前面高度重叠。以前一路问下去，`LiveHub` 按 `sourceId:id` 去重之后越翻越少，
+     * 界面就成了「翻两三页没新内容还在转圈」。
+     *
+     * 所以这里是**源自己说「到底了」**：返回空列表，`LiveHub.collect` 的 `exhausted`
+     * 会把 B 站这一路标成到底，后面的页不再问它。虎牙/斗鱼是稳定分页，不受影响。
+     */
+    private val recommendPages = 3
+
     override suspend fun recommend(page: Int, size: Int): List<LiveRoom> {
         val p = page.coerceAtLeast(0)
+        if (p >= recommendPages) {
+            YLog.i(id, "直播推荐 p=${p + 1} 超过 ${recommendPages} 页上限（换一批语义），记为到底")
+            return emptyList()
+        }
         val url = "https://api.live.bilibili.com/room/v1/room/get_user_recommend" +
             "?page=${p + 1}&page_size=${size.coerceIn(1, 30)}"
         val root = runCatching { getJson(url, "https://live.bilibili.com/") }.getOrElse { e ->

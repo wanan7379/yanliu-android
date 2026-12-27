@@ -110,19 +110,38 @@ class LiveController(
             clearSearch()
             return
         }
+        // 直播搜索历史跟音乐搜索同一份存储、不同 scope（搜直播间 ≠ 搜歌名）
+        com.yanchi.music.data.local.SearchHistory.add(kw, com.yanchi.music.data.local.SearchHistory.LIVE)
         write { it.copy(liveQuery = kw, liveRooms = emptyList(), livePage = 0, liveError = null) }
         load(refresh = true)
     }
 
-    /** 分区树只在进直播页时拉一次（换源不用重拉，源没变树不会变） */
+    /**
+     * 分区树 6 小时过期。
+     *
+     * 以前只看 `liveAreas` 空不空，非空就 return —— 进程内永不过期，等于新分区
+     * （某个新游戏上线、站方加一个二级）要等重启 App 才看得到。
+     * 分区树一次请求拿到全部（B 站 141 KB / 虎牙四页），6 小时重拉一次代价可以忽略。
+     */
+    private val AREA_TTL_MS = 6 * 60 * 60 * 1000L
+
     fun loadAreas() {
-        if (read().liveAreas.isNotEmpty()) return
+        val cur = read()
+        val fresh = cur.liveAreas.isNotEmpty() &&
+            System.currentTimeMillis() - cur.liveAreasAt in 0 until AREA_TTL_MS
+        if (fresh) return
         scope.launch {
             val areas = runCatching { LiveHub.areas() }.getOrElse { e ->
                 YLog.w("live", "分区树失败：${e.javaClass.simpleName} ${e.message}")
                 emptyList()
             }
-            write { it.copy(liveAreas = areas) }
+            if (areas.isNotEmpty()) {
+                write { it.copy(liveAreas = areas, liveAreasAt = System.currentTimeMillis()) }
+                YLog.i("live", "分区树 源 ${areas.map { it.sourceId }.filter { s -> s.isNotBlank() }.distinct()} -> ${areas.size} 个")
+            } else if (cur.liveAreas.isEmpty()) {
+                write { it.copy(liveAreas = emptyList()) }
+            }
+            // 拉失败时不清旧的：网络抖一下不该把已经画出来的 chip 那一排抹掉
         }
     }
 

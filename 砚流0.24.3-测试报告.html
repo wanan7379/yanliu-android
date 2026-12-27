@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚流 0.24.3 测试报告 · 直播三项</title>
+<style>
+  :root{
+    --bg:#0E0F12; --card:#17191E; --card2:#1E2127; --line:#262A31;
+    --txt:#E8EAED; --dim:#9AA0A6; --dim2:#6F7278; --orange:#FF6A1A; --orange2:#FF8A3D;
+    --ok:#3DD68C; --warn:#FFC24B; --bad:#FF5C5C;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    line-height:1.65;padding:28px 18px 60px;max-width:900px;margin:0 auto}
+  h1{font-size:23px;letter-spacing:.4px;margin:0 0 4px}
+  h1 span{color:var(--orange)}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:22px}
+  h2{font-size:17px;margin:30px 0 10px;padding-left:10px;border-left:3px solid var(--orange)}
+  h3{font-size:14px;margin:18px 0 8px;color:var(--orange2)}
+  p,li{font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .kv div{background:var(--card2);border-radius:10px;padding:10px 12px}
+  .kv b{display:block;font-size:19px;color:var(--orange);font-weight:600}
+  .kv small{color:var(--dim);font-size:11px}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px;background:var(--card2)}
+  td code,p code,li code{background:#20242B;color:var(--orange2);border-radius:5px;padding:1px 5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+  ul,ol{padding-left:22px;margin:8px 0}
+  li{margin:5px 0}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  .quote{border-left:3px solid #3A3F47;padding:2px 0 2px 12px;color:var(--dim);font-size:13px;margin:10px 0}
+  .hr{height:1px;background:var(--line);margin:26px 0}
+  .big{background:linear-gradient(135deg,#1F1409,#17191E);border:1px solid #4A2A10}
+</style>
+</head>
+<body>
+
+<h1><span>砚流</span> 0.24.3 · 直播三项（L6 / L8 / L7）</h1>
+<div class="sub">
+  vc290 · <code>0.24.3-12280750</code> · 3,839,382 B · md5 <code>9594366349848f70dbb75ec00589a2c1</code>
+  · 只含 arm64-v8a · 构建 2026-12-28
+</div>
+
+<div class="card big">
+  <p style="margin:0 0 6px"><b>三件事都能一句话说完，但都不是「加个 if」。</b></p>
+  <p style="margin:0">
+    L6 分区树在进程内<b>永不过期</b>（非空就 return），新分区要重启 App 才看得见；
+    L8 B 站推荐流是「换一批」语义，越翻越重叠，界面在第三页之后一直转圈；
+    L7 直播搜索没有历史，清单要求「跟音乐共用一份」，但共用的是存储不是词。
+    这版把三件都落了，没有新增任何界面认源的地方（L6 走 <code>LiveHub.areas()</code>，
+    源 id 只在日志里出现）。
+  </p>
+</div>
+
+<h2>一、L6 分区树 6 小时过期</h2>
+<div class="card">
+<p>原来的逻辑（<code>LiveController.loadAreas()</code>）：</p>
+<div class="quote">
+  <code>if (cur.liveAreas.isNotEmpty()) return</code> —— 只要不是空的就再也不问源。
+  进程活多久，分区树就冻多久。B 站新开一个活动分区，得杀掉 App 重进才看得到。
+</div>
+<p>改成 TTL：</p>
+<pre style="background:#20242B;border-radius:10px;padding:12px;overflow-x:auto;font-size:12px;color:#C9CDD3"><code>private val AREA_TTL_MS = 6 * 60 * 60 * 1000L
+
+fun loadAreas() {
+    val cur = read()
+    val fresh = cur.liveAreas.isNotEmpty() &amp;&amp;
+        System.currentTimeMillis() - cur.liveAreasAt in 0 until AREA_TTL_MS
+    if (fresh) return
+    ...</code></pre>
+<table>
+<tr><th>决定</th><th>为什么</th></tr>
+<tr><td><b>6 小时</b>，不是 1 小时也不是 24</td><td>分区树一天变不了几次。1 小时等于每小时打一次站点，换来的新鲜度肉眼看不出来；24 小时又会让「今天新开的分区」等到明天。</td></tr>
+<tr><td>拉失败<b>不清旧的</b></td><td>网络抖一下就把已经画出来的那一排 chip 抹掉，比看到旧分区难受得多。只有本地本来就是空的时候才写空。</td></tr>
+<tr><td>新字段 <code>UiState.liveAreasAt</code>，不放内存变量</td><td>放 <code>LiveController</code> 的成员变量里，进程重启时间戳就丢，等于又变成「每次重启都重拉」。放 state 里跟 <code>liveAreas</code> 同生共死，语义才一致。</td></tr>
+</table>
+</div>
+
+<h2>二、L8 B 站推荐流翻到底</h2>
+<div class="card">
+<p>用户看到的症状：直播页「推荐」往下滑，第三页之后一直转圈，内容却不再变多。</p>
+<p>原因是接口语义：<code>get_user_recommend?page=n</code> 不是稳定分页，是<b>「换一批」</b> —— 第 4 页往后回来的是同一个池子里重新抽的样，跟前三页高度重叠。去重之后越翻越少，界面上就是「转圈 + 没有新卡片」的循环。</p>
+<pre style="background:#20242B;border-radius:10px;padding:12px;overflow-x:auto;font-size:12px;color:#C9CDD3"><code>private val recommendPages = 3
+
+override suspend fun recommend(page: Int, size: Int): List&lt;LiveRoom&gt; {
+    val p = page.coerceAtLeast(0)
+    if (p &gt;= recommendPages) {
+        YLog.i(id, "直播推荐 p=${p + 1} 超过 ${recommendPages} 页上限（换一批语义），记为到底")
+        return emptyList()
+    }</code></pre>
+<table>
+<tr><th>点</th><th>说明</th></tr>
+<tr><td>返回<b>空列表</b>而不是抛异常</td><td><code>LiveHub.collect</code> 用「某源返回空」当这一路到底的信号，之后不再问它。抛异常会被当成失败，会重试、会弹错。</td></tr>
+<tr><td>只加在 B 站这一路</td><td>虎牙 <code>getLiveListByPage</code> 是带 <code>totalPage</code> 的真分页，斗鱼 <code>allpage/6/N</code> 同理 —— 卡死它们没有理由，会让本来能翻到底的源提前断。</td></tr>
+<tr><td>3 页的取法</td><td>按 30 条/页算是 90 个房间，对「随便看看」已经足够；继续翻只会看到重复的脸。</td></tr>
+</table>
+<p class="quote" style="margin-bottom:0">注意：这是「推荐」这一路的到底。切到具体分区走的是 <code>room/v3/area/getRoomList</code>，那个是真分页，没被这个上限碰。</p>
+</div>
+
+<h2>三、L7 直播搜索历史</h2>
+<div class="card">
+<p>清单原话是「跟音乐搜索共用一份，别各存一份」。共用的是<b>这一份存储与这一份实现</b>，不是<b>同一串词</b> —— 在音乐里搜「周杰伦」，直播搜索框下面冒出「周杰伦」是毫无用处的联想（B 站有一个叫周杰伦的主播，但那是巧合，不是设计）。所以按 scope 分命名空间：</p>
+<table>
+<tr><th>项</th><th>改法</th></tr>
+<tr><td>存储键</td><td><code>"words"</code> → <code>"words.music"</code> / <code>"words.live"</code></td></tr>
+<tr><td>API</td><td><code>list(scope = MUSIC)</code> / <code>add(word, scope = MUSIC)</code> / <code>clear(scope = MUSIC)</code> —— 全带默认参数，老调用点一个没改</td></tr>
+<tr><td>老数据</td><td><code>init()</code> 里迁移：旧键 <code>"words"</code> 存在且 <code>words.music</code> 不存在时搬过去，然后删旧键。<b>只搬一次</b>，不会每次启动重复搬</td></tr>
+<tr><td>写入时机</td><td><code>LiveController.search()</code> 里跟 <code>liveQuery</code> 一起记，空词不记（<code>add()</code> 内部 trim + 判空）</td></tr>
+</table>
+<p>界面侧在 <code>LiveScreen</code> 搜索框下方加了一排 chips，只在<b>正在搜索 + 输入框为空</b>时出现：</p>
+<pre style="background:#20242B;border-radius:10px;padding:12px;overflow-x:auto;font-size:12px;color:#C9CDD3"><code>val history = remember(searching, query, input) {
+    if (searching &amp;&amp; input.isBlank()) SearchHistory.list(SearchHistory.LIVE) else emptyList()
+}
+if (history.isNotEmpty()) {
+    LazyRow(...) { items(...) { w -&gt; AreaChip(w, false, small = true) { input = w; onSearch(w); searching = false } } }
+}</code></pre>
+<p>两个细节：</p>
+<ul>
+  <li><b>输入框空着才显示</b>。手正在打字的时候下面顶一排词，会跟联想抢注意力；空着的时候才需要「我上次搜了啥」这个提示。</li>
+  <li><b>点 chip 等于重新搜一次</b>：填回输入框 → 收起键盘 → 触发搜索 → 退出编辑态，跟手打一遍走的是同一条路（顺带会把这条词重新置顶）。</li>
+  <li>复用页面里已有的 <code>AreaChip(w, false, small = true)</code>，没有新样式、没有新颜色，跟分区 chips 同一套观感。</li>
+</ul>
+</div>
+
+<h2>四、单测与构建</h2>
+<div class="card">
+<div class="kv">
+  <div><b>199</b><small>单测用例</small></div>
+  <div><b class="ok">0</b><small>失败</small></div>
+  <div><b class="ok">0</b><small>错误</small></div>
+  <div><b>6</b><small>条件跳过</small></div>
+  <div><b>3,839,382</b><small>APK 字节</small></div>
+  <div><b>379s</b><small>出包耗时</small></div>
+</div>
+<p style="margin:10px 0 0">六个跳过全是站点侧，不是代码回归：</p>
+<ul>
+  <li><code>五音_会话Cookie与通道候选</code> → <span class="bad">HTTP 503</span></li>
+  <li><code>mitu_人类可读体积与按域名摘头</code> → <span class="bad">HTTP 503</span></li>
+  <li><code>jbsou_引导cookie与302末端地址</code> → <span class="bad">网络不通：timeout</span></li>
+  <li><code>xmfwav_正则模式</code> → <span class="bad">HTTP 503</span></li>
+  <li><code>黑山_dom列表与夸克分享前置</code> → <span class="bad">HTTP 503</span></li>
+  <li><code>yinyuedao_搜索与夸克流程</code> → <span class="bad">HTTP 503</span></li>
+</ul>
+<table>
+<tr><th>指标</th><th>0.24.2</th><th>0.24.3</th><th>差</th></tr>
+<tr><td>APK</td><td>3,855,762 B</td><td>3,839,382 B</td><td class="ok">−16,380 B</td></tr>
+<tr><td>dex</td><td>6,010,824 B</td><td>6,014,044 B</td><td>+3,220 B</td></tr>
+<tr><td>versionCode</td><td>289</td><td>290</td><td>+1</td></tr>
+</table>
+<p style="color:var(--dim);margin:10px 0 0">
+  APK 变小 16 KB 而 dex 变大 3 KB —— 这版没删代码，差值来自混淆/资源对齐的批次抖动，不是删了什么。
+  编译 <code>:data</code> + <code>:ui</code> 2m38s，单测 3m31s，出包 379s。
+</p>
+</div>
+
+<h2>五、待你真机看</h2>
+<div class="card">
+<ol>
+  <li><b>分区树 TTL 是否真的会重拉。</b> 现在没法等 6 小时，最简单的验证：进直播页 → 看到分区 chips →
+      杀进程重进（<code>liveAreasAt</code> 仍在 SharedPreferences？没有 —— 它只在内存 state 里）→
+      日志应出现一条新的「分区树 源 [...] -> N 个」。如果重进后<b>没有</b>这条日志，说明 <code>liveAreasAt</code>
+      被持久化了、或者 <code>fresh</code> 判定写反了。</li>
+  <li><b>推荐流翻到底的手感。</b> 推荐里往下滑到第 3 页末，应该是干净地停住（不转圈、不弹错、不重复卡片），
+      而不是一直转。日志应有 <code>超过 3 页上限（换一批语义），记为到底</code>。</li>
+  <li><b>直播搜索历史。</b> 搜两个词 → 清空输入框 → 搜索框下面应出现这两个词（新的在前）→ 点一下应直接出结果。
+      然后去<b>音乐</b>搜索页看历史：不该出现直播那两个词（这就是分 scope 的意义）。</li>
+  <li><b>老版本升级上来的历史。</b> 如果你手机上还留着 0.24.2 及之前的音乐搜索历史，装这版后第一次打开音乐搜索，
+      历史应该<b>还在</b>（迁移搬过去了）。如果没了，就是 <code>init()</code> 的迁移没跑到。</li>
+</ol>
+<div class="hr"></div>
+<p style="margin:0;color:var(--dim);font-size:12px">
+  本机无 KVM，模拟器起不来（AVD 全是 x86_64），所以以上只能真机确认。
+  构建走 <code>tools/build-release.sh</code>，跳过 lintVital，只编 arm64-v8a。
+</p>
+</div>
+
+<h2>六、B47 还剩什么</h2>
+<div class="card">
+<table>
+<tr><th>项</th><th>状态</th><th>卡在哪</th></tr>
+<tr><td>L1 直播弹幕</td><td class="warn">未做</td><td>B 站 <code>wss://broadcastlv.chat.bilibili.com/sub</code>，16 字节头 + brotli/zlib body，连接/渲染/发送三件全空。工作量够单独立一版</td></tr>
+<tr><td>L2 抖音直播</td><td class="warn">未做</td><td>得先用真机抓一次列表 XHR，确认签名边界再动手</td></tr>
+<tr><td>L3 关注主播 + 开播提醒</td><td class="warn">未做</td><td>需要本地订阅表 + 后台轮询，牵扯通知权限</td></tr>
+<tr><td>L4 <code>LiveRoom</code> 缺 <code>liveStatus</code> / <code>startedAt</code></td><td class="warn">未做</td><td>接口字段有，模型没接。改动会碰 26 份配置之外的所有源构造点</td></tr>
+<tr><td>L5「最新开播」排序</td><td class="warn">未做</td><td>B 站 <code>sort_type=live_time</code> 未真验，不确定是不是真按开播时间</td></tr>
+<tr><td>L9 本页来源分布</td><td class="warn">未做</td><td>要在卡片区加一行「本页 N 个，B 站 x / 虎牙 y」——属于界面级改动</td></tr>
+<tr><td>L10 画中画</td><td class="warn">未做</td><td><code>VideoScreen</code> 1,066 行的结构性改动，清单自评「不是一行 manifest」，只能真机验</td></tr>
+<tr><td>L13～L16</td><td class="warn">未做</td><td>L16 竖屏 540×960 三选一（黑边 / 裁切 / 改容器）需要你拍板</td></tr>
+</table>
+<p style="margin:10px 0 0;color:var(--dim)">
+  下一版建议挑 L4 + L5 一起做（同一批接口字段，改一次模型），或者等你拍板 L1 立不立版。
+</p>
+</div>
+
+</body>
+</html>

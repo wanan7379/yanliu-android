@@ -168,6 +168,34 @@ fun LiveScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                     .clip(RoundedCornerShape(12.dp)),
             )
+            // 搜过什么：输入框还空着的时候给一排历史词，点一下直接搜。
+            // 跟音乐搜索**同一份存储、不同 scope**（搜直播间 ≠ 搜歌名，串味比少写一个对象更糟）。
+            val history = remember(searching, query, input) {
+                if (searching && input.isBlank()) {
+                    com.yanchi.music.data.local.SearchHistory.list(
+                        com.yanchi.music.data.local.SearchHistory.LIVE
+                    )
+                } else {
+                    emptyList()
+                }
+            }
+            if (history.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                ) {
+                    items(history.size) { i ->
+                        val w = history[i]
+                        AreaChip(w, false, small = true) {
+                            input = w
+                            focus.clearFocus()
+                            onSearch(w)
+                            searching = false
+                        }
+                    }
+                }
+            }
         }
 
         if (query.isNotBlank()) {
