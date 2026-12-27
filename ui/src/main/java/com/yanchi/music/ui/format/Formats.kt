@@ -15,6 +15,21 @@ fun formatCount(n: Long): String = when {
 }
 
 /**
+ * 视频卡片上那行数据：`12.3万 播放 · ♥ 4567`。
+ *
+ * 为什么不是「播放量永远画」：抖音 web feed 的 `play_count` 恒为 0（字段在、值是 0），
+ * 硬画就是每条都写「0 播放」，比不画更糟。所以规则是**哪个有就画哪个**：
+ * B 站两个都有 → 「12.3万 播放 · ♥ 4567」；抖音只有点赞 → 「♥ 1.8万」；都没有 → 空串
+ * （调用方回退成只画时长）。点赞永远不冒充播放，位置换了但标签没换。
+ */
+fun formatVideoStat(play: Long, like: Long): String {
+    val parts = ArrayList<String>(2)
+    if (play > 0) parts += formatCount(play) + " 播放"
+    if (like > 0) parts += "♥ " + formatCount(like)
+    return parts.joinToString(" · ")
+}
+
+/**
  * MV / 视频时长：mm:ss，超过一小时给 h:mm:ss。
  * 拿不到时长（0 或负数）给「--:--」——以前发现页会显示成 0:00，看着像一秒的视频。
  */

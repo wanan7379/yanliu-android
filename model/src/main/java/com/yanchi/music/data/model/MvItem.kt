@@ -19,6 +19,15 @@ data class MvItem(
     val durationMs: Long,
     /** 播放量，界面上按 万/亿 显示 */
     val playCount: Long = 0L,
+    /**
+     * 点赞量（B 站 `stat.like` / 抖音 `statistics.digg_count`）。
+     *
+     * 为什么必须单列一个字段：抖音 web feed 的 `statistics.play_count` **恒为 0**（2026-12-28
+     * 真机日志：字段在、值是 0，`video.play_count` 直接没有），所以抖音那条永远画不出播放量。
+     * 卡片不能因此一片空白 —— 播放量拿不到就画点赞，两个都拿到就都画。
+     * 不许拿点赞冒充播放（那是编数字），只允许「这个位置改显示点赞」。
+     */
+    val likeCount: Long = 0L,
     /** 来源站，目前恒为 bilibili */
     val sourceId: String = "bilibili",
     /** 付费/会员内容（B 站充电专属、抖音付费短剧等） */

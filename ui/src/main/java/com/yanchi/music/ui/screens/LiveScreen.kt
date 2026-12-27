@@ -181,7 +181,12 @@ fun LiveScreen(
         // ---- 分区 chip：一级一排（推荐 = 全站），点开一级再出一排二级 ----
         if (areas.isNotEmpty() && query.isBlank()) {
             val tops = remember(areas) { areas.filter { !it.isChild } }
-            val subs = remember(areas, parent) { areas.filter { it.parentId == parent } }
+            // 「推荐」态（parent 空）绝不能出第二排：父分区的 parentId 也是空/0，
+            // 直接 filter 会把一级分区又列一遍（真机截图里推荐下面挂着「全部/网游/手游…」就是这个）。
+            // 只有真点了某个一级分区，才出它的二级。
+            val subs = remember(areas, parent) {
+                if (parent.isEmpty()) emptyList() else areas.filter { it.parentId == parent }
+            }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -106,6 +106,7 @@ import com.yanchi.music.ui.screens.mv.MvSocialUi
 import com.yanchi.music.ui.screens.mv.MvSocialActions
 import com.yanchi.music.ui.theme.Palette
 import com.yanchi.music.ui.format.formatCount
+import com.yanchi.music.ui.format.formatVideoStat
 import com.yanchi.music.ui.format.formatMvDuration
 
 /**
@@ -1000,8 +1001,8 @@ private fun VideoPagerList(
                                 .padding(horizontal = 5.dp, vertical = 1.dp),
                         )
                         Text(
-                            text = (if (item.playCount > 0) formatCount(item.playCount) + " 播放 · " else "") +
-                                formatMvDuration(item.durationMs),
+                            text = formatVideoStat(item.playCount, item.likeCount)
+                                .let { if (it.isEmpty()) formatMvDuration(item.durationMs) else "$it · ${formatMvDuration(item.durationMs)}" },
                             fontSize = 11.sp,
                             color = Color.White.copy(alpha = 0.66f),
                         )

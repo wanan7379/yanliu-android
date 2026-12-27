@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚流 0.22.8 测试报告 · 播放量改点赞</title>
+<style>
+:root{--bg:#0F0F12;--card:#17171C;--line:#26262D;--ink:#E8E8EA;--dim:#9AA0A6;--fa:#FF6A1A;--ok:#4CC38A;--warn:#E5A50A;--bad:#E5484D}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,"PingFang SC","Noto Sans SC",sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:36px 22px 80px}
+h1{font-size:26px;margin:0 0 6px}
+h2{font-size:18px;margin:38px 0 12px;padding-left:10px;border-left:3px solid var(--fa)}
+h3{font-size:15px;margin:20px 0 8px;color:var(--fa)}
+.sub{color:var(--dim);font-size:13px}
+.hero{background:linear-gradient(135deg,#1B1B22,#121216);border:1px solid var(--line);border-radius:16px;padding:22px 24px;margin:20px 0 28px}
+.kv{display:grid;grid-template-columns:100px 1fr;gap:6px 14px;font-size:13.5px}
+.kv b{color:var(--dim);font-weight:500}
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0 4px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500;font-size:12.5px;background:#141419}
+code{background:#22222A;border-radius:5px;padding:1px 5px;font-size:12.5px;color:#FFB47A}
+pre{background:#141419;border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow-x:auto;font-size:12px;line-height:1.65;color:#C9CCD1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:14px 0}
+ul,ol{margin:8px 0 8px 20px;padding:0}
+li{margin:5px 0}
+.tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11.5px;margin-right:6px}
+.ok{background:rgba(76,195,138,.16);color:var(--ok)}
+.bad{background:rgba(229,72,77,.16);color:var(--bad)}
+.warn{background:rgba(229,165,10,.16);color:var(--warn)}
+.good{color:var(--ok)}
+.note{border-left:2px solid var(--fa);padding:2px 0 2px 14px;color:#C9CCD1;font-size:13.5px;margin:14px 0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:640px){.two{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>砚流 0.22.8 · 播放量改点赞</h1>
+<div class="sub">构建 2026-12-28 02:24 · 本机无 KVM，未跑模拟器</div>
+
+<div class="hero">
+<div class="kv">
+<b>版本</b><span>0.22.8（vc277） <code>0.22.8-12280225</code></span>
+<b>APK</b><span>砚流0.22.8-播放量改点赞.apk · 3,839,783 B · md5 <code>40ee83cf85e0f4ba9937906d6b548218</code></span>
+<b>dex</b><span>5,914,140 B（0.22.7 为 5,912,868）</span>
+<b>耗时</b><span>编译 138 s / 出包 294 s</span>
+</div>
+</div>
+
+<h2>一、抖音播放量是不是永远 0 —— 是</h2>
+<p>这不是猜的，是你自己那份 01:46 日志里的两行：</p>
+<pre>01:44:05.109 W [douyin] 这一批播放量全 0，原始值：statistics.play_count=0 / video.play_count=缺
+01:44:05.109 I [douyin] feed 解析出 20 条（含直链 20），播放量 0/20；
+statistics 字段: whatsapp_share_count,…,digg_count,…comment_count,…,play_count,…</pre>
+<p><code>play_count</code> <b>字段在、值是 0</b>，而 <code>digg_count</code>、<code>comment_count</code>、<code>share_count</code> 都在。所以是 <b>抖音 web feed 不给播放量</b>，解析本身没错，硬画就是每条写「0 播放」。</p>
+
+<h2>二、改成什么</h2>
+<table>
+<tr><th>平台</th><th>卡片那一行</th></tr>
+<tr><td>抖音（play=0，like 有值）</td><td><code>♥ 1.8万 · 03:12</code></td></tr>
+<tr><td>B 站（play 与 like 都有）</td><td><code>12.3万 播放 · ♥ 4567 · 03:12</code></td></tr>
+<tr><td>B 站 like 缺</td><td><code>12.3万 播放 · 03:12</code></td></tr>
+<tr><td>两个都 0</td><td><code>03:12</code>（只画时长）</td></tr>
+</table>
+<div class="note">原则：<b>点赞不许冒充播放</b>。位置可以换、标签不能换 ——「♥ 1.8万」没人会误读成播放量，但把 digg 写进「播放」就是编数字。</div>
+
+<h2>三、改到的文件</h2>
+<div class="card">
+<ul>
+<li><code>model/MvItem.kt</code> —— 加 <code>likeCount</code>，注释写清为什么必须单列（抖音 play 恒 0 这条事实）。</li>
+<li><code>data/douyin/DouyinFeed.kt</code> —— 新增 <code>likeCountOf()</code> 读 <code>statistics.digg_count</code>；日志补「点赞 n/20」。</li>
+<li><code>data/bilibili/BilibiliSource.kt</code> —— 5 处 <code>MvItem</code> 全补 <code>likeCount</code>（<code>stat.like</code> / 搜索项顶层 <code>like</code>）。</li>
+<li><code>ui/format/Formats.kt</code> —— 新增 <code>formatVideoStat(play, like)</code>，哪个有画哪个。</li>
+<li><code>ui/screens/VideoScreen.kt</code> —— 视频流卡片改用它。</li>
+</ul>
+</div>
+
+<h2>四、顺手修：直播「推荐」下重复列一级分区</h2>
+<p>你的 01:42 截图里，「推荐」已经选中，第二排却挂着「全部 / 网游 / 手游 / 单机游戏 / 娱乐 / 电台 / 虚拟」—— 那是一级分区被列了第二遍。</p>
+<p>根因：<code>subs = areas.filter { it.parentId == parent }</code>，<code>parent</code> 为空（推荐态）时，一级分区的 <code>parentId</code> 恰好也是空，于是全被捞进「二级排」。修法：<code>parent.isEmpty()</code> 直接返回空列表，只有真点了某个一级分区才出二级。</p>
+
+<h2>五、0.22.4 三项待验的真机结果</h2>
+<table>
+<tr><th>项</th><th>结果</th><th>依据</th></tr>
+<tr><td>点「网游」出「英雄联盟 / 无畏契约 / 三角洲行动 / CS2 / 吃鸡」</td><td><span class="tag ok">通过</span></td><td>01:44 截图第二排；日志 <code>area|2/329 … 30 条</code></td></tr>
+<tr><td>键盘弹起后输入框在键盘上方</td><td><span class="tag ok">通过</span></td><td>01:44 键盘态截图，输入框在键盘正上方</td></tr>
+<tr><td>发完评论列表停在原处</td><td><span class="tag warn">未验到</span></td><td>这份日志里没有「头部插入」行 —— 这一轮没发评论，没法确认</td></tr>
+</table>
+<p class="sub">另外：截图里的输入框还没有笑脸按钮（那是 0.22.7 加的），所以这份日志对应的是 0.22.6 之前的包。</p>
+
+<h2>六、限界</h2>
+<ul>
+<li><span class="tag warn">无新增单测</span>本轮是字段透传 + 一行文案拼接，<code>ui</code> 模块没配 test 源集；不为了凑数写假用例。</li>
+<li><span class="tag warn">未跑模拟器</span>本机无 KVM，AVD 全 x86_64。</li>
+<li><span class="tag warn">未验</span>B 站 <code>stat.like</code> 在「热门 / 分区排行 / 搜索」三条线上是否都真返回 —— 字段名照 <code>stat</code> 结构写，真机看到「♥」才知道有没有。</li>
+</ul>
+
+</div>
+</body>
+</html>

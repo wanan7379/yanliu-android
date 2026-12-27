@@ -32,6 +32,19 @@ object DouyinFeed {
      * 也有接口把 statistics 序列化成字符串再塞回来，这里顺手解一层。
      * 一个都读不到就返回 0 —— 不编数字。
      */
+    /**
+     * 点赞量。抖音的 `statistics.digg_count` 是稳定的（同一批 20 条全有值），
+     * 而 `play_count` 恒 0 —— 所以卡片在抖音这条上必须能退回点赞。
+     */
+    private fun likeCountOf(o: JsonObject): Long {
+        val stat = ((o["statistics"] as? JsonObject)
+            ?: (o["aweme_info"] as? JsonObject)?.get("statistics") as? JsonObject
+            ?: return 0L)
+        return stat["digg_count"]?.jsonPrimitive?.longOrNull
+            ?: stat["digg_count"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+            ?: 0L
+    }
+
     private fun playCountOf(o: JsonObject): Long {
         val stat = ((o["statistics"] as? JsonObject)
             ?: (o["aweme_info"] as? JsonObject)?.get("statistics") as? JsonObject
@@ -99,6 +112,7 @@ object DouyinFeed {
                 coverUrl = cover,
                 durationMs = video["duration"]?.jsonPrimitive?.longOrNull ?: 0L,
                 playCount = playCountOf(o),
+                likeCount = likeCountOf(o),
                 sourceId = "douyin",
             )
         }
@@ -112,6 +126,7 @@ object DouyinFeed {
         YLog.i(
             "douyin",
             "feed 解析出 ${items.size} 条（含直链 ${plays.size}），播放量 $got/" + items.size +
+                "，点赞 ${items.count { it.likeCount > 0 }}/" + items.size +
                 (if (sample != null) "；statistics 字段: $sample" else "；没有 statistics 字段"),
         )
         if (items.isNotEmpty() && got == 0) {

@@ -218,6 +218,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
                             ?.let { if (it.startsWith("//")) "https:$it" else it },
                         durationMs = parseDuration(o["duration"]?.jsonPrimitive?.contentOrNull) ?: 0L,
                         playCount = o["play"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        likeCount = o["like"]?.jsonPrimitive?.longOrNull ?: 0L,
                         // 搜索结果的字段是平铺的：upic 就是 UP 头像，mid 是 UP 的号
                         authorFace = o["upic"]?.jsonPrimitive?.contentOrNull
                             ?.let { if (it.startsWith("//")) "https:$it" else it },
@@ -276,6 +277,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
                     coverUrl = o["pic"]?.jsonPrimitive?.contentOrNull,
                     durationMs = seconds.toLong() * 1000,
                     playCount = ((o["stat"] as? JsonObject)?.get("view")?.jsonPrimitive?.longOrNull) ?: 0L,
+                    likeCount = ((o["stat"] as? JsonObject)?.get("like")?.jsonPrimitive?.longOrNull) ?: 0L,
                     sourceId = id,
                 )
             }
@@ -315,6 +317,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
                 coverUrl = d["pic"]?.jsonPrimitive?.contentOrNull,
                 durationMs = (d["duration"]?.jsonPrimitive?.longOrNull ?: 0L) * 1000,
                 playCount = ((d["stat"] as? JsonObject)?.get("view")?.jsonPrimitive?.longOrNull) ?: 0L,
+                likeCount = ((d["stat"] as? JsonObject)?.get("like")?.jsonPrimitive?.longOrNull) ?: 0L,
                 sourceId = id,
             )
         }
@@ -386,6 +389,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
             coverUrl = o["pic"]?.jsonPrimitive?.contentOrNull,
             durationMs = seconds.toLong() * 1000,
             playCount = ((o["stat"] as? JsonObject)?.get("view")?.jsonPrimitive?.longOrNull) ?: 0L,
+            likeCount = ((o["stat"] as? JsonObject)?.get("like")?.jsonPrimitive?.longOrNull) ?: 0L,
             sourceId = id,
         )
     }
@@ -1002,6 +1006,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
                 coverUrl = cover,
                 durationMs = parseDuration(o["length"]?.jsonPrimitive?.contentOrNull) ?: 0L,
                 playCount = o["play"]?.jsonPrimitive?.longOrNull ?: 0L,
+                likeCount = o["like"]?.jsonPrimitive?.longOrNull ?: 0L,
                 authorMid = mid,
             )
         }.filter { it.title.isNotBlank() && !it.title.startsWith("已失效视频") }
