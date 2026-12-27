@@ -9,6 +9,10 @@ import android.webkit.WebViewClient
 import com.yanchi.music.core.bridge.HiddenShell
 import com.yanchi.music.core.bridge.WebViewInfo
 import com.yanchi.music.core.log.YLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 
 /**
@@ -92,6 +96,12 @@ internal object DyWarm {
 
         override fun onPageFinished(view: WebView, url: String) {
             YLog.i("douyin", "常驻页完成 $url")
+            // 顺手跑一次签名 SDK 自检。延迟 2.5s 是有原因的：首页脚本算完 __ac_signature
+            // 会自己 `location.reload()` 一次，立刻查必然是「SDK 在、签名没有」的假阴性。
+            CoroutineScope(Dispatchers.Main).launch {
+                delay(2_500)
+                DySelfCheck.check(view, "常驻页")
+            }
         }
     }
 }

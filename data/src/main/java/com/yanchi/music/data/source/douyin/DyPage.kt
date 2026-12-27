@@ -178,6 +178,9 @@ internal object DyPage {
 
                 override fun onPageFinished(view: WebView, url: String) {
                     YLog.i("douyin", "页面完成 $url（第 $pages 次）")
+                    // 自检签名 SDK：这一页已经加载完，签名要么已算好要么永远不会算了，
+                    // 此刻的结果就是「这次现签为什么行/不行」的现场证据。
+                    CoroutineScope(Dispatchers.Main).launch { DySelfCheck.check(view, "现签") }
                     // 补点击：以前固定死等 2500ms 才装，等于每次评论白花 2.5 秒。
                     // 而传进来的那段 JS 本身就是「每 1500ms 点一次、连点 9 次」的循环，
                     // 装得越早覆盖窗口越完整 —— 所以 onPageFinished 当场就装，不等。

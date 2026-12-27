@@ -87,7 +87,13 @@ class DouyinSource : MusicSource, VideoSource {
      * 换一批靠 [fresh] 重新现签，不靠翻页。
      * 拿到的直链同时并进条目（`directUrl`）和内部缓存，控制器不用再自己维护 map。
      */
-    override val commentFailText: String = "抖音评论没读到：签名 URL 没截到（WebView 没跑起来或风控）"
+    /**
+     * 评论没读到时的说法。**不是一个常量了**：按 [DySelfCheck] 的结果分开讲。
+     *
+     * 以前不管什么原因都回一句「签名 URL 没截到（WebView 没跑起来或风控）」，
+     * 用户看完不知道该干什么，我也只能靠猜（0.22.3 就把「缺 UIFID」猜成了「签名不够快」）。
+     */
+    override val commentFailText: String get() = DySelfCheck.failText()
 
     /** 现签要开页面，2.5 秒起：首屏让 B 站先铺，这一批后补 */
     override val feedIsSlow: Boolean = true
