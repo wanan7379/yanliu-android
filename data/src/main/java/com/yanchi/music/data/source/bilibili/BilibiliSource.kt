@@ -677,7 +677,12 @@ class BilibiliSource : HttpSource() {
         val videosError: String?,
         /** 收尾时 `x/space/wbi` 这一族还剩多少毫秒冷却（0 = 没在冷却） */
         val coolLeftMs: Long,
+        /** 投稿总数（`data.page.count`）；null = 这次没读到，算不出还有没有下一页 */
+        val total: Long? = null,
     )
+
+    /** 一页投稿：items=null 表示没读到；total=null 表示这次没拿到总数 */
+    data class SpacePage(val items: List<MvItem>?, val total: Long?, val error: String?)
 
     suspend fun spaceBoard(mid: Long, page: Int = 0, size: Int = 20): SpaceBoard = io {
         if (mid <= 0L) return@io SpaceBoard(null, null, "mid 无效", null, 0L)
@@ -687,12 +692,15 @@ class BilibiliSource : HttpSource() {
             return@io SpaceBoard(null, null, "取不到 buvid3/4（身份请求失败）", null, spaceCoolLeft())
         }
         val (u, ie) = spaceInfoOnce(h, mid)
-        val (v, ve) = spaceVideosOnce(h, mid, page, size)
-        SpaceBoard(u, v, ie, ve, spaceCoolLeft())
+        val pg = spaceVideosOnce(h, mid, page, size)
+        SpaceBoard(u, pg.items, ie, pg.error, spaceCoolLeft(), pg.total)
     }
 
     private fun spaceCoolLeft(): Long = com.yanchi.music.core.network.HostGate
         .remainMs("https://api.bilibili.com/x/space/wbi/acc/info")
+
+    /** 给中间层用：`x/space/wbi` 这一族当前还剩多少毫秒冷却 */
+    fun coolLeftMsNow(): Long = spaceCoolLeft()
 
     /** 把异常翻成一句人话：冷却剩余 / HTTP 码 / 网络，给界面直接显示 */
     private fun spaceErrText(e: Throwable): String {
@@ -752,13 +760,9 @@ class BilibiliSource : HttpSource() {
      * 分页从 1 开始，和站内其他接口的「从 0 开始」不一样 —— 这里显式 +1。
      */
     /** 投稿一页：`first` 是这页（null = 没读到），`second` 是失败原因（null = 成功） */
-    suspend fun spaceVideosOr(
-        mid: Long,
-        page: Int = 0,
-        size: Int = 20,
-    ): Pair<List<com.yanchi.music.data.model.MvItem>?, String?> = io {
-        if (mid <= 0L) return@io null to "mid 无效"
-        val h = spaceHeaders() ?: return@io null to "取不到 buvid3/4（身份请求失败）"
+    suspend fun spaceVideosOr(mid: Long, page: Int = 0, size: Int = 20): SpacePage = io {
+        if (mid <= 0L) return@io SpacePage(null, null, "mid 无效")
+        val h = spaceHeaders() ?: return@io SpacePage(null, null, "取不到 buvid3/4（身份请求失败）")
         spaceVideosOnce(h, mid, page, size)
     }
 
@@ -768,31 +772,41 @@ class BilibiliSource : HttpSource() {
         mid: Long,
         page: Int,
         size: Int,
-    ): Pair<List<com.yanchi.music.data.model.MvItem>?, String?> {
+    ): SpacePage {
         val key = runCatching { Wbi.key(h) }.getOrElse { e ->
             com.yanchi.music.core.log.YLog.w(id, "空间投稿 wbi 失败 mid=$mid ${e.javaClass.simpleName} ${e.message}")
-            return null to "wbi 签名没取到（${spaceErrText(e)}）"
+            return SpacePage(null, null, "wbi 签名没取到（${spaceErrText(e)}）")
         }
         val params = spaceFingerprint("mid", mid.toString()).toMutableMap()
         params["ps"] = size.toString()
         params["pn"] = (page + 1).toString()
         params["order"] = "pubdate"
+        // 这四个参数一个都不能省（2026-12-27 用真实请求逐组验过）：
+        // 只带 mid/ps/pn/order + dm_img_* 指纹 → HTTP **412 request was banned**；
+        // 补上 tid=0 / keyword=（空串）/ special_type=0 / order_avoided=true → 200 且 vlist 有数据。
+        // 少了它们不是「风控」，是服务端把请求判成非法；而被判 412 又会触发 `x/space/wbi` 族冷却，
+        // 把同一秒里的 acc/info 一起拖死 —— 真机上就是「第二次进主页必空、投稿永远 0」。
+        params["tid"] = "0"
+        params["keyword"] = ""
+        params["special_type"] = "0"
+        params["order_avoided"] = "true"
         val q = Wbi.sign(params, key)
         val root = runCatching {
             jsonText(Wbi.url("/x/space/wbi/arc/search", q), h, raw = true).jsonObject
         }.getOrElse { e ->
             com.yanchi.music.core.log.YLog.w(id, "空间投稿异常 mid=$mid ${e.javaClass.simpleName} ${e.message}")
-            return null to spaceErrText(e)
+            return SpacePage(null, null, spaceErrText(e))
         }
         val code = root["code"]?.jsonPrimitive?.intOrNull ?: 0
         if (code != 0) {
             com.yanchi.music.core.log.YLog.w(
                 id, "空间投稿 mid=$mid pn=${page + 1} code=$code msg=${root["message"]?.jsonPrimitive?.contentOrNull}",
             )
-            return null to "code=$code ${root["message"]?.jsonPrimitive?.contentOrNull.orEmpty()}".trim()
+            return SpacePage(null, null, "code=$code ${root["message"]?.jsonPrimitive?.contentOrNull.orEmpty()}".trim())
         }
+        val total = root["data"]?.jsonObject?.get("page")?.jsonObject?.get("count")?.jsonPrimitive?.longOrNull
         val vlist = root["data"]?.jsonObject?.get("list")?.jsonObject?.get("vlist")?.jsonArray
-            ?: return emptyList<com.yanchi.music.data.model.MvItem>() to null
+            ?: return SpacePage(emptyList(), total, null)
         val list = vlist.mapNotNull { el ->
             val o = el.jsonObject
             val bvid = o["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
@@ -811,7 +825,7 @@ class BilibiliSource : HttpSource() {
             )
         }.filter { it.title.isNotBlank() && !it.title.startsWith("已失效视频") }
         com.yanchi.music.core.log.YLog.i(id, "空间投稿 mid=$mid pn=${page + 1} -> ${list.size} 条")
-        return list to null
+        return SpacePage(list, total, null)
     }
 
     /**

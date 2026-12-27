@@ -46,9 +46,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.discover.SourceIssue
 import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.SpaceUser
-import com.yanchi.music.data.source.bilibili.BilibiliSource
+import com.yanchi.music.data.social.AuthorHub
+import com.yanchi.music.data.social.AuthorKey
 import com.yanchi.music.ui.theme.Palette
 import kotlinx.coroutines.delay
 
@@ -61,6 +63,11 @@ import kotlinx.coroutines.delay
  *  - `x/space/wbi/acc/info` → 头像 / 昵称 / 签名 / 粉丝数
  *  - `x/space/wbi/arc/search` → 投稿列表（封面 / 标题 / 播放量 / 时长）
  * 两个都要 wbi 签名（见 `Wbi`），拿不到就如实显示失败原因 + 重试，不编数据。
+ *
+ * **0.21.5 起这个页面不再认识任何具体的源**：数据全部从 `AuthorHub`（作者数据中间层）拿，
+ * B 站与抖音在那一层就统一成了 `AuthorSpace`。老写法是自己去注册表里翻 `BilibiliSource`、
+ * 自己处理风控、自己拼失败文案，抖音那条再抄一遍 —— 同一套逻辑两处维护，
+ * 以后每加一个「点头像进主页」的入口就多一份风控处理。现在只有中间层一个出口。
  */
 @Composable
 fun AuthorSpaceScreen(
@@ -72,31 +79,27 @@ fun AuthorSpaceScreen(
     onOpenMv: (MvItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    // 以前这里 `BilibiliSource()` 直接 new：绕过注册表、绕过「内容源」开关，也绕过「视频主力源」。
-    // 用户把 B 站关掉、或把视频主力换成别的站，点进 UP 主页照样在请求 B 站——开关等于没关。
-    val src = remember {
-        (com.yanchi.music.data.source.SourceRegistry.primary(com.yanchi.music.core.source.SourceSlot.VIDEO)
-            as? BilibiliSource)
-            ?: (com.yanchi.music.data.source.SourceRegistry.enabled(com.yanchi.music.data.source.MediaKind.VIDEO)
-                .firstOrNull { it is BilibiliSource } as? BilibiliSource)
-    }
+    // 页面不再自己去注册表里翻源：B 站按 mid、抖音按 sec_uid，交给中间层分派。
+    // 源被关掉 / 视频主力换成别的站，由 AuthorHub 去问注册表，这里不用跟着改。
     val dy = douyinSecUid?.takeIf { it.isNotBlank() }
-    val key = dy ?: mid.toString()
+    val authorKey: AuthorKey = if (dy != null) AuthorKey.Douyin(dy, name) else AuthorKey.Bili(mid, name)
+    val key = authorKey.cacheId
     var user by remember(key) { mutableStateOf<SpaceUser?>(null) }
     var videos by remember(key) { mutableStateOf<List<MvItem>>(emptyList()) }
     var loading by remember(key) { mutableStateOf(true) }
-    var error by remember(key) { mutableStateOf<String?>(null) }
+    /** 中间层给的结构化失败（label + detail），界面不解析字符串 */
+    var issues by remember(key) { mutableStateOf<List<SourceIssue>>(emptyList()) }
     var page by remember(key) { mutableIntStateOf(0) }
     /** 空间接口族的风控冷却剩余秒数：>0 时界面倒计时，到 0 自动重试一次 */
     var coolLeft by remember(key) { mutableIntStateOf(0) }
     /** 自动重试只做一次：冷却里连点只会把 20s 叠成 40s、80s */
     var autoRetried by remember(key) { mutableStateOf(false) }
-    // 抖音投稿翻页用的游标与「还有没有下一页」：游标只有抖音侧用得上
-    var dyNextCursor by remember(key) { mutableLongStateOf(0L) }
-    var dyHasMore by remember(key) { mutableStateOf(false) }
+    // 续页：B 站用页码、抖音用游标；「还有没有下一页」由中间层算好
+    var hasMore by remember(key) { mutableStateOf(false) }
+    var cursor by remember(key) { mutableLongStateOf(0L) }
     var loadingMore by remember(key) { mutableStateOf(false) }
-    /** 续页失败的原因（空态行 + 「再来一次」）；null = 没失败 */
-    var moreError by remember(key) { mutableStateOf<String?>(null) }
+    /** 续页失败（空态行 + 「再来一次」）；null = 没失败 */
+    var moreIssue by remember(key) { mutableStateOf<SourceIssue?>(null) }
     /** 用户点「再来一次」：光改这个值就能让续页 effect 重跑 */
     var moreTick by remember(key) { mutableIntStateOf(0) }
     var reloadTick by remember(mid) { mutableIntStateOf(0) }
@@ -104,69 +107,27 @@ fun AuthorSpaceScreen(
 
     LaunchedEffect(key, reloadTick) {
         loading = true
-        error = null
-        if (dy != null) {
-            // 抖音：资料与投稿都要页面签名的 URL（见 DouyinSocial），两条各截一次
-            val ds = com.yanchi.music.data.source.douyin.DouyinSocial
-            val u = runCatching { ds.profile(dy) }.getOrNull()
-            val v = runCatching { ds.posts(dy) }.getOrNull()
-            user = u
-            videos = v?.items.orEmpty()
-            dyNextCursor = v?.nextCursor ?: 0L
-            dyHasMore = v?.hasMore ?: false
+        issues = emptyList()
+        // reloadTick > 0 = 用户点重试 / 冷却到点自动重试：绕过中间层缓存，但站点冷却仍然尊重
+        val space = AuthorHub.open(authorKey, force = reloadTick > 0)
+        // 成功才覆盖：一次失败不能把上次读到的昵称/粉丝清掉（真机上就是「一会儿有一会儿没有」）
+        space.user?.let { user = it }
+        space.posts?.let {
+            videos = it
             page = 0
-            loading = false
-            if (u == null && videos.isEmpty()) {
-                error = "抖音主页没读到：签名 URL 没截到（WebView 没跑起来或风控）"
-                YLog.w("space", "douyin sec_uid=$dy 资料与投稿都为空")
-            } else if (u == null) {
-                error = "抖音资料没读到（投稿 ${videos.size} 条已在下面）"
-            } else if (videos.isEmpty()) {
-                // 资料读到了、投稿是空：多说明一句到底是有 0 条作品，还是签名没截到
-                error = "抖音主页读到了，但投稿一条都没返回（可能确实 0 作品，也可能那条签名没截到，详见运行日志）"
-            }
-            return@LaunchedEffect
+            cursor = space.nextCursor
         }
-        if (src == null) {
-            loading = false
-            error = "B 站在「内容源」里被关掉了，UP 主页取不到数据"
-            YLog.w("space", "mid=$mid 视频源不可用（B 站被关或没注册）")
-            return@LaunchedEffect
-        }
-        // 一次取全、分开报失败：成功的那一半不覆盖成 null。
-        // 0.21.2 前是「info 失败就把上次读到的昵称/粉丝数清掉」，真机上表现成
-        // 同一个 UP 主页「一会儿有一会儿没有」（12:50 有信息没作品、12:51 整页空）。
-        val b = runCatching { src.spaceBoard(mid) }.getOrNull()
-        if (b == null) {
-            loading = false
-            if (user == null && videos.isEmpty()) error = "空间接口没连上（详见运行日志）"
-            YLog.w("space", "mid=$mid spaceBoard 直接抛异常")
-            return@LaunchedEffect
-        }
-        val gotUser = b.user
-        if (gotUser != null) user = gotUser
-        val gotVideos = b.videos
-        if (gotVideos != null) {
-            videos = gotVideos
-            page = 0
+        if (space.posts != null || space.nextCursor != 0L) {
+            hasMore = space.hasMore
+            if (space.nextCursor != 0L) cursor = space.nextCursor
         }
         loading = false
-        coolLeft = (b.coolLeftMs / 1000L).toInt()
-        val infoOk = gotUser != null || user != null
-        val videosOk = gotVideos != null
-        // 冷却中的剩余秒数不进 error（那是每次加载时算的常量，不会跟着倒计时变）；
-        // 冷却交给界面上那行「N 秒后自动重试」实时显示，这里只留原因。
-        error = when {
-            infoOk && videosOk -> null
-            coolLeft > 0 -> "B 站风控中，这次没读到（${b.infoError ?: b.videosError ?: "冷却中"}）"
-            !infoOk && !videosOk -> "空间接口没返回内容（${b.infoError ?: "无数据"}）"
-            !infoOk -> "账号信息没读到（${b.infoError ?: "未知原因"}）"
-            else -> "投稿没读到（${b.videosError ?: "未知原因"}）"
-        }
+        coolLeft = (space.coolLeftMs / 1000L).toInt()
+        issues = space.issues
         YLog.i(
             "space",
-            "mid=$mid 版面：信息=${if (gotUser != null) "读到" else "空"} 投稿=${gotVideos?.size ?: "空"} " +
-                "冷却剩 ${coolLeft}s 提示=$error",
+            "$key 版面：资料=${if (space.user != null) "读到" else "空"} 投稿=${space.posts?.size ?: "空"} " +
+                "hasMore=$hasMore 缓存=${space.fromCache} 冷却剩 ${coolLeft}s 问题=${issues.size}",
         )
     }
 
@@ -178,54 +139,42 @@ fun AuthorSpaceScreen(
             delay(1000)
             coolLeft -= 1
         }
-        if (!autoRetried && !loading && error != null) {
+        if (!autoRetried && !loading && (issues.isNotEmpty() || videos.isEmpty())) {
             autoRetried = true
             YLog.i("space", "风控冷却结束，自动重试一次 mid=$mid")
             reloadTick++
         }
     }
 
-    // 滚到接近底部就续一页；接口失败不自动狂重试，只把 loadingMore 关掉
+    // 滚到接近底部就续一页；失败不自动狂重试，只把 loadingMore 关掉并写一行原因
     LaunchedEffect(listState, page, videos.size, moreTick) {
         if (videos.isEmpty() || loadingMore || loading) return@LaunchedEffect
-        if (moreError != null) return@LaunchedEffect   // 等用户点「再来一次」，别自己空转
+        if (moreIssue != null) return@LaunchedEffect   // 等用户点「再来一次」，别自己空转
+        if (!hasMore) return@LaunchedEffect
         val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
         val nearBottom = last >= listState.layoutInfo.totalItemsCount - 3
-        if (dy != null) {
-            // 抖音：第 2 页起靠作者页自己滚出 max_cursor 那条请求（改 query 会 403），
-            // 所以这里会开一次页面；拿不到就停住，别空转
-            if (!dyHasMore || !nearBottom) return@LaunchedEffect
-            loadingMore = true
-            val ds = com.yanchi.music.data.source.douyin.DouyinSocial
-            val more = runCatching { ds.posts(dy, dyNextCursor) }.getOrNull()
-            if (more != null && more.items.isNotEmpty()) {
-                videos = videos + more.items
-                dyNextCursor = more.nextCursor
-                dyHasMore = more.hasMore
-                page = page + 1
-            } else {
-                dyHasMore = false
-                YLog.w("space", "投稿第 ${page + 2} 页没拿到（cursor=$dyNextCursor），停住")
-            }
-            loadingMore = false
-            return@LaunchedEffect
-        }
         if (!nearBottom) return@LaunchedEffect
         loadingMore = true
         val next = page + 1
-        val r = if (src == null) null
-        else runCatching { src.spaceVideosOr(mid, next, 20) }.getOrNull()
-        val more = r?.first.orEmpty()
+        val space = AuthorHub.more(authorKey, next, cursor)
+        val more = space.posts.orEmpty()
         if (more.isNotEmpty()) {
             videos = videos + more
             page = next
-            moreError = null
-        } else if (r?.second != null) {
-            // 失败要说出来：原来这里静默停住，看起来像「这个 UP 就这么多作品」
-            moreError = "后面的没读到（${r.second}）"
-            YLog.w("space", "mid=$mid 投稿第 ${next + 1} 页没读到：${r.second}")
+            hasMore = space.hasMore
+            if (space.nextCursor != 0L) cursor = space.nextCursor
+            moreIssue = null
         } else {
-            moreError = null   // 真的没有更多
+            // 失败要说出来：原来这里静默停住，看起来像「这个 UP 就这么多作品」
+            moreIssue = space.issues.firstOrNull()
+                ?: SourceIssue(
+                    if (dy != null) "soda" else "bilibili",
+                    if (dy != null) "抖音" else "B站",
+                    "没有更多",
+                    "没有下一页了",
+                )
+            hasMore = false
+            YLog.w("space", "$key 投稿第 ${next + 1} 页没读到：${moreIssue?.detail}")
         }
         loadingMore = false
     }
@@ -258,7 +207,7 @@ fun AuthorSpaceScreen(
                 )
                 Text(
                     text = if (dy != null) "抖音 ${dy.take(14)}… · 投稿 ${videos.size}"
-                    else "mid $mid · 投稿 ${videos.size}${if (page > 0) "+" else ""}",
+                    else "mid $mid · 投稿 ${videos.size}${if (hasMore) "+" else ""}",
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -290,12 +239,23 @@ fun AuthorSpaceScreen(
                         }
                     }
                 }
-                val showErr = error != null || coolLeft > 0
-                if (showErr) {
+                val showIssue = issues.isNotEmpty() || coolLeft > 0
+                if (showIssue) {
                     item {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp)) {
-                            error?.let {
-                                Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            issues.forEach { issue ->
+                                Text(
+                                    "${issue.displayName} · ${issue.label}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    issue.detail,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(6.dp))
                             }
                             if (coolLeft > 0) {
                                 Text(
@@ -332,10 +292,15 @@ fun AuthorSpaceScreen(
                         }
                     }
                 }
-                moreError?.let { msg ->
+                moreIssue?.let { issue ->
                     item {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            Text(msg, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "${issue.displayName} · ${issue.label}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(issue.detail, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 "再来一次",
                                 fontSize = 11.sp,
@@ -344,7 +309,7 @@ fun AuthorSpaceScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
-                                        moreError = null
+                                        moreIssue = null
                                         moreTick++
                                     }
                                     .padding(horizontal = 8.dp, vertical = 5.dp),

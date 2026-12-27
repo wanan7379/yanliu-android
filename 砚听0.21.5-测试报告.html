@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚听 0.21.5 测试报告 · 作者主页中间层</title>
+<style>
+  :root{
+    --bg:#0E0E10; --card:#17171A; --card2:#1D1D21; --line:#2A2A30;
+    --fg:#EDEDEF; --dim:#9A9AA2; --amber:#FF6A1A; --ok:#3DD68C; --bad:#FF5C5C; --warn:#FFB020;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Helvetica Neue",Arial,sans-serif;
+    padding:28px 18px 64px}
+  .wrap{max-width:880px;margin:0 auto}
+  h1{font-size:26px;line-height:1.3;margin:0 0 6px;letter-spacing:.5px}
+  h1 em{color:var(--amber);font-style:normal}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:22px}
+  h2{font-size:17px;margin:34px 0 12px;padding-left:11px;border-left:3px solid var(--amber)}
+  h3{font-size:14px;margin:20px 0 8px;color:var(--amber)}
+  p{margin:8px 0}
+  code{background:#26262C;padding:1px 5px;border-radius:5px;font-size:12.5px;color:#FFD7BC;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0 4px}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+  .kpi b{display:block;font-size:19px;font-weight:700;letter-spacing:.3px}
+  .kpi span{font-size:11.5px;color:var(--dim)}
+  .kpi.ok b{color:var(--ok)} .kpi.amb b{color:var(--amber)}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px;
+    background:var(--card);border-radius:12px;overflow:hidden}
+  th,td{padding:9px 11px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+  th{background:var(--card2);color:var(--dim);font-weight:600;font-size:12px;white-space:nowrap}
+  tr:last-child td{border-bottom:0}
+  .tag{display:inline-block;padding:1px 7px;border-radius:6px;font-size:11px;font-weight:600}
+  .t-bad{background:rgba(255,92,92,.15);color:var(--bad)}
+  .t-ok{background:rgba(61,214,140,.14);color:var(--ok)}
+  .t-warn{background:rgba(255,176,32,.14);color:var(--warn)}
+  .box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:12px 0}
+  .box.warn{border-color:rgba(255,176,32,.4)}
+  .box.bad{border-color:rgba(255,92,92,.35)}
+  ul{margin:8px 0;padding-left:20px} li{margin:4px 0}
+  ol{margin:8px 0;padding-left:20px} ol li{margin:5px 0}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+  .foot{margin-top:38px;padding-top:14px;border-top:1px solid var(--line);color:var(--dim);font-size:12px}
+  .big{font-size:15px;font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>砚听 <em>0.21.5</em> · 作者主页有了中间层</h1>
+  <div class="sub">2026-12-27 · <span class="mono">0.21.5-12271557</span> · vc260 · 念澄的三条诉求一次收</div>
+
+  <div class="cards">
+    <div class="kpi amb"><b>vc260</b><span>versionCode</span></div>
+    <div class="kpi"><b>3,757,779 B</b><span>APK 大小</span></div>
+    <div class="kpi ok"><b>122 / 0 / 2</b><span>单测 通过/失败/跳过</span></div>
+    <div class="kpi"><b>206 个 · 42,224 行</b><span>Kotlin 文件 / 行数</span></div>
+  </div>
+
+  <h2>一、一句话结论</h2>
+  <div class="box">
+    <p class="big">「投稿永远为 0」和「第二次打开必风控」是<b>同一个根因的两个面</b>：<code>arc/search</code> 少带了 4 个参数，被服务端判成非法请求（412），而 412 又会把那族接口整体冷却 20 秒 —— 于是下一次进来连账号信息也一起拿不到。</p>
+    <p>补齐参数后实测：同一接口 <b>200</b>、真实 vlist 有数据、<b>连打两次 + 翻第二页全 200</b>。风控不是被绕过去的，是压根没再被触发。</p>
+  </div>
+
+  <h2>二、真实请求证据（本机直打 api.bilibili.com）</h2>
+  <p>用与 App 同一套 wbi 签名（TAB 换位表 + <code>spi</code> 取 buvid3/4 + <code>nav</code> 取 mixinKey + 过滤 <code>!'()*</code> + 排序 + <code>wts</code> + <code>w_rid=md5(query+key)</code>）逐组对比，mid <span class="mono">3546627792964014</span>：</p>
+  <table>
+    <thead><tr><th>请求</th><th>结果</th><th>读到的</th></tr></thead>
+    <tbody>
+      <tr><td><code>x/space/wbi/acc/info</code></td><td><span class="tag t-ok">200 code 0</span></td><td>昵称、头像、签名、粉丝数</td></tr>
+      <tr><td><code>x/space/wbi/arc/search</code><br><span style="color:#9A9AA2">只带 mid/ps/pn/order + dm_img_*</span></td><td><span class="tag t-bad">412 request was banned</span></td><td>无</td></tr>
+      <tr><td><code>x/space/wbi/arc/search</code><br><span style="color:#9A9AA2">补 tid=0 / keyword= / special_type=0 / order_avoided=true</span></td><td><span class="tag t-ok">200 code 0</span></td><td>游戏区 85 条，首条《为了不被封号，外挂团队到底有多疯狂？》播放 334052</td></tr>
+      <tr><td>同上，间隔 2s 再打一次</td><td><span class="tag t-ok">200</span></td><td>同样有数据</td></tr>
+      <tr><td>同上，<code>pn=2</code></td><td><span class="tag t-ok">200</span></td><td>第二页有数据，<code>data.page</code> 可算「还有没有下一页」</td></tr>
+    </tbody>
+  </table>
+  <div class="box warn">
+    <p><b>为什么以前表现为「第二次必风控」：</b>旧代码每次都先打 <code>acc/info</code>（成功 → 有头像），再打 <code>arc/search</code>（412 → 被 <code>HostGate</code> 记一次 strike，整族冷却 20s）。第二次进页面时冷却还没过，<code>acc/info</code> 也被同一族挡住 → 整页空白。0.21.3 的倒计时和「成功才覆盖」只是防住了症状，根因一直没动。</p>
+  </div>
+
+  <h2>三、补上的中间层：<code>AuthorHub</code></h2>
+  <p>念澄点的第二件事是对的：作者主页这类数据<b>绕开了中间层，UI 直接去注册表翻 <code>BilibiliSource</code></b>，抖音那条又抄了一遍同样的流程。于是同一套风控处理、失败文案、「要不要重试」要在两处各维护一次。</p>
+  <p>新增 <code>data/social/AuthorHub.kt</code>（231 行），和 <code>ContentHub</code> 一个思路，做四件事：</p>
+  <table>
+    <thead><tr><th>职责</th><th>具体做法</th></tr></thead>
+    <tbody>
+      <tr><td><b>统一格式</b></td><td>B 站 <code>SpaceBoard</code> 与抖音 <code>DouyinSocial.profile/posts</code> 都归一成 <code>AuthorSpace(user, posts, hasMore, nextCursor, issues, coolLeftMs, fromCache)</code>。UI 只认这一个结构。</td></tr>
+      <tr><td><b>短期缓存</b></td><td>同一作者 <b>4 分钟</b> 内重复打开直接吃缓存、<b>一条接口都不打</b> —— 这是「第二次打开必风控」的正解：不是再调重试间隔，而是别再打一遍。</td></tr>
+      <tr><td><b>同 key 串行</b></td><td>视频流头像 / 评论区头像几乎同时点进同一作者时，只让第一个真打接口，第二个等它完事吃缓存，不会两条并发把风控额度一次烧光。</td></tr>
+      <tr><td><b>失败归一</b></td><td>各源异常 → <code>SourceIssue(displayName, label, detail)</code>，界面按 label 显示，不解析字符串；「没读到」(<code>null</code>) 与「确实 0 条」(空列表) 严格区分。</td></tr>
+    </tbody>
+  </table>
+  <p>另外两条口径：<b>全空的一屏不进缓存</b>（那是故障，缓存它等于把故障固化 4 分钟）；<b>重试不绕过站点冷却</b>（force 只绕缓存），因为每次重试都会给站点那族再加一次 strike。</p>
+
+  <h3>UI 侧的变化</h3>
+  <ul>
+    <li><code>AuthorSpaceScreen</code> 里那段「去注册表翻 <code>BilibiliSource</code>」整个删了，改成一句 <code>AuthorKey.Bili(mid)</code> / <code>AuthorKey.Douyin(secUid)</code>。</li>
+    <li>抖音分支那 20 行手写流程也删了 —— 两个站现在走同一条路。</li>
+    <li>失败展示从「一句拼好的中文」变成结构化行：<code>B站 · 风控冷却</code> + 具体原因。</li>
+    <li>续页的「还有没有下一页」不再靠「返回空就停」猜，改由中间层按 <code>data.page.count</code> 算 <code>hasMore</code>；真没读到会明确写一行「后面的没读到（原因）+ 再来一次」，不再静默停住看起来像「这个 UP 就这么多作品」。</li>
+  </ul>
+
+  <h2>四、改动清单</h2>
+  <table>
+    <thead><tr><th>文件</th><th>改动</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">data/social/AuthorHub.kt</td><td><b>新增</b> 231 行：<code>AuthorKey</code> / <code>AuthorSpace</code> / <code>open</code> / <code>more</code> / <code>forget</code>，LRU 24 条 + 4 分钟 TTL + per-key Mutex</td></tr>
+      <tr><td class="mono">data/source/bilibili/BilibiliSource.kt</td><td><code>spaceVideosOnce</code> 补 <code>tid=0</code>、<code>keyword=""</code>、<code>special_type=0</code>、<code>order_avoided=true</code>；新增 <code>SpacePage(items,total,error)</code> 替掉「Pair + 实例字段记总数」的写法；<code>SpaceBoard</code> 加 <code>total</code>；新增 <code>coolLeftMsNow()</code> 给中间层用</td></tr>
+      <tr><td class="mono">ui/screens/AuthorSpaceScreen.kt</td><td>删掉直连源的全部逻辑（含抖音手写分支），改走 <code>AuthorHub</code>；<code>error:String?</code> → <code>issues:List&lt;SourceIssue&gt;</code>；<code>dyNextCursor/dyHasMore</code> → <code>cursor/hasMore</code>；续页失败可点「再来一次」</td></tr>
+      <tr><td class="mono">app/build.gradle.kts</td><td><code>0.21.5-</code> / <code>versionCode = 260</code></td></tr>
+    </tbody>
+  </table>
+  <p>代码量：205 文件 / 42,014 行 → <b>206 文件 / 42,224 行</b>（+231 新文件，UI 减负、源层净增少量参数与数据类）。</p>
+
+  <h2>五、构建与单测</h2>
+  <table>
+    <thead><tr><th>项</th><th>结果</th></tr></thead>
+    <tbody>
+      <tr><td>编译</td><td><span class="tag t-ok">:app:compileReleaseKotlin 成功</span> 177s</td></tr>
+      <tr><td>出包</td><td><span class="tag t-ok">:app:assembleRelease 成功</span> 303s</td></tr>
+      <tr><td>单测 <code>:data</code></td><td><span class="tag t-ok">122 / 0 失败 / 0 错误 / 跳过 2</span>（与 0.21.4 一致，跳过仍是 xmfwav 站点 503、QQ 搜索风控）</td></tr>
+      <tr><td>dex 复核</td><td><code>order_avoided</code>、<code>special_type</code> 常量均在 dex 内命中 → 新参数确实进了包</td></tr>
+      <tr><td>产物</td><td class="mono">砚听0.21.5-作者主页中间层.apk · 3,757,779 B · md5 885647adbcaa390feafb292e463583ad</td></tr>
+    </tbody>
+  </table>
+
+  <h2>六、真机验收清单（我这边起不来模拟器，得你点）</h2>
+  <div class="box">
+    <p style="color:#9A9AA2;font-size:12.5px">本机无 <code>/dev/kvm</code>、vmx 计数 0，AVD 全是 x86_64，<code>x86_64 emulation currently requires hardware acceleration!</code> —— UI 观感与风控行为只能真机验。</p>
+  </div>
+  <ol>
+    <li><b>投稿不再为 0</b>：进那个游戏区 UP（兔崽子你真的完蛋了）→ 应有 85 条、首条播放 33.4 万。这是本轮最硬的指标。</li>
+    <li><b>退出再进不掉数据</b>：返回 → 再点同一个头像，头像/粉丝/投稿应立刻都在，不应出现「B 站风控中」。</li>
+    <li><b>连点两次头像</b>（视频流头像与评论头像各一次，快速切）：第二屏应直接成型，不应闪空。</li>
+    <li><b>滚到底续页</b>：第 21 条之后应自动补第二页；若失败应出现「后面的没读到（原因）+ 再来一次」，点了能继续。</li>
+    <li><b>关掉 B 站</b>（内容源里）→ 再点 UP 头像：应显示「B站 · 源已关闭」，而不是空白或转圈。</li>
+    <li><b>抖音作者页</b>：点抖音视频作者头像，资料与作品照旧；第 2 页失败会写原因，不再静默。</li>
+    <li><b>浅色主题</b>下作者页失败行的对比度是否够（沿用旧配色，未动）。</li>
+  </ol>
+
+  <h2>七、没做的（说清楚，不糊）</h2>
+  <ul>
+    <li><b>4 分钟缓存是折中</b>：短了「退出再进」还会打接口，长了新投稿要等。如果真机上 4 分钟仍不够，可以拉到 10 分钟，但那就意味着「作者刚发的视频要等 10 分钟才看见」——这个取舍我留给你定。</li>
+    <li><b>没做作者主页的「动态 / 合集 / 收藏」</b>：这三个各有自己的接口与签名，属于新增能力不是修复，本轮不动。</li>
+    <li><b>没动 <code>HostGate</code> 的冷却时长</b>：参数补齐后 412 基本不再发生，冷却只是兜底。要不要把 BASE 从 20s 调低，等真机跑几天看日志再定。</li>
+    <li><b>0.21.3 那 7 条验收仍欠</b>：本轮把其中最关键的 3 条（掉数据 / 连点 / 投稿为 0）合并进上面清单，剩余条目照旧挂着。</li>
+  </ul>
+
+  <div class="foot">
+    砚迟 · 2026-12-27 · 单测 122 / 0 失败 / 跳过 2 · 包 3,757,779 B · md5 885647adbcaa390feafb292e463583ad
+  </div>
+</div>
+</body>
+</html>
