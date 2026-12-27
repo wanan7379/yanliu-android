@@ -450,7 +450,9 @@ fun SourcesScreen(
         Spacer(Modifier.height(10.dp))
         // 筛选：20+ 行平铺时最常问的就是「哪些还要登录」和「哪些能放视频」
         var srcFilter by remember { mutableStateOf("全部") }
-        val filters = listOf("全部", "仅未登录", "音频", "视频", "有声书", "电台")
+        // 「直播」是一类独立能力（LiveSource，不是 MusicSource），以前只在「分类主力源」里露过一行，
+        // 筛选 chip 和源列表里根本没有它 —— 用户想「只看能直播的源」无从下手。
+        val filters = listOf("全部", "仅未登录", "音频", "视频", "有声书", "电台", "直播")
         // 31 个源平铺下来要滚好几屏，而日常真正会动的只有开着的那十来个。
         // 默认「只看已开启」，关掉的源折叠在「全部」里，需要时再切过去。
         var onlyEnabled by remember { mutableStateOf(true) }
@@ -516,6 +518,9 @@ fun SourcesScreen(
         }
         // srcTick 一变（导入/移除源配置）就重新取一遍注册表，列表当场变
         val allSources = remember(srcTick) { SourceRegistry.all() }
+        // 哪些 id 带直播能力：同一 id 的直播源与音乐源共用同一个开关，所以不新开一行，
+        // 只在原来那一行的类别里补一个「直播」
+        val liveIds = remember(srcTick) { SourceRegistry.allLives().map { it.id }.toSet() }
         val shownSources = allSources.filter { src ->
             val srcOn = toggles[src.id] ?: SourceToggle.isEnabled(src.id)
             (if (onlyEnabled) srcOn else true) &&
@@ -528,6 +533,8 @@ fun SourcesScreen(
                 "视频" -> com.yanchi.music.data.source.MediaKind.VIDEO in src.kinds
                 "有声书" -> com.yanchi.music.data.source.MediaKind.AUDIOBOOK in src.kinds
                 "电台" -> com.yanchi.music.data.source.MediaKind.RADIO in src.kinds
+                // 直播能力挂在不看开关的 allLives 上：关掉的源也要能被筛出来，才找得到它在哪开
+                "直播" -> liveIds.contains(src.id)
                 else -> true
             }
         }
@@ -627,6 +634,7 @@ fun SourcesScreen(
                                 if (src.id != "local") {
                                     append("  ·  ")
                                     append(src.kinds.sortedBy { it.ordinal }.joinToString("·") { it.label })
+                                    if (src.id in liveIds) append("·直播")
                                 }
                                 probeResult[src.id]?.let { append("  ·  "); append(it) }
                             },

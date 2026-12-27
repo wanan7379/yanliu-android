@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚流 0.22.11 测试报告 · 直播筛选分类</title>
+<style>
+:root{--bg:#0F0F12;--card:#17171C;--line:#26262D;--ink:#E8E8EA;--dim:#9AA0A6;--fa:#FF6A1A;--ok:#4CC38A;--warn:#E5A50A;--bad:#E5484D}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,"PingFang SC","Noto Sans SC",sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:36px 22px 80px}
+h1{font-size:26px;margin:0 0 6px}
+h2{font-size:18px;margin:38px 0 12px;padding-left:10px;border-left:3px solid var(--fa)}
+h3{font-size:15px;margin:20px 0 8px;color:var(--fa)}
+.sub{color:var(--dim);font-size:13px}
+.hero{background:linear-gradient(135deg,#1B1B22,#121216);border:1px solid var(--line);border-radius:16px;padding:22px 24px;margin:20px 0 28px}
+.kv{display:grid;grid-template-columns:100px 1fr;gap:6px 14px;font-size:13.5px}
+.kv b{color:var(--dim);font-weight:500}
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0 4px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500;font-size:12.5px;background:#141419}
+code{background:#22222A;border-radius:5px;padding:1px 5px;font-size:12.5px;color:#FFB47A}
+pre{background:#141419;border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow-x:auto;font-size:12px;line-height:1.65;color:#C9CCD1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:14px 0}
+ul,ol{margin:8px 0 8px 20px;padding:0}
+li{margin:5px 0}
+.tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11.5px;margin-right:6px}
+.ok{background:rgba(76,195,138,.16);color:var(--ok)}
+.bad{background:rgba(229,72,77,.16);color:var(--bad)}
+.warn{background:rgba(229,165,10,.16);color:var(--warn)}
+.good{color:var(--ok)}
+.note{border-left:2px solid var(--fa);padding:2px 0 2px 14px;color:#C9CCD1;font-size:13.5px;margin:14px 0}
+.chip{display:inline-block;padding:3px 12px;border-radius:20px;font-size:12px;margin:3px 4px 3px 0;background:#26262C;color:#C9CCD1}
+.chip.on{background:var(--fa);color:#101014;font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>砚流 0.22.11 · 直播筛选分类</h1>
+<div class="sub">构建 2026-12-28 02:50</div>
+
+<div class="hero">
+<div class="kv">
+<b>版本</b><span>0.22.11（vc280） <code>0.22.11-12280250</code></span>
+<b>APK</b><span>砚流0.22.11-直播筛选.apk · 3,839,787 B · md5 <code>b36d260914bc30be3ed9ce42e1d7cfa4</code></span>
+<b>dex</b><span>5,915,960 B（0.22.10 为 5,915,568）</span>
+<b>耗时</b><span>编译 112 s / 出包 288 s</span>
+</div>
+</div>
+
+<h2>一、我理解你说的是哪一块</h2>
+<p>你截图里「分类主力源」的第六行「直播　B站直播」<b>是在的</b>；缺的是下面那排筛选 chip。</p>
+<p>改前：</p>
+<p><span class="chip on">全部</span><span class="chip">仅未登录</span><span class="chip">音频</span><span class="chip">视频</span><span class="chip">有声书</span><span class="chip">电台</span></p>
+<p>改后：</p>
+<p><span class="chip on">全部</span><span class="chip">仅未登录</span><span class="chip">音频</span><span class="chip">视频</span><span class="chip">有声书</span><span class="chip">电台</span><span class="chip">直播</span></p>
+<div class="note">要是你说的「分类」指的是别处（比如底部导航或某个下拉），告诉我具体位置，我再对一次。</div>
+
+<h2>二、为什么以前漏了</h2>
+<p>0.22.5 我只把直播做成「分类主力源」的一个槽，以为这一类就算接进去了。但筛选 chip 是另一套逻辑：它从 <code>SourceRegistry.all()</code>（31 个音乐源）里滤。直播源是 <code>LiveSource</code>，根本不在那个列表里，所以<b>任何 chip 都不可能筛出它</b>。</p>
+<p>这不只是缺一个按钮：源列表里 B站 那行一直没有「直播」这个类别标签，用户看到的是「音频·视频」，压根不知道它还能播直播间。</p>
+
+<h2>三、改法：不开新行</h2>
+<p>直播源和 B 站音乐源 <b>id 相同、共用同一个开关</b>（关掉 B 站，直播间和视频一起消失）。如果硬把 LiveSource 也铺一行，列表里就会出现两个「B站」——那更乱。</p>
+<div class="card">
+<ul>
+<li><code>liveIds = SourceRegistry.allLives().map { it.id }.toSet()</code><br>
+<span class="sub">用 <code>allLives()</code> 不看开关：关掉的源也要能筛出来，否则用户找不到它在哪开。</span></li>
+<li>chip 加「直播」，筛选条件 <code>liveIds.contains(src.id)</code>。</li>
+<li>B站 那行类别标签：<code>音频·视频</code> → <code>音频·视频·直播</code>。</li>
+<li>「已接入 · 31 个」不动 —— 同 id 同一个开关，算一个源，不该虚报成 32。</li>
+</ul>
+</div>
+
+<h2>四、装上后看三眼</h2>
+<ol>
+<li>chip 那排末尾是不是多了「直播」。</li>
+<li>点「直播」→ 只剩 <b>B站</b> 一行（其它源没有直播能力，正确行为）。</li>
+<li>B站 副标题是不是「<b>已登录 · 直链实时解析 · 音频·视频·直播</b>」。</li>
+</ol>
+
+<h2>五、限界</h2>
+<ul>
+<li><span class="tag warn">无新增单测</span>筛选是纯界面条件，<code>ui</code> 模块没配 test 源集。</li>
+<li><span class="tag warn">未跑模拟器</span>本机无 KVM。</li>
+<li><span class="tag warn">只有 B 站能直播</span>现在注册的 LiveSource 只有 bilibili 一个，所以点「直播」只出一行是实情，不是筛错了。</li>
+</ul>
+
+</div>
+</body>
+</html>
