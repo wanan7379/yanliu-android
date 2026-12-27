@@ -66,11 +66,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.yanchi.music.core.bridge.HiddenShell
 import com.yanchi.music.core.bridge.WebViewInfo
-import com.yanchi.music.data.source.douyin.DouyinWeb
 import com.yanchi.music.core.log.YLog
-import com.yanchi.music.core.webview.DouyinHook
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.libSourceNames
 import com.yanchi.music.ui.theme.Palette
@@ -123,13 +120,12 @@ fun SettingsScreen(
     var gateInterval by remember { mutableStateOf(com.yanchi.music.core.network.GatePrefs.intervalMs()) }
     var gateSlow by remember { mutableStateOf(com.yanchi.music.core.network.GatePrefs.slowIntervalMs()) }
 
-    // 抖音现签脚本：在这里改、在这里跑，改完立刻就是 App 用的那一份，不用重打包
-    var hookOpen by remember { mutableStateOf(false) }
-    // 关键词编辑：null = 没开着，否则是 "video" / "music"
-    var hookText by remember { mutableStateOf("") }
-    var hookResult by remember { mutableStateOf<String?>(null) }
-    var hookRunning by remember { mutableStateOf(false) }
-    var hookMobileUa by remember { mutableStateOf(false) }
+    // 抖音现签脚本的「编辑 + 手跑」面板已删。
+    //
+    // 它的入口早就被有意收起了（下面那行注释写着「抖音验证窗 / 现签脚本这两个入口先收起：
+    // feed 已经能自己拉」），但面板代码一直留着，`hookOpen` 全库没有一处被置 true ——
+    // 也就是四个 DouyinHook 调用和一个 DouyinWeb.probe 一直躺在一段用户永远走不到的死代码里。
+    // 收口直连时一并清掉；要再开这个台子，入口挂哪儿由你定，别指望它还活着。
     val scope = rememberCoroutineScope()
 
     // 用 Column 而不是 Box：固定标题条 + 下面可滚内容各自占位，
@@ -554,153 +550,6 @@ fun SettingsScreen(
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
         )
-    }
-    if (hookOpen) {
-        Dialog(onDismissRequest = { if (!hookRunning) hookOpen = false }) {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 660.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 18.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "抖音现签脚本",
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Black,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = if (DouyinHook.isCustom(context)) "你改过的版" else "出厂版",
-                            fontSize = 10.sp,
-                            color = Palette.Amber,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Palette.Amber.copy(alpha = 0.14f))
-                                .padding(horizontal = 7.dp, vertical = 3.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "改完点「运行」：会在后台开一个隐藏 WebView 打开抖音首页跑这份脚本，" +
-                            "抓到的组数和首组前三条标题会直接报在下面，同时写进运行日志。改过的脚本会一直生效，不用重装 App。",
-                        fontSize = 11.sp,
-                        lineHeight = 17.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = hookText,
-                        onValueChange = { if (it.length < 8000) hookText = it },
-                        modifier = Modifier.fillMaxWidth().height(260.dp),
-                        textStyle = TextStyle(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp,
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "用手机 UA 打开（桌面 UA 配 Android WebView 指纹容易被判异常、弹验证码）",
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Switch(
-                            checked = hookMobileUa,
-                            onCheckedChange = {
-                                hookMobileUa = it
-                                DouyinHook.setMobileUa(context, it)
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = Palette.Amber,
-                                uncheckedThumbColor = Color(0xFF8A8A92),
-                                uncheckedTrackColor = Color(0xFF3A3A3E),
-                                uncheckedBorderColor = Color.Transparent,
-                            ),
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    hookResult?.let { txt ->
-                        SelectionContainer {
-                            Text(
-                                text = txt,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                                color = if (txt.startsWith("注入") && !txt.contains("没截到")) Palette.Amber
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                                    as? android.content.ClipboardManager
-                                if (cm != null) {
-                                    cm.setPrimaryClip(
-                                        android.content.ClipData.newPlainText("砚流现签结果", txt)
-                                    )
-                                    android.widget.Toast.makeText(context, "结果已复制", android.widget.Toast.LENGTH_SHORT).show()
-                                }
-                            }) { Text("复制结果", fontSize = 11.sp, color = Palette.Amber) }
-                        }
-                        Spacer(Modifier.height(2.dp))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(
-                            onClick = {
-                                hookText = DouyinHook.DEFAULT
-                                hookResult = "已恢复出厂脚本（还没跑）"
-                            },
-                            enabled = !hookRunning,
-                        ) { Text("恢复出厂", fontSize = 12.sp) }
-                        Spacer(Modifier.weight(1f))
-                        if (hookRunning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = Palette.Amber,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        TextButton(
-                            onClick = {
-                                if (hookRunning || hookText.isBlank()) return@TextButton
-                                DouyinHook.save(context, hookText)
-                                hookRunning = true
-                                hookResult = "正在打开抖音首页跑脚本…（最多 40 秒）"
-                                scope.launch {
-                                    val r = if (HiddenShell.isReady()) {
-                                        runCatching { DouyinWeb.probe(hookText, mobileUa = hookMobileUa) }
-                                            .getOrElse { e ->
-                                                YLog.w("hook", "手跑失败 ${e.message}")
-                                                "跑失败：${e.message ?: e::class.simpleName}"
-                                            }
-                                    } else {
-                                        "隐藏 WebView 还没挂上（App 刚启动就点进来了？等一下再试）"
-                                    }
-                                    hookResult = r
-                                    hookRunning = false
-                                }
-                            },
-                            enabled = !hookRunning,
-                        ) { Text("运行", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Palette.Amber) }
-                        TextButton(
-                            onClick = { if (!hookRunning) hookOpen = false },
-                            enabled = !hookRunning,
-                        ) { Text("关闭", fontSize = 12.sp) }
-                    }
-                }
-            }
-        }
     }
 }
 

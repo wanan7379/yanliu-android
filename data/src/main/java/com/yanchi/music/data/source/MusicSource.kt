@@ -140,6 +140,63 @@ interface MusicSource {
     suspend fun search(keyword: String, page: Int = 0, size: Int = 20): List<Song>
 
     /**
+     * 内容源页「测一下」：**没有可搜关键词**的源自己给一套试法。
+     *
+     * 返回 `null` = 走通用探针（拿 `spec.probeKeyword` 或按类别默认词真搜一次，看回了几条）；
+     * 返回非空字符串 = 本源自定义的结论，界面直接显示。
+     *
+     * 抖音属于后者：它不是搜索源，拿「周杰伦 晴天」去问永远是 0 条，
+     * 界面就会把「不支持按关键词搜」写成「✓ 通但 0 条」——等于把结论说反了。
+     * 它该做的是让页面现签一次 feed，看条目数。
+     */
+    suspend fun selfProbe(budgetMs: Long): String? = null
+
+    /**
+     * 「全部测一下」这一轮里要不要带上它。默认带。
+     *
+     * 有源在批量实测里代价太大：抖音每测一次要起隐藏 WebView 现签 10–20 秒，
+     * 37 个源排队时会占住身份池、把整轮拖到十几分钟。它有自己的「试一下」按钮，
+     * 按需跑就行。以前这个判断是界面里的 `filter { it.id != "soda" }`。
+     */
+    val probeInBatch: Boolean get() = true
+
+    /**
+     * 能不能「试一下」。默认能。
+     *
+     * 本地文件不能：它不是网络源，拿「周杰伦 晴天」去本地库搜当然是 0 条，
+     * 界面上就成了「✓ 通但 0 条」——一句既没信息量、又容易让人以为本地库坏了的话。
+     * 以前这是界面里的 `if (src.id != "local")`。
+     */
+    val canProbe: Boolean get() = true
+
+    /**
+     * 这个源是不是「手机里的文件」，不是网络站。默认不是。
+     *
+     * 播放层用它判断「本地曲没有音质档位，切档只改设置、不重载」；
+     * 以前那里写的是 `if (cur.sourceId == "local")`，播放层认识了源名。
+     */
+    val localFile: Boolean get() = false
+
+    /**
+     * 这个源自己站内没有账号，取流要借另一个源的登录态（夸克分享站就是借 `"quark"`）。
+     * `null` = 用自己的账号，或者真的免登录。
+     *
+     * 以前界面为了读这一条写了 `(src as? DeclarativeSource)?.needsLoginSourceId`——
+     * 界面认具体源实现类，所以只有声明式源能借登录态这件事就漏进了 UI。
+     */
+    val loginViaSource: String? get() = null
+
+    /**
+     * 内容源列表里这个源那行「一句话状态」。默认 `null` = 界面用通用模板
+     * （按登录态说实话：已登录 · 直链实时解析 / 登录已过期 / 需登录才能取流…）。
+     *
+     * 有的源套不了通用模板：抖音没有关键词搜索、懒人听书只有登录后才有得搜，
+     * 写成「直链实时解析」会让人以为它们能当普通音源用。这类文案归源自己说，
+     * 界面不必再用 `when (src.id)` 记住一串源名。
+     */
+    fun statusLine(state: com.yanchi.music.core.auth.AuthProbe.State): String? = null
+
+    /**
      * 取可播放直链。直链带时效签名，所以每次播放前都要现解析，不能缓存 URL。
      * @return null 表示该曲目在当前条件下不可用（版权/VIP/接口失效）
      */
@@ -229,8 +286,19 @@ object SourceRegistry {
 
     fun all(): List<MusicSource> = sources.values.toList()
 
+    /**
+     * 把一份声明式配置直接装配成源并注册（「导入源配置」用）。
+     *
+     * 以前界面自己 `SourceRegistry.register(DeclarativeSource(cfg))`——
+     * 界面认识具体源实现类，所以只要装配方式一变，界面跟着编译不过。
+     * 现在界面只交配置文本，怎么装配是 data 层的事。
+     */
+    fun registerDeclared(cfg: com.yanchi.music.data.source.decl.SourceConfig) {
+        register(com.yanchi.music.data.source.decl.DeclarativeSource(cfg))
+    }
+
     /** 在线音源，不含本地文件源（本地不参与「几个源一起搜」的统计） */
-    fun online(): List<MusicSource> = sources.values.filter { it.id != "local" }
+    fun online(): List<MusicSource> = sources.values.filter { !it.localFile }
 
     fun byId(id: String): MusicSource? = sources[id]
 
@@ -238,7 +306,7 @@ object SourceRegistry {
 
     /** 全部属于某一类的源（不看开关），本地源不参与 */
     fun ofKind(kind: MediaKind): List<MusicSource> =
-        sources.values.filter { it.id != "local" && kind in it.kinds }
+        sources.values.filter { !it.localFile && kind in it.kinds }
 
     /** 属于某一类、并且没被用户在「内容源」里关掉的源 */
     fun enabled(kind: MediaKind): List<MusicSource> =

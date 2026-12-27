@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚流 0.24.2 测试报告 · 直连收口第二批</title>
+<style>
+  :root{
+    --bg:#0E0F12; --card:#17191E; --card2:#1E2127; --line:#262A31;
+    --txt:#E8EAED; --dim:#9AA0A6; --dim2:#6F7278; --orange:#FF6A1A; --orange2:#FF8A3D;
+    --ok:#3DD68C; --warn:#FFC24B; --bad:#FF5C5C;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    line-height:1.65;padding:28px 18px 60px;max-width:900px;margin:0 auto}
+  h1{font-size:23px;letter-spacing:.4px;margin:0 0 4px}
+  h1 span{color:var(--orange)}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:22px}
+  h2{font-size:17px;margin:30px 0 10px;padding-left:10px;border-left:3px solid var(--orange)}
+  h3{font-size:14px;margin:18px 0 8px;color:var(--orange2)}
+  p,li{font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .kv div{background:var(--card2);border-radius:10px;padding:10px 12px}
+  .kv b{display:block;font-size:19px;color:var(--orange);font-weight:600}
+  .kv small{color:var(--dim);font-size:11px}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px;background:var(--card2)}
+  td code,p code,li code{background:#20242B;color:var(--orange2);border-radius:5px;padding:1px 5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+  ul,ol{padding-left:22px;margin:8px 0}
+  li{margin:5px 0}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  .quote{border-left:3px solid #3A3F47;padding:2px 0 2px 12px;color:var(--dim);font-size:13px;margin:10px 0}
+  .hr{height:1px;background:var(--line);margin:26px 0}
+  .big{background:linear-gradient(135deg,#1F1409,#17191E);border:1px solid #4A2A10}
+</style>
+</head>
+<body>
+
+<h1><span>砚流</span> 0.24.2 · 直连收口第二批（B50 清账）</h1>
+<div class="sub">
+  vc289 · <code>0.24.2-12280735</code> · 3,855,762 B · md5 <code>c68aec9f76b53c1d9a86cfab55fb851b</code>
+  · 只含 arm64-v8a · 构建 2026-12-28
+</div>
+
+<div class="card big">
+  <p style="margin:0 0 6px"><b>这版只做一件事：把「界面认源」的地方全拆掉。</b></p>
+  <p style="margin:0">
+    上版留了 4 处不动的直连，理由都是「要动接口」。这版把接口补齐了，
+    <b>4 处全清</b>，顺手又扫出 11 处同类（探针参数、状态文案、批量过滤、类别标签、试一下按钮、
+    导入注册、借登录态、音质切档、图片弹幕下载、本地源判定），一共 <b>15 处</b>。
+    现在 UI 层<b>没有一处 import 具体源实现类</b>，也没有一处按源 id 分支。
+  </p>
+</div>
+
+<h2>一、四类扫描口径（和上版一致，便于对比）</h2>
+<div class="card">
+<table>
+<tr><th>口径</th><th>0.24.1</th><th>0.24.2</th><th>判据</th></tr>
+<tr><td>A：import 具体源类</td><td>3 处（全是注释）</td><td class="ok">0 处</td><td>UI 层 <code>import com.yanchi.music.data.source.[源包].*</code></td></tr>
+<tr><td>B：把源 id 当分支</td><td>7 处</td><td class="ok">0 处</td><td><code>id == "soda"</code> / <code>when (id)</code> / <code>as? 具体源</code></td></tr>
+<tr><td>C：直接打内容站 / 拼站方 URL</td><td>0 处</td><td>1 处 → <span class="warn">已搬走</span></td><td>UI 里出现 <code>bilibili.com</code> 等域名或自己开连接</td></tr>
+<tr><td>D：绕过中间层调 data 层具体实现</td><td>0 处</td><td class="ok">0 处</td><td>UI 里 <code>new 某个源</code> 或调源内部 object</td></tr>
+</table>
+<p style="margin:8px 0 0;color:var(--dim)">
+  C 类那 1 处是<b>上版漏掉的</b>：<code>MvOverlays</code> 的图片弹幕下载自己开
+  <code>HttpURLConnection</code>、自己拼了一个「Pixel 7 + Chrome 120」的 UA、
+  自己写死 <code>Referer: https://www.bilibili.com/</code>。这版搬进 data 层。
+</p>
+</div>
+
+<h2>二、改掉的 15 处</h2>
+
+<h3>2.1 上版留的 4 处（理由都消失了）</h3>
+<div class="card">
+<table>
+<tr><th>位置</th><th>原来</th><th>现在</th></tr>
+<tr>
+  <td><code>model/LiveRoom.sourceId</code></td>
+  <td>默认 <code>"bilibili"</code></td>
+  <td>去掉默认值。三个源构造点本来就都写着 <code>sourceId = id</code>，编译即证。<br>
+      <span class="dim">原来漏传一次，房间会静默挂到 B 站取流逻辑上，报的是「B 站取流失败」，跟真实原因无关。</span></td>
+</tr>
+<tr>
+  <td><code>ui/UiState.mvPlatform</code></td>
+  <td>默认 <code>"bilibili"</code></td>
+  <td>默认空串；<code>MusicViewModel</code> 初值取 <code>SourceRegistry.primary(SourceSlot.MV)</code>。<br>
+      槽位有三級回退（用户指定 → 同类第一个开着的 → 按优先级），空串也不会把 MV 页整空。</td>
+</tr>
+<tr>
+  <td><code>SourcesScreen:682</code> 抖音脚本台</td>
+  <td>4×<code>DouyinHook</code> + 1×<code>DouyinWeb.probe</code></td>
+  <td colspan="1" class="warn">整块删除（147 行 + 3 个 import）。见下方「删了一块死面板」。</td>
+</tr>
+<tr>
+  <td><code>SourcesScreen</code> 探针词 / 预算</td>
+  <td>两个 <code>when (id)</code>：听书站给书名、慢源给 18 秒</td>
+  <td><code>SourceSpec.probeKeyword</code> / <code>probeBudgetMs</code>；声明式源从配置里读，老配置不用改（有默认值）。<br>
+      没写词时按 <code>kinds</code> 兜底（听书/电台给书名、音源给歌名）。</td>
+</tr>
+</table>
+</div>
+
+<h3>2.2 新扫出的 11 处</h3>
+<div class="card">
+<table>
+<tr><th>位置</th><th>原来</th><th>现在</th></tr>
+<tr><td><code>SourcesScreen</code> 抖音特判</td><td><code>if (src.id == "soda") return probeDouyinFeed()</code></td><td><code>MusicSource.selfProbe()</code>，<code>DouyinSource</code> 实现（现签 feed 看条目数）</td></tr>
+<tr><td><code>SourcesScreen</code> 批量过滤</td><td><code>filter { it.id != "soda" }</code></td><td><code>filter { it.probeInBatch }</code>，抖音自己说「批量里别带我」</td></tr>
+<tr><td><code>SourcesScreen</code> 状态文案</td><td><code>when { id=="local"/"soda"/"lrts" → … }</code></td><td><code>MusicSource.statusLine(state)</code>，本地/抖音/懒人三个源各自实现；其余走通用模板</td></tr>
+<tr><td><code>SourcesScreen</code> 类别标签</td><td><code>if (src.id != "local")</code></td><td><code>SourceSpec.hideKindsLabel</code></td></tr>
+<tr><td><code>SourcesScreen</code> 试一下按钮</td><td><code>if (src.id != "local")</code></td><td><code>MusicSource.canProbe</code></td></tr>
+<tr><td><code>SourcesScreen</code> 导入源</td><td><code>SourceRegistry.register(DeclarativeSource(cfg))</code></td><td><code>SourceRegistry.registerDeclared(cfg)</code>；UI 不再 import 具体源类</td></tr>
+<tr><td><code>SourcesScreen</code> 借登录态</td><td><code>(src as? DeclarativeSource)?.needsLoginSourceId</code></td><td><code>MusicSource.loginViaSource</code>（夸克分享站是 <code>"quark"</code>）</td></tr>
+<tr><td><code>PlaybackController</code> 音质切档</td><td><code>if (cur.sourceId == "local") return</code></td><td><code>SourceRegistry.byId(id)?.localFile == true</code></td></tr>
+<tr><td><code>MvOverlays</code> 图片弹幕</td><td>UI 自开 <code>HttpURLConnection</code> + 写死 UA/Referer</td><td>新建 <code>data/social/DanmakuImage</code>，走 <code>Http.call</code>；只在 data 层留「hdslb.com 要 Referer」这一条站点知识</td></tr>
+<tr><td><code>SourceRegistry.online()</code></td><td><code>filter { it.id != "local" }</code></td><td><code>filter { !it.localFile }</code></td></tr>
+<tr><td><code>SourceRegistry.ofKind()</code></td><td><code>filter { it.id != "local" &amp;&amp; … }</code></td><td><code>filter { !it.localFile &amp;&amp; … }</code></td></tr>
+</table>
+</div>
+
+<h3>2.3 删了一块死面板（要恢复，「入口挂哪儿」你定）</h3>
+<div class="card">
+<p style="margin:0 0 8px">
+  <code>SettingsScreen</code> 里有一块「抖音现签脚本」对话框：一个 260dp 高的代码框、恢复出厂、运行、
+  手机 UA 开关。它靠 <code>if (hookOpen)</code> 显示，而 <b><code>hookOpen</code> 全库没有一处被置 true</b> ——
+  面板从上线起就打不开。上面那行注释写着
+</p>
+<div class="quote">「抖音验证窗 / 现签脚本这两个入口先收起：feed 已经能自己拉，留着只会让人以为还要手动滑一次」</div>
+<p style="margin:0">
+  入口是有意收起的，代码却一直留着。所以这 4 个 <code>DouyinHook</code> 调用和 1 个
+  <code>DouyinWeb.probe</code> 躺在一段用户永远走不到的死代码里。收口时一并清掉，省 147 行。
+  真要再开这个台子，入口放哪由你定 —— 我不会替你把「维护者面板」塞回用户设置页。
+</p>
+</div>
+
+<h2>三、留着没动的 3 处（不动的理由）</h2>
+<div class="card">
+<table>
+<tr><th>位置</th><th>为什么不动</th></tr>
+<tr>
+  <td><code>DouyinVerifyScreen</code> 整页 + <code>Overlay.DouyinVerify</code><br>
+      <span class="dim">（页面里 6 处 <code>www.douyin.com</code>）</span></td>
+  <td>和上面那块面板是同一批「入口收起」的代码：<code>SettingsScreen</code> 收着 <code>onOpenDouyinVerify</code>
+      参数但从没调用过，<code>Overlay.DouyinVerify</code> 打不开。<br>
+      <b>但没删</b>：它是「滑验证码把 Cookie 存回去」的实际功能，比脚本台更可能被恢复。
+      恢复时要一起改的是「页面写死抖音域名」→ 从 <code>LoginSpecs</code> 取 <code>loginUrl</code>，做成通用验证页。</td>
+</tr>
+<tr>
+  <td><code>LocalScreen:152</code> <code>song.sourceId == "local"</code></td>
+  <td>这是「这条歌曲属于本地库」的数据判定，用来给当前播放项打亮，不是取源。它和
+      <code>SourceRegistry</code> 无关，硬套接口反而绕。</td>
+</tr>
+<tr>
+  <td><code>AppScaffold</code> <code>kind == "favorites"</code></td>
+  <td>收藏夹的分类 key，不是源 id。</td>
+</tr>
+</table>
+</div>
+
+<h2>四、单测与构建</h2>
+<div class="card">
+<div class="kv">
+  <div><b>199</b><small>单测总数</small></div>
+  <div><b>0</b><small>失败</small></div>
+  <div><b>0</b><small>错误</small></div>
+  <div><b>3</b><small>条件跳过</small></div>
+</div>
+<p style="margin:10px 0 0">
+  三个跳过全是站点侧，不是代码回归，都有原始报错可查：
+</p>
+<ul>
+  <li><code>jbsou_引导cookie与302末端地址</code> → <span class="bad">HTTP 503</span> · 服务端出错</li>
+  <li><code>xmfwav_正则模式</code> → <span class="bad">HTTP 503</span> · 服务端出错</li>
+  <li><code>yinyuedao_搜索与夸克流程</code> → <span class="bad">网络不通：timeout</span> · 站点侧</li>
+</ul>
+<p style="margin:10px 0 0;color:var(--dim)">
+  这三个会真打站点取数据，出口那一刻站点不给就是 skip（用 <code>AssumptionViolatedException</code>），
+  这是测试本身的设计，不是这版改坏的。
+</p>
+</div>
+
+<h2>五、待你真机看</h2>
+<div class="card">
+<ol>
+  <li><b>MV tab 打开有没有内容。</b> 这版 MV 的落脚站改成问「MV 主力源槽」，空串时按槽位回退。按设计仍会落在 B 站，
+      但要确认不是白屏 —— 白屏就说明槽位在 <code>MusicViewModel</code> 构造时还没注册好。</li>
+  <li><b>内容源页状态那行还对不对。</b> 三条专属文案（本地 / 抖音 / 懒人听书）从界面挪到了源里，
+      显示应该<b>一字不变</b>；变了就是搬漏了。</li>
+  <li><b>内容源页「试一下」。</b> 本地那一行不该有按钮；抖音那一行点下去应该仍是「✓ N 条」而不是「通但 0 条」。</li>
+  <li><b>图片弹幕。</b> B 站视频开启图片弹幕后，图应该照常出（走的还是带 Referer 的请求，只是换了出口）。
+      不出来就是 <code>DanmakuImage</code> 那条头没带上。</li>
+  <li><b>上版的直播三件</b>仍未回：退出是否立刻静音（日志应有「直播间网页已销毁」）、连续进出是否每次新建、
+      切后台是否立刻没声音。</li>
+</ol>
+<div class="hr"></div>
+<p style="margin:0;color:var(--dim);font-size:12px">
+  本机无 KVM，模拟器起不来（AVD 全是 x86_64，这台机跑不动），所以以上全部只能真机确认。
+  构建走 <code>tools/build-release.sh</code>，跳过 lintVital，只编 arm64-v8a。
+</p>
+</div>
+
+</body>
+</html>

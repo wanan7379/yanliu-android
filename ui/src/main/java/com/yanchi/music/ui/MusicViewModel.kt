@@ -45,7 +45,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 唯一的聚合快照：读的人拿它，写的人拿它做基准，避免各域基于两份旧值互相覆盖 */
     @Volatile
-    private var snap: UiState = UiState(favorites = Favorites.all())
+    private var snap: UiState = UiState(
+        favorites = Favorites.all(),
+        // MV tab 没有从任何内容点进来时的落脚站：问 MV 主力源槽，不在状态里写死某个站。
+        // 槽位那边有三級回退（用户指定 → 同类第一个开着的 → 按优先级），空串也不会把 MV 页整空。
+        mvPlatform = SourceRegistry.primary(SourceSlot.MV)?.id.orEmpty(),
+    )
 
     /**
      * 五个域各一条流。谁写哪一片，谁就让那一片的订阅者醒来；

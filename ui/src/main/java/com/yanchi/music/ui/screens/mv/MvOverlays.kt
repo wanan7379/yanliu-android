@@ -200,7 +200,7 @@ fun DanmakuLayer(
         emoteImgs.putAll(loaded)
         com.yanchi.music.core.log.YLog.i("danmaku", "表情图加载 ${loaded.size}/${need.size} 张（本地文件）")
     }
-    // 图片弹幕的图：站点给的是 i0.hdslb.com 的 PNG，必须预载成 ImageBitmap，
+    // 图片弹幕的图：站点给的是一个 PNG 地址，必须预载成 ImageBitmap，
     // 否则每帧去请求会卡死（和本地表情图同理）。条数有限（实测一条视频十来张），上限 48 张。
     val dmNetImgs = remember(cues) { HashMap<String, ImageBitmap>() }
     LaunchedEffect(cues) {
@@ -209,7 +209,10 @@ fun DanmakuLayer(
         val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val out = HashMap<String, ImageBitmap>(urls.size)
             for (u in urls) {
-                val bmp = runCatching { downloadBitmap(u) }.getOrNull() ?: continue
+                // 下载与站点特例（B 站图床要 Referer）都在 data 层 `DanmakuImage` 里，
+                // 界面不再自己开连接、自己拼 UA
+                val bytes = com.yanchi.music.data.social.DanmakuImage.bytes(u) ?: continue
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
                 out[u] = bmp.asImageBitmap()
             }
             out
@@ -1297,27 +1300,4 @@ data class MvSocialActions(
     val onTimerUp: () -> Unit = {},
 )
 
-/**
- * 下图片弹幕的那张 PNG。
- *
- * 带 UA + Referer 是必要的：i0.hdslb.com 对裸请求会 403（和取流的头保持一致最省事）。
- * 这个函数只在 IO 线程被调用，失败就返回 null，调用方退回文字，不抛。
- */
-private fun downloadBitmap(url: String): android.graphics.Bitmap? {
-    val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection)
-    return try {
-        conn.connectTimeout = 8000
-        conn.readTimeout = 12000
-        conn.setRequestProperty(
-            "User-Agent",
-            "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-        )
-        conn.setRequestProperty("Referer", "https://www.bilibili.com/")
-        val bytes = conn.inputStream.use { it.readBytes() }
-        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-    } catch (_: Throwable) {
-        null
-    } finally {
-        runCatching { conn.disconnect() }
-    }
-}
+

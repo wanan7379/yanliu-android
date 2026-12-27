@@ -24,6 +24,13 @@ data class LiveRoom(
     val watched: Long = 0L,
     /** 分区名（B 站 `areaName` / 搜索里的 `cate_name`），用来做筛选 chip */
     val area: String = "",
-    /** 这条来自哪个源。各站房间号会撞，缺了来源就只能靠猜 */
-    val sourceId: String = "bilibili",
+    /**
+     * 这条来自哪个源。各站房间号会撞，缺了来源就只能靠猜。
+     *
+     * **故意不给默认值**：原来默认 "bilibili"，等于「忘了传就当 B 站」——
+     * 以后加新直播源漏传一次，整个房间会静默挂到 B 站的取流逻辑上，
+     * 报出来的是「B 站取流失败」，跟真实原因毫无关系。造房间的只有各源
+     * 自己的 mapper，本来就都写着 `sourceId = id`，去掉默认值不产生任何改动。
+     */
+    val sourceId: String,
 )

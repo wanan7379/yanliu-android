@@ -103,6 +103,14 @@ data class SourceConfig(
      * 不写 = 这个源没有榜可以贡献，聚合时自动跳过。
      */
     val charts: List<ChartSpec> = emptyList(),
+    /**
+     * 「测一下」这个源用哪个词、给多少预算。不写就用类别默认（音源给歌名、听书站给书名、9 秒）。
+     *
+     * 这两个参数以前写死在内容源页的 `when (id)` 里；现在跟着源一起声明，
+     * 加一个更慢、或者要用书名去试的新源，界面不用改。
+     */
+    val probeKeyword: String = "",
+    val probeBudgetMs: Long = 0L,
 ) {
 
     fun spec(): SourceSpec = SourceSpec(
@@ -112,6 +120,8 @@ data class SourceConfig(
         group = group,
         note = note,
         login = login,
+        probeKeyword = probeKeyword,
+        probeBudgetMs = probeBudgetMs,
     )
 }
 

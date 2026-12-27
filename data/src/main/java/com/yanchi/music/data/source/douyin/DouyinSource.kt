@@ -45,6 +45,41 @@ class DouyinSource : MusicSource, VideoSource {
         return DouyinFeed.parse(raw)
     }
 
+    /**
+     * 批量实测里跳过它：这条要起隐藏 WebView 现签 10–20 秒，混在「全部测一下」里
+     * 会把整轮拖成龟速，还会占住身份池。它有自己的「试一下」按钮，按需跑。
+     */
+    override val probeInBatch: Boolean get() = false
+
+    /**
+     * 这一句不能套通用模板：抖音没有关键词搜索，写成「直链实时解析」
+     * 会让人以为它是个普通音源。
+     */
+    override fun statusLine(state: com.yanchi.music.core.auth.AuthProbe.State): String =
+        when (state) {
+            com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
+                "视频推荐流 · 页面内现签（不搜歌）"
+            com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
+                "视频推荐流 · 抖音登录已过期，现签会被挡"
+            else -> "视频推荐流 · 未登录，现签可能被挡"
+        }
+
+    /**
+     * 「测一下」= 让页面现签一次 feed，看条目数。
+     *
+     * 抖音没有「按关键词搜歌」，通用探针拿「周杰伦 晴天」去问永远是 0 条，
+     * 界面上就成了「✓ 通但 0 条」——把「不支持」说成「没数据」，结论正好反了。
+     */
+    override suspend fun selfProbe(budgetMs: Long): String? {
+        val t0 = System.currentTimeMillis()
+        val raw = kotlinx.coroutines.withTimeoutOrNull(25_000) { DouyinWeb.feedJson(20) }
+            ?: return "✗ 超时（现签要 10–20s）"
+        val ms = System.currentTimeMillis() - t0
+        val r = DouyinFeed.parse(raw)
+        return if (r.items.isEmpty()) "✗ feed 0 条（未登录或被风控） · ${ms}ms"
+        else "✓ ${r.items.size} 条 · ${ms}ms"
+    }
+
     /** 视频推荐流没有关键词搜索，别让聚合搜索把它当空结果源反复打 */
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> = emptyList()
 

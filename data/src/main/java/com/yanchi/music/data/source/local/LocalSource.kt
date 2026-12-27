@@ -23,7 +23,17 @@ class LocalSource : HttpSource() {
         displayName = "本地",
         group = SourceSpec.GROUP_OTHER,
         note = "手机里的音频文件，不参与在线搜索",
+        // 本地不是「在线取数的一类内容」，行尾拼「· 音乐」是噪声
+        hideKindsLabel = true,
     )
+
+    /** 本地文件没有登录态、也不取直链，一句话状态就这一种 */
+    override fun statusLine(state: com.yanchi.music.core.auth.AuthProbe.State): String = "本地文件"
+
+    /** 不联网、没有「试一下」；它就是手机里的文件 */
+    override val canProbe: Boolean get() = false
+    override val probeInBatch: Boolean get() = false
+    override val localFile: Boolean get() = true
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<Song> {
         val all = LocalLibrary.cached()

@@ -66,7 +66,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     override val spec = cfg.spec()
 
     /** 这个源要借哪个源的登录态（夸克分享站是 `"quark"`）；null = 自己站内账号，或真的免登录 */
-    val needsLoginSourceId: String? get() = cfg.requiresLogin
+    override val loginViaSource: String? get() = cfg.requiresLogin
     override val kinds = cfg.kinds
 
     override fun supportedQualities(): List<Quality> = cfg.qualities

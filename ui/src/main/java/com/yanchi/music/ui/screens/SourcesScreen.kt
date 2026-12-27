@@ -79,7 +79,6 @@ import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.source.SourceRegistry
-import com.yanchi.music.data.source.decl.DeclarativeSource
 import com.yanchi.music.data.source.decl.SourcePack
 
 /**
@@ -104,37 +103,47 @@ private fun authStateOf(
         ?: com.yanchi.music.core.auth.AuthProbe.cached(spec.sourceId)?.state
         ?: com.yanchi.music.core.auth.AuthProbe.quickState(spec)
 
-/** 不同源拿什么词去试：听书站用书名，音源用歌名 */
-private fun probeKeywordFor(id: String): String = when (id) {
-    "lrts", "ximalaya", "qingting", "lizhi" -> "鬼吹灯"
-    else -> "周杰伦 晴天"
-}
+/**
+ * 「测一下」的默认预算。慢源（现签、探多节点）在 `spec.probeBudgetMs` 里自己加宽。
+ */
+private const val PROBE_BUDGET_MS = 9_000L
 
-/** 每个源的探针预算：要现签/要探多节点的给宽一点 */
-private fun probeBudgetFor(id: String): Long = when (id) {
-    "migu", "kugou", "fivesing", "jbsou", "netease", "soda" -> 18_000L
-    else -> 9_000L
+/**
+ * 没在 `spec.probeKeyword` 里写词的源，按类别给默认：听书/电台拿书名试，音源拿歌名试。
+ *
+ * 判断依据是 `kinds`，不是源 id —— 以前这里是 `when (id) { "lrts","ximalaya",... }`，
+ * 界面因此知道了一串源 id，加一个听书站还得回来添一行。
+ */
+private fun defaultProbeKeyword(src: com.yanchi.music.data.source.MusicSource): String {
+    val k = src.kinds
+    val bookLike = com.yanchi.music.data.source.MediaKind.AUDIO !in k &&
+        (com.yanchi.music.data.source.MediaKind.AUDIOBOOK in k ||
+            com.yanchi.music.data.source.MediaKind.RADIO in k)
+    return if (bookLike) "鬼吹灯" else "周杰伦 晴天"
 }
 
 /** 在手机本机对单个源真搜一次，返回给人看的结论 */
 private suspend fun probeSource(src: com.yanchi.music.data.source.MusicSource): String {
-    // 视频站不能拿搜歌去探：抖音根本没有「按关键词搜歌」，拿「周杰伦 晴天」去问
-    // 永远是空，界面上就写成「✓ 通但 0 条」——等于把「不支持」说成「没数据」。
+    // 预算与关键词都问源自己；以前是两个 `when (id)` 写在界面里
+    val budget = src.spec.probeBudgetMs.takeIf { it > 0L } ?: PROBE_BUDGET_MS
+    // 有自定义试法的源先让它自己来（抖音：没有关键词搜索，只能让页面现签看条目数）
+    src.selfProbe(budget)?.let { return it }
+    // 视频站不能拿搜歌去探：拿「周杰伦 晴天」去问永远是空，
+    // 界面上就写成「✓ 通但 0 条」——等于把「不支持」说成「没数据」。
     val videoOnly = com.yanchi.music.data.source.MediaKind.AUDIO !in src.kinds &&
         com.yanchi.music.data.source.MediaKind.VIDEO in src.kinds
-    // 抖音不是搜索源：它的「试一下」等于让页面现签一次 feed，结论看条目数
-    if (src.id == "soda") return probeDouyinFeed()
+    val keyword = src.spec.probeKeyword.ifEmpty { defaultProbeKeyword(src) }
+    val probeWord = if (videoOnly) "周杰伦" else keyword
     val t0 = System.currentTimeMillis()
-    // 9 秒对咪咕/酷狗这类要现签、要探多节点的源根本不够：实测咪咕第一遍超时、第二遍 6.4 秒回来。
-    // 所以按源给预算（快的仍 9 秒，慢的给 18 秒），饿死式超时只在真的连不上时出现。
-    val budget = probeBudgetFor(src.id)
+    // 9 秒对要现签、要探多节点的源不够：实测咪咕第一遍超时、第二遍 6.4 秒才回来。
+    // 所以预算由源声明（见 `SourceSpec.probeBudgetMs`），饿死式超时只在真的连不上时才出现。
     return try {
         val first = kotlinx.coroutines.withTimeoutOrNull(budget) {
-            if (videoOnly) src.videoSearch("周杰伦", 0, 10) else src.search(probeKeywordFor(src.id), 0, 10)
+            if (videoOnly) src.videoSearch(probeWord, 0, 10) else src.search(probeWord, 0, 10)
         }
         // 超时再给一次机会：一次抖动不该在清单里留个「✗ 超时」的假结论
         val list = first ?: kotlinx.coroutines.withTimeoutOrNull(budget) {
-            if (videoOnly) src.videoSearch("周杰伦", 0, 10) else src.search(probeKeywordFor(src.id), 0, 10)
+            if (videoOnly) src.videoSearch(probeWord, 0, 10) else src.search(probeWord, 0, 10)
         } ?: return "✗ 超时（${budget / 1000}s × 2）"
         val ms = System.currentTimeMillis() - t0
         if (list.isEmpty()) {
@@ -149,18 +158,6 @@ private suspend fun probeSource(src: com.yanchi.music.data.source.MusicSource): 
         val fail = com.yanchi.music.core.source.Fails.of(e)
         "✗ ${fail.kind.label} · " + fail.detail.take(40)
     }
-}
-
-/** 抖音：隐藏 WebView 里让页面自己算签名，拿回 tab/feed 的条目数 */
-private suspend fun probeDouyinFeed(): String {
-    val t0 = System.currentTimeMillis()
-    val raw = kotlinx.coroutines.withTimeoutOrNull(25_000) {
-        com.yanchi.music.data.source.douyin.DouyinWeb.feedJson(20)
-    } ?: return "✗ 超时（现签要 10–20s）"
-    val ms = System.currentTimeMillis() - t0
-    val r = com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw)
-    return if (r.items.isEmpty()) "✗ feed 0 条（未登录或被风控） · ${ms}ms"
-    else "✓ ${r.items.size} 条 · ${ms}ms"
 }
 
 @Composable
@@ -217,7 +214,7 @@ fun SourcesScreen(
         if (trimmed.isEmpty()) return
         SourcePack.importText(ctx, trimmed)
             .onSuccess { imp ->
-                SourceRegistry.register(DeclarativeSource(imp.cfg))
+                SourceRegistry.registerDeclared(imp.cfg)
                 srcImported = SourcePack.importedIds(ctx)
                 srcTick++
                 Toast.makeText(
@@ -428,9 +425,9 @@ fun SourcesScreen(
                             // 不让用户盯着「正在实测」等全部跑完
                             coroutineScope {
                                 val gate = Semaphore(4)
-                                // 抖音那一行要起 WebView 现签（10–20s），批量实测里跳过，
-                                // 留着它自己的「试一下」按需跑
-                                SourceRegistry.online().filter { it.id != "soda" }.forEach { src ->
+                                // 有的源光测一次就要起 WebView 现签十几秒，混进来会把整轮拖死，
+                                // 它自己去说「这次批量里不参加」（`MusicSource.probeInBatch`）
+                                SourceRegistry.online().filter { it.probeInBatch }.forEach { src ->
                                     launch(Dispatchers.IO) {
                                         gate.withPermit {
                                             val res = probeSource(src)
@@ -563,75 +560,49 @@ fun SourcesScreen(
                             buildString {
                                 // 以前这里对所有源写死「在线 · 直链实时解析」——那是句口气，
                                 // 不是事实：要登录才能取流的源在未登录状态下根本拿不到直链。
-                                // 现在按登录态说实话，实测结果仍然接在后面。
+                                // 现在先问源自己有没有专属说法（`MusicSource.statusLine`），
+                                // 它不表态才走按登录态的通用模板。
+                                val ownSpec = com.yanchi.music.core.auth.LoginSpecs.every
+                                    .firstOrNull { it.sourceId == src.id }
+                                val ownState = ownSpec?.let { authStateOf(it, authStates) }
+                                    ?: com.yanchi.music.core.auth.AuthProbe.State.UNKNOWN
                                 append(
-                                    when {
-                                        src.id == "local" -> "本地文件"
-                                        // 这两个源的「一句话状态」不能套通用模板：
-                                        // 抖音没有关键词搜索、懒人只有登录后才有得搜，
-                                        // 写成「直链实时解析」会让人以为能当普通音源用
-                                        src.id == "soda" -> {
-                                            val spec = com.yanchi.music.core.auth.LoginSpecs.every
-                                                .firstOrNull { it.sourceId == "soda" }
-                                            val st = spec?.let { authStateOf(it, authStates) }
-                                            when (st) {
-                                                com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
-                                                    "视频推荐流 · 页面内现签（不搜歌）"
-                                                com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
-                                                    "视频推荐流 · 抖音登录已过期，现签会被挡"
-                                                else -> "视频推荐流 · 未登录，现签可能被挡"
-                                            }
+                                    src.statusLine(ownState) ?: run {
+                                        // 借登录态的源（夸克分享站）：自己站内没账号，取流全看用户的夸克网盘。
+                                        // 这句必须先于 noLoginNote——否则界面还在说「免登录 · 站内无账号」，
+                                        // 用户照着点，搜到歌、一播 401，只会认为 App 坏了。
+                                        val needs = src.loginViaSource
+                                        val spec = if (needs != null)
+                                            com.yanchi.music.core.auth.LoginSpecs.every
+                                                .firstOrNull { it.sourceId == needs }
+                                        else com.yanchi.music.core.auth.LoginSpecs.every
+                                            .firstOrNull { it.sourceId == src.id }
+                                        val st = spec?.let { authStateOf(it, authStates) }
+                                        val who = spec?.displayName ?: needs.orEmpty()
+                                        when {
+                                            needs != null && st == com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
+                                                "已登录 $who · 转存后取直链"
+                                            needs != null && st == com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
+                                                "$who 登录已过期 · 去上方重登"
+                                            needs != null && st == com.yanchi.music.core.auth.AuthProbe.State.ABSENT ->
+                                                "需登录 $who 才能取流（登录入口见上方）"
+                                            needs != null -> "需登录 $who · 登录态未核验"
+                                            spec == null ->
+                                                com.yanchi.music.core.auth.LoginSpecs.noLoginNote(src.id)
+                                                    ?: "免登录 · 直链实时解析"
+                                            st == com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
+                                                "已登录 · 直链实时解析"
+                                            st == com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
+                                                "登录已过期 · 点账号栏重登后再用"
+                                            spec.optional -> "免登录可用 · 登录能解锁 VIP/无损"
+                                            else -> "需登录才能取流 · 未登录"
                                         }
-                                        src.id == "lrts" -> {
-                                            val spec = com.yanchi.music.core.auth.LoginSpecs.every
-                                                .firstOrNull { it.sourceId == "lrts" }
-                                            val st = spec?.let { authStateOf(it, authStates) }
-                                            when (st) {
-                                                com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
-                                                    "有声书 · 搜索/章节 HTTP，直链网页现签"
-                                                com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
-                                                    "有声书 · 登录已过期，搜索会回 485"
-                                                else -> "有声书 · 需登录才能搜（未登录回 485）"
-                                            }
-                                        }
-                                        else -> {
-                                            // 借登录态的源（夸克分享站）：自己站内没账号，取流全看用户的夸克网盘。
-                                            // 这句必须先于 noLoginNote——否则界面还在说「免登录 · 站内无账号」，
-                                            // 用户照着点，搜到歌、一播 401，只会认为 App 坏了。
-                                            val needs = (src as? com.yanchi.music.data.source.decl.DeclarativeSource)
-                                                ?.needsLoginSourceId
-                                            val spec = if (needs != null)
-                                                com.yanchi.music.core.auth.LoginSpecs.every
-                                                    .firstOrNull { it.sourceId == needs }
-                                            else com.yanchi.music.core.auth.LoginSpecs.every
-                                                .firstOrNull { it.sourceId == src.id }
-                                            val st = spec?.let { authStateOf(it, authStates) }
-                                            val who = spec?.displayName ?: needs.orEmpty()
-                                            when {
-                                                needs != null && st == com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
-                                                    "已登录 $who · 转存后取直链"
-                                                needs != null && st == com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
-                                                    "$who 登录已过期 · 去上方重登"
-                                                needs != null && st == com.yanchi.music.core.auth.AuthProbe.State.ABSENT ->
-                                                    "需登录 $who 才能取流（登录入口见上方）"
-                                                needs != null -> "需登录 $who · 登录态未核验"
-                                                spec == null ->
-                                                    com.yanchi.music.core.auth.LoginSpecs.noLoginNote(src.id)
-                                                        ?: "免登录 · 直链实时解析"
-                                                st == com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
-                                                    "已登录 · 直链实时解析"
-                                                st == com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
-                                                    "登录已过期 · 点账号栏重登后再用"
-                                                spec.optional -> "免登录可用 · 登录能解锁 VIP/无损"
-                                                else -> "需登录才能取流 · 未登录"
-                                            }
-                                        }
-                                    },
+                                    }
                                 )
                                 // 类别标签挪到副标题里：以前它在右侧独占一格，把副标题挤成两行，
                                 // 一行源就顶到 100dp 高，三十个源滚半天。一个源可以同时是
                                 // 「有声书·电台」（蜻蜓），所以这里是集合不是单选。
-                                if (src.id != "local") {
+                                if (!src.spec.hideKindsLabel) {
                                     append("  ·  ")
                                     append(src.kinds.sortedBy { it.ordinal }.joinToString("·") { it.label })
                                     if (src.id in liveIds) append("·直播")
@@ -645,7 +616,7 @@ fun SourcesScreen(
                         )
                     }
                     // 这一行单独试一次：跑一条固定关键词，绿=搜到几条、红=为什么不行
-                    if (src.id != "local") {
+                    if (src.canProbe) {
                         Text(
                             text = if (probeResult[src.id]?.startsWith("✓") == true) "重试" else "试一下",
                             fontSize = 10.sp,
@@ -827,7 +798,7 @@ fun SourcesScreen(
                                         SourcePack.removeImported(ctx, id)
                                         val builtin = SourcePack.builtin(ctx, id)
                                         if (builtin != null) {
-                                            SourceRegistry.register(DeclarativeSource(builtin))
+                                            SourceRegistry.registerDeclared(builtin)
                                         }
                                         srcImported = SourcePack.importedIds(ctx)
                                         srcTick++

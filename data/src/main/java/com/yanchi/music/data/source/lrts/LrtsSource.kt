@@ -49,6 +49,19 @@ class LrtsSource : HttpSource() {
     )
     override val kinds: Set<MediaKind> = setOf(MediaKind.AUDIOBOOK)
 
+    /**
+     * 这一句不能套通用模板：懒人听书未登录时搜索直接回 485，
+     * 写成「直链实时解析」会让人以为免登录可用，搜完点播才发现是空的。
+     */
+    override fun statusLine(state: com.yanchi.music.core.auth.AuthProbe.State): String =
+        when (state) {
+            com.yanchi.music.core.auth.AuthProbe.State.LOGGED_IN ->
+                "有声书 · 搜索/章节 HTTP，直链网页现签"
+            com.yanchi.music.core.auth.AuthProbe.State.EXPIRED ->
+                "有声书 · 登录已过期，搜索会回 485"
+            else -> "有声书 · 需登录才能搜（未登录回 485）"
+        }
+
 
     /** bookId|index -> 直链（含拿到的时刻），ttl 24h 内复用，省一次 WebView */
     private val urls = HashMap<String, Pair<String, Long>>()

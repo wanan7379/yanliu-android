@@ -419,8 +419,9 @@ class PlaybackController(
         YLog.i("player", "切换音质 -> ${q.label}（之前实际 ${s0.currentQuality?.label ?: "-"}）")
         val s = read()
         val cur = s.current ?: return
-        // 本地文件没有音质档位，只改设置、不重载
-        if (cur.sourceId == "local") return
+        // 本地文件没有音质档位，只改设置、不重载。
+        // 「是不是本地」问源自己（`MusicSource.localFile`），播放层不再认 "local" 这个名字。
+        if (com.yanchi.music.data.source.SourceRegistry.byId(cur.sourceId)?.localFile == true) return
         val durNow = s.durationMs.takeIf { it > 0 } ?: cur.durationMs
         seekAfterReload = if (durNow > 0) s.positionMs.coerceIn(0L, durNow) else s.positionMs
         load(s.queue.ifEmpty { listOf(cur) }, s.queueIndex.coerceAtLeast(0))
