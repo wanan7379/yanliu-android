@@ -68,7 +68,7 @@ interface LiveSource {
 /**
  * 一条可播地址。**只描述「能喂给 ExoPlayer 的东西」**，不掺站点字段。
  *
- * [format] 目前只有两种值：`hls`（media3 原生支持）与 `flv`（要界面回落，不假装能播）。
+ * [format] 目前只有两种值：`hls` 与 `flv`，**两种都能原生播**。
  */
 data class LivePlay(
     val url: String,
@@ -80,8 +80,19 @@ data class LivePlay(
     /** 取自哪条线路（B 站 CDN / 虎牙 HS·TX，只进日志与排查） */
     val line: String = "",
 ) {
-    /** 能不能交给 media3 播。flv 一律 false，别在外面重复判格式串 */
-    val playable: Boolean get() = format == "hls" && url.isNotBlank()
+    /**
+     * 能不能交给 media3 播。
+     *
+     * **flv 从 0.23.2 起算能播**：原来这里写死 `format == "hls"`，依据是「media3 没有 FLV 支持」——
+     * 那条是 0.22.4 的旧判断，错在只看了 `FlvExtractor` 解音频的老印象。实测 media3 **1.11.1**
+     * 的 `androidx.media3.extractor.flv` 里已经有 `VideoTagPayloadReader`，
+     * 常量池里是 `AVC_PACKET_TYPE_SEQUENCE_HEADER` / `AVC_PACKET_TYPE_AVC_NALU`，
+     * 并且它真的做 AVCC→AnnexB（`nalLength` + `nalStartCode`）—— H.264 的 FLV 能解。
+     * `DefaultExtractorsFactory` 默认也带 `FlvExtractor`，不用额外加依赖。
+     *
+     * 仍然不认的格式（mp4/dash 这类）一律 false，别在外面重复判格式串。
+     */
+    val playable: Boolean get() = (format == "hls" || format == "flv") && url.isNotBlank()
 }
 
 /** 一个档位。`key` 原样传给 [LiveSource.play] */

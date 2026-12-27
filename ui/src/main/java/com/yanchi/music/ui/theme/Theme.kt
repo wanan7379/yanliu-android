@@ -1,11 +1,13 @@
 package com.yanchi.music.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
+
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -93,11 +95,24 @@ private val AppTypography = Typography(
     labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.6.sp),
 )
 
+/**
+ * 全局默认字色。
+ *
+ * `MaterialTheme` **只提供 `colorScheme`，不提供 `LocalContentColor`** —— 后者只有 `Surface` 会给。
+ * 所以任何直接放在 `Column` / `LazyColumn` / `Box` 里的 `Text` 若没显式写 `color`，
+ * 拿到的是 Compose 的兜底值 `Color.Black`：深色底上就是一行看不见的黑字
+ * （0.23.1「直播源 · 2 个」那一块就是这么糊掉的，念澄 2026-12-28 的截图）。
+ *
+ * 这里补一层 `onBackground` 兜底，深色主题给白、浅色主题给深色，两种模式下都读得清。
+ * 页面里那些**写死黑底**又依赖兜底字色的地方仍需自己给色 —— 这一层只负责「别默认给黑」。
+ */
 @Composable
-fun YanTingTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+fun YanTingTheme(darkTheme: Boolean = true, content: @Composable () -> Unit) {
+    val scheme = if (darkTheme) DarkScheme else LightScheme
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkScheme else LightScheme,
+        colorScheme = scheme,
         typography = AppTypography,
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalContentColor provides scheme.onBackground, content = content)
+    }
 }

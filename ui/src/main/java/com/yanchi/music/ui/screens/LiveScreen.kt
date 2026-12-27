@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.yanchi.music.data.model.LiveArea
+import com.yanchi.music.data.live.LiveHub
+import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.data.model.LiveRoom
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -210,6 +212,18 @@ fun LiveScreen(
                         AreaChip(a.name, area == a.id, small = true) { onSelectArea(a.id) }
                     }
                 }
+            }
+            // 选了分区却只有部分源有这维度时，说清是谁：不然「主力源设了虎牙、点完分区全是 B 站」
+            // 看起来像主力源失效（念澄 2026-12-28 的疑问），其实是虎牙根本没分区接口
+            val owners = LiveHub.areaOwners
+            val liveCount = SourceRegistry.lives().size
+            if ((parent.isNotEmpty() || area.isNotEmpty()) && owners.isNotEmpty() && owners.size < liveCount) {
+                val names = owners.mapNotNull { SourceRegistry.live(it)?.liveName }
+                Text(
+                    "分区只有 ${names.joinToString(" / ")} 提供，其它源只在「推荐」里出",
+                    color = Color(0xFF6F7278), fontSize = 11.sp,
+                    modifier = Modifier.padding(start = 16.dp, top = 6.dp),
+                )
             }
             Spacer(Modifier.height(4.dp))
         }

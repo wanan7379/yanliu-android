@@ -35,6 +35,18 @@ object LiveHub {
     /** 记住「哪个源到底了」：同一类+同一个词，翻到空就不用再问它 */
     private val exhausted = HashMap<String, MutableSet<String>>()
 
+    /**
+     * 最近一次 [areas] 里**真正给出分区**的源 id。
+     *
+     * 直播页要拿它说一句话：虎牙/斗鱼没有分区接口（B46/L14 实测），
+     * 用户把主力源设成虎牙、再点一个分区 chip，画面就只剩 B 站的内容 ——
+     * 看起来像「主力源没生效」，其实是那次查询虎牙压根没有这个分区维度。
+     * 界面读它拼一句「分区只有 B站 提供」，让这件事在界面上成立，而不是让用户猜。
+     */
+    @Volatile
+    var areaOwners: List<String> = emptyList()
+        private set
+
     fun reset(scope: String? = null) {
         if (scope == null) exhausted.clear() else exhausted.remove(scope)
     }
@@ -79,12 +91,14 @@ object LiveHub {
      */
     suspend fun areas(): List<LiveArea> {
         val out = ArrayList<LiveArea>()
+        val owners = ArrayList<String>()
         for (src in SourceRegistry.lives()) {
             val part = runCatching { src.areas() }.getOrElse { e ->
                 YLog.w("live", "分区树 源 ${src.id} 失败：${e.javaClass.simpleName} ${e.message}")
                 emptyList()
             }
             if (part.isEmpty()) continue
+            owners += src.id
             // 一父一组地插：一级紧跟它的二级，界面按 parentId 切的时候不用再排序
             val parents = part.filter { !it.isChild }
             for (p in parents) {
@@ -93,6 +107,7 @@ object LiveHub {
             }
             YLog.i("live", "分区树 源 ${src.id} -> ${part.size} 个（一级 ${parents.size}）")
         }
+        areaOwners = owners
         return out
     }
 

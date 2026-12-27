@@ -284,6 +284,31 @@ object LoginSpecs {
                 "源码里 ret=50 就是「未登录」——付费/会员音频必须带账号 Cookie 才给",
             optional = true,
         ),
+        // ---- 直播源（0.23.2）----
+        // 这两家登录**换不来取流**：虎牙 profileRoom 与斗鱼的列表都能裸取（斗鱼取流缺的是 `v` 签名，
+        // 不是登录态）。登录只影响发言、高清档位与关注列表，所以放 optional。
+        LoginSpec(
+            sourceId = "huya",
+            displayName = "虎牙直播",
+            // 首页在桌面 UA 下会把登录做成弹层，WebView 里弹层经常被拦；/login 是独立整页，表单能输
+            loginUrl = "https://www.huya.com/login",
+            cookieHost = "https://www.huya.com",
+            // 虎牙的登录态键名没拿到官方口径，这里给几个常见的做「尽量识别」；
+            // 一个都没命中也不会挡保存：登录页底部有「保存」按钮，会把这域下的 Cookie 全量落地
+            requiredKeys = listOf("udb_uid", "udb_nick", "udb_passport", "yyuid", "hy_auth"),
+            note = "手机号/QQ/微信都能登。不登录也能看直播，登录只解锁发言与部分高清档位",
+            optional = true,
+        ),
+        LoginSpec(
+            sourceId = "douyu",
+            displayName = "斗鱼直播",
+            loginUrl = "https://www.douyu.com/member/login",
+            cookieHost = "https://www.douyu.com",
+            requiredKeys = listOf("acf_uid", "acf_auth", "acf_stk", "dy_auth", "acf_nick"),
+            note = "扫码 / 手机号 / 密码都行。不登录也能看列表与网页直播；" +
+                "取流接通后登录才可能给到更高档位",
+            optional = true,
+        ),
     )
 
     fun byId(id: String): LoginSpec? = all.firstOrNull { it.sourceId == id }

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -118,8 +119,7 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
         loading = false
         note = when {
             p == null -> "这个源没给到直链，用站方网页播"
-            !p.playable && p.format == "flv" -> "只给到 FLV，播放器不支持，用站方网页播"
-            !p.playable -> "取到的地址不可播，用站方网页播"
+            !p.playable -> "取到的地址 ${p.format} 播放器不支持，用站方网页播"
             else -> ""
         }
     }
@@ -139,6 +139,7 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
         when {
             native -> NativePlayer(
                 url = livePlay!!.url,
+                format = livePlay!!.format,
                 room = room,
                 muted = muted,
                 onMuteChange = { muted = it },
@@ -260,6 +261,7 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
 @Composable
 private fun NativePlayer(
     url: String,
+    format: String,
     room: LiveRoom,
     muted: Boolean,
     onMuteChange: (Boolean) -> Unit,
@@ -271,6 +273,10 @@ private fun NativePlayer(
     val cbVoice = rememberUpdatedState(onVoiceOnly)
     // 用 MutableState 而不是 `by` 委托：listener 里要写它，捕获委托变量会拿到快照值
     val voiceState: MutableState<Boolean> = remember(url) { mutableStateOf(false) }
+
+    // 直播暂停：直播没有进度、不能快进快退，media3 那套默认控件（进度条 / ±5·15 秒 / 上一集下一集 / 倍速）
+    // 全是错的语义。这里关掉 useController，点画面自己切 playWhenReady，暂停时中间给一个播放图标。
+    val pausedState = remember(url) { mutableStateOf(false) }
 
     val exo = remember {
         ExoPlayer.Builder(ctx).build().apply {
@@ -315,6 +321,10 @@ private fun NativePlayer(
 
             override fun onVideoSizeChanged(videoSize: VideoSize) = judge()
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                pausedState.value = !playWhenReady
+            }
+
             override fun onTracksChanged(tracks: Tracks) = judge()
         }
         exo.addListener(listener)
@@ -324,11 +334,14 @@ private fun NativePlayer(
         }
     }
     // m3u8 明确按 HLS 处理：默认嗅探对带一堆参数的直播地址不稳
-    LaunchedEffect(url) {
-        YLog.i("live", "原生播放装载 ${url.take(90)}…")
-        exo.setMediaItem(
-            MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build(),
-        )
+    LaunchedEffect(url, format) {
+        // m3u8 明确按 HLS 处理：默认嗅探对带一堆参数的直播地址不稳。
+        // flv 走 ProgressiveMediaSource + FlvExtractor，mime 用字面量 "video/x-flv"：
+        // media3 1.11.1 的 MimeTypes 里没有 FLV 的应用层常量（只有 FlvExtractor.sniff 按
+        // 文件头 'FLV' 三字节认），写常量会编译不过。
+        val mime = if (format == "flv") "video/x-flv" else MimeTypes.APPLICATION_M3U8
+        YLog.i("live", "原生播放装载 $format ${url.take(80)}…")
+        exo.setMediaItem(MediaItem.Builder().setUri(url).setMimeType(mime).build())
         exo.prepare()
     }
     LaunchedEffect(muted) { exo.volume = if (muted) 0f else 1f }
@@ -338,21 +351,40 @@ private fun NativePlayer(
         // 这样也省掉那张 100×178 图铺满屏的糊。
         VoiceStage(room = room, muted = muted, onMute = onMuteChange)
     } else {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { c ->
-                PlayerView(c).apply {
-                    useController = true
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setPlayer(exo)
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
+        Box(Modifier.fillMaxSize()) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { c ->
+                    PlayerView(c).apply {
+                        // 关掉 media3 自带控件：它给的是点播语义（进度条、快进快退、上下集），直播全用不上
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setPlayer(exo)
+                        setOnClickListener {
+                            exo.playWhenReady = !exo.playWhenReady
+                            YLog.i("live", "画面点按 -> ${if (exo.playWhenReady) "继续" else "暂停"}")
+                        }
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    }
+                },
+                update = { v -> v.setPlayer(exo) },
+            )
+            if (pausedState.value) {
+                Box(
+                    Modifier.align(Alignment.Center).size(64.dp)
+                        .background(Color(0x66000000), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.PlayArrow, "继续播放",
+                        tint = Color.White, modifier = Modifier.size(34.dp),
                     )
                 }
-            },
-            update = { v -> v.setPlayer(exo) },
-        )
+            }
+        }
     }
 }
 

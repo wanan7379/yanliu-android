@@ -18,9 +18,23 @@ class LivePlayTest {
         assertTrue(LivePlay(url = "https://x/index.m3u8", format = "hls").playable)
     }
 
+    /**
+     * 0.23.2 改了这条断言。原来写的是「flv 一律不能播」，依据是 0.22.4 那句
+     * 「media3 没有任何官方 FLV 支持」—— 那条只在 `FlvExtractor` 只解音频的年代成立。
+     * 实测 media3 **1.11.1**：`androidx/media3/extractor/flv/VideoTagPayloadReader`
+     * 带 `AVC_PACKET_TYPE_SEQUENCE_HEADER` / `AVC_PACKET_TYPE_AVC_NALU`，
+     * 并且真的做 AVCC→AnnexB（`nalLength` + `nalStartCode`），H.264 的 FLV 能解；
+     * `DefaultExtractorsFactory` 默认也带 `FlvExtractor`。
+     * 所以判定从「格式是 hls」放宽成「格式是 hls 或 flv」。
+     */
     @Test
-    fun `flv 一律不能播（media3 不支持）`() {
-        assertFalse(LivePlay(url = "https://x/a.flv", format = "flv").playable)
+    fun `flv 能播（media3 1_11_1 起 FlvExtractor 支持 AVC）`() {
+        assertTrue(LivePlay(url = "https://x/a.flv", format = "flv").playable)
+    }
+
+    @Test
+    fun `flv 但地址为空也不能播`() {
+        assertFalse(LivePlay(url = "", format = "flv").playable)
     }
 
     @Test

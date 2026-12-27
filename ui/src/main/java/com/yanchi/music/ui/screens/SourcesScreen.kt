@@ -697,6 +697,9 @@ fun SourcesScreen(
                 "直播源 · ${liveOnly.size} 个",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
+                // 显式给色：这块以前没写 color，直接放在 Column 里，
+                // 拿到的是 Compose 兜底的 Color.Black，深色底上就是一行几乎看不见的黑字
+                color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
             )
             Text(
@@ -718,6 +721,7 @@ fun SourcesScreen(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 ls.liveName, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 buildString {
@@ -756,7 +760,7 @@ fun SourcesScreen(
         Spacer(Modifier.height(26.dp))
         LoginGroup(
             title = "已接入源的账号 · ${LoginSpecs.optionalSpecs.size} 个（可选）",
-            hint = "这几个源不登录也能搜能播；登录只是解锁 VIP / 无损 / 更高码率。",
+            hint = "这几个源不登录也能用；登录只是解锁 VIP / 无损 / 更高码率，直播源则是解锁发言与高清档位。",
             specs = LoginSpecs.optionalSpecs,
             version = version + logoutTick,
             authStates = authStates,
@@ -921,7 +925,10 @@ private fun LoginGroup(
         specs.forEachIndexed { index, spec ->
             // 没实现的源不能给个能点的登录页糊弄人：登进去也放不出声，等于空按钮。
             // 例外是 standalone（夸克网盘）：账号先落地，解析器接上就能直接用
-            val impl = SourceRegistry.byId(spec.sourceId) != null || spec.standalone
+            // 直播源（虎牙/斗鱼）不在音乐源注册表里，但它是真实现——登录页能开、Cookie 能落地，
+            // 所以这里也要认它。0.23.2 之前只看 byId，这两家的登录入口直接被判成「未实现」变灰。
+            val impl = SourceRegistry.byId(spec.sourceId) != null ||
+                SourceRegistry.live(spec.sourceId) != null || spec.standalone
             // has = 本地有没有凭据（事实）；st = 服务端认不认（问出来的结论）。
             // 只有 st == LOGGED_IN 才敢写「已登录」，其余情况按事实说人话。
             val has = remember(version, spec.sourceId) { loggedIn(spec) }
