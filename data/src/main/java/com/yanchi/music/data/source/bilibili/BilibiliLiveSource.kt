@@ -4,6 +4,8 @@ import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.data.source.LivePlay
+import com.yanchi.music.data.source.LiveQuality
 import com.yanchi.music.data.source.LiveSource
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -35,6 +37,7 @@ class BilibiliLiveSource : LiveSource {
 
     override val id = "bilibili"
     override val liveName = "B站直播"
+    override val nativePlay = true
 
     private val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
@@ -170,6 +173,124 @@ class BilibiliLiveSource : LiveSource {
         val list = arr.mapNotNull { parseRoom(it as? JsonObject ?: return@mapNotNull null) }
         YLog.i(id, "分区房间 parent=$parentId area=$areaId p=${p + 1} -> ${list.size} 条")
         return list
+    }
+
+    /**
+     * 取流。**2026-12-28 用全参数真打验过，纠正 12-27 那条「url_info.base_url 全空、只有 FLV」的结论**：
+     *
+     * - 请求 `protocol=0,1&format=0,1,2&codec=0,1&qn=10000&platform=web&ptype=8&dolby=5` → `code=0/OK`，
+     *   `stream[]` 同时给 `http_stream/flv` 和 `http_hls/ts|fmp4`。
+     * - 路径**不在** `url_info[0].base_url`（那里只有 `host` / `extra` / `stream_ttl`），而是在
+     *   `codec.base_url`；`format.master_url` 是空串，不是地址来源。
+     * - 完整地址 = `url_info[0].host` + `codec.base_url` + `url_info[0].extra`，
+     *   拼出来 715 字，裸 GET 回 200 + 真 `#EXTM3U`。**media3 能原生播，不需要 FLV 解码器**。
+     * - `accept_qn` 实测 `[10000, 250]`（原画 / 流畅）。
+     *
+     * 选路优先级：`http_hls/ts/avc` → `http_hls/ts/hevc` → `http_hls/fmp4/avc` → 其余 hls → flv。
+     * ts 比 fmp4 兼容性好，avc 比 hevc 兼容性好。拿不到 hls 就照实返回 flv，界面回落到网页。
+     */
+    override suspend fun play(roomId: String, quality: String): LivePlay? {
+        if (roomId.isBlank()) return null
+        val want = quality.toIntOrNull() ?: 10000
+        val api = "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo" +
+            "?room_id=$roomId&protocol=0,1&format=0,1,2&codec=0,1" +
+            "&qn=$want&platform=web&ptype=8&dolby=5"
+        val root = runCatching { getJson(api, "https://live.bilibili.com/$roomId") }.getOrElse { e ->
+            YLog.w(id, "取流失败 room=$roomId ${e.javaClass.simpleName} ${e.message}")
+            return null
+        }
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        if (code != 0) {
+            YLog.w(
+                id,
+                "取流 code=$code room=$roomId msg=${root["message"]?.jsonPrimitive?.contentOrNull}" +
+                    "（未开播/已下播也走这里）",
+            )
+            return null
+        }
+        val playurl = root["data"]?.jsonObject?.get("playurl_info")?.jsonObject
+            ?.get("playurl")?.jsonObject ?: return null
+
+        // 每个 (协议, 容器, 编码) 组合摊成候选，排完序取第一个有地址的
+        val cands = ArrayList<Array<Any>>()
+        val streams = playurl["stream"] as? JsonArray ?: return null
+        for (s in streams) {
+            val so = s as? JsonObject ?: continue
+            val proto = so["protocol_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            for (f in (so["format"] as? JsonArray).orEmpty()) {
+                val fo = f as? JsonObject ?: continue
+                val fmt = fo["format_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                for (c in (fo["codec"] as? JsonArray).orEmpty()) {
+                    val co = c as? JsonObject ?: continue
+                    val base = co["base_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (base.isBlank()) continue
+                    val ui = (co["url_info"] as? JsonArray)?.firstOrNull() as? JsonObject
+                    val host = ui?.get("host")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val extra = ui?.get("extra")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (host.isBlank()) continue
+                    val codecName = co["codec_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val qn = co["current_qn"]?.jsonPrimitive?.intOrNull ?: want
+                    // [协议, 容器, 编码, 地址, qn]
+                    cands += arrayOf(proto, fmt, codecName, host + base + extra, qn)
+                }
+            }
+        }
+        if (cands.isEmpty()) {
+            YLog.w(id, "取流无候选 room=$roomId（接口给的是空 stream）")
+            return null
+        }
+        fun rank(c: Array<Any>): Int {
+            val proto = c[0] as String
+            val fmt = c[1] as String
+            val codec = c[2] as String
+            return when {
+                proto == "http_hls" && fmt == "ts" && codec == "avc" -> 0
+                proto == "http_hls" && fmt == "ts" -> 1
+                proto == "http_hls" && fmt == "fmp4" && codec == "avc" -> 2
+                proto == "http_hls" -> 3
+                fmt == "flv" -> 5
+                else -> 4
+            }
+        }
+        val best = cands.minBy { rank(it) }
+        val proto = best[0] as String
+        val fmt = best[1] as String
+        val codecName = best[2] as String
+        val url = best[3] as String
+        val qn = best[4] as Int
+        val isHls = proto == "http_hls"
+
+        // 档位表：accept_qn 里真有的才列（列了却切不过去更难受）
+        val accept = HashSet<Int>()
+        for (s in streams) {
+            for (f in ((s as? JsonObject)?.get("format") as? JsonArray).orEmpty()) {
+                for (c in ((f as? JsonObject)?.get("codec") as? JsonArray).orEmpty()) {
+                    for (q in ((c as? JsonObject)?.get("accept_qn") as? JsonArray).orEmpty()) {
+                        q.jsonPrimitive.intOrNull?.let { accept += it }
+                    }
+                }
+            }
+        }
+        val qualities = (playurl["g_qn_desc"] as? JsonArray).orEmpty().mapNotNull { e ->
+            val o = e as? JsonObject ?: return@mapNotNull null
+            val q = o["qn"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            val desc = o["desc"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (desc.isBlank() || (accept.isNotEmpty() && q !in accept)) null
+            else LiveQuality(key = q.toString(), label = desc)
+        }
+
+        YLog.i(
+            id,
+            "取流 room=$roomId -> $proto/$fmt/$codecName qn=$qn 候选 ${cands.size} 条 " +
+                "档位 ${qualities.joinToString { it.label }}",
+        )
+        return LivePlay(
+            url = url,
+            format = if (isHls) "hls" else "flv",
+            quality = qualities.firstOrNull { it.key == qn.toString() }?.label.orEmpty(),
+            qualities = qualities,
+            line = "$fmt/$codecName",
+        )
     }
 
     /**

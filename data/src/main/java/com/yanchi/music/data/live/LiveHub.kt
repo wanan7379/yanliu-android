@@ -4,6 +4,7 @@ import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.discover.SourceIssue
+import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.data.source.SourceRegistry
 
 /**
@@ -101,6 +102,28 @@ object LiveHub {
         val sources = SourceRegistry.lives()
         return collect(page, size, sources.map { it.id }, scope) { id, p ->
             sources.first { it.id == id }.areaRooms(parentId, areaId, p, size)
+        }
+    }
+
+    /**
+     * 取一个可播地址。**界面拿到的是一间房 + 它的 sourceId，不是某个具体的源类**。
+     *
+     * 返回 null 有三种原因（未开播 / 源没这能力 / 取流失败），三种在界面上走同一条兜底：
+     * 回落站方网页。所以这里不细分，只把原因写进日志，播不播得动由 [LivePlay.playable] 判。
+     */
+    suspend fun play(sourceId: String, roomId: String, quality: String = ""): LivePlay? {
+        if (roomId.isBlank()) return null
+        val src = SourceRegistry.live(sourceId)
+        if (src == null) {
+            YLog.w("live", "取流找不到源 $sourceId（room=$roomId）")
+            return null
+        }
+        return runCatching { src.play(roomId, quality) }.getOrElse { e ->
+            YLog.w("live", "取流 $sourceId/$roomId 抛错：${e.javaClass.simpleName} ${e.message}")
+            null
+        }.also {
+            if (it == null) YLog.i("live", "取流 $sourceId/$roomId 没有可播地址，界面走网页兜底")
+            else YLog.i("live", "取流 $sourceId/$roomId -> ${it.format} ${it.line}（可播 ${it.playable}）")
         }
     }
 

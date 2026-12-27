@@ -22,6 +22,13 @@ interface LiveSource {
     val liveName: String
 
     /**
+     * 这个源能不能给原生播放地址。**只影响提示文案，不参与播放决策**
+     * （播不播得动一律以 [play] 实际返回的 [LivePlay.playable] 为准）。
+     * false = 进房只能走站方网页，别在界面上写「高清原生」这种会被打脸的话。
+     */
+    val nativePlay: Boolean get() = false
+
+    /**
      * 推荐流一页。`page` 从 0 起。
      * 换一批式的源（没有真页码）在第 0 页之后返回空即可，中间层会把它当「到底」。
      */
@@ -44,4 +51,38 @@ interface LiveSource {
      * 默认空 = 这个源不支持分区筛选，中间层会把它跳过。
      */
     suspend fun areaRooms(parentId: String, areaId: String = "", page: Int = 0, size: Int = 30): List<LiveRoom> = emptyList()
+
+    /**
+     * 取一个能直接喂给播放器的地址。
+     *
+     * 默认 null = 这个源现在拿不到可播地址（要签名/要登录/没实现），
+     * 界面回落到「站方网页兜底」，不是报错也不是空白。
+     *
+     * [quality] 是 [LiveQuality.key]，空 = 让源自己挑它能给的最高档。
+     * 只返回 `format = "hls"` 的地址才算能原生播（media3 吃 m3u8，不吃 flv）；
+     * 拿到 flv 也照实返回，由界面决定是否回落。
+     */
+    suspend fun play(roomId: String, quality: String = ""): LivePlay? = null
 }
+
+/**
+ * 一条可播地址。**只描述「能喂给 ExoPlayer 的东西」**，不掺站点字段。
+ *
+ * [format] 目前只有两种值：`hls`（media3 原生支持）与 `flv`（要界面回落，不假装能播）。
+ */
+data class LivePlay(
+    val url: String,
+    val format: String,
+    /** 这条地址对应的档位标签，如「原画」「流畅」 */
+    val quality: String = "",
+    /** 这个房间还能切哪些档位；空 = 这个源不给档位 */
+    val qualities: List<LiveQuality> = emptyList(),
+    /** 取自哪条线路（B 站 CDN / 虎牙 HS·TX，只进日志与排查） */
+    val line: String = "",
+) {
+    /** 能不能交给 media3 播。flv 一律 false，别在外面重复判格式串 */
+    val playable: Boolean get() = format == "hls" && url.isNotBlank()
+}
+
+/** 一个档位。`key` 原样传给 [LiveSource.play] */
+data class LiveQuality(val key: String, val label: String)

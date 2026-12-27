@@ -49,6 +49,8 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     implementation("androidx.media3:media3-exoplayer:1.11.1")
+    // 直播原生播放走 HLS：HlsMediaSource 在这个 artifact 里，media3-exoplayer 本身不含
+    implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
 

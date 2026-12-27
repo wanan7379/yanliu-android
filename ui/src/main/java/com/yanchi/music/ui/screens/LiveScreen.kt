@@ -307,7 +307,13 @@ private fun LiveCard(room: LiveRoom, onClick: () -> Unit) {
             Spacer(Modifier.width(6.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (room.area.isNotBlank()) room.area else room.anchor,
+                    // 三个源混在一列里时必须标站名：虎牙「人气」和 B 站「online」不是一个口径，
+                    // 不标就等着被当成同一个数看。分区名没有就退回主播名。
+                    buildString {
+                        val site = com.yanchi.music.data.source.SourceRegistry.live(room.sourceId)?.liveName
+                        if (!site.isNullOrBlank()) append(site).append(" · ")
+                        append(if (room.area.isNotBlank()) room.area else room.anchor)
+                    },
                     color = Color(0xFF9AA0A6), fontSize = 10.sp, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

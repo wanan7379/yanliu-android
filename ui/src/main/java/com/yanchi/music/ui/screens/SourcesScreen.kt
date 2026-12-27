@@ -684,6 +684,75 @@ fun SourcesScreen(
             }
         }
 
+        // 纯直播源（虎牙、斗鱼）：它们不是 MusicSource，进不了上面那张表，
+        // 但用户得在同一个地方能关掉它们——不然「关掉某个站」这件事在直播上做不到。
+        // B 站不在这里：它本来就是音乐/视频源，跟直播共用同一个开关，上面那行已经能关。
+        val liveOnly = remember(srcTick) {
+            val musicIds = allSources.map { it.id }.toSet()
+            SourceRegistry.allLives().filter { it.id !in musicIds }
+        }
+        if (liveOnly.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "直播源 · ${liveOnly.size} 个",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
+            )
+            Text(
+                "这几种只有直播能力，不进搜索和热歌池；关掉后直播页只用剩下的源。",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+            )
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.surface),
+            ) {
+                liveOnly.forEachIndexed { index, ls ->
+                    val on = toggles[ls.id] ?: SourceToggle.isEnabled(ls.id)
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                ls.liveName, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                buildString {
+                                    append("只有直播")
+                                    if (!ls.nativePlay) append(" · 取流未接通，进房走网页")
+                                    append(" · ${ls.id}")
+                                },
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = on,
+                            onCheckedChange = { checked ->
+                                toggles[ls.id] = checked
+                                SourceToggle.setEnabled(ls.id, checked)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = androidx.compose.ui.graphics.Color.White,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            ),
+                        )
+                    }
+                    if (index != liveOnly.lastIndex) {
+                        Box(
+                            Modifier.padding(start = 16.dp).height(1.dp).fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                        )
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.height(26.dp))
         LoginGroup(
             title = "已接入源的账号 · ${LoginSpecs.optionalSpecs.size} 个（可选）",
