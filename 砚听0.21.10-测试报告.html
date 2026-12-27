@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚听 0.21.10 测试报告 · 回传改走桥，不做本地 TCP/WS</title>
+<style>
+  :root{
+    --bg:#0e0e11; --card:#17171c; --card2:#1d1d24; --line:#2a2a33;
+    --fg:#e9e9ee; --dim:#9a9aa6; --dim2:#6f6f7c;
+    --orange:#FF6A1A; --orange-soft:rgba(255,106,26,.12);
+    --ok:#3ddc97; --warn:#ffc453; --bad:#ff5f6d;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font:15px/1.72 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+       -webkit-font-smoothing:antialiased}
+  .wrap{max-width:960px;margin:0 auto;padding:44px 22px 80px}
+  h1{font-size:26px;font-weight:700;letter-spacing:-.4px;margin:0 0 6px}
+  .sub{color:var(--dim);font-size:13.5px;margin-bottom:28px}
+  h2{font-size:17px;font-weight:650;margin:38px 0 12px;padding-left:11px;
+     border-left:3px solid var(--orange);line-height:1.3}
+  h3{font-size:14.5px;font-weight:600;margin:22px 0 8px;color:#cfcfd8}
+  p{margin:9px 0;color:#d5d5de}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:14px 0}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:10px;margin:14px 0}
+  .kpi{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:13px 15px}
+  .kpi b{display:block;font-size:20px;font-weight:700;letter-spacing:-.3px}
+  .kpi span{display:block;color:var(--dim2);font-size:12px;margin-top:2px}
+  .ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)} .o{color:var(--orange)}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;
+       background:#22222a;border:1px solid #2e2e38;border-radius:6px;padding:1px 5px;color:#ffd7bf}
+  pre{background:#121217;border:1px solid var(--line);border-radius:12px;padding:14px 16px;
+      overflow:auto;font:12.5px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cfcfd8;margin:12px 0}
+  pre .hl{color:var(--orange)} pre .del{color:#ff8a8a} pre .cm{color:#6f6f7c} pre .add{color:#8ee6b8}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13.5px}
+  th,td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:600;font-size:12.5px;background:#131318}
+  td.n{white-space:nowrap}
+  .tag{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:99px;margin-right:6px}
+  .tag.fix{background:rgba(61,220,151,.13);color:var(--ok)}
+  .tag.keep{background:rgba(255,196,83,.13);color:var(--warn)}
+  .tag.open{background:rgba(255,95,109,.13);color:var(--bad)}
+  ul{margin:8px 0 8px 20px;padding:0} li{margin:5px 0;color:#d5d5de}
+  .note{background:var(--orange-soft);border:1px solid rgba(255,106,26,.28);
+        border-radius:12px;padding:14px 16px;margin:14px 0;font-size:13.5px;color:#ffd9c4}
+  .foot{margin-top:46px;padding-top:16px;border-top:1px solid var(--line);
+        color:var(--dim2);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>砚听 0.21.10 · 回传改走桥，不做本地 TCP / WebSocket</h1>
+  <div class="sub">vc265 · 0.21.10-12272140 · 2026-12-27 · 顺着「要不要内建 TCP/WS 传分片」这件事往下做</div>
+
+  <div class="grid">
+    <div class="kpi"><b>154</b><span>单测总数（+6）</span></div>
+    <div class="kpi"><b class="ok">0</b><span>失败 / 错误</span></div>
+    <div class="kpi"><b class="warn">5</b><span>跳过（全是站点侧）</span></div>
+    <div class="kpi"><b>3,757,779</b><span>APK 字节</span></div>
+    <div class="kpi"><b class="o">2</b><span>回传通道（桥+兜底）</span></div>
+  </div>
+
+  <h2>一、方向对了一半：console 不该当主通道，但 TCP/WS 是最差那条</h2>
+
+  <p>「console.log 会被页面动过」这个判断是对的。<b>但内建本地 TCP / WebSocket 会踩我们已经在日志里见过的坑</b>：</p>
+
+  <table>
+    <tr><th>反对理由</th><th>证据</th></tr>
+    <tr>
+      <td class="n"><b>WebView 继承系统代理</b></td>
+      <td>真机日志里那一串 <code>ERR_CONNECTION_REFUSED http://127.0.0.1:35000/</code>、<code>localhost:50213/status</code>、<code>local.adspower.net:50325</code>，就是页面去探本地端口被代理走的结果。页面 <code>fetch('http://127.0.0.1:port')</code> 在我们的运行环境里<b>天然会断</b>——不是「可能有问题」，是已观测事实</td>
+    </tr>
+    <tr><td class="n"><b>端口冲突</b></td><td>35000 / 40000 / 54345 / 50325 都在这台机器的代理与指纹浏览器手里，App 再抢一个，等于把自己稳定性绑到别人的端口占用上</td></tr>
+    <tr><td class="n"><b>暴露面</b></td><td>本地监听即使绑 127.0.0.1 仍是无鉴权入口；桥是对已加载页面注入的对象，作用域天然受 WebView 控制</td></tr>
+    <tr><td class="n"><b>生命周期</b></td><td>服务要在前后台之间活着、跟现签 WebView 生命周期对齐、进程被杀时收干净——为一个回传通道加一层服务不值得</td></tr>
+  </table>
+
+  <h3>最后用的是 WebView 自带的 Java↔JS 桥</h3>
+<pre>SEND_JS:
+  var br = window.__vgNative;
+  if (br &amp;&amp; br.declare &amp;&amp; br.chunk) {
+    try { br.declare(n); for (…) br.chunk(i, n, 片段); return; } catch (e) {}
+  }
+  console.log('JSB|' + n);            <span class="cm">// 桥不在才走这条兜底</span>
+  for (…) console.log('JS|' + i + '|' + n + '|' + 片段);</pre>
+
+  <div class="note">
+    <b>也没用 <code>WebMessagePort</code>：</b>它同样是正路（API 23+、官方通道、不走 console），
+    但要页面先注册 message listener、再由原生 <code>postWebMessage</code> 带 targetOrigin 拿到 port，时序与 origin 都得自己兜。
+    我们这里是「注入一段脚本、拿一次结果」的单向调用，不是「页面主动推事件」——桥更短、同步、没有时序坑。
+    <b>以后真要做页面主动推送，再换 WebMessagePort</b>，这是能力边界，不是遗漏。
+  </div>
+
+  <h2>二、两条通道喂同一个收集器</h2>
+
+  <table>
+    <tr><th>组件</th><th>职责</th></tr>
+    <tr><td class="n"><code>ChunkSink</code>（新增）</td><td><code>declare</code> / <code>accept</code> / <code>reset</code>：越界序号、总片数对不上、已完成——一律丢；完成<b>只回调一次</b>。线程全程 synchronized（桥在 JavaBridge 线程，console 在主线程）</td></tr>
+    <tr><td class="n"><code>NativeBridge</code>（新增）</td><td><code>window.__vgNative.declare(n)</code> / <code>.chunk(i, n, 片段)</code> 两个方法，只往 sink 塞数据、<b>不暴露任何读取能力</b>；回调 post 回主线程</td></tr>
+    <tr><td class="n"><code>JsRunner</code></td><td>桥在 <code>loadUrl</code> 之前挂（之后挂要 reload）；每轮注入前 <code>sink.reset()</code>；空回传日志带 <code>want / 收到 / 序号</code></td></tr>
+  </table>
+
+  <h2>三、单测</h2>
+
+  <p>新增 <code>data/test/.../bridge/ChunkSinkTest.kt</code> 6 条：</p>
+  <table>
+    <tr><th>用例</th><th>断言</th></tr>
+    <tr><td class="n">chunksInAnyOrderJoinOnce</td><td>乱序收齐拼对，只回调一次</td></tr>
+    <tr><td class="n">outOfRangeChunkIsDropped</td><td>越界序号丢弃，不被当成结果</td></tr>
+    <tr><td class="n">mismatchedTotalIsDropped</td><td>声明 3 片、来一片自称 2 片的（别的脚本混进来）→ 丢</td></tr>
+    <tr><td class="n">duplicateChunkDoesNotDoubleFire</td><td>重复片不二次完成</td></tr>
+    <tr><td class="n">resetClearsPreviousRound</td><td><code>reset</code> 清掉上一轮，新结果不被污染</td></tr>
+    <tr><td class="n">emptyPayloadStillCountsAsAChunk</td><td>空串仍算一片，不会卡住不收尾</td></tr>
+  </table>
+
+<pre>tests=154  failures=<span class="ok">0</span>  errors=<span class="ok">0</span>  skipped=5
+跳过：mitu（api.qqmp3.vip 掐连接） / jbsou（壳页 0 条） /
+      xmfwav（503） / yinyuedao（1mp3.top 超时） / qq（本机 IP 被风控）</pre>
+
+  <h2>四、包</h2>
+  <table>
+    <tr><th>项</th><th>值</th></tr>
+    <tr><td class="n">文件</td><td><code>砚听0.21.10-回传走桥.apk</code></td></tr>
+    <tr><td class="n">大小</td><td>3,757,779 字节</td></tr>
+    <tr><td class="n">md5</td><td><code>3493714b89c33beef0815c716256d60c</code></td></tr>
+    <tr><td class="n">版本</td><td>versionCode 265 · versionName <code>0.21.10-12272140</code></td></tr>
+    <tr><td class="n">dex</td><td>5,753,272 字节（上版 5,751,632，+1,640）；<code>__vgNative</code> 命中 2（SEND_JS 一处 + <code>addJavascriptInterface</code> 名一处），确认桥进包</td></tr>
+  </table>
+
+  <h2>五、验证状态</h2>
+  <table>
+    <tr><th>项</th><th>状态</th></tr>
+    <tr><td class="n">骨架与拼接逻辑</td><td><span class="tag fix">单测实测</span>154 项 0 失败</td></tr>
+    <tr><td class="n">桥真的在真机上跑通</td><td><span class="tag open">未验</span>本机无 KVM，模拟器起不来</td></tr>
+    <tr><td class="n">真机看什么</td><td><code>[js] js 结束（拿到结果）：N 字节</code> 的 N 不再为 0；若仍为 0，日志里 <code>回传为空：分片 want=… 收到=… 序号=…</code> 会直接告诉我们桥有没有收到东西</td></tr>
+  </table>
+
+  <div class="foot">
+    砚听 · com.yanchi.music · 六模块（:model → :core → :data → :player → :ui → :app）<br>
+    本报告对应的待办编号：B25（《砚听-改进清单》）
+  </div>
+
+</div>
+</body>
+</html>

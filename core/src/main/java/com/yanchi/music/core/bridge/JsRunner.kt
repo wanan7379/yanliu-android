@@ -1,5 +1,6 @@
 package com.yanchi.music.core.bridge
 
+import android.annotation.SuppressLint
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -37,12 +38,23 @@ object JsRunner {
     private val JSG = Regex("""^JS\|(\d{1,4})\|(\d{1,4})\|""")
 
     /**
-     * 分片大小取 [JsChunks.CHUNK]（4KB）：console 单条消息太长会被截。
-     * 不再在这里写第二个 4000——两处硬编码迟早会漂，漂了就是「片数对不上、永远拼不齐」。
+     * 回传**优先走桥**（`window.__vgNative`，见 [NativeBridge]），桥不在才退回 `console.log` 协议。
+     *
+     * 为什么以桥为主：console 是页面自己的东西，SPA 装个日志采集、或重写 `console.log` 就把回传吞了；
+     * 而且单条消息太长会被截。桥是 WebView 自己的 Java↔JS 通道，页面改不动它。
+     * 为什么不用本地 TCP / WebSocket：WebView 继承系统代理，`fetch('http://127.0.0.1:…')` 会被代理走
+     * （真机日志里那串 `ERR_CONNECTION_REFUSED http://127.0.0.1:35000/` 就是这个），开端口还得抢端口、管生命周期。
+     *
+     * 分片大小取 [JsChunks.CHUNK]（4KB），不在这里再写一个 4000——两处硬编码迟早会漂，
+     * 漂了就是「片数对不上、永远拼不齐」。
      */
     private val SEND_JS = """
         window.__vgSend=function(v){var s=(v===null||v===undefined)?'null':String(v);
         var CH=${JsChunks.CHUNK},n=Math.max(1,Math.ceil(s.length/CH));
+        var br=window.__vgNative;
+        if(br&&br.declare&&br.chunk){
+          try{br.declare(n);for(var i=0;i<n;i++){br.chunk(i,n,s.slice(i*CH,(i+1)*CH));}return;}catch(e){}
+        }
         console.log('JSB|'+n);
         for(var i=0;i<n;i++){console.log('JS|'+i+'|'+n+'|'+s.slice(i*CH,(i+1)*CH));}};
         window.__vgDone=function(r){try{__vgSend(JSON.stringify(r===undefined?null:r))}catch(e){__vgSend(JSON.stringify({__error:'结果无法序列化: '+e}))}};
@@ -76,9 +88,14 @@ object JsRunner {
                 )
                 android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
                 var done = false
-                var want = 0
-                val parts = LinkedHashMap<Int, String>()
                 val t0 = System.currentTimeMillis()
+
+                // 桥回调在 WebView 的 JavaBridge 线程，console 回调在主线程——统一 post 回主线程再收尾。
+                // 先从 sink 里把「谁负责收尾」抽成变量，避免 sink 与 finish 互相引用造成声明顺序死结。
+                var deliver: ((String?, String) -> Unit)? = null
+                val sink = ChunkSink { v ->
+                    HiddenShell.main.post { deliver?.invoke(v, "拿到结果") }
+                }
 
                 fun finish(v: String?, why: String) {
                     if (done) return
@@ -86,8 +103,7 @@ object JsRunner {
                     YLog.i(LOG, "js 结束（$why）：${v?.length ?: 0} 字节，${System.currentTimeMillis() - t0}ms")
                     // 空回传单看「0 字节」分不清是脚本返回了空串、还是分片协议对不上，把协议状态一起打出来
                     if (v.isNullOrEmpty()) {
-                        val have = (0 until want).filter { it in parts }
-                        YLog.w(LOG, "回传为空：分片 want=$want 收到=${parts.size} 序号=$have")
+                        YLog.w(LOG, "回传为空：分片 want=${sink.expected()} 收到=${sink.received()} 序号=${sink.indices()}")
                     }
                     if (v != null && v.trimStart().startsWith("{\"__error\"")) {
                         YLog.w(LOG, "脚本报错：${v.take(300)}")
@@ -95,12 +111,14 @@ object JsRunner {
                     if (cont.isActive) cont.resume(v)
                     HiddenShell.cleanup(web)
                 }
+                deliver = { v, why -> finish(v, why) }
 
                 web.webChromeClient = object : WebChromeClient() {
                     override fun onConsoleMessage(m: ConsoleMessage): Boolean {
                         val s = m.message() ?: return true
+                        // 兜底通道：桥不在时 SEND_JS 才走这里。协议头与序号校验都在 ChunkSink 里
                         JSB.find(s)?.let { hit ->
-                            want = hit.groupValues[1].toIntOrNull() ?: 0
+                            hit.groupValues[1].toIntOrNull()?.let { sink.declare(it) }
                             return true
                         }
                         val head = JSG.find(s) ?: return true
@@ -108,14 +126,7 @@ object JsRunner {
                         if (seg.size == 4) {
                             val k = head.groupValues[1].toIntOrNull() ?: return true
                             val n = head.groupValues[2].toIntOrNull() ?: return true
-                            // 有了声明之后只收声明范围内的序号，且总片数要对得上：
-                            // 页面自己的 console.log 混进来时不该被当成一片结果
-                            if (want > 0 && (k !in 0 until want || n != want)) return true
-                            parts[k] = seg[3]
-                            if (JsChunks.complete(want, parts)) {
-                                // 序号 0 起。原先这里写的是 (1..want)，第一条就取不到，结果恒为空/缺头
-                                JsChunks.join(want, parts)?.let { finish(it, "拿到结果") }
-                            }
+                            sink.accept(k, n, seg[3])
                         }
                         return true
                     }
@@ -143,8 +154,7 @@ object JsRunner {
                         // 重注入会把 want/parts 清掉、再跑一遍 search，两套分片混在一起。
                         if (injectedUrl == url) return
                         injectedUrl = url
-                        parts.clear()
-                        want = 0
+                        sink.reset()
                         val js = buildString {
                             append(SEND_JS).append('\n')
                             append(script).append('\n')
@@ -168,6 +178,11 @@ object JsRunner {
                     }
                 }
 
+                // 桥以 `window.__vgNative` 出现在页面里。桥注入对已加载页面才可见（API 17+），
+                // 而且它只收分片、不带任何能力，页面拿到它也做不了别的。
+                @SuppressLint("JavascriptInterface")
+                web.addJavascriptInterface(NativeBridge(sink), "__vgNative")
+
                 cont.invokeOnCancellation { HiddenShell.cleanup(web) }
                 cookieHost?.let { HiddenShell.injectCookies(it) }
                 HiddenShell.attach(box, web)
@@ -188,5 +203,25 @@ object JsRunner {
     private fun isHostNoise(url: android.net.Uri): Boolean {
         val h = url.host?.lowercase() ?: return false
         return h == "127.0.0.1" || h == "localhost" || h == "0.0.0.0" || h.endsWith("adspower.net")
+    }
+
+    /**
+     * 页面侧的回传入口：`window.__vgNative.declare(n)` + `window.__vgNative.chunk(i, n, 片段)`。
+     *
+     * 只有两个方法、只往 [ChunkSink] 里塞数据，不暴露任何读取能力。
+     * 回调不在主线程（WebView 的 JavaBridge 线程），所以统一 post 回 [HiddenShell.main]。
+     */
+    private class NativeBridge(private val sink: ChunkSink) {
+
+        @android.webkit.JavascriptInterface
+        fun declare(total: Int) {
+            HiddenShell.main.post { sink.declare(total) }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun chunk(seq: Int, total: Int, payload: String?) {
+            val body = payload ?: ""
+            HiddenShell.main.post { sink.accept(seq, total, body) }
+        }
     }
 }
