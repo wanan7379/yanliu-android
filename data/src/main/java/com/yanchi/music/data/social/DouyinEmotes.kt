@@ -35,7 +35,9 @@ import java.security.MessageDigest
  * 存储结构和 B 站一致：`filesDir/emote/douyin/panel.json` + `img/<md5(code)>.png`，
  * 放 filesDir 不放 cacheDir（系统会清 cache），缓存管理页可以单独清。
  */
-object DouyinEmotes {
+object DouyinEmotes : EmoteSource {
+
+    override val id = "douyin"
 
     private const val TAG = "emote"
     private const val PANEL = "https://www.douyin.com/aweme/v1/web/emoji/list/"
@@ -48,23 +50,23 @@ object DouyinEmotes {
     @Volatile private var warming = false
 
     /** 表/本地图变了就 +1，UI 当 remember key 用 */
-    @Volatile var rev: Int = 0
+    @Volatile override var rev: Int = 0
         private set
 
-    fun remoteCount(): Int = remote.size
+    override fun remoteCount(): Int = remote.size
 
     /** 面板用：抖音表情表是一整张，按「显示包」词切两组（默认 / 会员），方便面板分页 */
-    fun groups(): List<EmoteGroup> {
+    override fun groups(): List<EmoteGroup> {
         if (remote.isEmpty()) return emptyList()
         if (packs.isNotEmpty()) return packs
         return listOf(EmoteGroup("all", "抖音表情", remote.keys.toList()))
     }
-    fun localCount(): Int = local.size
+    override fun localCount(): Int = local.size
 
-    fun localSnapshot(): Map<String, String> = if (local.isEmpty()) emptyMap() else HashMap(local)
+    override fun localSnapshot(): Map<String, String> = if (local.isEmpty()) emptyMap() else HashMap(local)
 
     /** 本条评论自带的 emote 优先，其次本地文件，最后远端 URL */
-    fun merged(own: Map<String, String>): Map<String, String> {
+    override fun merged(own: Map<String, String>): Map<String, String> {
         if (remote.isEmpty()) return own
         val out = HashMap<String, String>(remote.size + own.size)
         for ((k, v) in remote) out[k] = local[k] ?: v
@@ -76,14 +78,14 @@ object DouyinEmotes {
     private fun imgDir(ctx: Context) = File(root(ctx), "img")
     private fun indexFile(ctx: Context) = File(root(ctx), "panel.json")
 
-    fun bytes(ctx: Context): Long = walk(root(ctx))
+    override fun bytes(ctx: Context): Long = walk(root(ctx))
 
     private fun walk(f: File): Long =
         if (!f.exists()) 0L
         else if (f.isFile) f.length()
         else (f.listFiles()?.sumOf { walk(it) } ?: 0L)
 
-    fun clear(ctx: Context) {
+    override fun clear(ctx: Context) {
         warming = false
         remote = emptyMap()
         local = emptyMap()
@@ -94,7 +96,7 @@ object DouyinEmotes {
     }
 
     /** 打开抖音评论面板时调一次；失败就只吃评论自带的 emote，不编数据 */
-    suspend fun ensure(ctx: Context, scope: CoroutineScope) {
+    override suspend fun ensure(ctx: Context, scope: CoroutineScope) {
         if (warming) return
         warming = true
         try {
@@ -187,6 +189,8 @@ object DouyinEmotes {
             val f = File(dir, md5(code) + ".png")
             if (f.exists() && f.length() > MIN_BYTES) out[code] = f.absolutePath
         }
+        // 条数或内容变了才自增，避免每次 rescan 都让界面白重组
+        if (out.size != local.size) rev++
         local = out
     }
 

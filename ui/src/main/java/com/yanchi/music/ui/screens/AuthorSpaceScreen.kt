@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.data.discover.SourceIssue
 import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.SpaceUser
@@ -182,9 +183,10 @@ fun AuthorSpaceScreen(
             YLog.i("space", "$key 投稿第 ${next + 1} 页 +${more.size}，已加载 ${videos.size}/${total ?: "?"}")
         } else {
             moreIssue = space.issues.firstOrNull()
+                // 是谁给的由中间层（AuthorHub）说，界面不再拿「有没有 secUid」猜源
                 ?: SourceIssue(
-                    if (dy != null) "soda" else "bilibili",
-                    if (dy != null) "抖音" else "B站",
+                    space.sourceId,
+                    SourceRegistry.label(space.sourceId),
                     "没有更多",
                     "没有下一页了",
                 )

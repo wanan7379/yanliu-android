@@ -188,6 +188,37 @@ interface MusicSource {
 object SourceRegistry {
     private val sources = linkedMapOf<String, MusicSource>()
 
+    /**
+     * 表情包能力注册表（[com.yanchi.music.data.social.EmoteSource]）。
+     *
+     * 和 [sources] 分开：表情包不是音乐源，不参与「几个源一起搜」「主力源」那套统计，
+     * 但它同样**只由注册表对外**，界面写 `SourceRegistry.emote(platform)` 就够了，
+     * 不再 `if (platform == "douyin") DouyinEmotes... else EmotePacks...`。
+     */
+    private val emoteSources = linkedMapOf<String, com.yanchi.music.data.social.EmoteSource>()
+
+    fun registerEmote(e: com.yanchi.music.data.social.EmoteSource) {
+        emoteSources[e.id] = e
+    }
+
+    /** 某一站的表情包；没注册过返回 [com.yanchi.music.data.social.NoEmotes]，界面不用判空 */
+    fun emote(id: String): com.yanchi.music.data.social.EmoteSource =
+        emoteSources[id] ?: com.yanchi.music.data.social.NoEmotes
+
+    fun emotes(): List<com.yanchi.music.data.social.EmoteSource> = emoteSources.values.toList()
+
+    /** 把各站表情包都备一份（视频流/评论首次打开时调一次），单站失败不影响别人 */
+    suspend fun warmEmotes(ctx: android.content.Context, scope: kotlinx.coroutines.CoroutineScope) {
+        for (e in emotes()) {
+            runCatching { e.ensure(ctx, scope) }.onFailure {
+                com.yanchi.music.core.log.YLog.w("emote", "表情包预热失败 ${e.id}：${it.javaClass.simpleName} ${it.message}")
+            }
+        }
+    }
+
+    /** 各站表情包版本里最大的那个，界面拿它当「该重取了」的信号 */
+    fun emoteRev(): Int = emotes().maxOfOrNull { it.rev } ?: 0
+
     fun register(source: MusicSource) {
         val spec = source.spec
         if (spec.id != source.id || spec.displayName != source.displayName) {

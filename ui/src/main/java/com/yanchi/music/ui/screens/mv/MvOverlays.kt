@@ -77,8 +77,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.yanchi.music.data.model.DanmakuCue
-import com.yanchi.music.data.social.DouyinEmotes
-import com.yanchi.music.data.social.EmotePacks
 import com.yanchi.music.data.social.insertEmote
 import com.yanchi.music.data.model.VideoComment
 import com.yanchi.music.ui.text.EmotePicker
@@ -170,8 +168,8 @@ fun DanmakuLayer(
     // 不在弹幕层请求网络（每帧几十条，一请求就卡）
     val ctx = LocalContext.current
     val emoteTable = remember(emoteRev, platform) {
-        if (platform == "douyin") com.yanchi.music.data.social.DouyinEmotes.localSnapshot()
-        else EmotePacks.localSnapshot()
+        // 走注册表：platform 是数据自带的字段，界面不认识它后面是哪个实现
+        com.yanchi.music.data.source.SourceRegistry.emote(platform).localSnapshot()
     }
     // 只给「含已知表情码」的弹幕切段，其余仍走「整条文字一次 measure」的老路径
     val dmParts = remember(cues, emoteTable) {
@@ -658,8 +656,7 @@ fun CommentsPanel(
                             EmoteText(
                                 text = c.text,
                                 emotes = remember(c.emotes, emoteRev, c.platform) {
-                                    if (c.platform == "douyin") com.yanchi.music.data.social.DouyinEmotes.merged(c.emotes)
-                                    else com.yanchi.music.data.social.EmotePacks.merged(c.emotes)
+                                    com.yanchi.music.data.source.SourceRegistry.emote(c.platform).merged(c.emotes)
                                 },
                                 fontSize = 13.5.sp,
                                 lineHeight = 20.sp,
@@ -751,8 +748,7 @@ fun CommentsPanel(
                                             EmoteText(
                                                 text = r.text,
                                                 emotes = remember(r.emotes, emoteRev, r.platform) {
-                                                    if (r.platform == "douyin") com.yanchi.music.data.social.DouyinEmotes.merged(r.emotes)
-                                                    else com.yanchi.music.data.social.EmotePacks.merged(r.emotes)
+                                                    com.yanchi.music.data.source.SourceRegistry.emote(r.platform).merged(r.emotes)
                                                 },
                                                 fontSize = 12.sp,
                                                 lineHeight = 18.sp,
@@ -869,12 +865,16 @@ private fun CommentComposer(
 
     // 表情表跟着平台 + 缓存版本走：图从远端切到本地文件后 rev 会变，这里重取一次
     val emoteGroups = remember(platform, emoteRev) {
-        if (platform == "douyin") DouyinEmotes.groups() else EmotePacks.groups()
+        com.yanchi.music.data.source.SourceRegistry.emote(platform).groups()
     }
     val emoteUrls = remember(platform, emoteRev) {
-        if (platform == "douyin") DouyinEmotes.merged(emptyMap()) else EmotePacks.merged(emptyMap())
+        com.yanchi.music.data.source.SourceRegistry.emote(platform).merged(emptyMap())
     }
-    val emoteTip = if (platform != "douyin" && emoteGroups.isEmpty()) "B 站表情包要在登录后才有" else null
+    // 文案不再按站写死：谁空就说谁，名字问注册表（未注册的站会被说成「未知」，如实）
+    val emoteTip = if (emoteGroups.isEmpty()) {
+        val who = com.yanchi.music.data.source.SourceRegistry.label(platform)
+        "${who}的表情包要在登录后、或等表拉下来才有"
+    } else null
 
     fun insert(code: String) {
         val r = insertEmote(value.text, value.selection.min, value.selection.max, code) ?: return

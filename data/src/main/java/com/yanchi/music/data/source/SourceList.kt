@@ -81,6 +81,10 @@ object SourceList {
         SourceRegistry.registerLive(com.yanchi.music.data.source.huya.HuyaLiveSource())
         SourceRegistry.registerLive(com.yanchi.music.data.source.douyu.DouyuLiveSource())
 
+        // 表情包能力：界面按评论/弹幕自带的 platform 取，不再直连具体实现
+        SourceRegistry.registerEmote(com.yanchi.music.data.social.EmotePacks)
+        SourceRegistry.registerEmote(com.yanchi.music.data.social.DouyinEmotes)
+
         // 声明式源：同一个 id 覆盖掉上面注册的内置实现。
         // 顺序是有意的——先内置、后覆盖。这样外置配置坏了/解析不了时，
         // 注册表里躺着的是内置那份，等于什么都没发生，绝不会出现「源直接消失」。

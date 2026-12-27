@@ -256,14 +256,10 @@ class VideoController(
         refreshCommentAbility()
         // 打开面板顺手把平台表情包捞一遍：码表和图都落到本机，评论里的 [笑哭] 不再是死码
         scope.launch {
-            com.yanchi.music.data.social.EmotePacks.ensure(ctx(), scope) {
-                val r = com.yanchi.music.data.social.EmotePacks.rev
-                write { s -> if (s.emoteRev == r) s else s.copy(emoteRev = r) }
-            }
-            // 抖音那份表也顺手捞（接口 214 个码、不要签名）：现在抖音评论还读不到，
-            // 但表和图先落地，等评论接上就有图可贴，不用再等一次 7 天缓存
-            runCatching { com.yanchi.music.data.social.DouyinEmotes.ensure(ctx(), scope) }
-            val r = com.yanchi.music.data.social.EmotePacks.rev
+            // 把注册表里所有站的表情包各备一份（B 站要登录态、抖音 214 个码不要签名），
+            // 哪个站失败只记日志，不影响其它站，也不影响视频本身能播
+            com.yanchi.music.data.source.SourceRegistry.warmEmotes(ctx(), scope)
+            val r = com.yanchi.music.data.source.SourceRegistry.emoteRev()
             write { s -> if (s.emoteRev == r) s else s.copy(emoteRev = r) }
         }
     }

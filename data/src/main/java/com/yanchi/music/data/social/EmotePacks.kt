@@ -34,7 +34,9 @@ import java.security.MessageDigest
  * 为什么不放 cacheDir：系统会在存储紧张时清 cacheDir，表情是「小、固定、长期复用」的东西，
  * 放 filesDir 才稳；缓存管理页单独列它一组，用户可以手动清。
  */
-object EmotePacks {
+object EmotePacks : EmoteSource {
+
+    override val id = "bilibili"
     private const val TAG = "emote"
     private const val PLATFORM = "bilibili"
     private const val PANEL = "https://api.bilibili.com/x/emote/user/panel/web?business=reply"
@@ -50,26 +52,26 @@ object EmotePacks {
     @Volatile private var lastEnsureAt = 0L
 
     /** 表/本地图有变化就 +1；UI 拿它当 remember key，表情从远端 URL 切到本地文件时会重算 */
-    @Volatile var rev: Int = 0
+    @Volatile override var rev: Int = 0
         private set
 
-    fun remoteCount(): Int = remote.size
+    override fun remoteCount(): Int = remote.size
 
     /** 面板用：按包分组。空 = 没登录或还没拉过（B 站表情包必须登录才有） */
-    fun groups(): List<EmoteGroup> = packs
-    fun localCount(): Int = local.size
+    override fun groups(): List<EmoteGroup> = packs
+    override fun localCount(): Int = local.size
 
     /**
      * 「码 → 本地 PNG 绝对路径」的快照（拷贝，别让调用方拿到可变引用）。
      * 弹幕层拿它切段 + 直接 decodeFile 画图：弹幕不走网络，只用已经落盘的图。
      */
-    fun localSnapshot(): Map<String, String> = if (local.isEmpty()) emptyMap() else HashMap(local)
+    override fun localSnapshot(): Map<String, String> = if (local.isEmpty()) emptyMap() else HashMap(local)
 
     /**
      * 渲染用的合并表：本条自带的 emote 一律优先（接口给的这张图最准），
      * 其次本地文件，最后远端 URL。表空就原样返回 own。
      */
-    fun merged(own: Map<String, String>): Map<String, String> {
+    override fun merged(own: Map<String, String>): Map<String, String> {
         if (remote.isEmpty()) return own
         val out = HashMap<String, String>(remote.size + own.size)
         for ((k, v) in remote) out[k] = local[k] ?: v
@@ -82,9 +84,9 @@ object EmotePacks {
     private fun indexFile(ctx: Context) = File(root(ctx), "panel.json")
     private fun groupFile(ctx: Context) = File(root(ctx), "groups.json")
 
-    fun bytes(ctx: Context): Long = walk(root(ctx))
+    override fun bytes(ctx: Context): Long = walk(root(ctx))
 
-    fun clear(ctx: Context) {
+    override fun clear(ctx: Context) {
         warming = false
         remote = emptyMap()
         local = emptyMap()
@@ -96,7 +98,13 @@ object EmotePacks {
     }
 
     /** 打开评论面板时调一次：有登录态就拉面板 → 落盘码表 → 后台把图下下来 */
-    suspend fun ensure(ctx: Context, scope: CoroutineScope, onUpdate: (() -> Unit)? = null) {
+    override suspend fun ensure(ctx: Context, scope: CoroutineScope) = ensure(ctx, scope, null)
+
+    /**
+     * 带「下载完通知」的版本。接口里的两参 [ensure] 走它，`onUpdate` 传 null。
+     * 默认值去掉了：两参重载和它同时存在默认值会有调用歧义。
+     */
+    suspend fun ensure(ctx: Context, scope: CoroutineScope, onUpdate: (() -> Unit)?) {
         if (warming) return
         val now = System.currentTimeMillis()
         if (remote.isNotEmpty() && now - lastEnsureAt < REENSURE_MS) return

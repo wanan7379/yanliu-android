@@ -52,6 +52,13 @@ data class AuthorSpace(
     val coolLeftMs: Long = 0L,
     /** 这一屏是缓存给的（没有再打站点） */
     val fromCache: Boolean = false,
+    /**
+     * 这一屏是谁给的（`"bilibili"` / `"soda"`…）。
+     *
+     * 界面**不许自己拿「有没有 secUid」去猜源**（0.24.0 之前 `AuthorSpaceScreen` 就是
+     * `if (dy != null) "soda" else "bilibili"` 这么猜的）。哪一家给的由这一层告诉它。
+     */
+    val sourceId: String = "",
 ) {
     val empty: Boolean get() = user == null && posts.isNullOrEmpty()
 }
@@ -185,6 +192,7 @@ object AuthorHub {
             return AuthorSpace(
                 null, null,
                 issues = listOf(SourceIssue("bilibili", "B站", "源已关闭", "B 站在「内容源」里被关掉了，作者主页取不到数据")),
+                sourceId = "bilibili",
             )
         }
         val b = src.spaceBoard(key.mid)
@@ -217,6 +225,7 @@ object AuthorHub {
             total = b.total,
             issues = issues,
             coolLeftMs = b.coolLeftMs,
+            sourceId = "bilibili",
         )
     }
 
@@ -224,6 +233,7 @@ object AuthorHub {
         val src = biliSource() ?: return AuthorSpace(
             null, null,
             issues = listOf(SourceIssue("bilibili", "B站", "源已关闭", "B 站被关掉了")),
+            sourceId = "bilibili",
         )
         val pg = src.spaceVideosOr(key.mid, page, 20)
         val issue = pg.error?.let {
@@ -238,6 +248,7 @@ object AuthorHub {
             total = pg.total,
             issues = listOfNotNull(issue),
             coolLeftMs = src.coolLeftMsNow(),
+            sourceId = "bilibili",
         )
     }
 
@@ -260,6 +271,7 @@ object AuthorHub {
             hasMore = p?.hasMore ?: false,
             nextCursor = p?.nextCursor ?: 0L,
             issues = issues,
+            sourceId = "soda",
         )
     }
 
@@ -267,7 +279,9 @@ object AuthorHub {
         val p = runCatching { DouyinSocial.posts(key.secUid, cursor) }.getOrNull()
             ?: return AuthorSpace(null, null, issues = listOf(
                 SourceIssue("soda", "抖音", "签名没截到", "抖音投稿第 2 页没截到 cursor=$cursor，已停在第一页"),
-            ))
-        return AuthorSpace(null, p.items, hasMore = p.hasMore, nextCursor = p.nextCursor)
+            ), sourceId = "soda")
+        return AuthorSpace(
+            null, p.items, hasMore = p.hasMore, nextCursor = p.nextCursor, sourceId = "soda",
+        )
     }
 }

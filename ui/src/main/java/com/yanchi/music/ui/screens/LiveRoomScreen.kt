@@ -39,6 +39,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -55,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -295,6 +298,22 @@ private fun NativePlayer(
         }
     }
 
+    // 直播不该在后台出声。App 退到后台、锁屏、被别的页面盖住（ON_STOP）一律先 pause：
+    // 这句话是 0.24.1 加的 —— 念澄说「退出直播间偶尔一直在后台播放」，其中一部分就是这个：
+    // 只靠 compose 卸载来停，进程切后台时卸载不一定会发生，ExoPlayer 会自己一直往下播。
+    val life = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(life, exo) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_STOP) {
+                val wasPlaying = exo.playWhenReady
+                exo.pause()
+                if (wasPlaying) YLog.i("live", "退到后台，直播已暂停（回到前台点画面继续）")
+            }
+        }
+        life.lifecycle.addObserver(obs)
+        onDispose { life.lifecycle.removeObserver(obs) }
+    }
+
     DisposableEffect(exo) {
         fun judge() {
             if (exo.playbackState != Player.STATE_READY) return
@@ -528,8 +547,15 @@ private fun QualityChips(play: LivePlay, current: String, onPick: (String) -> Un
 }
 
 /**
- * 站方网页兜底。这版和 0.22.x 那版一致：桌面 UA + 把登录态 Cookie 带过去。
+ * 站方网页兜底。桌面 UA + 把登录态 Cookie 带过去。
  * 它不负责「播得好」——只保证点进直播间看得见东西，不是空白页或报错框。
+ *
+ * **这个 WebView 和「常驻签名 WebView」是两个完全不同的实例**（念澄 2026-12-28 特意问过）：
+ * 签名那边走 `HiddenShell.makeWeb()` 自己建、`HiddenShell.cleanup()` 自己销毁，
+ * 这里就地 `WebView(ctx)` 新建、离开时只销毁这一个。`destroy()` 只作用于本实例，
+ * 同进程其它 WebView（签名池里正在跑的那个）不受影响 —— 它们共享的只有 cookie 存储和
+ * Chromium 进程，实例生命周期各自独立。**所以这里销毁不会把你常驻的签名 WebView 弄死。**
+ * 唯一会互相影响的是 `WebView.pauseTimers()`（那是进程级全局开关），所以这里**刻意不用它**。
  */
 @Composable
 private fun WebFallback(room: LiveRoom) {
@@ -545,66 +571,106 @@ private fun WebFallback(room: LiveRoom) {
         }
         return
     }
+
+    // 当前这个 WebView 的引用：生命周期暂停、销毁都要它
+    var wvRef by remember(room.id) { mutableStateOf<WebView?>(null) }
+
+    // 页面被盖住/App 退后台时把 WebView 的渲染和媒体暂停：
+    // 网页里的 <video> 不会因为「看不见了」自己停，这是「退出后还有声音」的另一半来源
+    val life = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(life, room.id) {
+        val obs = LifecycleEventObserver { _, e ->
+            val wv = wvRef ?: return@LifecycleEventObserver
+            when (e) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    runCatching { wv.onPause() }
+                    YLog.i("live", "直播间网页随页面暂停 ${room.id}")
+                }
+                Lifecycle.Event.ON_RESUME -> runCatching { wv.onResume() }
+                else -> Unit
+            }
+        }
+        life.lifecycle.addObserver(obs)
+        onDispose { life.lifecycle.removeObserver(obs) }
+    }
+
     Box(Modifier.fillMaxSize()) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            // 离开时必须真的销毁：WebView 里的 <video> 不会因为「看不见了」自己停。
-            // 0.23.2 之前这里没有 onRelease，退出直播间偶尔还在后台出声 —— 就是它。
-            onRelease = { wv ->
-                runCatching {
-                    wv.stopLoading()
-                    wv.loadUrl("about:blank")
-                    wv.onPause()
-                    wv.removeAllViews()
-                    wv.destroy()
-                }
-                YLog.i("live", "直播间网页已销毁 ${room.id}")
-            },
-            factory = { ctx ->
-                @SuppressLint("SetJavaScriptEnabled")
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.databaseEnabled = true
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                    settings.loadsImagesAutomatically = true
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    // 桌面 UA：移动版会拦一层「打开 App」，桌面版直接是播放器
-                    settings.userAgentString =
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-                        "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
-                    val cm = CookieManager.getInstance()
-                    cm.setAcceptCookie(true)
-                    cm.setAcceptThirdPartyCookies(this, true)
-                    // 有登录态就带过去：不带只能看低画质，斗鱼连弹幕都发不了
-                    val host = android.net.Uri.parse(url).host ?: ""
-                    CookieStore.cookieFor(host)?.split(';')?.forEach { part ->
-                        val kv = part.trim()
-                        if (kv.contains('=')) cm.setCookie("https://$host/", kv)
+        // key(room.id)：换一个房间必须重建 WebView 实例。
+        // 不加 key 时 AndroidView 会按位置复用上一个实例，新房间的 loadUrl 根本不会执行 ——
+        // 连续点进三四个房间时画面停在第一个、声音却可能有两个在响，就是这么来的。
+        key(room.id) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                // 离开时必须真的停：WebView 里的 <video> 不会因为「看不见了」自己停。
+                // 而且 Android 上 destroy() **不保证**停掉已经起来的 MediaPlayer，
+                // 所以顺序是「让页面自己 pause + 摘 src → about:blank → onPause → destroy」，
+                // 每一步失败都写日志，不再用无声的 runCatching 吞掉（0.24.0 之前吞了，出问题查不到）。
+                onRelease = { wv ->
+                    wvRef = null
+                    runCatching {
+                        wv.evaluateJavascript(
+                            "(function(){try{document.querySelectorAll('video,audio').forEach(" +
+                                "function(m){try{m.pause();m.muted=true;m.removeAttribute('src');" +
+                                "if(m.load)m.load();}catch(e){}});}catch(e){}})()",
+                            null,
+                        )
+                        wv.stopLoading()
+                        wv.loadUrl("about:blank")
+                        wv.onPause()
+                        wv.removeAllViews()
+                        wv.destroy()
+                        YLog.i("live", "直播间网页已销毁 ${room.id}")
+                    }.onFailure { e ->
+                        YLog.w("live", "直播间网页销毁失败 ${room.id}：${e.javaClass.simpleName} ${e.message}")
                     }
-                    cm.flush()
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageStarted(view: WebView, u: String?, favicon: Bitmap?) {
-                            YLog.i("live", "直播间网页打开 $u")
+                },
+                factory = { ctx ->
+                    @SuppressLint("SetJavaScriptEnabled")
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.databaseEnabled = true
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                        settings.loadsImagesAutomatically = true
+                        settings.mediaPlaybackRequiresUserGesture = false
+                        settings.cacheMode = WebSettings.LOAD_DEFAULT
+                        // 桌面 UA：移动版会拦一层「打开 App」，桌面版直接是播放器
+                        settings.userAgentString =
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                            "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+                        val cm = CookieManager.getInstance()
+                        cm.setAcceptCookie(true)
+                        cm.setAcceptThirdPartyCookies(this, true)
+                        // 有登录态就带过去：不带只能看低画质，斗鱼连弹幕都发不了
+                        val host = android.net.Uri.parse(url).host ?: ""
+                        CookieStore.cookieFor(host)?.split(';')?.forEach { part ->
+                            val kv = part.trim()
+                            if (kv.contains('=')) cm.setCookie("https://$host/", kv)
                         }
+                        cm.flush()
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(view: WebView, u: String?, favicon: Bitmap?) {
+                                YLog.i("live", "直播间网页打开 $u")
+                            }
 
-                        override fun onPageFinished(view: WebView, u: String?) {
-                            status = ""
-                            YLog.i("live", "直播间网页加载完成 $u")
-                        }
+                            override fun onPageFinished(view: WebView, u: String?) {
+                                status = ""
+                                YLog.i("live", "直播间网页加载完成 $u")
+                            }
 
-                        override fun onReceivedError(
-                            view: WebView, code: Int, desc: String?, failingUrl: String?,
-                        ) {
-                            status = "网页加载失败 $code $desc"
-                            YLog.w("live", "直播间网页失败 $code $desc $failingUrl")
+                            override fun onReceivedError(
+                                view: WebView, code: Int, desc: String?, failingUrl: String?,
+                            ) {
+                                status = "网页加载失败 $code $desc"
+                                YLog.w("live", "直播间网页失败 $code $desc $failingUrl")
+                            }
                         }
+                        loadUrl(url)
+                        wvRef = this
                     }
-                    loadUrl(url)
-                }
-            },
-        )
+                },
+            )
+        }
         if (status.isNotBlank()) {
             Text(
                 status, color = Color(0xFFD6D6DA), fontSize = 12.sp,

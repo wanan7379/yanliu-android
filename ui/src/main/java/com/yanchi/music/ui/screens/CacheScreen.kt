@@ -222,9 +222,9 @@ fun CacheScreen(onBack: () -> Unit) {
                             clearChildren(context.cacheDir)
                             context.externalCacheDir?.let { clearChildren(it) }
                         }
-                        // 表情包单独清（在 filesDir），清完下次打开评论会重新拉表 + 下图
-                        com.yanchi.music.data.social.EmotePacks.clear(context)
-                        com.yanchi.music.data.social.DouyinEmotes.clear(context)
+                        // 表情包单独清（在 filesDir），清完下次打开评论会重新拉表 + 下图。
+                        // 遍历注册表而不是点名两个类：以后加了站不用再回来改这里
+                        com.yanchi.music.data.source.SourceRegistry.emotes().forEach { it.clear(context) }
                         withContext(Dispatchers.Main) { WebViewCache.clear(context) }
                         measure()
                         lastCleared = before

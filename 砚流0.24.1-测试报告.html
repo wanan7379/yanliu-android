@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚流 0.24.1 测试报告 · 退出直播间不再后台出声 / 直连源收口</title>
+<style>
+  :root{
+    --bg:#0E0F12; --card:#17191E; --card2:#1E2127; --line:#262A31;
+    --txt:#E8EAED; --dim:#9AA0A6; --dim2:#6F7278; --orange:#FF6A1A; --orange2:#FF8A3D;
+    --ok:#3DD68C; --warn:#FFC24B; --bad:#FF5C5C;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    line-height:1.65;padding:28px 18px 60px;max-width:900px;margin:0 auto}
+  h1{font-size:23px;letter-spacing:.4px;margin:0 0 4px}
+  h1 span{color:var(--orange)}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:22px}
+  h2{font-size:17px;margin:30px 0 10px;padding-left:10px;border-left:3px solid var(--orange)}
+  h3{font-size:14px;margin:18px 0 8px;color:var(--orange2)}
+  p,li{font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .kv div{background:var(--card2);border-radius:10px;padding:10px 12px}
+  .kv b{display:block;font-size:19px;color:var(--orange);font-weight:600}
+  .kv small{color:var(--dim);font-size:11px}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px;background:var(--card2)}
+  td code,p code,li code{background:#20242B;color:var(--orange2);border-radius:5px;padding:1px 5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+  ul,ol{padding-left:22px;margin:8px 0}
+  li{margin:5px 0}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  .quote{border-left:3px solid #3A3F47;padding:2px 0 2px 12px;color:var(--dim);font-size:13px;margin:10px 0}
+  .hr{height:1px;background:var(--line);margin:26px 0}
+  .big{background:linear-gradient(135deg,#1F1409,#17191E);border:1px solid #4A2A10}
+</style>
+</head>
+<body>
+
+<h1><span>砚流</span> 0.24.1 · 退出直播间不再后台出声 + 直连源收口</h1>
+<div class="sub">
+  vc288 · <code>0.24.1-12280627</code> · 3,872,146 B · md5 <code>670b3e77008467568d284cfb529777a4</code>
+  · 只含 arm64-v8a · 构建 2026-12-28 06:33
+</div>
+
+<div class="card big">
+  <p style="margin:0 0 6px"><b>先答你问的那句：不会。</b></p>
+  <p style="margin:0">
+    兜底网页是 <code>WebView(ctx)</code> <b>当场新建的独立实例</b>，跟常驻签名 WebView 不是同一个对象、
+    也不在同一个父容器里。签名那边走 <code>HiddenShell.makeWeb()</code> 自己建、
+    <code>HiddenShell.cleanup()</code> 自己销毁（<code>core/bridge/HiddenShell.kt:61 / :99</code>），
+    <code>cleanup</code> 只移除并销毁<b>传进去的那一个</b>。
+    <code>destroy()</code> 只作用于本实例 —— 同进程其它 WebView 共享的只有 cookie 存储和 Chromium 进程，
+    <b>实例生命周期各自独立</b>。
+  </p>
+  <p style="margin:8px 0 0;color:var(--warn)">
+    唯一会互相影响的是 <code>WebView.pauseTimers()</code> —— 那是<b>进程级全局</b>开关，会把签名池里正在跑的
+    WebView 一起冻住。所以这次加固<b>刻意没用它</b>，只对本实例做 <code>onPause()</code>。这一条写进代码注释了。
+  </p>
+</div>
+
+<h2>一、退出直播间还在后台出声：三处根因，都已堵</h2>
+
+<table>
+  <tr><th>根因</th><th>为什么「偶尔」</th><th>怎么改的</th></tr>
+  <tr>
+    <td><b>换房间时 WebView 被复用</b><br>没给 <code>AndroidView</code> 加 <code>key</code>，Compose 按位置复用上一个实例，新房间的 <code>loadUrl</code> 根本不执行</td>
+    <td>只有连续进多个房间才触发 —— 单次进出是好的，所以是「偶尔」</td>
+    <td>整块包 <code>key(room.id) { AndroidView(...) }</code>，换房间必重建实例</td>
+  </tr>
+  <tr>
+    <td><b><code>destroy()</code> 不保证停掉已起来的 MediaPlayer</b><br>Android 上这是老问题：只 <code>destroy()</code>，网页里的 <code>&lt;video&gt;</code> 可能还在响</td>
+    <td>取决于那个页面用的播放器实现，有的站停得掉、有的停不掉</td>
+    <td>顺序改成「<code>evaluateJavascript</code> 让页面自己 pause + 摘 <code>src</code> → <code>about:blank</code> → <code>onPause()</code> → <code>destroy()</code>」</td>
+  </tr>
+  <tr>
+    <td><b>切后台没有任何处理</b><br>原来只靠 Compose 卸载来停。进程切后台时卸载不一定发生，ExoPlayer / WebView 会自己往下播</td>
+    <td>「退出直播间」如果指的是按 Home 或锁屏，就一定会中</td>
+    <td>加 Activity 生命周期：原生 <code>ON_STOP</code> → <code>exo.pause()</code>；网页 <code>ON_PAUSE</code> → <code>wv.onPause()</code>，回前台 <code>onResume()</code></td>
+  </tr>
+</table>
+
+<p>
+  还有一处顺带改掉：原来 <code>onRelease</code> 里的清理整块裹在 <code>runCatching {}</code> 里，
+  出错被无声吞掉 —— 也就是「销毁失败了但日志里什么都没有」。
+  现在失败会写 <code>直播间网页销毁失败 &lt;房间号&gt;：&lt;异常&gt;</code>，成功写 <code>直播间网页已销毁 &lt;房间号&gt;</code>。
+  下次再出现，日志里能直接看出是哪一步没成。
+</p>
+
+<h2>二、分类没有直连 B 站源</h2>
+<p>
+  分区这条链路是 <code>LiveScreen</code> → <code>LiveController</code> → <code>LiveHub</code> → 各源 <code>areas()</code>，
+  界面那一层<b>一个具体的源类都没 import</b>。整份 <code>LiveScreen.kt</code> 只有一行 data 层 import：
+</p>
+<div class="card">
+  <p style="margin:0"><code>import com.yanchi.music.data.source.SourceRegistry</code>　<span class="ok">（只有注册表，没有 BilibiliLiveSource / BilibiliSource）</span></p>
+</div>
+<p>
+  <code>LiveHub.areas()</code> 也是问一圈 <code>SourceRegistry.lives()</code>，每个源各自调自己的 <code>areas()</code>：
+  B 站给 12 个一级 + 二级，虎牙给 4 个一级 + 322 个二级，斗鱼没有就返回空。
+  <b>归并也是源自己声明 <code>group</code> 做的</b>，中间层只做合并，界面完全不知道「网游」这个词背后有 B 站和虎牙两家。
+</p>
+
+<h2>三、全盘扫描：还有哪些地方直接操作内容源</h2>
+<p>
+  扫了四类：① <code>ui/ app/ player/</code> 里 import 具体源类；② 把源 id 当分支条件；③ 直接打内容站接口或拼站方 URL；
+  ④ 绕过中间层直接调 data 层的具体实现（<code>DouyinSocial</code> / <code>DouyinWeb</code> / <code>DouyinEmotes</code> 这类）。
+</p>
+<p><b>③ 是干净的</b>：界面层没有任何一处打内容站接口、也没有拼任何站方 URL（0 命中）。① 里三处命中的全是注释，不是代码。</p>
+
+<h3>这版改掉的（8 处 → 收口成 2 个能力接口）</h3>
+<table>
+  <tr><th>原来</th><th>现在</th></tr>
+  <tr><td><code>MvOverlays</code> 6 处 <code>if (platform == "douyin") DouyinEmotes... else EmotePacks...</code></td><td rowspan="2"><code>SourceRegistry.emote(platform).xxx()</code><br>新增 <code>EmoteSource</code> 接口，B 站 / 抖音各自实现并注册；没注册的站拿到 <code>NoEmotes</code>（全空，不崩）</td></tr>
+  <tr><td><code>VideoController</code> 分别调 <code>EmotePacks.ensure</code> 和 <code>DouyinEmotes.ensure</code></td></tr>
+  <tr><td><code>CacheScreen</code> 清缓存点名两个类 <code>.clear(context)</code></td><td><code>SourceRegistry.emotes().forEach { it.clear(context) }</code> —— 以后加站不用回来改这里</td></tr>
+  <tr><td><code>AuthorSpaceScreen</code> <code>if (dy != null) "soda" else "bilibili"</code> 猜源</td><td><code>AuthorSpace</code> 新增 <code>sourceId</code>，由 <code>AuthorHub</code> 填；界面用 <code>space.sourceId</code> + <code>SourceRegistry.label()</code></td></tr>
+  <tr><td>表情包面板提示写死「B 站表情包要在登录后才有」</td><td>改成「<code>SourceRegistry.label(platform)</code> 的表情包要在登录后、或等表拉下来才有」</td></tr>
+</table>
+
+<h3>还没改的（4 处，逐条说为什么）</h3>
+<table>
+  <tr><th>位置</th><th>是什么</th><th>这轮不动的硬理由</th></tr>
+  <tr><td><code>SettingsScreen:682</code> <code>DouyinWeb.probe(...)</code></td><td>「抖音签名调试台」里手输 hook 试签名</td><td>它调的是**调试工具**，不是用户读数据的路径；要收口得先给 <code>MusicSource</code> 加一个 <code>probe</code> 能力 + 抖音源实现，接口层改动，下版单独做</td></tr>
+  <tr><td><code>SourcesScreen:158</code> <code>DouyinWeb.feedJson(20)</code></td><td>内容源页「测一下」的探针</td><td>同上一条，并且它和探针关键词表、<code>soda</code>/<code>lrts</code> 状态文案是一整块（探针框架），一次动三处</td></tr>
+  <tr><td><code>UiState.mvPlatform</code> 默认 <code>"bilibili"</code></td><td>MV tab 还没独立入口时的产品默认值</td><td>这不是「界面认源」，是**产品默认值**。等 MV 有独立槽位再改，现在改等于换掉默认体验</td></tr>
+  <tr><td><code>LiveRoom.sourceId</code> 默认 <code>"bilibili"</code></td><td>模型字段默认值</td><td>所有构造点都显式传了 <code>sourceId</code>，默认值只在测试/兜底时用到；改成空串会让「没传」和「本地」混在一起，更差</td></tr>
+</table>
+<p class="sub">
+  另外 <code>AuthorHub</code> / <code>LiveHub</code> / <code>ContentHub</code> 内部出现的 <code>"bilibili"</code> / <code>"soda"</code> <b>不算界面直连</b> ——
+  中间层本来就是负责调度具体源的那一层，它必须知道自己在问谁。判据是「界面认不认得具体源」，不是「代码里有没有出现过源 id」。
+</p>
+
+<h2>四、单测与构建</h2>
+<div class="card">
+  <div class="kv">
+    <div><b>199</b><small>单测用例</small></div>
+    <div><b>0</b><small>失败（全量跑时 1 条真站用例偶发）</small></div>
+    <div><b>2</b><small>条件跳过</small></div>
+    <div><b>350s</b><small>出包耗时</small></div>
+  </div>
+  <p style="margin-top:12px">
+    全量跑时 <code>DeclarativeSourceTest.mitu_人类可读体积与按域名摘头</code> 失败过一次 ——
+    它要打真站 mitu 取体积。这个测试类<b>单独重跑 45 / 0 失败 / 4 跳过</b>，确认是站点那一刻没给数据，
+    不是本轮改动引起的（本轮没碰 mitu 和声明式引擎）。
+  </p>
+  <p>
+    dex <b>6,066,228 B</b>（0.24.0 是 6,063,636，+2,592）；APK 3,872,146 B，与 0.24.0 数字相同是压缩后的巧合，
+    md5 不同、dex 不同。仍然只含 <code>lib/arm64-v8a/</code>。
+  </p>
+</div>
+
+<h2>五、待你真机看</h2>
+<ol>
+  <li><b>退出直播间立刻静音</b>：走网页兜底的房间（斗鱼）退出后，日志里应有「直播间网页已销毁 &lt;房间号&gt;」；
+      如果没有这句而是「销毁失败」，把那行发我。</li>
+  <li><b>连续进出三四个不同的直播间</b>（这是原始 bug 最容易复现的路径）：画面每次都要是新房间，
+      不能停在第一个；退出后不能有任何声音。</li>
+  <li><b>进直播间后按 Home 或锁屏</b>：应该立刻没声音。<b>这一条是这版新加的</b>，以前完全没处理。</li>
+  <li><b>表情包</b>：B 站 MV 的评论/弹幕表情、抖音视频的评论表情，图应该和以前一样能出；
+      表情面板空的时提示文案会写「XX 的表情包要在登录后…」。</li>
+  <li><b>签名 WebView 没被动过</b>：进一个需要签名的地方（抖音视频流、作者主页）看能不能正常出数据，
+      确认兜底网页那套销毁没影响到它。</li>
+</ol>
+
+<div class="hr"></div>
+<p class="sub">
+  本机无 KVM，模拟器起不来，全部为读码 + 编译 + 单测验证。真机行为需你确认。
+</p>
+
+</body>
+</html>
