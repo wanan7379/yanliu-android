@@ -76,7 +76,11 @@ fun MusicScreen(
     current: Song?,
     queue: List<Song>,
     queueIndex: Int,
-    qualityLabel: String?,
+    /** 实际拿到的档位；[selectedQuality] 是用户选的那一档，两者可能不同 */
+    quality: com.yanchi.music.data.model.Quality? = null,
+    selectedQuality: com.yanchi.music.data.model.Quality? = null,
+    /** 音乐页这块标签以前是纯文字、点了没反应，现在点它就能选档 */
+    onSelectQuality: (com.yanchi.music.data.model.Quality) -> Unit = {},
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
@@ -101,6 +105,7 @@ fun MusicScreen(
     lyrics: List<LyricLine> = emptyList(),
 ) {
     var modesOpen by remember { mutableStateOf(false) }
+    var qualityOpen by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
     var addTo by remember { mutableStateOf(false) }
     var loadingMode by remember { mutableStateOf<String?>(null) }
@@ -318,18 +323,17 @@ fun MusicScreen(
                 Spacer(Modifier.height(12.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!qualityLabel.isNullOrBlank()) {
-                        Text(
-                            text = qualityLabel,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Palette.Amber,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Palette.Amber.copy(alpha = 0.14f))
-                                .padding(horizontal = 7.dp, vertical = 3.dp),
-                        )
-                    }
+                    // 本地文件没有档位可切，但也要让人点得到、听得到一句解释
+                    com.yanchi.music.ui.components.QualityChip(
+                        label = com.yanchi.music.ui.components.qualityChipLabel(quality, selectedQuality),
+                        onClick = {
+                            com.yanchi.music.core.log.YLog.i(
+                                "player",
+                                "音乐页点音质（实际=${quality?.label ?: "-"} 已选=${selectedQuality?.label ?: "-"} 源=${current.sourceId}）",
+                            )
+                            qualityOpen = true
+                        },
+                    )
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = onCycleRepeatMode, modifier = Modifier.size(38.dp)) {
                         Icon(
@@ -551,6 +555,20 @@ fun MusicScreen(
             loadingMode = mode.name
             onPlayMode(mode.name)
         })
+    }
+
+    // 音质弹层挂在函数最外层：它是 Dialog，不参与页面布局，也就不受各分支 return 的影响
+    if (qualityOpen) {
+        com.yanchi.music.ui.components.QualityPickerDialog(
+            sourceId = current?.sourceId ?: "",
+            actual = quality,
+            selected = selectedQuality,
+            onPick = { q ->
+                qualityOpen = false
+                onSelectQuality(q)
+            },
+            onDismiss = { qualityOpen = false },
+        )
     }
 }
 

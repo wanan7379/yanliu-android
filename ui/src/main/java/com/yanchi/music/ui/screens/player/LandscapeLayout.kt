@@ -185,6 +185,12 @@ internal fun LandscapePlayer(
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 横屏以前也没有音质入口
+                    com.yanchi.music.ui.components.QualityChip(
+                        label = com.yanchi.music.ui.components.qualityChipLabel(ui.quality, ui.selectedQuality),
+                        onClick = actions.openQuality,
+                    )
+                    Spacer(Modifier.width(6.dp))
                     IconButton(onClick = onToggleFavorite, modifier = Modifier.size(44.dp)) {
                         Icon(
                             imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,

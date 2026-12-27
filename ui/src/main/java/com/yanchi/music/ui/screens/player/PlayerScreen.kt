@@ -185,6 +185,7 @@ fun PlayerScreen(
             index = index,
             total = total,
             quality = quality,
+            selectedQuality = selectedQuality,
             isPlaying = isPlaying,
             positionMs = shownMs,
             durationMs = durationMs,
@@ -234,87 +235,17 @@ fun PlayerScreen(
         }
 
         if (qualityPicker) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable { qualityPicker = false },
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .width(260.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(PlayerPalette.Card)
-                        .clickable(enabled = false) {}
-                        .padding(vertical = 10.dp),
-                ) {
-                    Text(
-                        text = if (selectedQuality != null && quality != null && selectedQuality != quality) {
-                            "音质 · 已选${selectedQuality.label}，实际${quality.label}"
-                        } else {
-                            "音质 · 实际${quality?.label ?: "未知"}"
-                        },
-                        fontSize = 12.sp,
-                        color = PlayerPalette.TextTertiary,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    )
-                    // 音质菜单只列「这个源真能给出」的档位。
-                    // 原来把不支持的档位也排出来、还打了个勾：源明明给不了臻音，
-                    // 勾却停在臻音上，菜单和实际播放自相矛盾（用户截图那一屏）。
-                    val srcId = song.sourceId
-                    val supportedList = Quality.fallbackChain.filter {
-                        com.yanchi.music.core.source.QualityGate.isSupported(srcId, it)
-                    }
-                    if (supportedList.size <= 1) {
-                        Text(
-                            text = "该源只支持 ${supportedList.firstOrNull()?.label ?: "标准"}",
-                            fontSize = 11.sp,
-                            color = PlayerPalette.TextTertiary,
-                            modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp),
-                        )
-                    }
-                    supportedList.forEach { q ->
-                        val needSpec = com.yanchi.music.core.source.QualityGate.loginSpecNeeded(srcId, q)
-                        // 勾打在「实际生效」的那一档上，不是用户点过的那一档
-                        val isCurrent = q == (quality ?: selectedQuality)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    qualityPicker = false
-                                    onSelectQuality(q)
-                                }
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                q.label,
-                                fontSize = 15.sp,
-                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isCurrent) Palette.Amber else PlayerPalette.TextPrimary,
-                            )
-                            if (needSpec != null) {
-                                Text(
-                                    text = "需登录${needSpec.displayName}",
-                                    fontSize = 10.sp,
-                                    color = Palette.Amber.copy(alpha = 0.8f),
-                                    modifier = Modifier.padding(start = 6.dp),
-                                )
-                            }
-                            Spacer(Modifier.weight(1f))
-                            if (isCurrent) {
-                                Icon(
-                                    Icons.Rounded.Check,
-                                    "当前音质",
-                                    tint = Palette.Amber,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            com.yanchi.music.ui.components.QualityPickerDialog(
+                sourceId = song.sourceId,
+                actual = quality,
+                selected = selectedQuality,
+                onPick = {
+                    // 先关弹层再切：setQuality 会重取流，弹层留着会盖住「没有X档，已用Y播放」的提示
+                    qualityPicker = false
+                    onSelectQuality(it)
+                },
+                onDismiss = { qualityPicker = false },
+            )
         }
     }
 }

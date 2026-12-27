@@ -203,6 +203,12 @@ internal fun LyricsPlayer(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            // 歌词版式以前没有音质入口：在歌词页想换档只能先点回封面。
+            com.yanchi.music.ui.components.QualityChip(
+                label = com.yanchi.music.ui.components.qualityChipLabel(ui.quality, ui.selectedQuality),
+                onClick = actions.openQuality,
+            )
+            Spacer(Modifier.width(2.dp))
             IconButton(onClick = onToggleFavorite, modifier = Modifier.size(44.dp)) {
                 Icon(
                     imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,

@@ -408,10 +408,14 @@ class PlaybackController(
     // ==== 音质 / 播放模式 / 展开 ====
 
     fun setQuality(q: Quality) {
-        if (q == read().quality) return
+        // 以前这里只比「用户选的档」：上一次点了无损但源给不出、实际还在标准，
+        // 再点一次「无损」就直接 return，界面一点动静都没有——用户只能以为按钮坏了。
+        // 现在要「选的档就是已选档、并且实际拿到的也是它」才算没必要动。
+        val s0 = read()
+        if (q == s0.quality && s0.currentQuality == q) return
         com.yanchi.music.data.local.PlaybackPrefs.setQuality(q)
         write { it.copy(quality = q) }
-        YLog.i("player", "切换音质 -> ${q.label}")
+        YLog.i("player", "切换音质 -> ${q.label}（之前实际 ${s0.currentQuality?.label ?: "-"}）")
         val s = read()
         val cur = s.current ?: return
         // 本地文件没有音质档位，只改设置、不重载

@@ -248,17 +248,12 @@ internal fun CoverPlayer(
                             .background(Palette.Amber.copy(alpha = 0.14f))
                             .padding(horizontal = 7.dp, vertical = 3.dp),
                     )
-                } else if (quality != null) {
-                    Text(
-                        text = quality.label,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Palette.Amber,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Palette.Amber.copy(alpha = 0.14f))
-                            .clickable(enabled = song.sourceId != "local", onClick = onOpenQuality)
-                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                } else {
+                    // 以前这枚标签是个裸 Text：热区只有十几 dp 高，点不中就是「音质点了没反应」。
+                    // 现在热区 44dp、视觉不变；档位还没拿到时也显示（写「音质」），入口不消失。
+                    com.yanchi.music.ui.components.QualityChip(
+                        label = com.yanchi.music.ui.components.qualityChipLabel(quality, null),
+                        onClick = onOpenQuality,
                     )
                 }
             }

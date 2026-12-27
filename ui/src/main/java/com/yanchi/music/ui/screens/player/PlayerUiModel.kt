@@ -18,6 +18,8 @@ data class PlayerUiModel(
     val total: Int = 0,
     /** 实际拿到的档位（可能和用户选的不同） */
     val quality: Quality? = null,
+    /** 用户选定的档位；和 [quality] 不同就说明这个源没给出那么高，界面要说清楚 */
+    val selectedQuality: Quality? = null,
     val isPlaying: Boolean = false,
     /** 已经在拖进度条时，这里传的是跟随手指的位置，不是播放器真实位置 */
     val positionMs: Long = 0L,
