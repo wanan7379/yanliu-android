@@ -45,11 +45,14 @@ object DouyinSocial {
      * 有时一直不发）。这里挂一个自循环点击，覆盖二十来秒，点不到也不算失败 ——
      * 只要页面自己发了同样能截到。
      */
-    private const val CLICK_COMMENT =
+    private const val CLICK_COMMENT_JS =
         "(function(){var n=0;var t=setInterval(function(){n++;var b=document.querySelector('[data-e2e=\"feed-comment-icon\"]')" +
             "||document.querySelector('[data-e2e=\"comment-icon\"]')" +
             "||document.querySelector('[data-e2e=\"video-comment-icon\"]');" +
             "if(b&&n<9){try{b.click()}catch(e){}}if(n>12)clearInterval(t);},1500);return 'arming'})()"
+
+    /** 预热（`DouyinSource.warm`）也用它：脚本只写一份，两处共用 */
+    fun clickCommentJs(): String = CLICK_COMMENT_JS
 
     /** 页面里的「展开 N 条回复」：点开它页面才会去发 comment/list/reply */
     private const val CLICK_REPLY =
@@ -309,6 +312,14 @@ object DouyinSocial {
      * 这一份同时被 feed 借用（[com.yanchi.music.data.source.douyin.DouyinWeb.feedJson] 走签名池）。
      */
     private suspend fun signedComment(awemeId: String): Triple<String, String, String>? {
+        // 先问全站签名池：DyPage 每次截到 URL 都会往里放一份，预热（warm）走的也是这个池。
+        // 以前评论只认自己这个 private var，池里明明有一条现成的也用不上 —— 预热等于白做。
+        DySignPool.get("comment/list")?.let { pooled ->
+            replay(pooled.url, pooled.method)?.let {
+                YLog.i("douyin", "评论用池里的签名（${(System.currentTimeMillis() - pooled.at) / 1000}s 前截的，没开页面）")
+                return Triple(pooled.url, it, pooled.method)
+            }
+        }
         val hit = commentSign
         if (hit != null && System.currentTimeMillis() - hit.at < URL_TTL_MS) {
             replay(hit.url, hit.method)?.let {
@@ -321,7 +332,7 @@ object DouyinSocial {
         val got = DouyinWeb.signed(
             "https://www.douyin.com/video/$awemeId",
             listOf("comment/list"),
-            clickJs = CLICK_COMMENT,
+            clickJs = CLICK_COMMENT_JS,
             mobileUa = false,
         ) ?: return null
         commentSign = Signed(got.first, got.third, System.currentTimeMillis())

@@ -102,6 +102,50 @@ class DouyinSource : MusicSource, VideoSource {
         return r.items.map { it.copy(directUrl = it.directUrl ?: r.playUrls[it.id]) }
     }
 
+    /**
+     * 评论签名预热。
+     *
+     * 评论是视频流里最常点的入口，而它的签名只能靠开一次页面截 —— 用户点开面板才开始等，
+     * 平均 5–8 秒。这里在他还在看视频的时候先截一条放进池子（`DySignPool` 的
+     * `comment/list` key），点开评论时直接复放，不开页。
+     *
+     * 三条自我约束：
+     * 1. 池里已经有就不做（30 分钟内的签名照样能用）；
+     * 2. 现签闸被别人占着就放弃（说明 feed 正在开页，抢过来只会两个都慢）；
+     * 3. 只等 12 秒（预热是「顺便」，不是「必须」，超时就当没做）。
+     */
+    override suspend fun warm(videoId: String) {
+        if (videoId.isBlank()) return
+        if (DySignPool.get("comment/list") != null) {
+            YLog.i("douyin", "评论签名池里已有，预热跳过")
+            return
+        }
+        if (!DySignPool.gate.tryLock()) {
+            YLog.i("douyin", "现签闸被占着，预热让路")
+            return
+        }
+        try {
+            val t0 = System.currentTimeMillis()
+            val got = runCatching {
+                DouyinWeb.signed(
+                    "https://www.douyin.com/video/$videoId",
+                    listOf("comment/list"),
+                    waitMs = 12_000,
+                    clickJs = DouyinSocial.clickCommentJs(),
+                    mobileUa = false,
+                )
+            }.getOrNull()
+            if (got != null && DySignPool.ok(got.second)) {
+                DySignPool.put("comment/list", got.first, got.third)
+                YLog.i("douyin", "评论签名预热完成 ${System.currentTimeMillis() - t0}ms（点评论时零等待）")
+            } else {
+                YLog.w("douyin", "评论签名预热没截到（${System.currentTimeMillis() - t0}ms），不影响后续")
+            }
+        } finally {
+            DySignPool.gate.unlock()
+        }
+    }
+
     override suspend fun comments(
         videoId: String,
         aid: Long,

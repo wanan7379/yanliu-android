@@ -35,6 +35,13 @@ import kotlin.coroutines.resume
 internal object DyPage {
 
     /**
+     * 截获轮询间隔。原来是 700ms —— 抓到的 URL 平均要等半拍才被复放，
+     * 一次现签白搭 350ms 左右。250ms 是一次 webmssdk 请求的正常最短回声，
+     * 再密就是空转（主线程 post 也会开始抢渲染线程的活）。
+     */
+    private const val POLL_MS = 250L
+
+    /**
      * @param matches URL 片段（如 `comment/list`），页面发出的请求命中任意一条就算
      * @param clickJs 页面加载完后补的一次 JS 点击（评论要人点一下才请求）
      * @param mobileUa 手机端还是桌面端 UA（两个站点的 webmssdk 分支不同）
@@ -113,12 +120,15 @@ internal object DyPage {
 
                     override fun onPageFinished(view: WebView, url: String) {
                         YLog.i("douyin", "页面完成 $url（第 $pages 次）")
+                        // 补点击：以前固定死等 2500ms 才装，等于每次评论白花 2.5 秒。
+                        // 而传进来的那段 JS 本身就是「每 1500ms 点一次、连点 9 次」的循环，
+                        // 装得越早覆盖窗口越完整 —— 所以 onPageFinished 当场就装，不等。
+                        // 不能再补装第二次：两段 interval 会同时点，评论面板是 toggle，
+                        // 反复开合反而可能一直不发请求。
                         if (clickJs != null) {
-                            HiddenShell.main.postDelayed({
-                                view.evaluateJavascript(clickJs) { r ->
-                                    YLog.i("douyin", "补点击 -> ${(r ?: "null").take(60)}")
-                                }
-                            }, 2500)
+                            view.evaluateJavascript(clickJs) { r ->
+                                YLog.i("douyin", "补点击 -> ${(r ?: "null").take(60)}")
+                            }
                         }
                     }
                 }
@@ -138,14 +148,14 @@ internal object DyPage {
                     private var fails = 0
                     override fun run() {
                         if (done) return
-                        if (ticks++ > (waitMs / 700)) {
+                        if (ticks++ > (waitMs / POLL_MS)) {
                             YLog.w("douyin", "超时：页面没发出 ${matches.joinToString("/")} 请求")
                             finish(null)
                             return
                         }
                         val pending = synchronized(grabbed) { grabbed.toList() }.filter { it !in tried }
                         if (pending.isEmpty() || busy) {
-                            HiddenShell.main.postDelayed(this, 700)
+                            HiddenShell.main.postDelayed(this, POLL_MS)
                             return
                         }
                         val u = pending.first()
@@ -181,7 +191,7 @@ internal object DyPage {
                             }
                         }
                     }
-                }.also { HiddenShell.main.postDelayed(it, 700) })
+                }.also { HiddenShell.main.postDelayed(it, POLL_MS) })
             }
         }
     }

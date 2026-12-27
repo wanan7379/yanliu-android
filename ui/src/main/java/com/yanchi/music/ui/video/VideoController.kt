@@ -677,6 +677,16 @@ class VideoController(
                 YLog.i("discover", "视频流首屏合计 ${merged.size} 条（后补 ${v.id} ${part.size} 条）")
             }
             write { it.copy(discoverLoading = false, discoverRefreshing = false, discoverHasMore = true) }
+
+            // 一屏铺完再预热评论签名：慢源（抖音）的现签刚跑完，立刻再开一个 WebView 是抢网络，
+            // 所以停 2.5 秒；期间用户切走/列表被清空就放弃。预热的是「列表第一条那个源的」
+            // 评论签名 —— 控制器只问 VideoSource.warm()，不认识抖音这个类。
+            kotlinx.coroutines.delay(2_500)
+            val head = read().discoverVideo.firstOrNull() ?: return@launch
+            videoOf(head.sourceId)?.let { src ->
+                YLog.i("discover", "预热 ${head.sourceId} 的评论签名（${head.id}）")
+                runCatching { src.warm(head.id) }
+            }
         }
     }
 
