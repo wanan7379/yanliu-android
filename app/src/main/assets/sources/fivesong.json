@@ -4,8 +4,6 @@
   "displayName": "5song",
   "group": "聚合",
   "note": "5song（5song.xyz）：搜索是 li 卡片（h3 标题 / div.singer 歌手 / img 封面 / span 格式），详情页只负责发会话 Cookie，取流得 POST /play/songdown.php 并带 t 通道（0=FLAC、1=MP3），拿到的夸克分享再转存。站内无账号，取流要登录夸克网盘",
-  "probeUrl": "https://www.5song.xyz/index.html",
-  "musicdlClient": "FiveSongMusicClient",
   "login": false,
   "requiresLogin": "quark",
   "kinds": ["AUDIO"],

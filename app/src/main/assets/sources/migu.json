@@ -4,8 +4,6 @@
   "displayName": "咪咕音乐",
   "group": "平台",
   "note": "咪咕：search_all.do 搜索 + listen-url/h5 四档取流，响应加密由 decode 解",
-  "probeUrl": "https://music.migu.cn",
-  "musicdlClient": "MiguMusicClient",
   "login": true,
   "kinds": ["AUDIO"],
   "qualities": ["EXHIGH", "HIGH", "STANDARD"],

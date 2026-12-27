@@ -4,8 +4,6 @@
   "displayName": "蜻蜓FM",
   "group": "其他",
   "note": "电台/听书。搜索是节目与频道混排（按 type 前缀过滤），频道页一次拉 3 页节目（一页 30 集），节目直链要向节目详情要一次带签名的 302，直播频率是固定模板 lhttp.qtfm.cn/live/<id>/24k.mp3",
-  "probeUrl": "https://www.qingting.fm",
-  "musicdlClient": "QingtingMusicClient",
   "login": false,
   "kinds": [
     "AUDIOBOOK",

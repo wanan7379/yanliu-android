@@ -4,8 +4,6 @@
   "displayName": "5sing",
   "group": "平台",
   "note": "5sing：无签名免登录，一个响应里 sq/hq/lq 三档直链，按档取各自字段",
-  "probeUrl": "https://5sing.kugou.com",
-  "musicdlClient": "FiveSingMusicClient",
   "login": true,
   "kinds": ["AUDIO"],
   "qualities": ["EXHIGH", "HIGH", "STANDARD"],

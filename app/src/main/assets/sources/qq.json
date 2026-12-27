@@ -4,8 +4,6 @@
   "displayName": "QQ音乐",
   "group": "平台",
   "note": "QQ 音乐：搜索/歌词免登录，取流要先在内容源登录（uin 从登录 Cookie 里抠）",
-  "probeUrl": "https://y.qq.com",
-  "musicdlClient": "QQMusicClient",
   "login": true,
   "kinds": [
     "AUDIO"

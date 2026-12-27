@@ -4,8 +4,6 @@
   "displayName": "buguyy",
   "group": "聚合",
   "note": "buguyy：无签名免登录，id 是 base64（原样回传，别解），直链落在酷我 CDN",
-  "probeUrl": "https://buguyy.top",
-  "musicdlClient": "BuguyyMusicClient",
   "login": false,
   "kinds": ["AUDIO"],
   "qualities": ["EXHIGH", "STANDARD"],

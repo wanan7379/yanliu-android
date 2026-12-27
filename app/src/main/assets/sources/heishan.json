@@ -4,8 +4,6 @@
   "displayName": "黑山",
   "group": "聚合",
   "note": "黑山（163cn.cc）：搜索是 HTML 列表，详情页 /download/{id}.html?t=0 给无损、?t=1 给 MP3，页面里直接是 pan.quark.cn 分享链接，之后走夸克六步转存（要登录夸克）",
-  "probeUrl": "https://www.163cn.cc",
-  "musicdlClient": "HeishanMusicClient",
   "login": true,
   "requiresLogin": "quark",
   "kinds": [

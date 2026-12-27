@@ -29,8 +29,6 @@ class DouyinSource : MusicSource {
         group = SourceSpec.GROUP_PLATFORM,
         note = "视频推荐流：tab/feed 由隐藏 WebView 在页面内现签（实测 200 / 20 条），不是关键词搜索源；" +
             "汽水音乐的搜索接口要独立签名，未接",
-        musicdlClient = "SodaMusicClient",
-        probeUrl = "https://www.douyin.com",
         login = true,
     )
 

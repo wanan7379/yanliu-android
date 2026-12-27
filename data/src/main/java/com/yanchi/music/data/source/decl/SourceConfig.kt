@@ -28,8 +28,6 @@ data class SourceConfig(
     val displayName: String,
     val group: String,
     val note: String,
-    val probeUrl: String?,
-    val musicdlClient: String?,
     val login: Boolean,
     /**
      * 这个源要**借哪个源的登录态**：夸克分享站（黑山/开开/5song/歌曲客/歌曲海/下个吧/音乐岛）
@@ -106,8 +104,6 @@ data class SourceConfig(
         kinds = kinds,
         group = group,
         note = note,
-        musicdlClient = musicdlClient,
-        probeUrl = probeUrl,
         login = login,
     )
 }

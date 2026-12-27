@@ -4,8 +4,6 @@
   "displayName": "QQMP3",
   "group": "聚合",
   "note": "QQMP3：无签名免登录，取流按 level 逐档降；直链转到酷我 CDN，那边只认 UA",
-  "probeUrl": "https://api.qqmp3.vip",
-  "musicdlClient": "MituMusicClient",
   "login": false,
   "kinds": [
     "AUDIO"

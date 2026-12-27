@@ -4,8 +4,6 @@
   "displayName": "放屁网",
   "group": "聚合",
   "note": "放屁网：与歌曲宝同模板，歌词 div 有的页叫 content-lrc、有的叫 content-lrc2",
-  "probeUrl": "https://www.fangpiw.com",
-  "musicdlClient": "FangpiMusicClient",
   "login": true,
   "kinds": [
     "AUDIO"

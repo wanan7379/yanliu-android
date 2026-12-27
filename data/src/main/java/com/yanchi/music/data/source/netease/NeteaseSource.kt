@@ -41,8 +41,6 @@ class NeteaseSource : HttpSource() {
         displayName = "网易云",
         group = SourceSpec.GROUP_PLATFORM,
         note = "免登录搜索；code≠200 是风控页不是空结果",
-        musicdlClient = "NeteaseMusicClient",
-        probeUrl = "https://music.163.com",
         login = true,
     )
     override suspend fun albumCards(

@@ -4,8 +4,6 @@
   "displayName": "波点",
   "group": "平台",
   "note": "波点（酷我旗下 bd-api）：搜索不要签名，取流 checkRight 走 GET + 怪签名",
-  "probeUrl": null,
-  "musicdlClient": "BodianMusicClient",
   "login": false,
   "kinds": ["AUDIO"],
   "qualities": ["STANDARD"],

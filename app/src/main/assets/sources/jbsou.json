@@ -4,8 +4,6 @@
   "displayName": "煎饼搜",
   "group": "聚合",
   "note": "煎饼搜：首页壳页里 JS 种 mk_visit Cookie，取流靠 302 跳到网易云 CDN",
-  "probeUrl": null,
-  "musicdlClient": "JBSouMusicClient",
   "login": false,
   "kinds": ["AUDIO"],
   "qualities": ["EXHIGH", "HIGH", "STANDARD"],

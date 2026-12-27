@@ -4,7 +4,6 @@
   "displayName": "小蜜蜂",
   "group": "聚合",
   "note": "小蜜蜂 源",
-  "musicdlClient": "XMFWAVMusicClient",
   "login": false,
   "kinds": ["AUDIO"],
   "qualities": ["HIGH", "STANDARD"],

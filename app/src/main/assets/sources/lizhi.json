@@ -4,8 +4,6 @@
   "displayName": "荔枝FM",
   "group": "其它",
   "note": "荔枝：搜索/主播卡/主播页/取流四处都必须手机 UA（桌面 UA 对 user 与 voice/info 一律 403）；按 IP 频次判风控，同族连打会 403，故取流行只打印不断言",
-  "probeUrl": "https://www.lizhi.fm",
-  "musicdlClient": "LizhiMusicClient",
   "login": true,
   "kinds": [
     "RADIO"

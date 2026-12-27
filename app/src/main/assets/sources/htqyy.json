@@ -4,7 +4,6 @@
   "displayName": "好听音乐",
   "group": "聚合",
   "note": "好听音乐 源",
-  "musicdlClient": "HTQYYMusicClient",
   "login": false,
   "kinds": ["AUDIO"],
   "qualities": ["STANDARD"],

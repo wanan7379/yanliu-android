@@ -45,8 +45,6 @@ class LrtsSource : HttpSource() {
         displayName = "懒人听书",
         group = SourceSpec.GROUP_AGGREGATE,
         note = "有声书；搜索/章节走 HTTP，取流走隐藏 WebView 现签",
-        musicdlClient = "LRTSMusicClient",
-        probeUrl = null,
         login = true,
     )
     override val kinds: Set<MediaKind> = setOf(MediaKind.AUDIOBOOK)

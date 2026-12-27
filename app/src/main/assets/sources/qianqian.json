@@ -4,8 +4,6 @@
   "displayName": "千千音乐",
   "group": "平台",
   "note": "千千音乐 源（太合 music.91q.com，签名 = 参数排序拼接 + secret + md5）",
-  "probeUrl": "https://music.taihe.com",
-  "musicdlClient": "QianqianMusicClient",
   "login": true,
   "kinds": ["AUDIO"],
   "qualities": ["EXHIGH", "HIGH", "STANDARD"],

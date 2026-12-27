@@ -4,8 +4,6 @@
   "displayName": "下个吧",
   "group": "聚合",
   "note": "下个吧（xiageba.liumingye.cn）：搜索/详情都是纯 JSON，详情 downloads[] 里给两条夸克分享（FLAC 在前、MP3 在后），取第一条再走夸克五步转存。站内无账号，取流要登录夸克网盘",
-  "probeUrl": "https://xiageba.liumingye.cn",
-  "musicdlClient": "XiagebaMusicClient",
   "login": false,
   "requiresLogin": "quark",
   "kinds": ["AUDIO"],

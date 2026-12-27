@@ -4,8 +4,6 @@
   "displayName": "音乐库",
   "group": "聚合",
   "note": "音乐库：同一接口 POST 表单，types 决定查什么；sign 是搜索时下发的，必须原样带回",
-  "probeUrl": "http://yinyueku.cn",
-  "musicdlClient": "YinyuekuMusicClient",
   "login": false,
   "kinds": ["AUDIO"],
   "qualities": ["STANDARD"],

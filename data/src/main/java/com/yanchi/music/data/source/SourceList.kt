@@ -2,7 +2,6 @@ package com.yanchi.music.data.source
 
 import android.content.Context
 import com.yanchi.music.core.log.YLog
-import com.yanchi.music.core.source.SourceCatalog
 import com.yanchi.music.data.source.decl.DeclarativeSource
 import com.yanchi.music.data.source.decl.SourcePack
 
@@ -13,8 +12,8 @@ import com.yanchi.music.data.source.decl.SourcePack
  * 1) 在 `data/source/<名字>/` 下写一个实现 [MusicSource] 的类，声明 `spec`；
  * 2) 在下面 [builders] 里加一行 `{ XxxSource() }`，位置决定它的优先级。
  *
- * 其余地方全部从注册表读：搜索聚合、内容源开关、未接入清单、登录项对照、封面/时长补齐。
- * 不要再往 `MusicViewModel`、`SourcesScreen`、`SourceCatalog` 里加 id 或名字。
+ * 其余地方全部从注册表读：搜索聚合、内容源开关、登录项对照、封面/时长补齐。
+ * 不要再往 `MusicViewModel`、`SourcesScreen` 里加 id 或名字。
  */
 object SourceList {
 
@@ -111,24 +110,5 @@ object SourceList {
             }.getOrDefault(emptyList())
             jsSources.forEach { SourceRegistry.register(it) }
         }
-    }
-}
-
-/**
- * 把「musicdl 清单」和本机注册表对上。以前这份映射手写在 `SourceCatalog` 里，
- * 加源时忘了改就会显示「未接入」；现在一律从各源的 `spec.musicdlClient` 反查。
- */
-object SourceIndex {
-
-    fun registryIdOf(client: String): String? =
-        SourceRegistry.all().firstOrNull { it.spec.musicdlClient == client }?.id
-
-    fun isImplemented(client: String): Boolean = registryIdOf(client) != null
-
-    /** 可播 / 需账号 / 实测失效 三档统计（口径与原来一致） */
-    fun stats(): Triple<Int, Int, Int> {
-        val ready = SourceCatalog.all.count { isImplemented(it.client) }
-        val blocked = SourceCatalog.all.count { !isImplemented(it.client) && SourceCatalog.reasonOf[it.client] != null }
-        return Triple(ready, blocked, SourceCatalog.all.size - ready - blocked)
     }
 }

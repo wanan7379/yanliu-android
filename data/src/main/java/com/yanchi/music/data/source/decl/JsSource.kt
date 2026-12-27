@@ -78,8 +78,6 @@ class JsSource(
         displayName = displayName,
         group = group,
         note = note,
-        musicdlClient = null,
-        probeUrl = pageUrl,
         login = login,
         kinds = kinds,
     )

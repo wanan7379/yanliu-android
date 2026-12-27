@@ -4,8 +4,6 @@
   "displayName": "喜马拉雅",
   "group": "其他",
   "note": "有声书/电台。搜索与专辑走 revision 接口；取流走 m 站 tracks/{id}.json——免费集直接给直链，不需要 xm-sign",
-  "probeUrl": "https://www.ximalaya.com",
-  "musicdlClient": "XimalayaMusicClient",
   "login": true,
   "kinds": [
     "AUDIOBOOK"

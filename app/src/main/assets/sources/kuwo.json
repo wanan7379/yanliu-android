@@ -4,8 +4,6 @@
   "displayName": "酷我",
   "group": "平台",
   "note": "酷我：bd-api 搜索 + mobi 取流，匿名可用",
-  "probeUrl": "https://www.kuwo.cn",
-  "musicdlClient": "KuwoMusicClient",
   "login": true,
   "kinds": ["AUDIO"],
   "qualities": ["LOSSLESS", "EXHIGH", "STANDARD"],

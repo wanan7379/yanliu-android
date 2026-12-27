@@ -4,8 +4,6 @@
   "displayName": "开开无损",
   "group": "聚合",
   "note": "开开无损（kkws.cc）：搜索是 ul.listbox 列表，详情页 openModel('id','名字|格式','加密串',...) 里是加密的分享地址，问 /getdown 解密出 pan.quark.cn 链接，再走夸克六步转存。站内无账号，取流要登录夸克网盘",
-  "probeUrl": "https://www.kkws.cc",
-  "musicdlClient": "KKWSMusicClient",
   "login": true,
   "requiresLogin": "quark",
   "kinds": [

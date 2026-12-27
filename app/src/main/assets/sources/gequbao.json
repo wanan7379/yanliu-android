@@ -4,8 +4,6 @@
   "displayName": "歌曲宝",
   "group": "聚合",
   "note": "歌曲宝：搜索是 HTML，play_id 藏在详情页的 window.appData 里，取流要两步",
-  "probeUrl": "https://www.gequbao.com",
-  "musicdlClient": "GequbaoMusicClient",
   "login": true,
   "kinds": [
     "AUDIO"

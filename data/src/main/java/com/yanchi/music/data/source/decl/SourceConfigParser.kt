@@ -58,8 +58,6 @@ object SourceConfigParser {
             displayName = name,
             group = o.str("group") ?: SourceSpec.GROUP_AGGREGATE,
             note = o.str("note").orEmpty(),
-            probeUrl = o.str("probeUrl"),
-            musicdlClient = o.str("musicdlClient"),
             login = o.str("login")?.toBooleanStrictOrNull() ?: false,
             requiresLogin = o.str("requiresLogin")?.takeIf { it.isNotBlank() },
             kinds = o.strList("kinds")

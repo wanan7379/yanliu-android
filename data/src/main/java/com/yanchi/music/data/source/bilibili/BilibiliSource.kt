@@ -43,8 +43,6 @@ class BilibiliSource : HttpSource() {
         group = SourceSpec.GROUP_PLATFORM,
         note = "搜索 412 要 Cookie（buvid3）+ Referer；搜歌走音乐区，MV 栏走全站",
         kinds = setOf(MediaKind.AUDIO, MediaKind.VIDEO),
-        musicdlClient = "BilibiliMusicClient",
-        probeUrl = "https://www.bilibili.com",
         login = true,
     )
 

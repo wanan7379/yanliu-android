@@ -4,8 +4,6 @@
  "displayName": "酷狗音乐",
  "group": "平台",
  "note": "酷狗：songsearch 搜索 + m.kugou getSongInfo 取流，三档哈希分开取",
- "probeUrl": "https://www.kugou.com",
- "musicdlClient": "KugouMusicClient",
  "login": true,
  "kinds": [
   "AUDIO"

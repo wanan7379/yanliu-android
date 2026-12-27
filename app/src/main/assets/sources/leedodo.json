@@ -4,8 +4,6 @@
   "displayName": "乐多多",
   "group": "聚合",
   "note": "乐多多 源（WordPress 轻音乐库）：wp-json 搜索 + /req/mp3/{id}/ 302 直链",
-  "probeUrl": null,
-  "musicdlClient": "LeedodoMusicClient",
   "login": false,
   "kinds": ["AUDIO"],
   "qualities": ["STANDARD"],
