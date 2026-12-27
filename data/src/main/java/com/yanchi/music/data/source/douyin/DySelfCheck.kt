@@ -17,29 +17,26 @@ import kotlin.coroutines.resume
  * 其中前四种是**能在页面里直接问出来的**，不该让用户猜，也不该让我下次再靠「是不是签名不够快」去瞎归因
  * （0.22.3 就误判过一次）。
  *
- * **探针是哪来的（不是我编的）**：`curl https://www.douyin.com/` 拿到的首页内联脚本里，
- * 原样写着这几行（2026-12-28 实测原文）：
+ * **0.22.12 修了一次指标错误**：原来只查 `typeof byted_acrawler.sign`，而抖音网页版**已经没有 `.sign` 了**。
+ * 宿主机 Chromium 138（与 App 内系统 WebView 同引擎）2026-12-28 实测 `www.douyin.com` 首页 / `jingxuan` /
+ * `discover` 三页，`Object.keys(window.byted_acrawler)` 稳定是这十个：
  *
- * ```js
- * window.byted_acrawler.init({aid:99999999, dfp:0});
- * var __ac_nonce     = _f2("__ac_nonce"),
- *     __ac_signature = window.byted_acrawler.sign("", __ac_nonce);
- * _f3("__ac_signature", __ac_signature);
- * ...
- * window.location.reload();   // 签完把 cookie 写上，再刷一次首页
+ * ```
+ * frontierSign, getReferer, init, isWebmssdk, report,
+ * setConfig, setTTWebid, setTTWebidV2, setTTWid, setUserMode
  * ```
  *
- * 所以自检只问四件事，每件都在这段脚本里有出处：
- * 1. `typeof window.byted_acrawler` —— SDK 这个对象挂上没；
- * 2. `typeof window.byted_acrawler.sign` —— 它是函数不是空壳（脚本加载了但没初始化完会是这样）；
- * 3. cookie 里有没有 `__ac_signature` —— SDK **真算过一次**并写回来了；
- * 4. cookie 里有没有 `__ac_nonce` —— 页面起手那次随机数也在，说明这段引导脚本跑过。
+ * 十项里**没有 `sign`**（`typeof .sign === "undefined"`）；真正的签名入口是 `frontierSign`，
+ * 返回 `{"X-Bogus":"……"}`（16 字符）。真机报 `acrawler=object sign=undefined` 与宿主机完全一致，
+ * → 不是环境坏了，是**自检在查一个早就被删掉的 API**。所以判定改成看 `frontierSign` 能不能真算出东西。
  *
- * 四条齐了才叫 Ready。只 1、2 齐、3 不齐，就是「SDK 在但没算成」，和「SDK 根本没在」是两种病，
- * 提示语必须分开 —— 前者重开 App 多半能好，后者要去看内核。
+ * 同时把边界说清楚：`frontierSign` 算的是 **X-Bogus（16 字符）**，不是 a_bogus（202~214 字符）。
+ * a_bogus 在网页里没有任何公开 API：`window.bdms` 实测只有 `Object.prototype` 上的成员，
+ * `sign` / `getABogus` / `aBogus` 全 `undefined`，算法在 JSVMP（`_$webrt_*`）字节码里不对外。
+ * → App 的 a_bogus **只能靠页面自己发请求、再截 URL**（`DyPage.grab`），这条路线本来就是对的；
+ * 自检只回答「SDK 装好了吗、JSVMP 能跑吗」，不假装能自己签名。
  *
- * 不做什么：不调用 `sign()` 自己造签名（那等于在 Kotlin 里复刻，早就不干了），
- * 也不因为自检失败就伪造一个「成功」；它只负责把话说清楚。
+ * 不做什么：不在 Kotlin 里复刻签名算法，也不因为自检失败就伪造一个「成功」；它只负责把话说清楚。
  */
 internal object DySelfCheck {
 
@@ -47,17 +44,28 @@ internal object DySelfCheck {
         val verdict: DySignVerdict,
         /** `typeof window.byted_acrawler` 原样值：`object` / `undefined` / `function` … */
         val acrawler: String,
-        /** `typeof window.byted_acrawler.sign` */
+        /** `typeof window.byted_acrawler.sign` —— 现在正常就是 `undefined`，留着只为看清「老 API 回来了没」 */
         val sign: String,
+        /** `typeof window.byted_acrawler.frontierSign` —— 现在的签名入口 */
+        val frontier: String,
         val hasSigCookie: Boolean,
         val hasNonceCookie: Boolean,
         /** 在哪个 URL 上查的（区分首页与视频页） */
         val href: String,
+        /** `Object.keys(byted_acrawler)` 逗号连接。SDK 改版时这一行比任何判定都值钱 */
+        val keys: String = "",
+        /** `frontierSign` 实算一次拿到的签名字符串长度；-1 = 试了但没出东西，0 = 没试（没有入口） */
+        val signLen: Int = 0,
+        /** 页面里 `_$webrt_*`（JSVMP 解释器）的个数。为 0 说明字节码根本没跑起来 */
+        val webrt: Int = 0,
         val at: Long = System.currentTimeMillis(),
     ) {
         val ok: Boolean get() = verdict == DySignVerdict.Ready
 
-        fun brief(): String = "verdict=$verdict acrawler=$acrawler sign=$sign " +
+        fun brief(): String = "verdict=$verdict acrawler=$acrawler sign=$sign frontier=$frontier " +
+            "keys=${keys.split(',').count { it.isNotBlank() }} " +
+            "trySign=${if (signLen > 0) "${signLen}字" else if (signLen < 0) "失败" else "未试"} " +
+            "jsvmp=$webrt " +
             "sigCookie=${if (hasSigCookie) "有" else "无"} nonce=${if (hasNonceCookie) "有" else "无"}"
     }
 
@@ -65,11 +73,47 @@ internal object DySelfCheck {
     var last: Result? = null
         private set
 
-    /** 自检脚本。返回对象，WebView 会自动 JSON 化，比返回拼接字符串少一层转义坑 */
+    /**
+     * 自检脚本。返回对象，WebView 会自动 JSON 化，比返回拼接字符串少一层转义坑。
+     *
+     * 三件事：
+     * 1. 枚举 SDK 的成员名（站点改版后靠这行定位，不靠猜）；
+     * 2. 数 `_$webrt_*` 有几个 —— 抖音把签名算法编译成 JSVMP 字节码，没有这个就等于没跑；
+     * 3. 拿 `frontierSign` 实算一次（三种形参依次试，实测带 `X-MS-STUB` header 的那种能出 `X-Bogus`），
+     *    出了就记长度，说明 SDK 真能干活，而不是只挂了个空壳。
+     *
+     * 只记长度，不把签名值送出来 —— 值对排查没意义，还会在日志里落一段可复用的令牌。
+     */
     private const val JS = """(function(){
-  var out = { ac: 'undefined', sign: 'undefined', href: '' };
-  try { out.ac = typeof window.byted_acrawler; } catch (e) { out.ac = 'throw'; }
-  try { out.sign = typeof (window.byted_acrawler && window.byted_acrawler.sign); } catch (e) { out.sign = 'throw'; }
+  var out = { ac: 'undefined', sign: 'undefined', frontier: 'undefined', init: 'undefined',
+              keys: '', webrt: 0, xb: 0, href: '' };
+  var a = window.byted_acrawler;
+  try { out.ac = typeof a; } catch (e) { out.ac = 'throw'; }
+  try { out.sign = typeof (a && a.sign); } catch (e) { out.sign = 'throw'; }
+  try { out.frontier = typeof (a && a.frontierSign); } catch (e) { out.frontier = 'throw'; }
+  try { out.init = typeof (a && a.init); } catch (e) {}
+  try { out.keys = a ? Object.keys(a).join(',') : ''; } catch (e) {}
+  try {
+    var k = Object.keys(window), n = 0;
+    for (var i = 0; i < k.length; i++) { if (k[i].indexOf('_${'$'}webrt') === 0) n++; }
+    out.webrt = n;
+  } catch (e) {}
+  try {
+    if (a && typeof a.frontierSign === 'function') {
+      out.xb = -1;
+      var tries = [
+        function(){ return a.frontierSign('', ''); },
+        function(){ return a.frontierSign({ url: location.href, headers: { 'X-MS-STUB': '' } }); },
+        function(){ return a.frontierSign({ headers: { 'X-MS-STUB': '1' } }); }
+      ];
+      for (var j = 0; j < tries.length; j++) {
+        try {
+          var r = tries[j]();
+          if (r && typeof r === 'object' && r['X-Bogus']) { out.xb = String(r['X-Bogus']).length; break; }
+        } catch (e2) {}
+      }
+    }
+  } catch (e) {}
   try { out.href = location.href || ''; } catch (e) {}
   return out;
 })()"""
@@ -87,12 +131,20 @@ internal object DySelfCheck {
         }
         val ac: String
         val sign: String
+        val frontier: String
         val href: String
+        val keys: String
+        val xb: Int
+        val webrt: Int
         try {
             val o = com.yanchi.music.core.json.AppJson.parseToJsonElement(raw).jsonObject
             ac = o["ac"]?.jsonPrimitive?.contentOrNull.orEmpty()
             sign = o["sign"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            frontier = o["frontier"]?.jsonPrimitive?.contentOrNull.orEmpty()
             href = o["href"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            keys = o["keys"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            xb = o["xb"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+            webrt = o["webrt"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
         } catch (e: Throwable) {
             YLog.w("douyin", "自检${tag}结果解析失败：${raw.take(120)}")
             return null
@@ -104,41 +156,45 @@ internal object DySelfCheck {
         val hasSig = ck.contains("__ac_signature=")
         val hasNonce = ck.contains("__ac_nonce=")
 
-        val verdict = verdictOf(ac, sign, hasSig)
-        val r = Result(verdict, ac, sign, hasSig, hasNonce, href)
+        val verdict = verdictOf(ac, sign, frontier, xb > 0, hasSig)
+        val r = Result(verdict, ac, sign, frontier, hasSig, hasNonce, href, keys, xb, webrt)
         last = r
-        if (r.ok) {
-            YLog.i("douyin", "自检${tag}通过：${r.brief()} @ ${href.take(60)}")
-        } else {
-            YLog.w("douyin", "自检${tag}没过：${r.brief()} @ ${href.take(60)} → ${hint(r)}")
-        }
+        val line = "自检${tag}：${r.brief()} @ ${href.take(60)}"
+        if (r.ok) YLog.i("douyin", "$line → ${hint(r)}") else YLog.w("douyin", "$line → ${hint(r)}")
         return r
     }
 
     /** 一句话解释「这次为什么不行」，给日志和评论失败的提示共用 */
     fun hint(r: Result): String = when (r.verdict) {
-        DySignVerdict.Ready -> "签名 SDK 正常"
+        DySignVerdict.Ready -> "签名 SDK 正常（frontierSign 能算出 ${r.signLen} 字签名）"
         DySignVerdict.Unknown -> "还没跑过自检"
         DySignVerdict.NoSdk ->
             "抖音签名脚本没挂上（byted_acrawler 是 ${r.acrawler}）。常见原因：系统 WebView 内核太旧、" +
                 "页面脚本被拦、或这一页还没加载完 —— 先看设置里「网页内核」那一行"
+        DySignVerdict.NoApi ->
+            "签名 SDK 只挂了一半：成员「${r.keys.ifBlank { "空" }}」，" +
+                "frontierSign=${r.frontier}，实算${if (r.signLen < 0) "失败" else "没试"}，" +
+                "页面里的 JSVMP 解释器 ${r.webrt} 个。" +
+                "这不是抖音整体挂了 —— feed 走裸 POST，不经过这个 SDK；" +
+                "重开一次 App 让它重新加载首页，多半就好"
         DySignVerdict.NoSignature ->
-            "签名脚本在，但没算出 __ac_signature（首页那次自动刷新没走完，或 cookie 被清）。" +
+            "签名入口在也能算，但没算出 __ac_signature（首页那次自动刷新没走完，或 cookie 被清）。" +
                 "重开一次 App 让它重新加载首页通常就好"
     }
 
     /**
      * 评论没读到时给用户看的话。
      *
-     * 以前是一句常量「签名 URL 没截到（WebView 没跑起来或风控）」—— 现在按自检结果分开说，
-     * 因为「SDK 没挂」和「SDK 在但签名没过」这两个的用户动作完全不同（一个去看内核、一个重开）。
-     * 没查过（Unknown）时退回原句，不假装知道原因。
+     * 按自检结果分开说 —— 「SDK 没挂」和「挂了一半」的用户动作完全不同（一个去看内核、一个重开）。
+     * 另外必须点明：**签名这条不通不等于抖音整体不通**，feed 是裸 POST，跟这个 SDK 无关；
+     * 评论真正被挡的是登录身份（UIFID，0.22.3 宿主机实测 `aweme/detail` 回 403 Uifid Not Found）。
+     * 不说清楚，用户看到「签名没过」就会以为整个抖音源都废了。
      */
     fun failText(): String {
         val r = last ?: return DEFAULT
         return when (r.verdict) {
-            DySignVerdict.NoSdk -> "$DEFAULT\n（自检：${hint(r)}）"
-            DySignVerdict.NoSignature -> "$DEFAULT\n（自检：${hint(r)}）"
+            DySignVerdict.NoSdk, DySignVerdict.NoApi, DySignVerdict.NoSignature ->
+                "$DEFAULT\n（自检：${hint(r)}；feed 不受影响，这一条只挡评论）"
             // Ready / Unknown：签名这条是通的，别把锅扣在签名上
             else -> DEFAULT
         }
