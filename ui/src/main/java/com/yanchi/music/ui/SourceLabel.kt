@@ -5,14 +5,12 @@ import com.yanchi.music.data.source.SourceRegistry
 
 /**
  * 界面上显示的来源短名。
- * 抖音只走视频流、没注册成音频源，所以这里单独兜一下；其余从源注册表取。
+ *
+ * 0.23.3：**这里不再写任何具体的源名**。原来 `"douyin"` / `"bilibili"` 两行是抖音还没注册进
+ * 注册表时的兜底，后来抖音注册了也没人删 —— 但留着它就是「界面认源」：
+ * 每接一个新源，别处漏了都会在这里露出裸 id。名字统一由 `SourceRegistry.label(id)` 给。
  */
-fun sourceLabel(id: String): String = when (id) {
-    "douyin" -> "抖音"
-    "bilibili" -> "B站"
-    "local" -> "本地"
-    else -> SourceRegistry.byId(id)?.displayName ?: id.ifBlank { "未知" }
-}
+fun sourceLabel(id: String): String = SourceRegistry.label(id)
 
 /** 当前**开着**的音源个数（「N 个源」这类文案用；关掉的源不该算进曲库口径） */
 fun libSourceCount(): Int = SourceRegistry.online().count { SourceToggle.isEnabled(it.id) }

@@ -189,6 +189,14 @@ data class UiState(
     /** 回复的那条具体评论 id（点子回复的「回复」时用它当 parent；只回楼时等于 mvReplyRoot） */
     val mvReplyParent: String = "",
     /** 当前这条 MV 的来源平台（bilibili / douyin）：表情表与评论面板按它分表 */
+    /**
+     * MV 当前所在平台。
+     *
+     * 这里的 "bilibili" 不是「界面认源」，是 MV tab 还没有独立入口时的**产品默认**：
+     * 没从任何内容点进来时，MV tab 得有个站可以铺。正确做法是给 MV 也做一个
+     * 「主力源槽」（SourceSlot.MV / PrimarySource.of），但那要改状态机，不在这一版，
+     * 已记账（B50）。在那之前，只有这一个默认值，界面其余地方一律不问具体源。
+     */
     val mvPlatform: String = "bilibili",
     /** 平台表情表 / 本地图缓存的版本号：变一次，评论里所有表情就重算一次映射 */
     val emoteRev: Int = 0,

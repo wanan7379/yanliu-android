@@ -36,6 +36,9 @@ import com.yanchi.music.data.source.SourceSpec
 class NeteaseSource : HttpSource() {
     override val id = "netease"
     override val displayName = "网易云"
+
+    /** 不做「同歌手同源补歌」：它的搜索对同一个歌手的召回太杂（翻唱、同名都进来） */
+    override val topUpByArtist = false
     override val spec = SourceSpec(
         id = "netease",
         displayName = "网易云",

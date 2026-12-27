@@ -39,6 +39,9 @@ class BilibiliLiveSource : LiveSource {
     override val liveName = "B站直播"
     override val nativePlay = true
 
+    /** 兜底网页：`live.bilibili.com/{房间号}`。地址形态是站点自己的事，不给界面去拼 */
+    override fun webUrl(roomId: String): String = "https://live.bilibili.com/$roomId"
+
     private val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 

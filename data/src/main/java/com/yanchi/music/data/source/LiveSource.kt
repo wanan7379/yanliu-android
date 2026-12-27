@@ -59,10 +59,19 @@ interface LiveSource {
      * 界面回落到「站方网页兜底」，不是报错也不是空白。
      *
      * [quality] 是 [LiveQuality.key]，空 = 让源自己挑它能给的最高档。
-     * 只返回 `format = "hls"` 的地址才算能原生播（media3 吃 m3u8，不吃 flv）；
-     * 拿到 flv 也照实返回，由界面决定是否回落。
+     * `format = "hls"` 与 `"flv"` **两种都能原生播**（media3 1.11.1 的 FlvExtractor
+     * 能做 AVCC→AnnexB，见 `LivePlay.playable`）；其它格式照实返回，由界面决定回落。
      */
     suspend fun play(roomId: String, quality: String = ""): LivePlay? = null
+
+    /**
+     * 这个房间的**站方网页地址**，给「取不到直链」时的兜底用。
+     *
+     * 为什么放在源上而不是界面里：地址形态是站点自己的事（B 站 `live.bilibili.com/{room}`、
+     * 虎牙 `huya.com/{room}`、斗鱼 `douyu.com/{room}`），界面按 `sourceId` 写 `when` 就是在认站。
+     * 默认空 = 这个源没有可回落的网页，界面直说「这个源没有网页地址」，不自己拼一个可能 404 的。
+     */
+    fun webUrl(roomId: String): String = ""
 }
 
 /**

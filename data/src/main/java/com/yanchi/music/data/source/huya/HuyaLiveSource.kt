@@ -38,6 +38,8 @@ class HuyaLiveSource : LiveSource {
     override val liveName = "虎牙直播"
     override val nativePlay = true
 
+    override fun webUrl(roomId: String): String = "https://www.huya.com/$roomId"
+
     /** 接口一页固定 120 条，这里按 size 切片，别把 120 条一次性塞给界面 */
     private companion object {
         const val PER_PAGE = 120

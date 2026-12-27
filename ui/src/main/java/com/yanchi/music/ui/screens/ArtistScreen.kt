@@ -254,7 +254,9 @@ fun ArtistScreen(
                                     modifier = Modifier
                                         .width(120.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onOpenAlbum(album.id, "netease") },
+                                        // 0.23.3：以前这里写死 "netease"。专辑卡来自音乐人页，
+                                        // 但「哪个源」是数据里带的（AlbumHit.sourceId），界面不该替它决定
+                                        .clickable { onOpenAlbum(album.id, album.sourceId) },
                                 ) {
                                     AsyncImage(
                                         model = album.coverUrl,

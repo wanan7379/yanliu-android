@@ -323,7 +323,8 @@ class PlaybackController(
             val key = cur?.artist
                 ?.split(",", "、", "/", "&")
                 ?.firstOrNull()?.trim().orEmpty()
-            if (src != null && srcId != "netease" && key.isNotEmpty()) {
+            // 「谁不做同源补歌」是源自己的属性（MusicSource.topUpByArtist），不是播放层记源名
+            if (src != null && src.topUpByArtist && key.isNotEmpty()) {
                 val more = runCatching { src.search(key, 0, 30) }.getOrDefault(emptyList())
                 var taken = 0
                 more.forEach { song ->

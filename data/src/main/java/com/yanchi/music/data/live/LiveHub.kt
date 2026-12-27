@@ -126,6 +126,17 @@ object LiveHub {
      * 返回 null 有三种原因（未开播 / 源没这能力 / 取流失败），三种在界面上走同一条兜底：
      * 回落站方网页。所以这里不细分，只把原因写进日志，播不播得动由 [LivePlay.playable] 判。
      */
+    /**
+     * 兜底网页地址：问房间所属的源要，**界面不按 `sourceId` 拼 URL**。
+     *
+     * 空 = 这个源没有网页可回落（或它压根没注册），界面直说「没有网页地址」，
+     * 不自己拼一个可能 404 的地址糊上去。
+     */
+    fun webUrl(room: LiveRoom): String {
+        val src = SourceRegistry.live(room.sourceId) ?: return ""
+        return runCatching { src.webUrl(room.id) }.getOrDefault("").ifBlank { "" }
+    }
+
     suspend fun play(sourceId: String, roomId: String, quality: String = ""): LivePlay? {
         if (roomId.isBlank()) return null
         val src = SourceRegistry.live(sourceId)

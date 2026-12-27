@@ -35,6 +35,15 @@ interface MusicSource {
     val kinds: Set<MediaKind> get() = setOf(MediaKind.AUDIO)
 
     /**
+     * 队列不够长时，允不允许「按同一个源的同一个歌手再搜一批」来补歌。
+     *
+     * 以前这条规则写死在播放层：`if (srcId != "netease" && ...)` —— 播放层认源名，
+     * 接一个新源就得回播放层加判断。现在它是源自己的属性，默认允许，网易云关掉
+     * （它的搜索对同歌手召回太杂，补进来的一半不是同一个人）。
+     */
+    val topUpByArtist: Boolean get() = true
+
+    /**
      * 这个源的**主业**是哪一类——它首先是干什么的。
      *
      * `kinds` 回答「能不能」，这里回答「是不是」。B 站 `kinds` 同时含 AUDIO 与 VIDEO：
@@ -309,6 +318,21 @@ object SourceRegistry {
 
     /** 某个 id 的直播源；没注册就是 null */
     fun live(id: String): com.yanchi.music.data.source.LiveSource? = liveSources[id]
+
+    /**
+     * 界面上的来源短名。**一处查全**：音乐/视频源 -> `displayName`，直播源 -> `liveName`。
+     *
+     * 以前 UI 里自己写 `when (id) { "douyin" -> "抖音"; "bilibili" -> "B站" }` ——
+     * 那等于让界面认源：新接一个源就得回来加一行，接漏了界面上就露出裸 id。
+     * 这条兜底归注册表，界面只调这一个函数。
+     */
+    fun label(id: String): String = when {
+        id.isBlank() -> "未知"
+        id == "local" -> "本地"
+        else -> byId(id)?.displayName?.ifBlank { null }
+            ?: liveSources[id]?.liveName?.ifBlank { null }
+            ?: id
+    }
 
     /**
      * 开着的直播源，**主力源排第一**，其余保持注册顺序。

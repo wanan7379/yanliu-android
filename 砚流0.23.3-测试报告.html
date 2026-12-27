@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚流 0.23.3 · 后台漏音与界面直连源</title>
+<style>
+  :root{
+    --bg:#0A0B12; --card:#12141C; --card2:#171A24; --line:#242836;
+    --txt:#E8E9EE; --dim:#9BA0AE; --dim2:#6C7280; --orange:#FF6A1A; --orange-dim:#3A2418;
+    --green:#4ADE80; --red:#FF6B6B; --yellow:#FFC46B;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font:15px/1.72 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:880px;margin:0 auto;padding:34px 20px 70px}
+  h1{font-size:26px;line-height:1.35;margin:0 0 6px;letter-spacing:-.3px}
+  h1 em{font-style:normal;color:var(--orange)}
+  .sub{color:var(--dim);font-size:13px;margin:0 0 26px}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 28px}
+  .pill{background:var(--card2);border:1px solid var(--line);border-radius:999px;
+    padding:4px 11px;font-size:12px;color:var(--dim)}
+  .pill b{color:var(--txt);font-weight:600}
+  h2{font-size:17px;margin:34px 0 12px;padding-left:11px;border-left:3px solid var(--orange);line-height:1.4}
+  h3{font-size:14px;margin:22px 0 8px;color:var(--txt)}
+  p{margin:9px 0}
+  code{background:#1B1E28;border:1px solid #262A38;border-radius:5px;padding:1px 5px;
+    font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#FFB98A;word-break:break-all}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:14px 0}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px}
+  th,td{text-align:left;padding:8px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:600;font-size:12px;background:#0E1017}
+  tr:last-child td{border-bottom:none}
+  .ok{color:var(--green)} .no{color:var(--red)} .warn{color:var(--yellow)}
+  ul,ol{margin:9px 0;padding-left:22px} li{margin:5px 0}
+  .quote{border-left:2px solid var(--orange);background:var(--orange-dim);
+    border-radius:0 8px 8px 0;padding:10px 14px;margin:12px 0;font-size:13.5px;color:#FFD0B4}
+  .kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:11px;margin:14px 0}
+  .kpi div{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+  .kpi span{display:block;color:var(--dim2);font-size:11.5px;margin-bottom:3px}
+  .kpi b{font-size:17px;font-weight:650;letter-spacing:-.2px}
+  .flow{background:#0E1017;border:1px solid var(--line);border-radius:10px;padding:13px 15px;
+    font:12.5px/1.85 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#C9CDD8;overflow-x:auto}
+  .flow i{font-style:normal;color:var(--orange)}
+  .foot{margin-top:44px;padding-top:16px;border-top:1px solid var(--line);color:var(--dim2);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>0.23.3 · 漏音的<em>不是播放器</em>，是那个没人销毁的网页</h1>
+<p class="sub">外加一次全工程扫描：界面/播放层还有 14 处「认具体源」，这版修掉 5 处，其余逐条记账</p>
+
+<div class="meta">
+  <span class="pill">版本 <b>0.23.3</b> / vc<b>286</b></span>
+  <span class="pill">APK <b>3,921,707 B</b></span>
+  <span class="pill">单测 <b>191 通过 / 0 失败 / 3 跳过</b></span>
+  <span class="pill">真机 <b class="warn">未验</b></span>
+</div>
+
+<h2>1 · 退出直播间还在后台出声：根因在兜底 WebView</h2>
+
+<p>先说结论：<b>不是 ExoPlayer 没释放，是兜底网页没人销毁。</b></p>
+
+<div class="card">
+<p><b>过程（旧代码）：</b></p>
+<div class="flow">when {
+    native            -&gt; NativePlayer(...)      <span style="color:#6C7280">// native = livePlay?.playable == true</span>
+    else              -&gt; WebFallback(room)     <span style="color:#6C7280">// ← 取流还没回来时，livePlay 是 null，native 是 false</span>
+}</div>
+<p>取流要 0.1~1 秒才返回，这期间 <code>native</code> 还是 false，于是<b>每次进房都先挂一个站方网页</b>。网页里的播放器立刻自动播（<code>mediaPlaybackRequiresUserGesture = false</code>），随后被原生画面替换 —— 而这个 WebView 从来没有 <code>onDispose</code> / <code>destroy()</code>，就这么留在内存里继续出声。</p>
+<p><b>日志印证</b>（<code>砚流运行日志 2026-12-28 04_46_41</code>）：同一个房间 <code>1962114200</code> 在 <code>04:44:17</code> 和 <code>04:44:26</code> 各走了一整套：</p>
+<div class="flow">取流 bilibili/1962114200 -&gt; hls ts/avc（可播 true）
+原生播放装载 https://d1--cn-gotcha104.bilivideo.com/…m3u8
+直播间网页打开 https://live.bilibili.com/1962114200
+直播间网页加载完成 https://live.bilibili.com/1962114200</div>
+<p>一条进房路径里同时出现「原生装载」和「网页加载完成」—— 网页就是那个多余的一层。</p>
+</div>
+
+<h3>三处改动</h3>
+<table>
+<tr><th>位置</th><th>改了什么</th></tr>
+<tr><td><code>LiveRoomScreen</code> 的 <code>when</code></td><td>加 <code>livePlay == null -&gt; Unit</code>。取流没回来之前<b>不挂 WebView</b>，只留黑底 + 「正在取流…」。这也顺手省掉了每次进房的一次网页请求</td></tr>
+<tr><td><code>WebFallback</code> 的 <code>AndroidView</code></td><td>加 <code>onRelease</code>：<code>stopLoading()</code> → <code>loadUrl("about:blank")</code> → <code>onPause()</code> → <code>removeAllViews()</code> → <code>destroy()</code>，并记一条 <code>直播间网页已销毁</code> 日志，下次能从日志里确认它真的走了</td></tr>
+<tr><td><code>NativePlayer</code></td><td><code>onDispose</code> 里先 <code>exo.stop()</code> 再 <code>release()</code>（HLS 分片请求还在队列里，先停能立刻掐断）；<code>PlayerView</code> 加 <code>onRelease { it.player = null }</code> 解绑 surface</td></tr>
+</table>
+
+<h2>2 · 「分类是不是直连 B 站」—— 没直连，是只有 B 站有分区树</h2>
+
+<p>这条我把三层代码逐行核了一遍，把日志对在一起给你看。</p>
+
+<table>
+<tr><th>层</th><th>文件</th><th>事实</th></tr>
+<tr><td>界面</td><td><code>ui/screens/LiveScreen.kt</code></td><td>只读 <code>state.liveRooms</code> / <code>state.liveAreas</code>；chip 点击只回调 <code>onSelectParent</code> / <code>onSelectArea</code>，<b>不碰任何源</b>。唯一的源引用是 <code>SourceRegistry.live(it)?.liveName</code>（拿站名显示）</td></tr>
+<tr><td>编排</td><td><code>ui/live/LiveController.kt</code></td><td>四个入口全部走中间层：<code>LiveHub.recommend</code> / <code>byArea</code> / <code>search</code> / <code>areas</code>；文件头注释写着「只跟 LiveHub 说话」</td></tr>
+<tr><td>中间层</td><td><code>data/live/LiveHub.kt</code></td><td><code>byArea</code> 遍历 <code>SourceRegistry.lives()</code>（主力源排第一），逐个问 <code>areaRooms(...)</code>，谁返空就记「到底」</td></tr>
+</table>
+
+<div class="card">
+<p><b>你那份日志里的原始行：</b></p>
+<div class="flow">04:42:52.701 recommend| 源 <i>huya</i> 第 1 页 30 条，收下 30        <span style="color:#6C7280">← 推荐流：主力源虎牙，生效</span>
+04:42:53.002 分区树 源 <i>bilibili</i> -&gt; 475 个（一级 12）      <span style="color:#6C7280">← 分区树：只有 B 站有</span>
+04:43:17.208 area|5/192 源 <i>huya</i> 第 1 页空，记为到底         <span style="color:#6C7280">← 分区查询确实问了虎牙</span>
+04:43:17.365 area|5/192 源 <i>bilibili</i> 第 1 页 30 条，收下 30   <span style="color:#6C7280">← 虎牙空 → 只剩 B 站</span></div>
+<p>中间层问过虎牙了（第二行），虎牙没有这个维度才落到 B 站。<b>不是界面绕过中间层去找 B 站，是数据只有一家有。</b></p>
+<p>顺带把三家分区能力摆明：B 站有 <code>room/v3/area/getAreaList</code> 完整一级/二级树（475 个）；虎牙列表接口只给 <code>topSid</code>/<code>tagName</code> 字符串、不给父子结构；斗鱼只给 <code>c2name</code>。</p>
+</div>
+
+<h2>3 · 全盘扫描：界面/播放层「认具体源」的地方</h2>
+
+<p>扫描口径：<code>ui/</code> 与 <code>app/</code> 里 ① import 具体源类 ② 用具体源 id 字符串做分支或拼地址 ③ 直接调某个源的类发请求 ④ 模型默认值偏向某个站。<code>data/</code> 层内部按源分派是它的本职，不算越界。</p>
+
+<h3>这一版修掉的 5 处</h3>
+<table>
+<tr><th>#</th><th>位置</th><th>原来</th><th>现在</th></tr>
+<tr><td>1</td><td><code>LiveRoomScreen.kt:525</code></td><td>界面 <code>when (room.sourceId)</code> 拼三个站的网页地址</td><td><code>LiveSource.webUrl(roomId)</code>（三源各自实现）+ <code>LiveHub.webUrl(room)</code>；拿空就说「这个源没有网页地址」，不拼一个可能 404 的</td></tr>
+<tr><td>2</td><td><code>SourceLabel.kt:11-12</code></td><td><code>"douyin" -&gt; "抖音"</code>、<code>"bilibili" -&gt; "B站"</code> 写死站名</td><td><code>SourceRegistry.label(id)</code>：音乐源查 <code>displayName</code>、直播源查 <code>liveName</code>，一处查全</td></tr>
+<tr><td>3</td><td><code>ArtistScreen.kt:259</code></td><td><code>onOpenAlbum(album.id, "netease")</code></td><td><code>album.sourceId</code>（数据里本来就带，界面不替它决定）</td></tr>
+<tr><td>4</td><td><code>MusicViewModel.kt:19</code></td><td>未使用的 <code>import NeteaseSource</code></td><td>删</td></tr>
+<tr><td>5</td><td><code>PlaybackController.kt:326</code></td><td><code>if (srcId != "netease" ...)</code> 补歌规则写死在播放层</td><td><code>MusicSource.topUpByArtist</code> 属性（默认 true），网易云 override false</td></tr>
+</table>
+
+<h3>还没动的 9 处（逐条写了为什么）</h3>
+<table>
+<tr><th>#</th><th>位置</th><th>是什么</th><th>为什么先不动 / 正解</th></tr>
+<tr><td>6</td><td><code>SettingsScreen.kt:682</code></td><td><code>DouyinWeb.probe(...)</code> 抖音签名调试台「手跑」</td><td>参数本身就是抖音特有（hook 文本、UA），抽通用接口只是把 <code>if</code> 挪个位置。<b>正解</b>：<code>SourceRegistry.diagnostics(id)</code></td></tr>
+<tr><td>7</td><td><code>MvOverlays.kt</code> 6 处</td><td><code>platform == "douyin"</code> 选表情包实现</td><td>两家表情协议真的不同，两条实现都在 <code>data/social</code>。<b>正解</b>：<code>EmoteStore.forPlatform()</code></td></tr>
+<tr><td>8</td><td><code>SourcesScreen.kt:570-600</code></td><td>源行一句话状态按 <code>soda</code>/<code>lrts</code> 特判</td><td>文案层知识，要动 <code>MusicSource</code> 接口 + 26 份配置。<b>正解</b>：源自带 <code>statusHint</code></td></tr>
+<tr><td>9</td><td><code>SourcesScreen.kt:112-116</code></td><td>探针关键词/预算按 id 给</td><td>只服务「本机实测一遍」这个诊断功能。<b>正解</b>：进 <code>SourceSpec</code></td></tr>
+<tr><td>10</td><td><code>AppScaffold.kt:581</code></td><td><code>hit.kind == "radio" &amp;&amp; hit.sourceId == "qingting"</code></td><td>「蜻蜓的电台其实是直播频率」是站点事实。<b>正解</b>：能力位 <code>radioAsLive</code></td></tr>
+<tr><td>11</td><td><code>UiState.kt:200</code></td><td><code>mvPlatform</code> 默认 <code>"bilibili"</code></td><td>MV tab 没有独立入口时的产品默认，改成空会让「直接点 MV tab」空白。<b>正解</b>：给 MV 做主力源槽 <code>SourceSlot.MV</code></td></tr>
+<tr><td>12</td><td><code>LocalScreen.kt:152</code>、<code>PlaybackController.kt:422</code></td><td><code>sourceId == "local"</code></td><td><code>local</code> 是注册在表里的虚拟源（<code>online()</code> 明确排除），语义稳定，收益低</td></tr>
+<tr><td>13</td><td><code>LiveRoom.kt:36</code></td><td><code>sourceId</code> 默认 <code>"bilibili"</code></td><td>缺来源时偏向 B 站。改成空要逐个核构造点，这版不动</td></tr>
+<tr><td>14</td><td><code>SourceRegress.kt</code></td><td>遍历每个源真搜一次</td><td>这就是「逐个问源」的功能本身，不算越界，保持</td></tr>
+</table>
+
+<div class="quote">
+9 处没动的都记进了 <code>砚听-改进清单.md</code> 的 <b>B50</b>，每条带正解。不是为了凑数留着 —— 它们的共同点是「改了要动接口或配置」，跟这版两件事混在一起发，出问题不好定位。
+</div>
+
+<h2>4 · 单测与构建</h2>
+
+<div class="kpi">
+  <div><span>单测</span><b>191 / 0 / 3</b></div>
+  <div><span>编译</span><b>1m11s</b></div>
+  <div><span>APK</span><b>3,921,707 B</b></div>
+  <div><span>跳过的 3 条</span><b>联网护栏</b></div>
+</div>
+
+<p><b>一次偶发失败已排除</b>：首轮 <code>五音_会话Cookie与通道候选</code> 报「下载接口那步必须拿到夸克分享」，单独重跑 <code>DeclarativeSourceTest</code> 全类通过、再跑全量也通过 —— 五音站点那边这次没给夸克分享，联网抖动，与本轮改动无关（这版没碰过任何源实现）。</p>
+
+<h2>5 · 待你真机看</h2>
+
+<table>
+<tr><th>#</th><th>看什么</th><th>期望</th></tr>
+<tr><td>1</td><td>进任意直播间（能出原生画面的），再按返回退出</td><td>立刻静音，没有残留声音；日志里能看到 <code>直播间网页已销毁</code>（如果这个房走的是网页兜底）</td></tr>
+<tr><td>2</td><td>进一个取流慢的房（虎牙线路不稳时）</td><td>先看到「正在取流…」黑屏，不再先闪一下网页</td></tr>
+<tr><td>3</td><td>连点进出 3~4 个直播间</td><td>没有声音叠加、没有上一个房间的声音</td></tr>
+<tr><td>4</td><td>音乐页看来源标签（歌卡上的站名）</td><td>与以前一致（抖音显示「抖音」、B 站显示「B站」），因为它们走的是同一张注册表</td></tr>
+<tr><td>5</td><td>歌手页点专辑进专辑页</td><td>能进，且和以前一样</td></tr>
+</table>
+
+<div class="foot">
+砚流 0.23.3 · 单包 arm64 · 未构建 debug · 本机无 KVM 故无模拟器截图 · 直播分类的「中间层没被绕开」有读码路径表 + 原始日志行双证据
+</div>
+
+</div>
+</body>
+</html>

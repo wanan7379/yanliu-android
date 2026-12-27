@@ -137,7 +137,14 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
-            native -> NativePlayer(
+            // 关键：取流还没回来时**不挂 WebView**。
+            // 0.23.2 之前这里是 `native -> ... else -> WebFallback(...)`，而 native 要等取流返回
+            // 才变 true，于是每次进房都会先起一个站方网页、0.1~1 秒后被原生画面替换。
+            // 那个 WebView 里的播放器已经在自动播了（mediaPlaybackRequiresUserGesture=false），
+            // 而它又从来没被 destroy —— 退出直播间偶尔还在后台出声，就是这么来的。
+            livePlay == null -> Unit
+
+            livePlay!!.playable -> NativePlayer(
                 url = livePlay!!.url,
                 format = livePlay!!.format,
                 room = room,
@@ -330,6 +337,9 @@ private fun NativePlayer(
         exo.addListener(listener)
         onDispose {
             exo.removeListener(listener)
+            // 先 stop 再 release：release 本身会停，但直播源的 HLS 分片请求还在队列里，
+            // 先 stop 能立刻掐断，避免「退出后还有几百毫秒的声音」这种脏尾
+            runCatching { exo.stop() }
             exo.release()
         }
     }
@@ -370,6 +380,9 @@ private fun NativePlayer(
                         )
                     }
                 },
+                // 卸载时解绑：PlayerView 持有 surface 与 renderer，不放的话 release 之后
+                // 它还会拖着一个空 surface 等下一帧
+                onRelease = { v -> v.player = null },
                 update = { v -> v.setPlayer(exo) },
             )
             if (pausedState.value) {
@@ -521,18 +534,12 @@ private fun QualityChips(play: LivePlay, current: String, onPick: (String) -> Un
 @Composable
 private fun WebFallback(room: LiveRoom) {
     var status by remember(room.id) { mutableStateOf("正在打开 ${room.anchor} 的直播间…") }
-    val url = remember(room.id) {
-        when (room.sourceId) {
-            "bilibili" -> "https://live.bilibili.com/${room.id}"
-            "huya" -> "https://www.huya.com/${room.id}"
-            "douyu" -> "https://www.douyu.com/${room.id}"
-            else -> ""
-        }
-    }
+    // 地址问源要，界面不按 sourceId 拼：拼 URL 是站点自己的事（LiveSource.webUrl）
+    val url = remember(room.id, room.sourceId) { LiveHub.webUrl(room) }
     if (url.isBlank()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                "这个直播间来自 ${room.sourceId}，还没有网页地址可回落",
+                "这个源没有网页地址可回落（${room.sourceId}）",
                 color = Color(0xFFD6D6DA), fontSize = 13.sp,
             )
         }
@@ -541,6 +548,18 @@ private fun WebFallback(room: LiveRoom) {
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
+            // 离开时必须真的销毁：WebView 里的 <video> 不会因为「看不见了」自己停。
+            // 0.23.2 之前这里没有 onRelease，退出直播间偶尔还在后台出声 —— 就是它。
+            onRelease = { wv ->
+                runCatching {
+                    wv.stopLoading()
+                    wv.loadUrl("about:blank")
+                    wv.onPause()
+                    wv.removeAllViews()
+                    wv.destroy()
+                }
+                YLog.i("live", "直播间网页已销毁 ${room.id}")
+            },
             factory = { ctx ->
                 @SuppressLint("SetJavaScriptEnabled")
                 WebView(ctx).apply {

@@ -39,6 +39,9 @@ class DouyuLiveSource : LiveSource {
     override val id = "douyu"
     override val liveName = "斗鱼直播"
 
+    /** 斗鱼取流没接通（缺 `v` 签名），这个网页地址是它现在唯一的播法 */
+    override fun webUrl(roomId: String): String = "https://www.douyu.com/$roomId"
+
     /** 斗鱼列表接口一页固定 40 条 */
     private companion object {
         const val PER_PAGE = 40
