@@ -39,6 +39,12 @@ data class AuthorSpace(
     /** null = 这次没读到；空列表 = 读到了、这个作者确实没作品 */
     val posts: List<MvItem>?,
     val hasMore: Boolean = false,
+    /**
+     * 这个作者一共有多少投稿（B 站是 `data.page.count`；抖音接口没给，留 null）。
+     * 界面上「投稿 N」显示它，不再拿「已加载几条」冒充总数 —— 第一页 20 条写「投稿 20+」
+     * 会让人以为这个 UP 只发了 20 个视频。
+     */
+    val total: Long? = null,
     /** 抖音续页游标（B 站用页码，不看这个） */
     val nextCursor: Long = 0L,
     val issues: List<SourceIssue> = emptyList(),
@@ -204,7 +210,14 @@ object AuthorHub {
             "bili mid=${key.mid} -> 资料=${if (b.user != null) "有" else "空"} 投稿=$fetched/${b.total ?: "?"} " +
                 "hasMore=$hasMore 冷却=${b.coolLeftMs}ms 问题=${issues.size}",
         )
-        return AuthorSpace(b.user, b.videos, hasMore, 0L, issues, b.coolLeftMs)
+        return AuthorSpace(
+            user = b.user,
+            posts = b.videos,
+            hasMore = hasMore,
+            total = b.total,
+            issues = issues,
+            coolLeftMs = b.coolLeftMs,
+        )
     }
 
     private suspend fun biliMore(key: AuthorKey.Bili, page: Int): AuthorSpace {
@@ -222,6 +235,7 @@ object AuthorHub {
             user = null,
             posts = pg.items,
             hasMore = hasMore,
+            total = pg.total,
             issues = listOfNotNull(issue),
             coolLeftMs = src.coolLeftMsNow(),
         )

@@ -35,6 +35,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +99,8 @@ fun AuthorSpaceScreen(
     // 续页：B 站用页码、抖音用游标；「还有没有下一页」由中间层算好
     var hasMore by remember(key) { mutableStateOf(false) }
     var cursor by remember(key) { mutableLongStateOf(0L) }
+    /** 这个作者一共多少投稿（中间层给的；抖音接口没给就是 null，界面回退成「已加载 N+」） */
+    var total by remember(key) { mutableStateOf<Long?>(null) }
     var loadingMore by remember(key) { mutableStateOf(false) }
     /** 续页失败（空态行 + 「再来一次」）；null = 没失败 */
     var moreIssue by remember(key) { mutableStateOf<SourceIssue?>(null) }
@@ -117,6 +121,7 @@ fun AuthorSpaceScreen(
             page = 0
             cursor = space.nextCursor
         }
+        space.total?.let { total = it }
         if (space.posts != null || space.nextCursor != 0L) {
             hasMore = space.hasMore
             if (space.nextCursor != 0L) cursor = space.nextCursor
@@ -152,14 +157,17 @@ fun AuthorSpaceScreen(
         }
     }
 
-    // 滚到接近底部就续一页；失败不自动狂重试，只把 loadingMore 关掉并写一行原因
-    LaunchedEffect(listState, page, videos.size, moreTick) {
-        if (videos.isEmpty() || loadingMore || loading) return@LaunchedEffect
-        if (moreIssue != null) return@LaunchedEffect   // 等用户点「再来一次」，别自己空转
-        if (!hasMore) return@LaunchedEffect
-        val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
-        val nearBottom = last >= listState.layoutInfo.totalItemsCount - 3
-        if (!nearBottom) return@LaunchedEffect
+    /**
+     * 续一页。滚动到底和「再来一次」按钮共用这一段，别写两遍。
+     *
+     * 失败要说出来：原来这里静默停住，看起来像「这个 UP 就这么多作品」。
+     */
+    suspend fun pullNextPage() {
+        if (videos.isEmpty() || loading || loadingMore) return
+        if (!hasMore) {
+            YLog.i("space", "滚到底但 hasMore=false，不续页（已加载 ${videos.size} 条）")
+            return
+        }
         loadingMore = true
         val next = page + 1
         val space = AuthorHub.more(authorKey, next, cursor)
@@ -168,10 +176,11 @@ fun AuthorSpaceScreen(
             videos = videos + more
             page = next
             hasMore = space.hasMore
+            space.total?.let { total = it }
             if (space.nextCursor != 0L) cursor = space.nextCursor
             moreIssue = null
+            YLog.i("space", "$key 投稿第 ${next + 1} 页 +${more.size}，已加载 ${videos.size}/${total ?: "?"}")
         } else {
-            // 失败要说出来：原来这里静默停住，看起来像「这个 UP 就这么多作品」
             moreIssue = space.issues.firstOrNull()
                 ?: SourceIssue(
                     if (dy != null) "soda" else "bilibili",
@@ -183,6 +192,35 @@ fun AuthorSpaceScreen(
             YLog.w("space", "$key 投稿第 ${next + 1} 页没读到：${moreIssue?.detail}")
         }
         loadingMore = false
+    }
+
+    // 滚到接近底部就续一页。
+    //
+    // 这里必须用 snapshotFlow 盯滚动位置。以前写的是 `LaunchedEffect(listState, page, videos.size, moreTick)`
+    // 里面读一次 `listState.layoutInfo` —— LaunchedEffect 只在 key 变化时重跑，**用户滚动不会改 key**，
+    // 所以它只会在首屏刚铺好那一刻评估一次「到底了没有」，那时才 7 个 item 可见、离底还远，
+    // 之后就再也不看了。真机上就是「滑到底部不加载第二页」，重进页面也一样：
+    // 只要首屏 ≥ 20 条、一屏装不下，续页永远不会被触发。
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            last to info.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (last, totalCount) ->
+                if (last < 0 || totalCount <= 0) return@collect
+                if (last < totalCount - 3) return@collect
+                if (moreIssue != null) return@collect   // 等用户点「再来一次」，别自己空转
+                pullNextPage()
+            }
+    }
+
+    // 「再来一次」：清掉上次的失败原因，直接再拉一页（不用等用户再滑一次）
+    LaunchedEffect(moreTick) {
+        if (moreTick == 0) return@LaunchedEffect
+        moreIssue = null
+        pullNextPage()
     }
 
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -212,8 +250,14 @@ fun AuthorSpaceScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (dy != null) "抖音 ${dy.take(14)}… · 投稿 ${videos.size}"
-                    else "mid $mid · 投稿 ${videos.size}${if (hasMore) "+" else ""}",
+                    // 这里是**总数**（B 站 data.page.count），不是「已加载几条」。
+                    // 以前写 `${videos.size}${if (hasMore) "+" else ""}`，第一页 20 条就显示「投稿 20+」，
+                    // 看起来像这个 UP 只发了 20 多个视频。抖音接口不给总数，才回退成「已加载 N+」。
+                    text = if (dy != null) {
+                        "抖音 ${dy.take(14)}… · 投稿 ${total ?: "${videos.size}+"}"
+                    } else {
+                        "mid $mid · 投稿 ${total ?: "${videos.size}+"}"
+                    },
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

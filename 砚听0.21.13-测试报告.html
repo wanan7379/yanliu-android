@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>砚听 0.21.13 测试报告 — 投稿分页与总数</title>
+<style>
+  :root{--bg:#0f1013;--card:#17181d;--line:#262830;--text:#e8e9ee;--dim:#9a9da8;
+        --accent:#FF6A1A;--ok:#3ddc84;--warn:#ffb84d;--bad:#ff5d5d}
+  *{box-sizing:border-box}
+  body{margin:0;padding:28px 18px 64px;background:var(--bg);color:var(--text);
+       font:15px/1.7 -apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif}
+  .wrap{max-width:900px;margin:0 auto}
+  h1{font-size:26px;margin:0 0 6px}
+  h1 span{color:var(--accent)}
+  .sub{color:var(--dim);font-size:14px;margin-bottom:24px}
+  h2{font-size:18px;margin:34px 0 12px;padding-left:10px;border-left:3px solid var(--accent)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:14px 0}
+  .kv{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+  .kv b{display:block;color:var(--dim);font-size:12px;font-weight:500;margin-bottom:4px}
+  .kv i{font-style:normal;font-size:18px;font-weight:600}
+  .kv i.ok{color:var(--ok)} .kv i.warn{color:var(--warn)}
+  table{width:100%;border-collapse:collapse;background:var(--card);border-radius:14px;
+        overflow:hidden;font-size:14px;margin:12px 0;border:1px solid var(--line)}
+  th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+  th{background:#1d1f25;color:var(--dim);font-weight:500;font-size:13px}
+  tr:last-child td{border-bottom:0}
+  code{background:#22242b;color:#ffb27a;padding:1px 6px;border-radius:5px;font-size:13px;
+       font-family:ui-monospace,Menlo,Consolas,monospace}
+  .note{background:#1a1c22;border:1px solid var(--line);border-left:3px solid var(--accent);
+        border-radius:10px;padding:12px 14px;margin:12px 0;font-size:14px;color:#cfd2da}
+  .note.warn{border-left-color:var(--warn)}
+  .note .q{display:block;margin-top:8px;padding:8px 10px;background:#131419;border-radius:8px;
+           font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;color:#c9b8a8;
+           white-space:pre-wrap;line-height:1.6}
+  ul{padding-left:20px;margin:10px 0} li{margin:6px 0}
+  .foot{margin-top:40px;color:var(--dim);font-size:13px;border-top:1px solid var(--line);padding-top:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>砚听 <span>0.21.13</span> — UP 投稿滑到底不翻页 + 投稿数量显示错</h1>
+<div class="sub">vc268 · 构建 2026-12-27 22:41 · 真机自测前（本机无 KVM）</div>
+
+<div class="grid">
+  <div class="kv"><b>单测</b><i class="ok">159 / 0 失败</i></div>
+  <div class="kv"><b>跳过</b><i class="warn">2</i></div>
+  <div class="kv"><b>出包</b><i class="ok">292s</i></div>
+  <div class="kv"><b>包大小</b><i>3,757,783 B</i></div>
+  <div class="kv"><b>dex</b><i>5,755,292 B</i></div>
+  <div class="kv"><b>MD5</b><i style="font-size:13px">1a2bb593…adad595</i></div>
+</div>
+
+<h2>一、念澄报的两个现象，是同一个页面的两处独立缺陷</h2>
+
+<table>
+  <tr><th style="width:32%">现象</th><th>根因</th></tr>
+  <tr>
+    <td>滑到底部不拉第二页</td>
+    <td><b>续页的触发代码从来没生效过。</b>写的是
+        <code>LaunchedEffect(listState, page, videos.size, moreTick)</code>，里面读一次
+        <code>listState.layoutInfo</code> 判断「是不是快到底」。
+        <b>但用户滚动不会改这个 effect 的 key</b>，所以它只在首屏刚铺好那一刻评估一次：
+        那时可见 7 个 item、总数 20，<code>7 &lt; 17</code> → 不加载。之后再也不看滚动位置。
+        后果是「只要首屏装不下一屏，续页永远不触发」，重进页面也一样</td>
+  </tr>
+  <tr>
+    <td>「投稿 20+」这个数不对</td>
+    <td><b>那一栏显示的是「已加载几条」，不是总数。</b>代码是
+        <code>"投稿 ${videos.size}${if (hasMore) "+" else ""}"</code> ——
+        第一页 20 条 + 还有更多 → 就是「投稿 20+」，看上去像这个 UP 只发了 20 多个视频。
+        中间层其实一直有真总数（B 站 <code>data.page.count</code>），只是被 <code>AuthorSpace</code>
+        丢在半路，界面拿不到</td>
+  </tr>
+</table>
+
+<div class="note">
+<b>反推出来的一个事实：</b>截图里那个 <code>+</code> 是有意义的 —— 代码里只有
+<code>hasMore == true</code> 才拼它，而 <code>hasMore = (total &gt; 已取)</code>。
+所以「投稿 20<span style="color:var(--accent)">+</span>」本身就证明
+<b>接口给的 <code>count</code> 大于 20、接口没坏</b>，只是这个数没被显示出来。
+这也说明第一处缺陷不是「没有下一页」，是「有下一页但没人去翻」。
+</div>
+
+<h2>二、改法</h2>
+
+<table>
+  <tr><th style="width:34%">改动</th><th>内容</th></tr>
+  <tr>
+    <td><code>AuthorSpace</code> 加 <code>total: Long?</code></td>
+    <td>注释写明「是这个作者一共有多少投稿，不是已加载几条」。
+        <code>biliFirst</code> 填 <code>board.total</code>（<code>data.page.count</code>），
+        <code>biliMore</code> 填 <code>page.total</code>（每次续页都会刷新，避免总数漂移）。
+        抖音接口不给总数，留 null</td>
+  </tr>
+  <tr>
+    <td>续页改成 <code>snapshotFlow</code></td>
+    <td><code>LaunchedEffect(listState)</code> 里
+        <code>snapshotFlow { last to totalItemsCount }.distinctUntilChanged().collect { … }</code>。
+        从现在起<b>每一次滚动都会重新评估</b>，滑到 <code>last &gt;= total - 3</code> 就拉一页</td>
+  </tr>
+  <tr>
+    <td>续页动作抽成 <code>pullNextPage()</code></td>
+    <td>滚动触发和「再来一次」按钮共用一段，不写两遍。
+        <b>顺手修掉一个一直存在的空洞</b>：<code>moreTick</code> 以前只进 effect key，
+        现在 effect 改成只看 <code>listState</code> 了，
+        补一条 <code>LaunchedEffect(moreTick)</code>：清掉上次失败原因 → 直接再拉一页。
+        否则「再来一次」点了会没反应</td>
+  </tr>
+  <tr>
+    <td>头部数量文案</td>
+    <td><code>投稿 ${total ?: "${videos.size}+"}</code>。总数拿得到就显示真数（「投稿 300」），
+        拿不到（抖音）才回退成「已加载 N+」并保留 <code>+</code> 的「还有更多」语义</td>
+  </tr>
+  <tr>
+    <td>加了一行诊断日志</td>
+    <td><code>[space] 滚到底但 hasMore=false，不续页（已加载 N 条）</code> ——
+        真机上如果「滑到底还是不动」，日志能立刻分出是「没滚到底」「hasMore 假」还是「接口失败」</td>
+  </tr>
+</table>
+
+<h2>三、顺带发现并一并修掉：<code>moreTick</code> 会失效</h2>
+<p>如果把续页 effect 的 key 从 <code>(listState, page, videos.size, moreTick)</code> 收成
+<code>(listState)</code>（这是修第一处的必然结果），那「再来一次」按钮按下去只会改
+<code>moreTick</code> —— 没人接。所以必须补一条独立的 effect。这条不做，
+修完第一处之后「续页失败 → 点再来一次」会变成一个死按钮。</p>
+
+<h2>四、验证</h2>
+
+<table>
+  <tr><th style="width:28%">项</th><th>结果</th></tr>
+  <tr><td>编译</td><td>成功 149s</td></tr>
+  <tr><td>单测</td><td><b>159 / 0 失败 / 0 错误 / 跳过 2</b>（<code>五音_会话Cookie与通道候选</code>、
+      <code>qq_登录Cookie变量与封面后缀</code>；这轮 <code>xmfwav_正则模式</code> 跑过了）</td></tr>
+  <tr><td>出包</td><td>292s，3,757,783 B，md5 <code>1a2bb593480771e8c63412f19adad595</code>，
+      <code>0.21.13-12272241</code> / vc268</td></tr>
+  <tr><td>dex</td><td>5,755,292 B（比 0.21.12 长 1,528 字节）</td></tr>
+</table>
+
+<div class="note warn">
+<b>没验的部分：</b>无 KVM，模拟器起不来，<b>这轮仍是一次真机都没跑</b>。
+两处修复都属 Compose 运行时行为，JVM 单测覆盖不到（续页靠滚动事件驱动）。
+必须在真机上确认三件事：<br>
+① 滑到底是否真的翻出第二页（日志里会有一行 <code>投稿第 2 页 +20，已加载 40/…</code>）；<br>
+② 头部是否显示成三位数总数（不再是「投稿 20+」）；<br>
+③ 续页失败后点「再来一次」是否有反应（不再是死按钮）。
+</div>
+
+<h2>五、这份日志如果还有问题，我下一步要看什么</h2>
+<ul>
+  <li>如果日志出现 <code>滚到底但 hasMore=false</code> → 是接口 <code>count</code> 真的等于 20
+      （那就要查 <code>arc/search</code> 是不是被降级返回了），我再去真打接口对；</li>
+  <li>如果连这行都没有 → 说明 <code>layoutInfo</code> 没触发到阈值，
+      可能是底部还有 footer/loading 行占位，需要把阈值从 <code>total-3</code> 放宽；</li>
+  <li>如果翻出一页但条数不足 20 → 是 <code>vlist</code> 里「已失效视频」被过滤掉了，
+      那时要把 <code>hasMore</code> 改成看 <code>count</code> 而不是看条数（现在就是这么算的，但值得复核）。</li>
+</ul>
+
+<div class="foot">
+砚听 0.21.13 · vc268 · 单测 159/159 · 包 MD5 1a2bb593480771e8c63412f19adad595
+</div>
+
+</div>
+</body>
+</html>
