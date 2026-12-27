@@ -30,10 +30,19 @@ object JsRunner {
 
     private const val LOG = "js"
 
-    /** 分片大小：console 单条消息太长会被截，4KB 是实测稳的 */
-    private const val SEND_JS = """
+    /** `JSB|总片数`，整条必须只有这个形状——页面自己的 console.log 不能冒充协议头 */
+    private val JSB = Regex("""^JSB\|(\d{1,4})$""")
+
+    /** `JS|序号|总片数|内容`，第四段是任意文本，所以只校验前三段 */
+    private val JSG = Regex("""^JS\|(\d{1,4})\|(\d{1,4})\|""")
+
+    /**
+     * 分片大小取 [JsChunks.CHUNK]（4KB）：console 单条消息太长会被截。
+     * 不再在这里写第二个 4000——两处硬编码迟早会漂，漂了就是「片数对不上、永远拼不齐」。
+     */
+    private val SEND_JS = """
         window.__vgSend=function(v){var s=(v===null||v===undefined)?'null':String(v);
-        var CH=4000,n=Math.max(1,Math.ceil(s.length/CH));
+        var CH=${JsChunks.CHUNK},n=Math.max(1,Math.ceil(s.length/CH));
         console.log('JSB|'+n);
         for(var i=0;i<n;i++){console.log('JS|'+i+'|'+n+'|'+s.slice(i*CH,(i+1)*CH));}};
         window.__vgDone=function(r){try{__vgSend(JSON.stringify(r===undefined?null:r))}catch(e){__vgSend(JSON.stringify({__error:'结果无法序列化: '+e}))}};
@@ -76,7 +85,10 @@ object JsRunner {
                     done = true
                     YLog.i(LOG, "js 结束（$why）：${v?.length ?: 0} 字节，${System.currentTimeMillis() - t0}ms")
                     // 空回传单看「0 字节」分不清是脚本返回了空串、还是分片协议对不上，把协议状态一起打出来
-                    if (v.isNullOrEmpty()) YLog.w(LOG, "回传为空：分片 want=$want 收到=${parts.size}")
+                    if (v.isNullOrEmpty()) {
+                        val have = (0 until want).filter { it in parts }
+                        YLog.w(LOG, "回传为空：分片 want=$want 收到=${parts.size} 序号=$have")
+                    }
                     if (v != null && v.trimStart().startsWith("{\"__error\"")) {
                         YLog.w(LOG, "脚本报错：${v.take(300)}")
                     }
@@ -87,17 +99,22 @@ object JsRunner {
                 web.webChromeClient = object : WebChromeClient() {
                     override fun onConsoleMessage(m: ConsoleMessage): Boolean {
                         val s = m.message() ?: return true
-                        if (s.startsWith("JSB|")) {
-                            want = s.removePrefix("JSB|").trim().toIntOrNull() ?: 0
+                        JSB.find(s)?.let { hit ->
+                            want = hit.groupValues[1].toIntOrNull() ?: 0
                             return true
                         }
-                        if (!s.startsWith("JS|")) return true
+                        val head = JSG.find(s) ?: return true
                         val seg = s.split('|', limit = 4)
                         if (seg.size == 4) {
-                            val k = seg[1].toIntOrNull() ?: return true
+                            val k = head.groupValues[1].toIntOrNull() ?: return true
+                            val n = head.groupValues[2].toIntOrNull() ?: return true
+                            // 有了声明之后只收声明范围内的序号，且总片数要对得上：
+                            // 页面自己的 console.log 混进来时不该被当成一片结果
+                            if (want > 0 && (k !in 0 until want || n != want)) return true
                             parts[k] = seg[3]
-                            if (want > 0 && parts.size >= want) {
-                                finish((1..want).mapNotNull { parts[it] }.joinToString(""), "拿到结果")
+                            if (JsChunks.complete(want, parts)) {
+                                // 序号 0 起。原先这里写的是 (1..want)，第一条就取不到，结果恒为空/缺头
+                                JsChunks.join(want, parts)?.let { finish(it, "拿到结果") }
                             }
                         }
                         return true
@@ -118,8 +135,16 @@ object JsRunner {
                         request: WebResourceRequest,
                     ): WebResourceResponse? = null
 
+                    var injectedUrl: String? = null
+
                     override fun onPageFinished(view: WebView, url: String) {
                         if (done) return
+                        // 同一次加载 onPageFinished 可能被触发两次（子框架、重定向），
+                        // 重注入会把 want/parts 清掉、再跑一遍 search，两套分片混在一起。
+                        if (injectedUrl == url) return
+                        injectedUrl = url
+                        parts.clear()
+                        want = 0
                         val js = buildString {
                             append(SEND_JS).append('\n')
                             append(script).append('\n')
