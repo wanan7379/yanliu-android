@@ -361,6 +361,12 @@ fun AppScaffold(
                 .fillMaxSize()
                 .offset(x = androidx.compose.ui.unit.Dp(3000f)),
         )
+        // 启动后预热一次源层（现在是把抖音常驻签名页开起来）。
+        // 等 1.8 秒再动：别和首屏渲染、启动期的源注册抢内存和主线程。
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(1_800)
+            com.yanchi.music.data.source.Preheat.start()
+        }
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
