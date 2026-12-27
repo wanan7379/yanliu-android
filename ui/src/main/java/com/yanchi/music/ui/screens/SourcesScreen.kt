@@ -73,7 +73,6 @@ import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.auth.AuthPort
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.core.auth.LoginSpecs
-import com.yanchi.music.core.source.SourceCatalog
 import com.yanchi.music.core.source.PrimarySource
 import com.yanchi.music.core.source.SourceSlot
 import com.yanchi.music.core.source.SourceToggle
@@ -82,7 +81,6 @@ import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.data.source.decl.DeclarativeSource
 import com.yanchi.music.data.source.decl.SourcePack
-import com.yanchi.music.data.source.SourceIndex
 
 /**
  * 内容源：已接入的源可以单独开关，需登录的源在这儿进内嵌浏览器登录，
@@ -105,114 +103,6 @@ private fun authStateOf(
     states[spec.sourceId]?.state
         ?: com.yanchi.music.core.auth.AuthProbe.cached(spec.sourceId)?.state
         ?: com.yanchi.music.core.auth.AuthProbe.quickState(spec)
-
-@Composable
-private fun CatalogChips(
-    implementedProbe: Map<String, String>,
-    onProbeImplemented: (String) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    // 上次的探测结论先从本地读回来，重启不再是白板
-    val netProbe = remember {
-        androidx.compose.runtime.mutableStateMapOf<String, String>().apply {
-            putAll(com.yanchi.music.data.local.ProbeCache.all())
-        }
-    }
-    var lastDetail by remember { mutableStateOf<String?>(null) }
-
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        SourceCatalog.all.groupBy { it.group }.forEach { (group, items) ->
-            Text("$group · ${items.size}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items.forEach { entry ->
-                    val done = SourceIndex.isImplemented(entry.client)
-                    val rid = SourceIndex.registryIdOf(entry.client)
-                    val state = if (done) rid?.let { implementedProbe[it] } else netProbe[entry.client]
-                    // ✓ 只留给「已接入」：没接入的源就算域名 TCP/HTTP 通，也不能打 ✓，
-                    // 否则用户看到「✓ 抖音」会以为它已经能当源用了（以前就是这样）
-                    val mark = when {
-                        !done -> "· "
-                        state == null -> "✓ "
-                        state.startsWith("✓") -> "✓ "
-                        state.startsWith("△") -> "△ "
-                        else -> "✗ "
-                    }
-                    val color = when {
-                        !done -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        state == null -> MaterialTheme.colorScheme.primary
-                        state.startsWith("✓") -> MaterialTheme.colorScheme.primary
-                        state.startsWith("△") -> MaterialTheme.colorScheme.onSurfaceVariant
-                        else -> MaterialTheme.colorScheme.error
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        // 光靠文字那 10px 高的框是点不中的：大拇指接触面 44dp 起步，
-                        // 所以视觉上还是小字，热区撑到 44dp 高
-                        modifier = Modifier
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                when {
-                                    done && rid != null -> onProbeImplemented(rid)
-                                    entry.probeUrl != null -> scope.launch {
-                                        lastDetail = "${entry.name}：探测中…"
-                                        // 跨模块后 entry.probeUrl 是 public API，不能 smart cast，先落下本地变量
-                                        val probe = entry.probeUrl ?: return@launch
-                                        val r = probeHost(probe)
-                                        netProbe[entry.client] = r
-                                        com.yanchi.music.data.local.ProbeCache.put(entry.client, r)
-                                        lastDetail = "${entry.name}：$r"
-                                    }
-                                    else -> lastDetail = "${entry.name}：" +
-                                        (SourceCatalog.reasonOf[entry.client] ?: "未接入，也没有可探测的地址")
-                                }
-                            }
-                            .padding(horizontal = 10.dp),
-                    ) {
-                        Text(mark, fontSize = 11.sp, color = color)
-                        Text(entry.name, fontSize = 12.sp, color = color)
-                        // 未接入的源把域名探测结论写在名字后面（灰字），不占用 ✓ 的位置
-                        if (!done && state != null) {
-                            Text(
-                                "  " + state.take(30),
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-        }
-
-        if (lastDetail != null) {
-            Spacer(Modifier.height(2.dp))
-            Text(
-                lastDetail!!,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-
-        Spacer(Modifier.height(2.dp))
-        Text(
-            "点已接入的名字，在这台手机上真搜一次；点没接入的，先看它卡在哪（网盘账号 / 签名 / OAuth / 连不上），再顺手探一次域名。" +
-                "所有结论都是这台手机自己测出来的，不由服务器替它下定论。",
-            fontSize = 10.sp,
-            lineHeight = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-        )
-    }
-}
 
 /** 不同源拿什么词去试：听书站用书名，音源用歌名 */
 private fun probeKeywordFor(id: String): String = when (id) {
@@ -271,48 +161,6 @@ private suspend fun probeDouyinFeed(): String {
     val r = com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw)
     return if (r.items.isEmpty()) "✗ feed 0 条（未登录或被风控） · ${ms}ms"
     else "✓ ${r.items.size} 条 · ${ms}ms"
-}
-
-/**
- * 只在手机本机测「这个站能不能连上」：先解析域名，再按 IPv4 优先逐个地址试 TCP，
- * 通了才发一次 HTTP HEAD 看状态码。不做接口调用，也不让服务器替手机下结论。
- */
-private suspend fun probeHost(url: String): String = io {
-    val u = runCatching { java.net.URL(url) }.getOrNull()
-        ?: return@io "✗ 地址不合法"
-    val host = u.host
-    val port = if (u.protocol == "https") 443 else 80
-    val addrs = runCatching { java.net.InetAddress.getAllByName(host) }.getOrNull()
-    if (addrs.isNullOrEmpty()) return@io "✗ 域名解析不了"
-    val v4: List<java.net.InetAddress> = addrs.filter { it is java.net.Inet4Address }
-    val ordered: List<java.net.InetAddress> = (if (v4.isEmpty()) addrs.toList() else v4).take(2)
-    var tcpOk = false
-    for (a in ordered) {
-        val ok = runCatching {
-            java.net.Socket().use { sock ->
-                sock.connect(java.net.InetSocketAddress(a, port), 6000)
-                true
-            }
-        }.getOrDefault(false)
-        if (ok) { tcpOk = true; break }
-    }
-    if (!tcpOk) return@io "✗ 连不上（${addrs.size} 个地址都拒绝了，TCP 上不去）"
-    runCatching {
-        val conn = (u.openConnection() as java.net.HttpURLConnection).apply {
-            connectTimeout = 6000
-            readTimeout = 6000
-            instanceFollowRedirects = false
-            requestMethod = "HEAD"
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)")
-        }
-        val code = conn.responseCode
-        conn.disconnect()
-        when {
-            code in 200..399 -> "✓ 网络通 · HTTP $code"
-            code == 401 || code == 403 -> "△ 可达但要账号/签名 · HTTP $code"
-            else -> "△ 网络通但被挡 · HTTP $code"
-        }
-    }.getOrElse { "✓ TCP 通（HTTP 那次没跑成）" }
 }
 
 @Composable
@@ -683,15 +531,6 @@ fun SourcesScreen(
                 else -> true
             }
         }
-        val onProbeOne: (String) -> Unit = { rid ->
-            val src = SourceRegistry.byId(rid)
-            if (src != null && !probing) {
-                scope.launch {
-                    val res = io { probeSource(src) }
-                    probeResult = probeResult + (rid to res)
-                }
-            }
-        }
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
                 .background(MaterialTheme.colorScheme.surface),
@@ -860,20 +699,6 @@ fun SourcesScreen(
             onLogoutTick = { logoutTick++ },
         )
         Spacer(Modifier.height(30.dp))
-        val (ready, blocked, rest) = SourceIndex.stats()
-        Text("全清单对照 · ${SourceCatalog.all.size} 个", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground)
-        Spacer(Modifier.height(4.dp))
-        val groupCount = SourceCatalog.all.groupBy { it.group }
-            .entries.joinToString(" + ") { "${it.key} ${it.value.size}" }
-        Text(
-            "对齐 musicdl 2.14.2：$groupCount。已接入 $ready 个（含只出视频流的抖音），" +
-                "另外 $blocked 个每一条都写明了卡在哪：$rest 个待重测。",
-            fontSize = 12.sp, lineHeight = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(10.dp))
-        CatalogChips(implementedProbe = probeResult, onProbeImplemented = onProbeOne)
-        Spacer(Modifier.height(26.dp))
         Spacer(Modifier.height(40.dp))
     }
 
