@@ -110,6 +110,19 @@ object HostGate {
         return synchronized(c) { c.until > System.currentTimeMillis() }
     }
 
+    /**
+     * 该地址所在的接口族还剩多少毫秒冷却（0 = 没在冷却）。
+     *
+     * 给「B 站风控中，N 秒后自动重试」这类界面用：UI 不该去解析异常字符串里的「还剩 18s」，
+     * 也不该在冷却期盲目重试（一重试就再记一次 strike，冷却翻倍到 40s）。
+     */
+    fun remainMs(url: String): Long {
+        val (_, key) = keyOf(url)
+        val c = cools[key] ?: return 0L
+        val left = synchronized(c) { c.until - System.currentTimeMillis() }
+        return left.coerceAtLeast(0L)
+    }
+
     /** 从 URL 拿域名，给「跳过冷却中的源」这类判断用 */
     fun hostOf(url: String?): String? =
         url?.let { runCatching { java.net.URI(it).host }.getOrNull() }

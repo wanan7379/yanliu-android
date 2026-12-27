@@ -50,6 +50,7 @@ import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.SpaceUser
 import com.yanchi.music.data.source.bilibili.BilibiliSource
 import com.yanchi.music.ui.theme.Palette
+import kotlinx.coroutines.delay
 
 /**
  * UP 主主页（0.18.6 起走真接口，不再是 WebView）。
@@ -86,10 +87,18 @@ fun AuthorSpaceScreen(
     var loading by remember(key) { mutableStateOf(true) }
     var error by remember(key) { mutableStateOf<String?>(null) }
     var page by remember(key) { mutableIntStateOf(0) }
+    /** 空间接口族的风控冷却剩余秒数：>0 时界面倒计时，到 0 自动重试一次 */
+    var coolLeft by remember(key) { mutableIntStateOf(0) }
+    /** 自动重试只做一次：冷却里连点只会把 20s 叠成 40s、80s */
+    var autoRetried by remember(key) { mutableStateOf(false) }
     // 抖音投稿翻页用的游标与「还有没有下一页」：游标只有抖音侧用得上
     var dyNextCursor by remember(key) { mutableLongStateOf(0L) }
     var dyHasMore by remember(key) { mutableStateOf(false) }
     var loadingMore by remember(key) { mutableStateOf(false) }
+    /** 续页失败的原因（空态行 + 「再来一次」）；null = 没失败 */
+    var moreError by remember(key) { mutableStateOf<String?>(null) }
+    /** 用户点「再来一次」：光改这个值就能让续页 effect 重跑 */
+    var moreTick by remember(key) { mutableIntStateOf(0) }
     var reloadTick by remember(mid) { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
 
@@ -124,21 +133,62 @@ fun AuthorSpaceScreen(
             YLog.w("space", "mid=$mid 视频源不可用（B 站被关或没注册）")
             return@LaunchedEffect
         }
-        val u = runCatching { src.spaceUser(mid) }.getOrNull()
-        val v = runCatching { src.spaceVideos(mid, 0, 20) }.getOrNull().orEmpty()
-        user = u
-        videos = v
-        page = 0
+        // 一次取全、分开报失败：成功的那一半不覆盖成 null。
+        // 0.21.2 前是「info 失败就把上次读到的昵称/粉丝数清掉」，真机上表现成
+        // 同一个 UP 主页「一会儿有一会儿没有」（12:50 有信息没作品、12:51 整页空）。
+        val b = runCatching { src.spaceBoard(mid) }.getOrNull()
+        if (b == null) {
+            loading = false
+            if (user == null && videos.isEmpty()) error = "空间接口没连上（详见运行日志）"
+            YLog.w("space", "mid=$mid spaceBoard 直接抛异常")
+            return@LaunchedEffect
+        }
+        val gotUser = b.user
+        if (gotUser != null) user = gotUser
+        val gotVideos = b.videos
+        if (gotVideos != null) {
+            videos = gotVideos
+            page = 0
+        }
         loading = false
-        if (u == null && v.isEmpty()) {
-            error = "空间接口没返回内容（B 站对未登录/异常 IP 会回 -352 或 -412，具体码在日志里）"
-            YLog.w("space", "mid=$mid 账号信息与投稿都为空")
+        coolLeft = (b.coolLeftMs / 1000L).toInt()
+        val infoOk = gotUser != null || user != null
+        val videosOk = gotVideos != null
+        // 冷却中的剩余秒数不进 error（那是每次加载时算的常量，不会跟着倒计时变）；
+        // 冷却交给界面上那行「N 秒后自动重试」实时显示，这里只留原因。
+        error = when {
+            infoOk && videosOk -> null
+            coolLeft > 0 -> "B 站风控中，这次没读到（${b.infoError ?: b.videosError ?: "冷却中"}）"
+            !infoOk && !videosOk -> "空间接口没返回内容（${b.infoError ?: "无数据"}）"
+            !infoOk -> "账号信息没读到（${b.infoError ?: "未知原因"}）"
+            else -> "投稿没读到（${b.videosError ?: "未知原因"}）"
+        }
+        YLog.i(
+            "space",
+            "mid=$mid 版面：信息=${if (gotUser != null) "读到" else "空"} 投稿=${gotVideos?.size ?: "空"} " +
+                "冷却剩 ${coolLeft}s 提示=$error",
+        )
+    }
+
+    // 风控冷却倒计时：每秒减一，到 0 自动重试一次（只要一次；每次重试都会给该族再加一次 strike）。
+    // reloadTick 也进 key：重试后再踩 412 会拿到一个新的剩余秒数，倒计时要跟着重新起跑。
+    LaunchedEffect(key, reloadTick, coolLeft > 0) {
+        if (coolLeft <= 0) return@LaunchedEffect
+        while (coolLeft > 0) {
+            delay(1000)
+            coolLeft -= 1
+        }
+        if (!autoRetried && !loading && error != null) {
+            autoRetried = true
+            YLog.i("space", "风控冷却结束，自动重试一次 mid=$mid")
+            reloadTick++
         }
     }
 
     // 滚到接近底部就续一页；接口失败不自动狂重试，只把 loadingMore 关掉
-    LaunchedEffect(listState, page, videos.size) {
+    LaunchedEffect(listState, page, videos.size, moreTick) {
         if (videos.isEmpty() || loadingMore || loading) return@LaunchedEffect
+        if (moreError != null) return@LaunchedEffect   // 等用户点「再来一次」，别自己空转
         val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
         val nearBottom = last >= listState.layoutInfo.totalItemsCount - 3
         if (dy != null) {
@@ -163,11 +213,19 @@ fun AuthorSpaceScreen(
         if (!nearBottom) return@LaunchedEffect
         loadingMore = true
         val next = page + 1
-        val more = if (src == null) emptyList()
-        else runCatching { src.spaceVideos(mid, next, 20) }.getOrNull().orEmpty()
+        val r = if (src == null) null
+        else runCatching { src.spaceVideosOr(mid, next, 20) }.getOrNull()
+        val more = r?.first.orEmpty()
         if (more.isNotEmpty()) {
             videos = videos + more
             page = next
+            moreError = null
+        } else if (r?.second != null) {
+            // 失败要说出来：原来这里静默停住，看起来像「这个 UP 就这么多作品」
+            moreError = "后面的没读到（${r.second}）"
+            YLog.w("space", "mid=$mid 投稿第 ${next + 1} 页没读到：${r.second}")
+        } else {
+            moreError = null   // 真的没有更多
         }
         loadingMore = false
     }
@@ -206,7 +264,8 @@ fun AuthorSpaceScreen(
                     maxLines = 1,
                 )
             }
-            IconButton(onClick = { reloadTick++ }, modifier = Modifier.size(36.dp)) {
+            // 手点重载：解除「只自动重试一次」的封印，允许再来一轮
+            IconButton(onClick = { autoRetried = false; reloadTick++ }, modifier = Modifier.size(36.dp)) {
                 Icon(
                     Icons.Rounded.Refresh,
                     contentDescription = "重载",
@@ -231,10 +290,21 @@ fun AuthorSpaceScreen(
                         }
                     }
                 }
-                error?.let { msg ->
+                val showErr = error != null || coolLeft > 0
+                if (showErr) {
                     item {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp)) {
-                            Text(msg, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            error?.let {
+                                Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (coolLeft > 0) {
+                                Text(
+                                    "B 站风控中，${coolLeft} 秒后自动重试",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Palette.Amber,
+                                )
+                            }
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 "重试",
@@ -243,7 +313,7 @@ fun AuthorSpaceScreen(
                                 color = Palette.Amber,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { reloadTick++ }
+                                    .clickable { autoRetried = false; reloadTick++ }
                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }
@@ -259,6 +329,26 @@ fun AuthorSpaceScreen(
                             horizontalArrangement = Arrangement.Center,
                         ) {
                             CircularProgressIndicator(Modifier.size(16.dp), color = Palette.Amber, strokeWidth = 2.dp)
+                        }
+                    }
+                }
+                moreError?.let { msg ->
+                    item {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            Text(msg, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "再来一次",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Palette.Amber,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        moreError = null
+                                        moreTick++
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                            )
                         }
                     }
                 }
