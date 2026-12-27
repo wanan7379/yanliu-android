@@ -34,7 +34,7 @@ import com.yanchi.music.data.source.SourceSpec
  * CDN 校验 UA/Referer/Cookie，所以播放头必须与取流请求一致，靠 PlaybackHeaders 带下去。
  * 无歌词（B 站视频没有 LRC，字幕另说），返回 null。
  */
-class BilibiliSource : HttpSource() {
+class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     override val id = "bilibili"
     override val displayName = "B站"
     override val spec = SourceSpec(
@@ -561,12 +561,12 @@ class BilibiliSource : HttpSource() {
     }
 
     /** 分 P 列表：一次 bvid 只发一次 pagelist，播放页的分 P 面板读这里 */
-    suspend fun pages(bvid: String): List<com.yanchi.music.data.source.bilibili.BiliPage> = io {
+    override suspend fun parts(bvid: String): List<com.yanchi.music.data.source.VideoPart> = io {
         val arr = fetchPagesArray(bvid) ?: return@io emptyList()
         arr.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val cid = o["cid"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
-            com.yanchi.music.data.source.bilibili.BiliPage(
+            com.yanchi.music.data.source.VideoPart(
                 page = o["page"]?.jsonPrimitive?.intOrNull ?: 1,
                 cid = cid,
                 part = o["part"]?.jsonPrimitive?.contentOrNull ?: "",
@@ -574,6 +574,54 @@ class BilibiliSource : HttpSource() {
             )
         }.sortedBy { it.page }
     }
+
+    // ===== VideoSource 契约：控制器只认这几个方法，不再认识 BilibiliSource =====
+    //
+    // B 站这边六个能力齐全（分P / 取流 / 弹幕 / 视频流 / 评论 / 子回复），
+    // 下面几个是给中立签名做适配：方法体调的是本类原有的实现，不改行为。
+
+    override suspend fun stream(
+        videoId: String,
+        cid: Long?,
+        resign: Boolean,
+    ): com.yanchi.music.data.model.MvStream? = mvStream(videoId, cid)
+
+    override suspend fun danmaku(
+        videoId: String,
+        cid: Long,
+        durationMs: Long,
+    ): List<com.yanchi.music.data.model.DanmakuCue> = danmaku(cid, durationMs)
+
+    override suspend fun feed(page: Int, size: Int, fresh: Boolean): List<com.yanchi.music.data.model.MvItem> =
+        videoFeed(page, size)
+
+    override val commentFailText: String = "这条没拿到 aid，评论读不到"
+
+    override suspend fun comments(
+        videoId: String,
+        aid: Long,
+        cursor: Long,
+        size: Int,
+    ): com.yanchi.music.data.model.CommentPage? {
+        // 首屏没有游标 -> 走页码版第 1 页；有游标 -> 按游标续。
+        // 以前这段判断在 `VideoController` 里，控制器得同时知道「页码版」和「游标版」两个方法名。
+        if (aid <= 0L) return null
+        return runCatching {
+            if (cursor > 0L) commentsCursor(aid, cursor, size) else commentsPage(aid, 1, size)
+        }.getOrNull()
+    }
+
+    override suspend fun replies(
+        videoId: String,
+        aid: Long,
+        rootId: String,
+        cursor: Long,
+        size: Int,
+    ): com.yanchi.music.data.model.CommentPage? =
+        runCatching { subReplies(aid, rootId, 1, size) }.getOrNull()
+
+    override suspend fun byBvid(bvid: String): com.yanchi.music.data.model.MvItem? =
+        runCatching { mvMeta(bvid) }.getOrNull()
 
     private fun fetchPagesArray(bvid: String): JsonArray? {
         val url = "https://api.bilibili.com/x/player/pagelist".toHttpUrl().newBuilder()

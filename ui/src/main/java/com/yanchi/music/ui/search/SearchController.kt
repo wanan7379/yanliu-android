@@ -9,7 +9,6 @@ import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.data.source.SourceRegistry
-import com.yanchi.music.data.source.bilibili.BilibiliSource
 import com.yanchi.music.ui.Notice
 import com.yanchi.music.ui.NoticeKind
 import com.yanchi.music.ui.SearchMode
@@ -33,7 +32,6 @@ class SearchController(
     private val read: () -> UiState,
     private val write: ((UiState) -> UiState) -> Unit,
     private val sourcesFor: (UiState) -> List<MusicSource>,
-    private val bili: () -> BilibiliSource?,
 ) {
 
     /**

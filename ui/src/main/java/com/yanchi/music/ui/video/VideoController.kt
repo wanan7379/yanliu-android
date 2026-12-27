@@ -7,7 +7,7 @@ import com.yanchi.music.core.bus.VideoStreamPayload
 import com.yanchi.music.core.coroutines.io
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.model.MvItem
-import com.yanchi.music.data.source.bilibili.BilibiliSource
+import com.yanchi.music.data.source.VideoSource
 import com.yanchi.music.ui.Notice
 import com.yanchi.music.ui.NoticeKind
 import com.yanchi.music.ui.UiState
@@ -31,13 +31,10 @@ class VideoController(
     private val read: () -> UiState,
     private val write: ((UiState) -> UiState) -> Unit,
     private val pausePlayer: () -> Unit,
-    private val bili: () -> BilibiliSource?,
+    private val videoOf: (String) -> VideoSource?,
     private val prefs: android.content.SharedPreferences,
     private val ctx: () -> android.content.Context,
 ) {
-
-    /** 抖音 feed 里每条视频的 H.264 直链（签名 URL，拿到就能直接播） */
-    private val douyinPlays = HashMap<String, String>()
 
     /** 视频流列表里当前屏的直链缓存（id -> 直链），滑回来不用重解析 */
     private val videoStreamPending = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -83,8 +80,9 @@ class VideoController(
         }
         val realCid = cid ?: mv.cid.takeIf { it > 0 }
         scope.launch {
-            if (mv.sourceId == "bilibili" && read().mvPagesFor != mv.id) {
-                val pages = runCatching { bili()?.pages(mv.id) }.getOrNull().orEmpty()
+            // 分 P 是 B 站独有的能力，别的源 parts() 返回空，所以不再先判 sourceId
+            if (read().mvPagesFor != mv.id) {
+                val pages = runCatching { videoOf(mv.sourceId)?.parts(mv.id) }.getOrNull().orEmpty()
                 if (pages.isNotEmpty()) {
                     write { it.copy(mvPages = pages, mvPagesFor = mv.id) }
                 }
@@ -127,37 +125,15 @@ class VideoController(
         }
     }
 
-    /** 解析一条 MV 的可播地址：抖音走现签缓存，B 站走 dash；解析前先看有没有可复用的直链 */
+    /**
+     * 解析一条 MV 的可播地址。
+     *
+     * 以前这里一半的代码是在替抖音办事：判断 `sourceId == "douyin"`、调 `DouyinWeb.feedJson`、
+     * 维护 `douyinPlays`、拼抖音的 UA/Referer。现在全在 `DouyinSource.stream` 里，
+     * 这里只问「这条视频的源能不能给我一个直链」。
+     */
     private suspend fun resolveMvStream(mv: MvItem, resign: Boolean = false, cid: Long? = null): com.yanchi.music.data.model.MvStream? {
         return io {
-            if (mv.sourceId == "douyin") {
-                if (!com.yanchi.music.core.source.SourceToggle.isEnabled("soda")) {
-                    YLog.i("douyin", "抖音在内容源里关掉了，跳过现签")
-                    return@io null
-                }
-                if (resign || douyinPlays[mv.id] == null) {
-                    val raw = runCatching {
-                        // 重签路径要新直链，不吃 90 秒缓存
-                        com.yanchi.music.data.source.douyin.DouyinWeb.feedJson(20, force = true)
-                    }.getOrNull()
-                    if (raw != null) {
-                        val r = com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw)
-                        r.playUrls.forEach { (k, v) -> douyinPlays[k] = v }
-                        YLog.i("douyin", "重新现签 ${r.playUrls.size} 条直链")
-                    } else {
-                        YLog.w("douyin", "重新现签失败（WebView 没拿到 feed）")
-                    }
-                }
-                val url = douyinPlays[mv.id] ?: mv.directUrl ?: return@io null
-                return@io com.yanchi.music.data.model.MvStream(
-                    videoUrl = url,
-                    label = "抖音 H.264",
-                    headers = mapOf(
-                        "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
-                        "Referer" to "https://www.douyin.com/",
-                    ),
-                )
-            }
             if (!resign && cid == null) {
                 val hit = read().videoStreams[mv.id]
                 if (hit != null) {
@@ -165,8 +141,8 @@ class VideoController(
                     return@io hit
                 }
             }
-            val src = bili() ?: return@io null
-            runCatching { src.mvStream(mv.id, cid) }
+            val src = videoOf(mv.sourceId) ?: return@io null
+            runCatching { src.stream(mv.id, cid, resign) }
                 .getOrElse {
                     YLog.w("mv", "MV 解析失败 ${mv.title}: ${it.message}")
                     null
@@ -222,13 +198,19 @@ class VideoController(
     }
 
     /** 打开社交面板数据：B 站拉弹幕 + 首屏评论；其他源如实说读不到 */
+    /**
+     * 当前这条视频的弹幕与评论。
+     *
+     * 以前这个方法按 `sourceId` 三分支（douyin 一套、bilibili 一套、其余报错），
+     * 弹幕和评论各写两遍。现在只做一件事：问这条视频的源「你给不给」，给不了就报它自己的文案。
+     *
+     * 两条链路的差异仍在源里（B 站读评论要 aid、抖音要现签复放 `comment/list`），
+     * 但控制器不再需要知道这些。
+     */
     fun loadVideoSocial(mv: MvItem, cid: Long) {
         write { it.copy(mvCid = cid, mvPlatform = mv.sourceId) }
-        if (mv.sourceId == "douyin") {
-            loadDouyinSocial(mv)
-            return
-        }
-        if (mv.sourceId != "bilibili") {
+        val src = videoOf(mv.sourceId)
+        if (src == null) {
             write {
                 it.copy(
                     mvDanmaku = emptyList(),
@@ -240,22 +222,15 @@ class VideoController(
             return
         }
         scope.launch {
-            val src = bili()
-            if (src == null) {
-                write { it.copy(mvDanmaku = emptyList(), mvDanmakuFor = mv.id) }
-                return@launch
-            }
             val realCid = if (cid > 0) cid else mv.cid
-            val cues = runCatching { src.danmaku(realCid, mv.durationMs) }.getOrNull().orEmpty()
+            val cues = runCatching { src.danmaku(mv.id, realCid, mv.durationMs) }.getOrNull().orEmpty()
             write { it.copy(mvCid = realCid, mvDanmaku = cues, mvDanmakuFor = "${mv.id}:$realCid") }
-            if (mv.aid <= 0) {
-                write { it.copy(commentsError = "这条没拿到 aid，评论读不到") }
-                return@launch
-            }
+            YLog.i("mv", "这条的弹幕 ${cues.size} 条（${src.id} ${mv.id}）")
+
             write { it.copy(mvCommentsLoading = true, mvCommentsFor = mv.id) }
-            val page = runCatching { src.commentsPage(mv.aid, 1, 20) }.getOrNull()
+            val page = runCatching { src.comments(mv.id, mv.aid, 0L, 20) }.getOrNull()
             if (page == null) {
-                write { it.copy(mvCommentsLoading = false, commentsError = "评论接口没读到") }
+                write { it.copy(mvCommentsLoading = false, commentsError = src.commentFailText) }
                 return@launch
             }
             val list = page.list
@@ -271,65 +246,6 @@ class VideoController(
                     mvCommentsMore = false,
                     mvReplies = emptyMap(),
                     mvCommentsAid = mv.aid,
-                )
-            }
-        }
-    }
-
-    /**
-     * 抖音那条的弹幕与评论。
-     *
-     * 两条走的路不一样，别混：
-     *  弹幕 —— **免签**，`aweme/v1/web/danmaku/list` 只要 `danmaku_type=0` + `item_id`，
-     *          裸 HTTP 就回 200（实测 6 页 1,206 条，跟详情里的 danmaku_cnt 对得上）；
-     *  评论 —— 要 `a_bogus`，所以让隐藏 WebView 开这条视频页、把页面自己发的那条
-     *          `comment/list` URL 截下来，再用原生 OkHttp 原样复放（`DouyinSocial`）。
-     *          截不到就如实报错，不编评论。
-     *
-     * `mvCommentsAid = -1` 是哨兵：B 站用 aid 翻页，抖音用 aweme_id + cursor，靠它区分。
-     */
-    private fun loadDouyinSocial(mv: MvItem) {
-        write {
-            it.copy(
-                mvDanmaku = emptyList(),
-                mvDanmakuFor = "${mv.id}:dy",
-                mvComments = emptyList(),
-                mvCommentsLoading = true,
-                mvCommentsFor = mv.id,
-                mvCommentsEnd = true,
-                mvCommentsNext = 0L,
-                mvCommentsAid = -1L,
-                commentsError = null,
-            )
-        }
-        scope.launch {
-            val cues = runCatching { com.yanchi.music.data.source.douyin.DouyinBarrage.list(mv.id) }
-                .getOrNull().orEmpty()
-            write { it.copy(mvDanmaku = cues, mvDanmakuFor = "${mv.id}:dy", mvCid = 0L) }
-            YLog.i("douyin", "这条的弹幕 ${cues.size} 条（aweme=${mv.id}）")
-
-            val page = runCatching { com.yanchi.music.data.source.douyin.DouyinSocial.comments(mv.id, 0L, 20) }
-                .getOrNull()
-            if (page == null) {
-                write {
-                    it.copy(
-                        mvCommentsLoading = false,
-                        commentsError = "抖音评论没读到：签名 URL 没截到（WebView 没跑起来或风控）",
-                    )
-                }
-                return@launch
-            }
-            write {
-                it.copy(
-                    mvComments = page.list,
-                    mvCommentCount = if (page.total > 0) page.total else page.list.size,
-                    mvCommentsLoading = false,
-                    mvCommentsFor = mv.id,
-                    commentsError = if (page.list.isEmpty()) "这条还没读到评论（可能已关闭评论区）" else null,
-                    mvCommentsNext = page.next,
-                    mvCommentsEnd = page.end,
-                    mvCommentsMore = false,
-                    mvReplies = emptyMap(),
                 )
             }
         }
@@ -355,34 +271,14 @@ class VideoController(
     fun loadMoreComments() {
         val st = read()
         if (st.mvCommentsMore || st.mvCommentsEnd) return
-        val douyin = st.mvCommentsAid < 0L
-        if (!douyin && st.mvCommentsAid <= 0L) return
+        val src = videoOf(st.mvPlatform) ?: return
+        if (st.mvCommentsFor.isBlank()) return
         write { it.copy(mvCommentsMore = true) }
         scope.launch {
-            if (douyin) {
-                val page = runCatching {
-                    com.yanchi.music.data.source.douyin.DouyinSocial.comments(
-                        st.mvCommentsFor, st.mvCommentsNext, 20,
-                    )
-                }.getOrNull()
-                if (page == null) {
-                    write { it.copy(mvCommentsMore = false, mvCommentsEnd = true) }
-                    return@launch
-                }
-                write {
-                    it.copy(
-                        mvComments = it.mvComments + page.list,
-                        mvCommentsNext = page.next,
-                        mvCommentsEnd = page.end,
-                        mvCommentsMore = false,
-                    )
-                }
-                return@launch
-            }
-            val src = bili()
-            val page = if (src == null) null else runCatching {
-                if (st.mvCommentsNext > 0) src.commentsCursor(st.mvCommentsAid, st.mvCommentsNext, 20)
-                else src.commentsPage(st.mvCommentsAid, 2, 20)
+            // cursor 传下去就够了：B 站内部有游标走 `commentsCursor`、没游标走页码版第 1 页；
+            // 抖音忽略 aid，只认 aweme_id + cursor。以前这段判断在两个调用点各写一遍。
+            val page = runCatching {
+                src.comments(st.mvCommentsFor, st.mvCommentsAid, st.mvCommentsNext, 20)
             }.getOrNull()
             if (page == null) {
                 write { it.copy(mvCommentsMore = false) }
@@ -392,7 +288,7 @@ class VideoController(
                 it.copy(
                     mvComments = it.mvComments + page.list,
                     mvCommentsNext = page.next,
-                    mvCommentsEnd = page.end && page.next <= 0L || page.list.isEmpty(),
+                    mvCommentsEnd = page.end || page.list.isEmpty(),
                     mvCommentsMore = false,
                 )
             }
@@ -402,36 +298,27 @@ class VideoController(
     /**
      * 展开一条评论下的回复。
      *
-     * 以前这里只认 B 站：`aid <= 0` 直接 return —— 抖音用的是 `mvCommentsAid = -1` 哨兵，
-     * 于是抖音评论区「展开 N 条回复」点了永远没反应（这不是慢，是函数一进门就返回了）。
-     * 现在按平台分路：抖音走 `comment/list/reply` 现签复放，B 站走 `subReplies`。
+     * 以前按平台分两路（B 站 `subReplies(aid, …)`、抖音现签 `comment/list/reply`），
+     * 而且判断靠 `mvCommentsAid = -1` 这个哨兵；哨兵一丢（比如哪次没写进去），
+     * 抖音的「展开 N 条回复」就点了没反应。现在只问源。
      */
     fun loadReplies(c: com.yanchi.music.data.model.VideoComment) {
         val st = read()
         if (c.rootId.isBlank()) return
         if (st.mvRepliesLoading.contains(c.rootId)) return
-        val douyin = st.mvCommentsAid < 0L
-        val aid = st.mvCommentsAid
-        if (!douyin && aid <= 0L) return
-        if (douyin && st.mvCommentsFor.isBlank()) return
+        val src = videoOf(st.mvPlatform) ?: return
+        if (st.mvCommentsFor.isBlank()) return
         write { it.copy(mvRepliesLoading = it.mvRepliesLoading + c.rootId) }
         scope.launch {
-            val page = if (douyin) {
-                runCatching {
-                    com.yanchi.music.data.source.douyin.DouyinSocial.replies(
-                        st.mvCommentsFor, c.rootId, 0L, 10,
-                    )
-                }.getOrNull()
-            } else {
-                val src = bili()
-                if (src == null) null else runCatching { src.subReplies(aid, c.rootId, 1, 10) }.getOrNull()
-            }
+            val page = runCatching {
+                src.replies(st.mvCommentsFor, st.mvCommentsAid, c.rootId, 0L, 10)
+            }.getOrNull()
             if (page == null) {
-                YLog.w("douyin", "回复没读到 comment=${c.rootId}（抖音=${douyin}）")
+                YLog.w("mv", "回复没读到 comment=${c.rootId}（${src.id}）")
                 write { it.copy(mvRepliesLoading = it.mvRepliesLoading - c.rootId) }
                 return@launch
             }
-            if (page.list.isEmpty()) YLog.w("douyin", "回复 0 条 comment=${c.rootId}")
+            if (page.list.isEmpty()) YLog.w("mv", "回复 0 条 comment=${c.rootId}")
             write {
                 it.copy(
                     mvReplies = it.mvReplies + (c.rootId to page.list),
@@ -592,6 +479,13 @@ class VideoController(
     }
 
     /** 视频流首屏：B 站热门流，抖音开着就再并一路；5 分钟内已有列表就直接复用，不打断在看的那条 */
+    /**
+     * 视频流首屏。
+     *
+     * 以前写死「B 站一页 + 抖音一页」，两个名字各调各的接口，`douyinPlays` 还得在这儿补。
+     * 现在问 `SourceRegistry.videos()` 要开着的视频源，谁申报了 [VideoSource.feedIsSlow] 谁后补：
+     * 抖音现签要 2.5 秒起，先让 B 站把屏铺满，不然整条流卡在等签名。
+     */
     fun loadVideo(refresh: Boolean = false) {
         val st = read()
         if (!refresh && st.discoverVideo.isNotEmpty() && System.currentTimeMillis() - lastVideoLoadAt < 300_000L) {
@@ -601,77 +495,81 @@ class VideoController(
         lastVideoLoadAt = System.currentTimeMillis()
         write { it.copy(discoverLoading = !refresh, discoverRefreshing = refresh) }
         scope.launch {
-            val bili = bili()
-            val biliOn = bili != null
-            val douyinOn = com.yanchi.music.core.source.SourceToggle.isEnabled("soda")
-            val list = if (bili == null) emptyList() else runCatching { bili.videoFeed(0, 20) }.getOrDefault(emptyList())
-            write {
-                it.copy(
-                    discoverVideo = if (biliOn || !douyinOn) list else it.discoverVideo,
-                    discoverLoading = false,
-                    discoverRefreshing = false,
-                    discoverHasMore = true,
-                )
+            val videos = com.yanchi.music.data.source.SourceRegistry.videos()
+            val fast = videos.filter { !it.feedIsSlow }
+            val slow = videos.filter { it.feedIsSlow }
+
+            val first = fast.flatMap { v ->
+                runCatching { v.feed(0, 20) }.getOrElse { e ->
+                    YLog.w("discover", "视频流首屏 ${v.id} 失败：${e.message}")
+                    emptyList()
+                }
             }
-            YLog.i("discover", "视频流首屏 B站 ${list.size} 条")
-            Bus.publish(Topic.VIDEO_FEED, VideoFeedPayload(list.size, list.size, 0), from = "vm")
-            if (!douyinOn) {
-                if (!biliOn) write { it.copy(discoverLoading = false, discoverRefreshing = false) }
-                return@launch
+            // 一个快源都没有、慢源还在后头时，先别用空列表把已有内容冲掉
+            if (first.isNotEmpty() || slow.isEmpty()) {
+                write {
+                    it.copy(
+                        discoverVideo = dedupVideo(first),
+                        discoverVideoPage = 0,
+                        discoverLoading = false,
+                        discoverRefreshing = false,
+                        discoverHasMore = true,
+                    )
+                }
             }
-            val raw = runCatching { com.yanchi.music.data.source.douyin.DouyinWeb.feedJson(20) }.getOrNull()
-            if (raw == null) {
-                write { it.copy(discoverLoading = false, discoverRefreshing = false) }
-                return@launch
+            YLog.i("discover", "视频流首屏 ${first.size} 条（${fast.size} 个快源）")
+            Bus.publish(Topic.VIDEO_FEED, VideoFeedPayload(first.size, first.size, 0), from = "vm")
+
+            for (v in slow) {
+                val part = runCatching { v.feed(0, 20) }.getOrElse { e ->
+                    YLog.w("discover", "视频流首屏 ${v.id} 失败：${e.message}")
+                    emptyList()
+                }
+                if (part.isEmpty()) continue
+                val merged = dedupVideo(read().discoverVideo + part)
+                write {
+                    it.copy(
+                        discoverVideo = merged,
+                        discoverVideoPage = 0,
+                        discoverLoading = false,
+                        discoverRefreshing = false,
+                    )
+                }
+                YLog.i("discover", "视频流首屏合计 ${merged.size} 条（后补 ${v.id} ${part.size} 条）")
             }
-            val dy = com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw)
-            dy.playUrls.forEach { (k, v) -> douyinPlays[k] = v }
-            val merged = dedupVideo(read().discoverVideo + dy.items)
-            write {
-                it.copy(discoverVideo = merged, discoverVideoPage = 0, discoverLoading = false, discoverRefreshing = false)
-            }
-            YLog.i("discover", "视频流首屏合计 ${merged.size} 条（含抖音 ${dy.items.size} 条）")
+            write { it.copy(discoverLoading = false, discoverRefreshing = false, discoverHasMore = true) }
         }
     }
 
-    /** 视频流翻页：B 站下一页 + 抖音再来一批，去重后追加 */
+    /** 视频流翻页：每个开着的视频源各来一页（慢源 fresh=true 换一批），去重后追加 */
     fun loadMoreVideo() {
         val st = read()
         if (st.discoverLoading || st.discoverRefreshing || !st.discoverHasMore) return
         write { it.copy(discoverLoading = true) }
         scope.launch {
             val page = st.discoverVideoPage + 1
-            val bili = bili()
-            val next = if (bili == null) emptyList() else runCatching { bili.videoFeed(page, 20) }.getOrDefault(emptyList())
-            val douyinOn = com.yanchi.music.core.source.SourceToggle.isEnabled("soda")
-            val dyItems = if (douyinOn) {
-                // fresh = true：签名可以复用，内容不行。不带它拿回来的是 30 分钟前同一批 12 条，
-                // 去重后一条都进不来，界面上就是「滚到底也不加载下一页」。
-                val raw = runCatching {
-                    com.yanchi.music.data.source.douyin.DouyinWeb.feedJson(20, fresh = true)
-                }.getOrNull()
-                if (raw == null) {
+            val videos = com.yanchi.music.data.source.SourceRegistry.videos()
+            val fetched = videos.map { v ->
+                // fresh = true 是给「换一批」式源的：签名可以复用，内容不行。
+                // 抖音不带它就是 30 分钟前同一批 12 条，去重后一条都进不来（滚到底不加载）。
+                runCatching { v.feed(page, 20, fresh = true) }.getOrElse { e ->
+                    YLog.w("discover", "视频流第 $page 页 ${v.id} 失败：${e.message}")
                     emptyList()
-                } else {
-                    val dy = com.yanchi.music.data.source.douyin.DouyinFeed.parse(raw)
-                    dy.playUrls.forEach { (k, v) -> douyinPlays[k] = v }
-                    dy.items
                 }
-            } else emptyList()
-            val added = dedupVideo(next + dyItems).filter { item -> read().discoverVideo.none { it.id == item.id } }
+            }
+            val incoming = fetched.flatten()
+            val added = dedupVideo(incoming).filter { item -> read().discoverVideo.none { it.id == item.id } }
             val total = read().discoverVideo.size + added.size
             write {
                 it.copy(
                     discoverVideo = it.discoverVideo + added,
                     discoverVideoPage = page,
                     discoverLoading = false,
-                    // 只要还有任意一个源能出，就算还有下一页。
-                    // 原来只判 B 站那一页 —— B 站关着时 next 恒空，hasMore 立刻变 false，
-                    // 抖音还能出也永远不再翻了（用户反馈的"滚到底不加载"就是这个）。
-                    discoverHasMore = next.isNotEmpty() || dyItems.isNotEmpty(),
+                    // 任意一个源这一轮还能出东西，就算还有下一页
+                    discoverHasMore = incoming.isNotEmpty(),
                 )
             }
-            YLog.i("discover", "视频流第 $page 页 +${added.size}，共 $total 条")
+            YLog.i("discover", "视频流第 $page 页 +${added.size}，共 $total 条（${videos.size} 个源）")
             Bus.publish(Topic.VIDEO_FEED, VideoFeedPayload(total, added.size, page), from = "vm")
         }
     }

@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yanchi.music.data.model.MvVariant
 import com.yanchi.music.data.model.VideoScale
-import com.yanchi.music.data.source.bilibili.BiliPage
+import com.yanchi.music.data.source.VideoPart
 import com.yanchi.music.ui.components.PlayerSeekBar
 import com.yanchi.music.ui.theme.Palette
 
@@ -57,7 +57,7 @@ internal fun MvBottomBar(
     modifier: Modifier = Modifier,
     quality: String,
     variants: List<MvVariant>,
-    pages: List<BiliPage>,
+    pages: List<VideoPart>,
     pageIndex: Int,
     playing: Boolean,
     positionMs: Long,
@@ -73,7 +73,7 @@ internal fun MvBottomBar(
     onTogglePlay: () -> Unit,
     onSeek: (Long) -> Unit,
     onPickQuality: (MvVariant) -> Unit,
-    onPickPage: (BiliPage) -> Unit,
+    onPickPage: (VideoPart) -> Unit,
     onSpeed: (Float) -> Unit,
     onCycleScale: () -> Unit,
     onOpenComments: () -> Unit,

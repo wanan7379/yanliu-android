@@ -518,7 +518,7 @@ fun AppScaffold(
                         tab = state.discoverTab,
                         mv = state.discoverMv,
                         mvCat = state.discoverMvCat,
-                        mvCats = com.yanchi.music.data.source.bilibili.BilibiliSource.MV_CATS,
+                        mvCats = com.yanchi.music.data.source.VideoSource.MV_CATS,
                         bookCat = state.discoverBookCat,
                         bookCats = com.yanchi.music.data.source.qingting.QingtingDiscover.BOOK_CATS,
                         bookModules = state.discoverBookModules,

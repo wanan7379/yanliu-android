@@ -276,4 +276,17 @@ object SourceRegistry {
 
     fun isEnabledKind(id: String, kind: MediaKind): Boolean =
         byId(id)?.let { SourceToggle.isEnabled(id) && kind in it.kinds } == true
+
+    // ===== 视频能力（VideoSource）=====
+    //
+    // 和 [MusicSource] 分开：`VideoController` 只该问「这个源的视频能力」，
+    // 不该 `as? BilibiliSource`。以前控制器拿着 B 站实现直接调 `pages`/`danmaku`，
+    // 抖音那边又是静态 `DouyinSocial.comments`，两套写法两处维护。
+
+    /** 某个 id 的源当成视频源用；没实现 [VideoSource] 就是 null */
+    fun video(id: String): VideoSource? = byId(id) as? VideoSource
+
+    /** 开着的视频源，按注册顺序。视频流首屏就靠它问一圈、合并去重。 */
+    fun videos(): List<VideoSource> =
+        sources.values.filterIsInstance<VideoSource>().filter { SourceToggle.isEnabled(it.id) }
 }

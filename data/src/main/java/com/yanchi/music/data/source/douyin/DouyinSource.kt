@@ -1,13 +1,17 @@
 package com.yanchi.music.data.source.douyin
 
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.model.CommentPage
+import com.yanchi.music.data.model.DanmakuCue
 import com.yanchi.music.data.model.MvItem
+import com.yanchi.music.data.model.MvStream
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.model.StreamInfo
 import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.data.source.SourceSpec
+import com.yanchi.music.data.source.VideoSource
 
 /**
  * 抖音（视频推荐流）。
@@ -18,7 +22,7 @@ import com.yanchi.music.data.source.SourceSpec
  * 开关的 key 一直是 `soda`（视频流那边读的就是 `SourceToggle.isEnabled("soda")`），
  * 以前没有这一行，用户在界面上关不掉它。
  */
-class DouyinSource : MusicSource {
+class DouyinSource : MusicSource, VideoSource {
     override val id = "soda"
     override val displayName = "抖音"
     override val kinds: Set<MediaKind> = setOf(MediaKind.VIDEO)
@@ -63,4 +67,87 @@ class DouyinSource : MusicSource {
     override suspend fun lyric(song: Song): String? = null
 
     override fun supportedQualities(): List<Quality> = emptyList()
+
+    // ===== VideoSource 契约：抖音有的就实现，没有的分P留默认（空） =====
+
+    /**
+     * 现签出来的直链缓存（aweme_id -> url）。
+     * 以前这张表在 `VideoController` 里，叫 `douyinPlays` —— 控制器凭什么替抖音记直链。
+     * 现在归抖音自己：feed 时顺手记下，取流时先查这里，查不到才重新现签。
+     */
+    private val plays = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** 抖音没有分 P 这个概念，[VideoSource.parts] 用默认空实现 */
+
+    override suspend fun danmaku(videoId: String, cid: Long, durationMs: Long): List<DanmakuCue> =
+        runCatching { DouyinBarrage.list(videoId) }.getOrNull().orEmpty()
+
+    /**
+     * 视频流一页。抖音没有页码语义：`page > 0` 一律空（跟 [mvFeed] 一个口径），
+     * 换一批靠 [fresh] 重新现签，不靠翻页。
+     * 拿到的直链同时并进条目（`directUrl`）和内部缓存，控制器不用再自己维护 map。
+     */
+    override val commentFailText: String = "抖音评论没读到：签名 URL 没截到（WebView 没跑起来或风控）"
+
+    /** 现签要开页面，2.5 秒起：首屏让 B 站先铺，这一批后补 */
+    override val feedIsSlow: Boolean = true
+
+    override suspend fun feed(page: Int, size: Int, fresh: Boolean): List<MvItem> {
+        // fresh = 翻页要新一批，这时页码无意义；首屏只有第 0 页有内容
+        if (page > 0 && !fresh) return emptyList()
+        val raw = runCatching { DouyinWeb.feedJson(size, fresh = fresh) }.getOrNull() ?: return emptyList()
+        val r = DouyinFeed.parse(raw)
+        r.playUrls.forEach { (k, v) -> plays[k] = v }
+        r.items.forEach { item -> item.directUrl?.let { plays[item.id] = it } }
+        return r.items.map { it.copy(directUrl = it.directUrl ?: r.playUrls[it.id]) }
+    }
+
+    override suspend fun comments(
+        videoId: String,
+        aid: Long,
+        cursor: Long,
+        size: Int,
+    ): CommentPage? = runCatching { DouyinSocial.comments(videoId, cursor, size) }.getOrNull()
+
+    override suspend fun replies(
+        videoId: String,
+        aid: Long,
+        rootId: String,
+        cursor: Long,
+        size: Int,
+    ): CommentPage? = runCatching { DouyinSocial.replies(videoId, rootId, cursor, size) }.getOrNull()
+
+    /**
+     * 抖音取流：先查自己记的直链，没有（或要求重签）就重新现签一次 feed。
+     * 以前这一整段写在 `VideoController.resolveMvStream` 的 `if (mv.sourceId == "douyin")` 分支里，
+     * 连 UA / Referer 头都写在那边——控制器凭什么知道抖音要什么样的 UA。
+     */
+    override suspend fun stream(videoId: String, cid: Long?, resign: Boolean): MvStream? {
+        if (!com.yanchi.music.core.source.SourceToggle.isEnabled(id)) {
+            YLog.i("douyin", "抖音在内容源里关掉了，跳过现签")
+            return null
+        }
+        var url = if (resign) null else plays[videoId]
+        if (url == null) {
+            val raw = runCatching { DouyinWeb.feedJson(20, force = true) }.getOrNull()
+            if (raw != null) {
+                val r = DouyinFeed.parse(raw)
+                r.playUrls.forEach { (k, v) -> plays[k] = v }
+                r.items.forEach { item -> item.directUrl?.let { plays[item.id] = it } }
+                YLog.i("douyin", "重新现签 ${r.playUrls.size} 条直链")
+            } else {
+                YLog.w("douyin", "重新现签失败（WebView 没拿到 feed）")
+            }
+            url = plays[videoId]
+        }
+        if (url == null) return null
+        return MvStream(
+            videoUrl = url,
+            label = "抖音 H.264",
+            headers = mapOf(
+                "User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+                "Referer" to "https://www.douyin.com/",
+            ),
+        )
+    }
 }

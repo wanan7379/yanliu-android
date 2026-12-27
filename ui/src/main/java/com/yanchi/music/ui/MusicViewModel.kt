@@ -15,7 +15,7 @@ import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.data.source.SourceRegistry
-import com.yanchi.music.data.source.bilibili.BilibiliSource
+import com.yanchi.music.data.source.VideoSource
 import com.yanchi.music.data.source.netease.NeteaseSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -127,7 +127,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         read = { snapshot() },
         write = { update(it) },
         pausePlayer = { play.pause() },
-        bili = { biliSource() },
+        videoOf = { id -> SourceRegistry.video(id) },
         prefs = getApplication<Application>().getSharedPreferences("video_pos", android.content.Context.MODE_PRIVATE),
         ctx = { getApplication() },
     )
@@ -146,13 +146,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         val want = bvid.trim()
         if (!want.startsWith("BV")) return
         viewModelScope.launch {
-            val src = biliSource()
+            val src = videoSource()
             if (src == null) {
-                com.yanchi.music.core.log.YLog.w("mv", "直达 $want 失败：B 站源没开")
+                com.yanchi.music.core.log.YLog.w("mv", "直达 $want 失败：视频源没开")
                 return@launch
             }
             for (p in 0..2) {
-                val hit = runCatching { src.videoFeed(p) }.getOrNull()
+                val hit = runCatching { src.feed(p, 20) }.getOrNull()
                     ?.firstOrNull { it.id == want }
                 if (hit != null) {
                     com.yanchi.music.core.log.YLog.i("mv", "直达 $want：在 videoFeed($p) 命中 -> ${hit.title}")
@@ -160,7 +160,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
             }
-            val meta = runCatching { src.mvMeta(want) }.getOrNull()
+            val meta = runCatching { src.byBvid(want) }.getOrNull()
             if (meta == null) {
                 com.yanchi.music.core.log.YLog.w("mv", "直达 $want 失败：videoFeed 没有、view 也没拿到元数据")
                 return@launch
@@ -200,7 +200,6 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         read = { snapshot() },
         write = { update(it) },
         sourcesFor = { activeSources(it) },
-        bili = { biliSource() },
     )
 
     fun search() = searchCtl.search()
@@ -615,10 +614,10 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
      * 现在只有 B 站实现了「MV feed / 按分类搜 MV / 分P」这套，所以两个槽位实际上都只能选 B 站；
      * 但取源方式已经是「按用户指定」，以后抖音把 mvFeed 补齐就能直接顶上，不用再改这里。
      */
-    internal fun biliSource(): BilibiliSource? {
-        (SourceRegistry.primary(SourceSlot.MV) as? BilibiliSource)?.let { return it }
-        (SourceRegistry.primary(SourceSlot.VIDEO) as? BilibiliSource)?.let { return it }
-        return SourceRegistry.enabled(MediaKind.VIDEO).firstOrNull { it is BilibiliSource } as? BilibiliSource
+    internal fun videoSource(): VideoSource? {
+        (SourceRegistry.primary(SourceSlot.MV) as? VideoSource)?.let { return it }
+        (SourceRegistry.primary(SourceSlot.VIDEO) as? VideoSource)?.let { return it }
+        return SourceRegistry.enabled(MediaKind.VIDEO).firstOrNull { it is VideoSource } as? VideoSource
     }
 
     /**

@@ -137,7 +137,7 @@ data class UiState(
     /** 从别处进来时要接上的播放位置（毫秒）：视频流看了一半点全屏，就从那儿接着放 */
     val mvStartMs: Long = 0L,
     /** B 站这条视频的分 P 列表；空 = 单段（界面上不显示分 P 入口） */
-    val mvPages: List<com.yanchi.music.data.source.bilibili.BiliPage> = emptyList(),
+    val mvPages: List<com.yanchi.music.data.source.VideoPart> = emptyList(),
     /** 分 P 列表属于哪条 bvid，切 P 时不用再拉一遍 */
     val mvPagesFor: String = "",
     /** 正在播的是第几 P（从 1 开始） */

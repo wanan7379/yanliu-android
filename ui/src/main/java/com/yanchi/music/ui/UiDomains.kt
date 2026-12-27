@@ -76,7 +76,7 @@ data class VideoUi(
     val mvAudioUrl: String? = null,
     val mvQuality: String = "",
     val mvStartMs: Long = 0L,
-    val mvPages: List<com.yanchi.music.data.source.bilibili.BiliPage> = emptyList(),
+    val mvPages: List<com.yanchi.music.data.source.VideoPart> = emptyList(),
     val mvPagesFor: String = "",
     val mvPage: Int = 1,
     val mvVariants: List<com.yanchi.music.data.model.MvVariant> = emptyList(),

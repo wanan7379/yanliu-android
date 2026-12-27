@@ -149,11 +149,11 @@ fun MvPlayerScreen(
     /** 进来时接上的位置（毫秒）：从视频流点全屏带过来，无缝接着看 */
     startMs: Long = 0L,
     /** B 站这条的分 P 列表；多于一个才在底部出现「P1/3」入口 */
-    pages: List<com.yanchi.music.data.source.bilibili.BiliPage> = emptyList(),
+    pages: List<com.yanchi.music.data.source.VideoPart> = emptyList(),
     /** 当前是第几 P */
     pageIndex: Int = 1,
     /** 切 P：换的是同一条视频里的另一段，位置一律从 0 开始 */
-    onPickPage: (com.yanchi.music.data.source.bilibili.BiliPage) -> Unit = {},
+    onPickPage: (com.yanchi.music.data.source.VideoPart) -> Unit = {},
     /** 播放位置每秒回传一次，退出/切走时也补最后一次，视频流和历史靠它续播 */
     onProgress: (Long) -> Unit = {},
     social: MvSocialUi = MvSocialUi(),
