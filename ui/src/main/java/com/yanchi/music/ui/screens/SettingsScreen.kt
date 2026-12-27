@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.yanchi.music.core.bridge.HiddenShell
+import com.yanchi.music.core.bridge.WebViewInfo
 import com.yanchi.music.data.source.douyin.DouyinWeb
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.webview.DouyinHook
@@ -505,13 +506,35 @@ fun SettingsScreen(
             onDismissRequest = { showAbout = false },
             title = { Text("砚流") },
             text = {
+                val ctx = LocalContext.current
+                val kern = remember { WebViewInfo.current(ctx) }
+                val kernOld = kern.major in 1 until WebViewInfo.MIN_MAJOR
+                val kernTip = if (kernOld) {
+                    "\n（低于 ${WebViewInfo.MIN_MAJOR}，抖音现签会直接跳过，网页也可能显示异常。点下面「去更新内核」）"
+                } else ""
                 Text(
                     "版本 $versionName\n" +
                         "曲库来自 $sourceCount 个已接入源，直链实时解析，拿不到就换源找同款。\n" +
-                        "源清单对齐开源项目 musicdl 2.14.2（57 个），没接上的在内容源能看见，不是悄悄吞掉。",
+                        "源清单对齐开源项目 musicdl 2.14.2（57 个），没接上的在内容源能看见，不是悄悄吞掉。\n\n" +
+                        "网页内核：${kern.pkg}\n${kern.version}$kernTip",
                     fontSize = 13.sp,
                     lineHeight = 20.sp,
                 )
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val pkg = WebViewInfo.current(context).pkg
+                    val intent = if (pkg.contains(".")) {
+                        android.content.Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.parse("package:$pkg"),
+                        )
+                    } else {
+                        android.content.Intent(android.provider.Settings.ACTION_APPLICATION_SETTINGS)
+                    }
+                    runCatching { context.startActivity(intent) }
+                    showAbout = false
+                }) { Text("去更新内核") }
             },
             confirmButton = { TextButton(onClick = { showAbout = false }) { Text("知道了") } },
         )

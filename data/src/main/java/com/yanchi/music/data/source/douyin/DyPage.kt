@@ -7,6 +7,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.yanchi.music.core.bridge.HiddenShell
+import com.yanchi.music.core.bridge.WebViewInfo
 import com.yanchi.music.core.log.YLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +57,13 @@ internal object DyPage {
     ): Triple<String, String, String>? = withContext(Dispatchers.Main) {
         val box = HiddenShell.host()
         val ctx = box.context.applicationContext
+
+        // 内核门槛：系统 WebView 太旧时 webmssdk 连全局都挂不上，开页只是白等 30 秒，
+        // 用户看到的是「转圈然后什么都没有」。这里直接不跑，日志里写明原因。
+        if (WebViewInfo.tooOld(ctx)) {
+            YLog.w("douyin", "系统 WebView 内核 ${WebViewInfo.short(ctx)} 低于 ${WebViewInfo.MIN_MAJOR}，这次不跑现签")
+            return@withContext null
+        }
         withTimeoutOrNull(waitMs + 30_000) {
             suspendCancellableCoroutine<Triple<String, String, String>?> { cont ->
                 val web = HiddenShell.makeWeb(ctx, if (mobileUa) HiddenShell.UA_ANDROID else HiddenShell.UA_DESKTOP)

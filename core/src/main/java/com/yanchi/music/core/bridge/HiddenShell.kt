@@ -44,12 +44,7 @@ object HiddenShell {
         container = box
         if (!ready.isCompleted) {
             ready.complete(Unit)
-            runCatching {
-                val ua = WebSettings.getDefaultUserAgent(box.context)
-                // WebView 的 UA 里 "Version/4.0" 是固定标识，真版本在 Chrome/ 后面
-                val ver = Regex("Chrome/([0-9.]+)").find(ua)?.groupValues?.get(1) ?: "?"
-                YLog.i("web", "系统 WebView 版本 $ver")
-            }
+            runCatching { WebViewInfo.logOnce(box.context) }
         }
     }
 
