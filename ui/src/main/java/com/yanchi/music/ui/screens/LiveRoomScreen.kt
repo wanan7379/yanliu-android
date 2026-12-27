@@ -9,6 +9,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,12 +20,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,42 +36,57 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import coil3.compose.AsyncImage
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.live.LiveHub
+import com.yanchi.music.data.live.LiveModes
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.source.LivePlay
 
 /**
  * 直播间。
  *
- * **两条路，按源能不能给直链自动选**（0.23.0 起）：
+ * **三条路**（0.23.1 起从两条变三条，按「取到什么流」自动选，界面不认具体站）：
  *
- * 1. 原生：`LiveHub.play()` 拿到 `hls` 地址 → media3 `ExoPlayer` + `PlayerView`。
- *    B 站（`codec.base_url` 拼出来的 m3u8）与虎牙（`stream.hls.multiLine` 里探通的那条）走这条，
- *    画质档位、全屏、拖动都由 App 自己控制。
- * 2. 兜底：拿不到、或只给到 `flv`（media3 不吃）→ 回落站方网页（桌面 UA，移动版会拦「打开 App」）。
- *    斗鱼现在走这条，原因写在 `DouyuLiveSource` 头部：`getH5Play` 要页面自算的 `v`，没接通。
+ * 1. 原生画面：`LiveHub.play()` 拿到 `hls` + 解码出来是正常尺寸的画面 → media3 `PlayerView`。
+ *    B 站、虎牙都走这条，画质档位/全屏由 App 自己控制。
+ * 2. **原生声音**：拿到 `hls` 但**没有视频轨**或**画面只有 100 来像素宽**（B 站「聊天室」区的
+ *    语音点唱厅、交友房，实测 ts 是 `aac 48k` + `h264 100×178` 的占位图）→ 只出声音，
+ *    界面换成封面舞台（大封面 + 主播 + 静音开关），不把那张 100 宽的图糊满屏。
+ *    判定见 [LiveModes.voiceOnly]，靠**解码后的真实尺寸**，不靠分区名也不靠 `is_portrait`
+ *    （同区 `540×960` 的真竖屏房证明这两个都不成立）。
+ * 3. 兜底网页：拿不到、或只给到 `flv`（media3 不吃）→ 回落站方网页。
+ *    斗鱼现在走这条：`getH5Play` 要页面自算的 `v`，没接通。
  *
  * 为什么直播另起一个 ExoPlayer 而不是复用主播放器：直播没有进度、没有队列，
  * 混进主播放器会把「正在听的歌」顶掉。这里开独立实例，退出就 release。
@@ -85,6 +104,9 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
     var fullscreen by remember { mutableStateOf(false) }
     // 播放器自己报的错（和「取不到地址」分开：一个是没地址，一个是地址播不动）
     var playerErr by remember(room.id) { mutableStateOf<String?>(null) }
+    // 只有声音。null = 还没判出来（还在取流/未就绪），此时按「有画面」排版，别先给一个假的语音面
+    var voice by remember(room.id) { mutableStateOf<Boolean?>(null) }
+    var muted by remember(room.id) { mutableStateOf(false) }
 
     // 取流：进房一次、切档位一次、点重试一次
     LaunchedEffect(room.id, qualityKey, reloadTick) {
@@ -103,6 +125,8 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
     }
 
     val native = livePlay?.playable == true
+    // 语音房没有画面可放，全屏和画质都没有意义
+    val hasPicture = native && voice != true
 
     // 竖屏退出时把方向还原：这个页面被系统回收时也要还原，否则整机卡在横屏
     DisposableEffect(Unit) {
@@ -113,9 +137,22 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
-            native -> NativeSurface(
+            native -> NativePlayer(
                 url = livePlay!!.url,
+                room = room,
+                muted = muted,
+                onMuteChange = { muted = it },
                 onPlayerError = { msg -> playerErr = msg },
+                onVoiceOnly = { v ->
+                    if (voice != v) {
+                        voice = v
+                        // 判成语音房时把方向也放开：这类房间本来就不该被转成横屏
+                        if (v && fullscreen) {
+                            fullscreen = false
+                            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        }
+                    }
+                },
             )
 
             // 兜底网页：只在确实没可播地址时才挂 WebView，别让它在后台白耗内存
@@ -157,15 +194,16 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = 4.dp),
                     )
-                    // 画质：只有源真给了档位才出这个按钮，别摆一个点了没反应的
-                    if (native && (livePlay?.qualities?.size ?: 0) > 1) {
+                    // 画质：只有源真给了档位才出这个按钮，别摆一个点了没反应的。
+                    // 语音房只有一个档位，出胶囊等于骗人
+                    if (hasPicture && (livePlay?.qualities?.size ?: 0) > 1) {
                         QualityChips(
                             play = livePlay!!,
                             current = qualityKey,
                             onPick = { k -> if (k != qualityKey) qualityKey = k },
                         )
                     }
-                    if (native) {
+                    if (hasPicture) {
                         IconButton(
                             onClick = {
                                 fullscreen = !fullscreen
@@ -213,10 +251,27 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
     }
 }
 
-/** 原生播放面。url 变了就换流，不重建播放器实例 */
+/**
+ * 原生播放。`url` 变了只换流、不重建播放器实例。
+ *
+ * 同时负责**判「这是不是只有声音」**：拿 `currentTracks` 里有没有视频轨 + `videoSize.width`，
+ * 判据抽在 [LiveModes.voiceOnly]，只在 `STATE_READY` 之后判（未就绪时 width 恒 0，会把真视频房误判）。
+ */
 @Composable
-private fun NativeSurface(url: String, onPlayerError: (String) -> Unit) {
+private fun NativePlayer(
+    url: String,
+    room: LiveRoom,
+    muted: Boolean,
+    onMuteChange: (Boolean) -> Unit,
+    onPlayerError: (String) -> Unit,
+    onVoiceOnly: (Boolean) -> Unit,
+) {
     val ctx = LocalContext.current
+    val cbErr = rememberUpdatedState(onPlayerError)
+    val cbVoice = rememberUpdatedState(onVoiceOnly)
+    // 用 MutableState 而不是 `by` 委托：listener 里要写它，捕获委托变量会拿到快照值
+    val voiceState: MutableState<Boolean> = remember(url) { mutableStateOf(false) }
+
     val exo = remember {
         ExoPlayer.Builder(ctx).build().apply {
             // 直播不带进度，也不能被「上一首/下一首」这类操作影响
@@ -226,16 +281,41 @@ private fun NativeSurface(url: String, onPlayerError: (String) -> Unit) {
             setHandleAudioBecomingNoisy(true)
         }
     }
+
     DisposableEffect(exo) {
+        fun judge() {
+            if (exo.playbackState != Player.STATE_READY) return
+            val hasVideo = exo.currentTracks.groups.any {
+                it.type == C.TRACK_TYPE_VIDEO && it.isSupported
+            }
+            val w = exo.videoSize.width
+            val v = LiveModes.voiceOnly(hasVideo, w)
+            if (v != voiceState.value) {
+                voiceState.value = v
+                cbVoice.value(v)
+                YLog.i(
+                    "live",
+                    "画面判定 视频轨=$hasVideo 宽=$w → ${if (v) "只有声音（语音房）" else "正常画面"}",
+                )
+            }
+        }
+
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 YLog.w("live", "原生播放出错 ${error.errorCodeName} ${error.message}")
-                onPlayerError("播放失败 ${error.errorCodeName}，可点右上角重试")
+                cbErr.value("播放失败 ${error.errorCodeName}，可点右上角重试")
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) onPlayerError("")
+                if (state == Player.STATE_READY) {
+                    cbErr.value("")
+                    judge()
+                }
             }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) = judge()
+
+            override fun onTracksChanged(tracks: Tracks) = judge()
         }
         exo.addListener(listener)
         onDispose {
@@ -251,21 +331,133 @@ private fun NativeSurface(url: String, onPlayerError: (String) -> Unit) {
         )
         exo.prepare()
     }
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { c ->
-            PlayerView(c).apply {
-                useController = true
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                setPlayer(exo)
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
+    LaunchedEffect(muted) { exo.volume = if (muted) 0f else 1f }
+
+    if (voiceState.value) {
+        // 语音房：不挂 PlayerView。ExoPlayer 照样出声音（无 surface 时视频解码走占位，音频不受影响），
+        // 这样也省掉那张 100×178 图铺满屏的糊。
+        VoiceStage(room = room, muted = muted, onMute = onMuteChange)
+    } else {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { c ->
+                PlayerView(c).apply {
+                    useController = true
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    setPlayer(exo)
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                }
+            },
+            update = { v -> v.setPlayer(exo) },
+        )
+    }
+}
+
+/**
+ * 语音房舞台：大封面压暗 + 圆形头像 + 主播名 + 静音开关。
+ *
+ * 刻意不画频谱/波形：拿不到真实音量数据，画一个假跳动的条就是编造。
+ * 底下一行小字说明「画面是站方占位图」，免得用户以为是自己这边没加载出画面。
+ */
+@Composable
+private fun VoiceStage(room: LiveRoom, muted: Boolean, onMute: (Boolean) -> Unit) {
+    val cover = room.cover.ifBlank { room.avatar }
+    val face = room.avatar.ifBlank { cover }
+    Box(Modifier.fillMaxSize()) {
+        if (cover.isNotBlank()) {
+            AsyncImage(
+                model = cover,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(Color(0xB3000000), Color(0xD9000000), Color(0xF5000000)),
+                ),
+            ),
+        )
+        Column(
+            Modifier.align(Alignment.Center).padding(horizontal = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (face.isNotBlank()) {
+                AsyncImage(
+                    model = face,
+                    contentDescription = null,
+                    modifier = Modifier.size(132.dp).clip(CircleShape)
+                        .border(2.dp, Color(0xFFFF6A1A), CircleShape),
+                    contentScale = ContentScale.Crop,
                 )
             }
-        },
-        update = { v -> v.setPlayer(exo) },
-    )
+            if (room.anchor.isNotBlank()) {
+                Text(
+                    room.anchor, color = Color.White, fontSize = 18.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
+            }
+            if (room.title.isNotBlank()) {
+                Text(
+                    room.title, color = Color(0xB3FFFFFF), fontSize = 12.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            Text(
+                "语音直播 · 只有声音",
+                color = Color(0xFFFF6A1A), fontSize = 12.sp,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            if (room.online > 0L) {
+                Text(
+                    "${compactCount(room.online)} 人气",
+                    color = Color(0x80FFFFFF), fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            Row(
+                Modifier.padding(top = 22.dp)
+                    .background(Color(0x33FFFFFF), RoundedCornerShape(999.dp))
+                    .clickable { onMute(!muted) }
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    if (muted) "已静音" else "正在播放",
+                    color = Color.White, fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 7.dp),
+                )
+            }
+        }
+        Text(
+            "画面是站方给的占位图，这个房间本身只有声音",
+            color = Color(0x66FFFFFF), fontSize = 11.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .padding(start = 24.dp, end = 24.dp, bottom = 84.dp),
+        )
+    }
+}
+
+/** 人气压缩：直播页卡片用的是同一套口径，别在两处写成两个样子 */
+private fun compactCount(n: Long): String = when {
+    n >= 100_000_000L -> "${(n / 10_000_000L) / 10.0}亿"
+    n >= 10_000L -> "${(n / 1_000L) / 10.0}万"
+    n <= 0L -> "—"
+    else -> n.toString()
 }
 
 /** 档位胶囊：直播档位一般 2~4 个，横排就够，不弹窗 */
