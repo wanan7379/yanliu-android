@@ -225,10 +225,14 @@ object SourceRegistry {
         SourceSlot.VIDEO, SourceSlot.MV -> MediaKind.VIDEO
         SourceSlot.AUDIOBOOK -> MediaKind.AUDIOBOOK
         SourceSlot.RADIO -> MediaKind.RADIO
+        // 直播不落媒体类：直播源不是 MusicSource，这条分支只为 when 穷尽，实际不会被调用
+        SourceSlot.LIVE -> MediaKind.VIDEO
     }
 
     /** 某个槽位可选的源（不看开关，给设置页列候选） */
     fun candidates(slot: SourceSlot): List<MusicSource> = when (slot) {
+        // 直播候选走 allLives()，不是一个类型，这里返回空，界面用自己的分支渲染
+        SourceSlot.LIVE -> emptyList()
         SourceSlot.MUSIC -> ofKind(MediaKind.AUDIO)
             .filter { MediaKind.AUDIOBOOK !in it.kinds && MediaKind.RADIO !in it.kinds && it.isMusicSite }
             // 按优先级排，不按注册顺序：注册顺序会让 B 站这种「顺带能搜歌」的视频源
@@ -244,6 +248,8 @@ object SourceRegistry {
      * 配置指向一个被删掉/被关掉的源时不能让这类内容整体空掉，所以一定要有后面的兜底。
      */
     fun primary(slot: SourceSlot): MusicSource? {
+        // 直播槽没有 MusicSource 主力源，走 lives() 自己的排序
+        if (slot == SourceSlot.LIVE) return null
         // 音乐槽的池子用「音乐站」：以前是 enabledSongSources()，B 站也在里面，
         // 于是「音乐主力源 = B站」能被判为合法，热歌池也跟着掺进 B 站的音频
         val pool = if (slot == SourceSlot.MUSIC) enabledMusicSites() else enabled(kindOf(slot))
@@ -304,7 +310,19 @@ object SourceRegistry {
     /** 某个 id 的直播源；没注册就是 null */
     fun live(id: String): com.yanchi.music.data.source.LiveSource? = liveSources[id]
 
-    /** 开着的直播源，按注册顺序。直播页问的就是它。 */
-    fun lives(): List<com.yanchi.music.data.source.LiveSource> =
-        liveSources.values.filter { SourceToggle.isEnabled(it.id) }
+    /**
+     * 开着的直播源，**主力源排第一**，其余保持注册顺序。
+     *
+     * 和音乐那套 `primaryFirst` 一个意思：内容源页把「直播」也做成一类主力源了，
+     * 选完要立刻影响推荐流和分区的取源顺序，不然那个选项等于没生效。
+     */
+    fun lives(): List<com.yanchi.music.data.source.LiveSource> {
+        val want = PrimarySource.of(SourceSlot.LIVE)
+        return liveSources.values.filter { SourceToggle.isEnabled(it.id) }
+            .sortedBy { if (it.id == want) 0 else 1 }
+    }
+
+    /** 全部注册的直播源（不看开关），内容源页选主力源时要把关掉的也列出来 */
+    fun allLives(): List<com.yanchi.music.data.source.LiveSource> =
+        liveSources.values.toList()
 }

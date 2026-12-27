@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>砚流 0.22.5 · 分类主力源补直播槽</title>
+<style>
+  :root{--bg:#0F1014;--panel:#16181D;--panel2:#1B1E24;--line:#262A32;--fg:#E8EAED;--sub:#9AA0A6;--dim:#6F7278;
+        --amber:#FF6A1A;--ok:#3DD68C;--warn:#FFB020;--bad:#FF5A5F;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+  .wrap{max-width:960px;margin:0 auto;padding:40px 24px 80px}
+  h1{font-size:25px;margin:0 0 6px}
+  h1 em{color:var(--amber);font-style:normal}
+  .meta{color:var(--sub);font-size:12.5px;margin-bottom:26px}
+  .meta code{background:var(--panel2);padding:2px 7px;border-radius:6px;color:#C9CED6;font-size:12px}
+  h2{font-size:17px;margin:34px 0 12px;padding-left:11px;border-left:3px solid var(--amber)}
+  h3{font-size:14px;margin:20px 0 8px;color:#CFD4DB}
+  p{margin:10px 0}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:14px 0}
+  .kpi{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .kpi b{display:block;font-size:20px;color:var(--amber)}
+  .kpi span{color:var(--sub);font-size:12px}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--sub);font-weight:500;font-size:12px;background:var(--panel2)}
+  td code{background:#22262E;padding:1px 6px;border-radius:5px;color:#D6DBE2;font-size:12px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:14px 0}
+  .card.hot{border-color:rgba(255,106,26,.4)}
+  .tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;line-height:19px}
+  .t-ok{background:rgba(61,214,140,.14);color:var(--ok)}
+  .t-warn{background:rgba(255,176,32,.14);color:var(--warn)}
+  .tag.t-new{background:rgba(255,106,26,.16);color:var(--amber)}
+  pre{background:#101318;border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow:auto;font-size:12px;color:#C6CDD6}
+  ul{margin:8px 0;padding-left:20px} li{margin:5px 0}
+  .quote{border-left:3px solid #3A3F49;padding:8px 14px;color:#B4BAC2;background:var(--panel2);border-radius:0 10px 10px 0;margin:12px 0;font-size:13px}
+  .foot{margin-top:40px;color:var(--dim);font-size:12px;border-top:1px solid var(--line);padding-top:16px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>砚流 <em>0.22.5</em> · 「分类主力源」补上第六行：直播</h1>
+  <div class="meta">
+    vc274 · <code>0.22.5-12280141</code> · APK 3,839,787 B · md5 <code>f6a0a8ca60dcf3df90e1ba8a94defacc</code> · 2026-12-28
+  </div>
+
+  <div class="grid">
+    <div class="kpi"><b>160 / 0 / 1</b><span>单测 过 / 失败 / 跳过（新增 1 条）</span></div>
+    <div class="kpi"><b>290 s</b><span>assembleRelease</span></div>
+    <div class="kpi"><b>5,899,028</b><span>dex（上版 5,897,592，+1,436）</span></div>
+    <div class="kpi"><b>6 行</b><span>分类主力源（原 5 行）</span></div>
+  </div>
+
+  <h2>一、你指出的那一行</h2>
+  <div class="card hot">
+    <p>截图里 <b>音乐 / 视频 / MV / 有声书 / 电台</b> 五行，没有直播。这是我 0.22.0 做直播模块时漏的 ——
+    当时只顾着「多一条内容流」，忘了它也该有「谁是主力源」这一层。而你的原话是<b>「后续我可能接入其他的直播内容源」</b>：
+    一个槽位都没有，第二个直播源接进来只能按注册顺序排，用户没法指定谁当头。</p>
+    <p>现在第六行：<b>直播　B站直播</b>，点开是居中单选弹窗，选完立刻生效。</p>
+  </div>
+
+  <h2>二、为什么不能照抄音乐那五槽</h2>
+  <p><code>SourceSlot</code> / <code>candidates(slot)</code> / <code>kindOf(slot)</code> 整套都建在 <code>MusicSource</code> 上，
+  而直播源是独立的 <code>LiveSource</code>（0.22.0 就故意不继承，免得「能往热歌池交歌」）。照抄会让直播主力源混进视频源列表，选了也不生效。</p>
+
+  <table>
+    <tr><th style="width:36%">层</th><th>改法</th></tr>
+    <tr><td><code>SourceSlot</code></td><td>加 <code>LIVE("live", "直播", "bilibili")</code></td></tr>
+    <tr><td><code>kindOf(LIVE)</code></td><td>给 <code>MediaKind.VIDEO</code>，<b>只为 when 穷尽</b>，注释写明实际不会被调用 —— 不新增 <code>MediaKind.LIVE</code> 去污染媒体类</td></tr>
+    <tr><td><code>candidates(LIVE)</code></td><td>返回空：直播候选另走 <code>allLives()</code></td></tr>
+    <tr><td><code>primary(LIVE)</code></td><td>直接 <code>null</code>，不让它掉进 <code>enabled(VIDEO)</code> 拿到 B 站音乐源</td></tr>
+    <tr><td><code>lives()</code></td><td><b>按 <code>PrimarySource.of(LIVE)</code> 把主力源排最前</b>（<code>sortedBy</code> 稳定，其余保持注册序）</td></tr>
+    <tr><td><code>allLives()</code> <span class="tag t-new">新</span></td><td>不看开关，选主力源时把关掉的也列出来并标「已关闭」</td></tr>
+    <tr><td><code>SourcesScreen</code></td><td>抽 <code>SlotPick(id, name, enabled)</code> 把两种源削成同一形状，弹窗只认它；直播行显示 <code>liveName</code></td></tr>
+  </table>
+
+  <div class="quote">
+    关键在 <code>lives()</code> 这一处：<b>只加一行 UI 不算做完</b>。直播页的推荐流、分区、搜索三条路顺序都来自 <code>lives()</code>，
+    排序改在这里，选完立刻三路生效，不用重启。
+  </div>
+
+  <h2>三、单测把「不会混进去」钉死</h2>
+<pre>@Test fun 六个槽位默认值() {
+    assertEquals("bilibili", PrimarySource.of(SourceSlot.LIVE))
+    SourceSlot.entries.forEach { assertTrue("${it.label} 应为默认", PrimarySource.isDefault(it)) }
+}
+
+@Test fun 直播槽不走音乐源候选() {
+    assertTrue(SourceRegistry.candidates(SourceSlot.LIVE).isEmpty())   // 不会把视频源列成直播候选
+    assertEquals(null, SourceRegistry.primary(SourceSlot.LIVE))
+    PrimarySource.set(SourceSlot.LIVE, "huya")
+    assertEquals("huya", PrimarySource.of(SourceSlot.LIVE))            // 改完立刻读得到
+}</pre>
+  <p>第二条是给「以后接虎牙/斗鱼」准备的：<code>huya</code> 现在还没注册，这里只验「写入 → 读到」这条链路本身通。</p>
+
+  <h2>四、验证</h2>
+  <table>
+    <tr><th style="width:24%">项</th><th>结果</th></tr>
+    <tr><td>编译</td><td>164 s 通过</td></tr>
+    <tr><td>单测</td><td><span class="tag t-ok">160 过</span> 0 失败 1 跳过</td></tr>
+    <tr><td>出包</td><td>290 s；跳过三个 lintVital</td></tr>
+    <tr><td>包体</td><td>3,839,787 B，md5 <code>f6a0a8ca60dcf3df90e1ba8a94defacc</code>，vc274</td></tr>
+    <tr><td>真机</td><td><span class="tag t-warn">未验</span> 本机无 KVM；装上后看内容源页第六行是否出现「直播　B站直播」</td></tr>
+  </table>
+
+  <h2>五、装上后确认两件</h2>
+  <ul>
+    <li>内容源页「分类主力源」应有 <b>六行</b>，最后一行是「直播　B站直播」，点开能选（目前只有一个候选，选它 = 恢复默认）。</li>
+    <li>0.22.4 那三条还没验的仍然算数：直播页两排分区 chip、键盘弹起后输入框位置、发完评论列表是否停住。</li>
+  </ul>
+
+  <div class="foot">
+    砚流 0.22.5 · 直播槽位走 <code>SourceSlot.LIVE</code> + <code>SourceRegistry.lives()</code> 排序 · 0.22.4 的评论修复与分区未改动。
+  </div>
+</div>
+</body>
+</html>

@@ -28,6 +28,15 @@ enum class SourceSlot(val key: String, val label: String, val fallback: String) 
 
     /** 电台 / 播客：电台分类、电台搜索 */
     RADIO("radio", "电台", "lizhi"),
+
+    /**
+     * 直播：直播页的推荐流、分区与搜索排第一。
+     *
+     * 直播源不是 [com.yanchi.music.data.source.MusicSource]，所以这个槽**不进**
+     * `SourceRegistry.candidates(slot)` / `kindOf(slot)` 那套媒体类映射，
+     * 候选来自 `SourceRegistry.allLives()`（见内容源页的单独分支）。
+     */
+    LIVE("live", "直播", "bilibili"),
 }
 
 /**

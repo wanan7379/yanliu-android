@@ -940,9 +940,19 @@ private fun LoginGroup(
 }
 
 /**
- * 分类主力源：音乐 / 视频 / MV / 有声书 / 电台，各指定一个站当头。
+ * 主力源选择弹窗里的一个候选项。
  *
- * 候选来自 `SourceRegistry.candidates(slot)`——只列真正属于这一类的源，选不到「这站根本没有这类内容」。
+ * 抽这一层是因为**直播源不是 [com.yanchi.music.data.source.MusicSource]**：
+ * 音乐/视频/听书/电台的候选是 MusicSource，直播的是 LiveSource，两套类型但界面长得一样。
+ * 把它们都削成 (id, 名字, 开关) 三元组，弹窗只认这个，不用为直播再抄一遍列表。
+ */
+private data class SlotPick(val id: String, val name: String, val enabled: Boolean)
+
+/**
+ * 分类主力源：音乐 / 视频 / MV / 有声书 / 电台 / 直播，各指定一个站当头。
+ *
+ * 候选来自 `SourceRegistry.candidates(slot)`（直播走 `allLives()`）——只列真正属于这一类的源，
+ * 选不到「这站根本没有这类内容」。
  *
  * 交互换过一版：以前是「点一行 → 就地展开一排胶囊」。音乐一类二十多个候选，展开能把整张卡顶掉半屏，
  * 而且选完还得自己在胶囊里找哪个是当前那个。现在点一行弹一个居中的单选框，一行一个站、右边一个圈。
@@ -973,15 +983,30 @@ private fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         SourceSlot.entries.forEach { slot ->
-            val cands = remember(tick) { SourceRegistry.candidates(slot) }
-            if (cands.isEmpty()) return@forEach
-            val cur = remember(tick) { SourceRegistry.primary(slot)?.id ?: PrimarySource.of(slot) }
+            // 直播源不是 MusicSource：候选来自 allLives()，显示名是 liveName，其余逻辑一模一样
+            val live = slot == SourceSlot.LIVE
+            val cands = remember(tick, slot) { if (live) emptyList() else SourceRegistry.candidates(slot) }
+            val lives = remember(tick, slot) { if (live) SourceRegistry.allLives() else emptyList() }
+            if (cands.isEmpty() && lives.isEmpty()) return@forEach
+            val cur = remember(tick, slot) {
+                if (live) PrimarySource.of(slot) else SourceRegistry.primary(slot)?.id ?: PrimarySource.of(slot)
+            }
+            val curName = remember(tick, slot, cur) {
+                if (live) SourceRegistry.live(cur)?.liveName ?: cur
+                else SourceRegistry.byId(cur)?.displayName ?: cur
+            }
             // 指定的那个源被关掉（或被删掉）时会退回同类第一个源，这里必须说出来：
             // 否则用户看到的是「音乐主力源 = B站」，会以为自己从没选过、设置没保存
-            val want = remember(tick) { PrimarySource.of(slot) }
+            val want = remember(tick, slot) { PrimarySource.of(slot) }
             val fellBack = cur != want
             // 退回来的原因有两种，说法不能混：指定的源「被关了」和「它根本不是这一类的站」
-            val wantUsable = remember(tick) { cands.any { it.id == want } }
+            val wantUsable = remember(tick, slot, want, lives) {
+                if (live) lives.any { it.id == want } else cands.any { it.id == want }
+            }
+            val wantName = remember(tick, slot, want) {
+                if (live) SourceRegistry.live(want)?.liveName ?: want
+                else SourceRegistry.byId(want)?.displayName ?: want
+            }
             Spacer(Modifier.height(9.dp))
             Row(
                 Modifier
@@ -994,13 +1019,13 @@ private fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
                 Text(slot.label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onBackground)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    (SourceRegistry.byId(cur)?.displayName ?: cur) +
+                    curName +
                         when {
                             !fellBack -> ""
-                            wantUsable -> "（指定的「${SourceRegistry.byId(want)?.displayName ?: want}」没开）"
+                            wantUsable -> "（指定的「$wantName」没开）"
                             // 典型：旧版本把 B 站设成了音乐主力。B 站能搜到歌，但主业是视频，
                             // 现在不再接受它当音乐主力，得把原因写清楚，不然像设置被吞了
-                            else -> "（「${SourceRegistry.byId(want)?.displayName ?: want}」不是${slot.label}站，已改用它）"
+                            else -> "（「$wantName」不是${slot.label}站，已改用它）"
                         },
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.primary,
@@ -1040,9 +1065,22 @@ private fun SlotPickerDialog(
     onDismiss: () -> Unit,
     onPicked: () -> Unit,
 ) {
-    val cands = remember(tick, slot) { SourceRegistry.candidates(slot) }
-    val cur = remember(tick, slot) { SourceRegistry.primary(slot)?.id ?: PrimarySource.of(slot) }
+    val picks: List<SlotPick> = remember(tick, slot) {
+        if (slot == SourceSlot.LIVE) {
+            SourceRegistry.allLives().map { SlotPick(it.id, it.liveName, SourceToggle.isEnabled(it.id)) }
+        } else {
+            SourceRegistry.candidates(slot).map { SlotPick(it.id, it.displayName, SourceToggle.isEnabled(it.id)) }
+        }
+    }
+    val cur = remember(tick, slot) {
+        if (slot == SourceSlot.LIVE) PrimarySource.of(slot)
+        else SourceRegistry.primary(slot)?.id ?: PrimarySource.of(slot)
+    }
     val isDef = remember(tick, slot) { PrimarySource.isDefault(slot) }
+    val fallbackName = remember(tick, slot) {
+        if (slot == SourceSlot.LIVE) SourceRegistry.live(slot.fallback)?.liveName ?: slot.fallback
+        else SourceRegistry.byId(slot.fallback)?.displayName ?: slot.fallback
+    }
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     val accent = MaterialTheme.colorScheme.primary
     val title = if (slot == SourceSlot.MV) "MV 主力源" else "${slot.label}主力源"
@@ -1086,17 +1124,17 @@ private fun SlotPickerDialog(
                 )
                 Spacer(Modifier.height(12.dp))
                 LazyColumn(Modifier.heightIn(max = 372.dp)) {
-                    items(cands, key = { it.id }) { src ->
-                        val on = src.id == cur
+                    items(picks, key = { it.id }) { pick ->
+                        val on = pick.id == cur
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clickable { PrimarySource.set(slot, src.id); onPicked() }
+                                .clickable { PrimarySource.set(slot, pick.id); onPicked() }
                                 .padding(horizontal = 22.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                src.displayName,
+                                pick.name,
                                 fontSize = 14.sp,
                                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (on) accent else MaterialTheme.colorScheme.onSurface,
@@ -1104,7 +1142,7 @@ private fun SlotPickerDialog(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (!SourceToggle.isEnabled(src.id)) {
+                            if (!pick.enabled) {
                                 Text("已关闭", fontSize = 10.sp, color = dim)
                                 Spacer(Modifier.width(8.dp))
                             }
@@ -1130,7 +1168,7 @@ private fun SlotPickerDialog(
                 Spacer(Modifier.height(4.dp))
                 if (!isDef) {
                     Text(
-                        "恢复默认（${SourceRegistry.byId(slot.fallback)?.displayName ?: slot.fallback}）",
+                        "恢复默认（$fallbackName）",
                         fontSize = 12.sp,
                         color = dim,
                         modifier = Modifier

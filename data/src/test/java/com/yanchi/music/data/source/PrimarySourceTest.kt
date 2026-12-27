@@ -23,13 +23,27 @@ class PrimarySourceTest {
     }
 
     @Test
-    fun 五个槽位默认值() {
+    fun 六个槽位默认值() {
         assertEquals("kugou", PrimarySource.of(SourceSlot.MUSIC))
         assertEquals("bilibili", PrimarySource.of(SourceSlot.VIDEO))
         assertEquals("bilibili", PrimarySource.of(SourceSlot.MV))
         assertEquals("ximalaya", PrimarySource.of(SourceSlot.AUDIOBOOK))
         assertEquals("lizhi", PrimarySource.of(SourceSlot.RADIO))
+        // 直播也是独立槽位（0.22.4 加）：内容源页「分类主力源」第六行，默认 B 站直播
+        assertEquals("bilibili", PrimarySource.of(SourceSlot.LIVE))
         SourceSlot.entries.forEach { assertTrue("${it.label} 应为默认", PrimarySource.isDefault(it)) }
+    }
+
+    /**
+     * 直播槽不进 MusicSource 那套映射：`candidates`/`primary` 对它返回空，
+     * 否则设置页会把「直播主力源」混成视频源列表（B 站/抖音），选了也不生效。
+     */
+    @Test
+    fun 直播槽不走音乐源候选() {
+        assertTrue(SourceRegistry.candidates(SourceSlot.LIVE).isEmpty())
+        assertEquals(null, SourceRegistry.primary(SourceSlot.LIVE))
+        PrimarySource.set(SourceSlot.LIVE, "huya")
+        assertEquals("huya", PrimarySource.of(SourceSlot.LIVE))
     }
 
     /** 改完立刻生效：不重启、不重建进程 */
