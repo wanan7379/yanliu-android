@@ -90,8 +90,30 @@ object AuthorHub {
 
     /** 打开作者主页第一屏。force = 用户点了刷新 / 冷却到点自动重试：绕过缓存，但不绕过站点冷却。 */
     suspend fun open(key: AuthorKey, force: Boolean = false): AuthorSpace = lock(key) {
-        if (!force) cached(key.cacheId)?.let { return@lock it }
+        if (!force) {
+            cached(key.cacheId)?.let { return@lock it }
+            YLog.i("hub/social", "${key.cacheId} 缓存没命中（TTL 内应该命中，没命中说明没写过或已被覆盖）")
+        }
         val space = load(key)
+        // 这次没读到投稿：别把已经拿到的那一屏覆盖成 0 条。
+        // 2026-12-27 21:17 真机日志：21:17:26 拿到 12 条，21:17:34 同 mid 再进来撞 HTTP 412，
+        // 「资料=读到 投稿=空」直接盖掉缓存 —— 之后 4 分钟里每次进页面都是 0 条，
+        // 用户看到的就是「第二次获取投稿数量失效」。界面那句「成功才覆盖」只保住了同一次会话，
+        // 新开一次页面就全靠缓存，缓存脏了就只能干等 TTL 过期。
+        if (space.posts == null) {
+            val old = peek(key.cacheId)
+            if (old != null && old.space.posts != null) {
+                YLog.i(
+                    "hub/social",
+                    "${key.cacheId} 这次投稿没读到（${space.issues.size} 个问题），回落到缓存 ${old.space.posts.size} 条",
+                )
+                return@lock old.space.copy(
+                    issues = space.issues,
+                    coolLeftMs = space.coolLeftMs,
+                    fromCache = true,
+                )
+            }
+        }
         remember(key.cacheId, space)
         space
     }
@@ -119,18 +141,24 @@ object AuthorHub {
     private suspend fun lock(key: AuthorKey, block: suspend () -> AuthorSpace): AuthorSpace =
         locks.getOrPut(key.cacheId) { Mutex() }.withLock { block() }
 
-    private fun cached(id: String): AuthorSpace? = synchronized(cache) {
+    private fun cached(id: String): AuthorSpace? = peek(id)?.space?.copy(fromCache = true)
+
+    /** 取原始命中（不设 fromCache），给「这次没读到就回落缓存」用 */
+    private fun peek(id: String): Hit? = synchronized(cache) {
         val hit = cache[id] ?: return null
         if (System.currentTimeMillis() - hit.at > TTL_MS) {
             cache.remove(id)
             return null
         }
-        hit.space.copy(fromCache = true)
+        hit
     }
 
     private fun remember(id: String, space: AuthorSpace) {
         // 全空的一屏不进缓存：那是风控/网络问题，缓存它等于把故障固化 4 分钟
         if (space.empty) return
+        // 投稿这次没读到也不进缓存：哪怕资料读到了。缓存住「有头像没作品」等于让
+        // 用户以为这个作者真没作品，且 TTL 内再进页面都拿不到投稿（见 open 里的真机日志）。
+        if (space.posts == null) return
         synchronized(cache) { cache[id] = Hit(System.currentTimeMillis(), space.copy(fromCache = false)) }
     }
 

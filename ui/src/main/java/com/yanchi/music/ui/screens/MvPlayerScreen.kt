@@ -315,7 +315,7 @@ fun MvPlayerScreen(
             repeatOne = false,
         )
         playWhenReady = true
-        exo.addListener(object : androidx.media3.common.Player.Listener {
+        val listener = object : androidx.media3.common.Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 // 外部（缓冲、系统打断）改了播放态，图标跟着走，别和真实状态对不上
                 playWhenReady = isPlaying
@@ -388,10 +388,21 @@ fun MvPlayerScreen(
                 // 换档失败要退回原来那档；初始就失败由 VM 判断有没有可退的
                 onQualityFailed()
             }
-        })
+        }
+        exo.addListener(listener)
         player = exo
         val host = runCatching { android.net.Uri.parse(url).host }.getOrNull() ?: "-"
         YLog.i("mv", "视频页开播 ${mv.id} host=$host 视频+${if (audioUrl.isNullOrBlank()) "单路" else "音轨合流"} url=${url.take(150)}")
+        // 挂起在这里直到 effect 重跑或页面销毁，再摘监听。
+        // 这个 effect 的 key 里有 url：切画质、全屏回来重新解析直链时 url 变 → effect 重跑，
+        // 以前 addListener 但从来不 remove，每换一次就多挂一份 —— 2026-12-27 真机日志里
+        // `[mv] state=…`、`[mv] 视频尺寸 …` 同一毫秒打两行、`[bus] video/stream` 也两行，
+        // 就是两份监听各回调一次。挂越久越多份，还会顺带重复 setSpeed/playWhenReady。
+        try {
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            runCatching { exo.removeListener(listener) }
+        }
     }
 
     // 进度条刷新：播放中每 300ms 取一次位置，暂停时也刷，拖完之后才能对得上

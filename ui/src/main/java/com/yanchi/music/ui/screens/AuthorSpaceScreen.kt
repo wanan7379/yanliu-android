@@ -122,7 +122,10 @@ fun AuthorSpaceScreen(
             if (space.nextCursor != 0L) cursor = space.nextCursor
         }
         loading = false
-        coolLeft = (space.coolLeftMs / 1000L).toInt()
+        // 向上取整：`coolLeftMs / 1000` 截断会让 19.6s 显示成 19s，倒计时到 0 时真实还剩
+        // 最多 999ms，而 HostGate.await 会把不足 1s 的剩余报成「还剩 1s」直接抛错 ——
+        // 真机日志里两次「冷却结束，自动重试一次」全都撞在这 1 秒上，等于白试一次。
+        coolLeft = ((space.coolLeftMs + 999L) / 1000L).toInt()
         issues = space.issues
         YLog.i(
             "space",
@@ -141,6 +144,9 @@ fun AuthorSpaceScreen(
         }
         if (!autoRetried && !loading && (issues.isNotEmpty() || videos.isEmpty())) {
             autoRetried = true
+            // 再等 400ms 才真重试：倒计时按秒走，秒边界和真冷却到期之间总有一点余量，
+            // 撞上去就又是一条「风控冷却中，还剩 1s」，白耗掉这唯一一次自动重试。
+            delay(400)
             YLog.i("space", "风控冷却结束，自动重试一次 mid=$mid")
             reloadTick++
         }
@@ -214,7 +220,16 @@ fun AuthorSpaceScreen(
                 )
             }
             // 手点重载：解除「只自动重试一次」的封印，允许再来一轮
-            IconButton(onClick = { autoRetried = false; reloadTick++ }, modifier = Modifier.size(36.dp)) {
+            IconButton(
+                onClick = {
+                    // 打一行日志：真机上「第二次打开还是 0 条」分不清是手点还是 effect 自己重跑，
+                    // 这条能直接在日志里把来源分开。
+                    YLog.i("space", "手点重载 mid=$mid（冷却剩 ${coolLeft}s）")
+                    autoRetried = false
+                    reloadTick++
+                },
+                modifier = Modifier.size(36.dp),
+            ) {
                 Icon(
                     Icons.Rounded.Refresh,
                     contentDescription = "重载",

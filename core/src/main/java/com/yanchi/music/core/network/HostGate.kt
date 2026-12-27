@@ -186,9 +186,21 @@ object HostGate {
                 RiskSignal.fire(host, code)
             }
             in 200..399 -> synchronized(c) {
-                if (c.strikes > 0) YLog.i("rate", "$host ${key.substringAfter('|')} 恢复正常（原连踩 ${c.strikes} 次）")
-                c.strikes = 0
-                c.until = 0
+                val nowMs = System.currentTimeMillis()
+                if (nowMs < c.until) {
+                    // 冷却期里的成功不能给整族减刑。`x/space/wbi` 一族里 `acc/info` 和 `arc/search`
+                    // 是两个请求：2026-12-27 21:17 真机日志就是 info 通了、search 412，
+                    // 而 info 那次 2xx 把冷却和连踩计数一起清零，于是 search 再 412 又按「第 1 次」
+                    // 重新开 20s —— 本该 20 秒好的东西，硬生生拖到 49 秒。
+                    YLog.i(
+                        "rate",
+                        "$host ${key.substringAfter('|')} 同族另一条路径成功，冷却继续（还剩 ${(c.until - nowMs) / 1000 + 1}s）",
+                    )
+                } else {
+                    if (c.strikes > 0) YLog.i("rate", "$host ${key.substringAfter('|')} 恢复正常（原连踩 ${c.strikes} 次）")
+                    c.strikes = 0
+                    c.until = 0
+                }
             }
         }
     }

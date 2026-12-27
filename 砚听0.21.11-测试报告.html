@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>砚听 0.21.11 测试报告</title>
+<style>
+:root{--bg:#0e0f11;--card:#17181c;--card2:#1e2026;--line:#2a2c33;--txt:#e9eaee;--dim:#9aa0ab;--accent:#FF6A1A;--ok:#3ddc84;--warn:#ffb020;--bad:#ff5d5d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:28px 18px 64px}
+.wrap{max-width:920px;margin:0 auto}
+h1{font-size:30px;margin:0 0 6px;letter-spacing:.5px}
+.sub{color:var(--dim);font-size:14px;margin-bottom:26px}
+h2{font-size:21px;margin:38px 0 14px;padding-left:12px;border-left:4px solid var(--accent)}
+h3{font-size:17px;margin:24px 0 10px;color:#fff}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px;margin:14px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:16px 0}
+.kv{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.kv .k{color:var(--dim);font-size:13px;margin-bottom:6px}
+.kv .v{font-size:17px;font-weight:600;word-break:break-all}
+.kv .v.big{font-size:26px;color:var(--accent)}
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14.5px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500;font-size:13px}
+pre{background:#0a0b0d;border:1px solid var(--line);border-radius:12px;padding:14px 16px;overflow-x:auto;font-size:13px;line-height:1.6;color:#cfd3db;margin:12px 0}
+code{background:#22252b;padding:2px 6px;border-radius:5px;font-size:13.5px;color:#ffc9a8}
+.tag{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12.5px;font-weight:600}
+.t-ok{background:rgba(61,220,132,.14);color:var(--ok)}
+.t-bad{background:rgba(255,93,93,.14);color:var(--bad)}
+.t-warn{background:rgba(255,176,32,.14);color:var(--warn)}
+ul{margin:10px 0;padding-left:22px}li{margin:6px 0}
+.fix{background:var(--card2);border-left:3px solid var(--accent);border-radius:0 12px 12px 0;padding:14px 18px;margin:12px 0}
+.fix b{color:var(--accent)}
+.hr{height:1px;background:var(--line);margin:34px 0}
+.foot{color:var(--dim);font-size:13px;margin-top:40px}
+</style></head><body><div class="wrap">
+
+<h1>砚听 0.21.11 · 测试报告</h1>
+<div class="sub">2026-12-27 · 依据 21:22 真机运行日志（980 行）· com.yanchi.music · vc266</div>
+
+<div class="grid">
+  <div class="kv"><div class="k">版本</div><div class="v">0.21.11 (vc266)</div></div>
+  <div class="kv"><div class="k">单测</div><div class="v big">154 / 0 / 0</div></div>
+  <div class="kv"><div class="k">跳过</div><div class="v">4（站点侧）</div></div>
+  <div class="kv"><div class="k">包体</div><div class="v">3,757,779 B</div></div>
+</div>
+
+<div class="card">
+<b>一句话结论</b><br>
+「第二次获取投稿数量失效」不是站点单方面的问题，是<b>三处代码叠在一起</b>：失败的一屏把成功的缓存盖掉了（所以 4 分钟里一直是 0 条）、冷却被同族另一条路径的成功提前解除（20 秒拖成 49 秒）、倒计时截断让自动重试两次都差 1 秒必失败。三处都已修，另修掉视频页 Player.Listener 只加不摘导致的重复回调。
+</div>
+
+<h2>一、时间线复原（mid 3747581307916011）</h2>
+<pre>21:17:26  空间投稿 pn=1 -> 12 条          资料=有 投稿=12/12 问题=0     ← 干净的一屏，进缓存
+21:17:34  空间投稿异常 HTTP 412 · 被风控    资料=有 投稿=0/?  问题=1     ← 8 秒后再打一次
+21:17:34  版面：资料=读到 投稿=空 缓存=false                          ← 这屏把上面那屏盖了
+21:17:53  冷却结束自动重试 → 风控冷却中，还剩 1s                       ← 白试
+21:17:57  x/space/wbi 恢复正常（原连踩 1 次）                          ← info 通了，把冷却抹掉
+21:17:59  x/space/wbi 被风控（HTTP 412），该族冷却 20s（第 1 次）        ← 又重新 20s
+21:18:06  版面：资料=读到 投稿=空 缓存=true                            ← 脏缓存被命中
+21:18:19  冷却结束自动重试 → 风控冷却中，还剩 1s                       ← 又白试一次
+21:18:23  空间投稿 pn=1 -> 12 条                                        ← 49 秒后才回来</pre>
+<p>同一个 mid 从「有 12 条」掉到「0 条」再回到「12 条」，中间 <b>49 秒</b>。单次 412 的冷却只有 20 秒。</p>
+
+<h2>二、四处修复</h2>
+
+<h3>1. 缓存准入：失败态不许盖掉成功的</h3>
+<div class="card">
+<p><span class="tag t-bad">根因</span> <code>AuthorHub.remember</code> 只有一句 <code>if (space.empty) return</code>，而 <code>empty = user == null &amp;&amp; posts.isNullOrEmpty()</code>。412 那次 <code>acc/info</code> 是通的，所以 <code>user != null</code> → 判「非空」→ 这份「有头像、0 投稿」的失败结果覆盖了 8 秒前的 12 条。0.21.5 修的是「全空不进缓存」，漏的正是这个组合。<br>
+界面那句「成功才覆盖」只保住同一次会话，<b>新开一次页面全靠缓存</b>。</p>
+<div class="fix">
+<b>改法</b>
+<ul>
+<li><code>remember</code>：<code>posts == null</code> 一律不进缓存，哪怕资料读到了。</li>
+<li><code>open</code>：这次投稿没读到时，若缓存里有带投稿的一屏，<b>回落到缓存</b>并把这次的 issues / 冷却剩余挂上去 → 界面看到「12 条 + 风控 20 秒后重试」，不是「0 条」。</li>
+<li>拆出 <code>peek()</code>（取原始命中，不设 fromCache），并给「缓存没命中」补一行日志——原来命中缓存时一行都不打，真机看不出为什么又打了接口。</li>
+</ul>
+</div>
+</div>
+
+<h3>2. 冷却被「半成功」提前解除</h3>
+<div class="card">
+<p><span class="tag t-bad">根因</span> <code>HostGate.note</code> 里 <code>in 200..399 -&gt; { strikes = 0; until = 0 }</code>。而 <code>x/space/wbi</code> 一族包含 <code>acc/info</code> 和 <code>arc/search</code> 两个请求——info 成功就把整族冷却和连踩计数一起清零，随后 search 再 412 又按「第 1 次」重新开 20s。</p>
+<div class="fix">
+<b>改法</b>：冷却期内（<code>now &lt; until</code>）的 2xx 只打一行「同族另一条路径成功，冷却继续」，<b>不动 until、不动 strikes</b>。冷却自然到期才恢复。
+</div>
+</div>
+
+<h3>3. 倒计时截断 → 自动重试必差 1 秒</h3>
+<div class="card">
+<p><span class="tag t-bad">根因</span> <code>coolLeft = (coolLeftMs / 1000).toInt()</code> 向下截断（19.6s → 19s），每秒减一，减到 0 时真实还剩最多 999ms；<code>HostGate.await</code> 把「不足 1s」报成「还剩 1s」直接抛错。日志里两次「冷却结束，自动重试一次」全撞在这 1 秒上，<b>「只重试一次」的配额两次都白花</b>。</p>
+<div class="fix">
+<b>改法</b>：倒计时向上取整 <code>(ms + 999) / 1000</code>；真重试前再 <code>delay(400)</code> 补余量。
+</div>
+</div>
+
+<h3>4. 视频页 Player.Listener 只加不摘</h3>
+<div class="card">
+<p><span class="tag t-bad">根因</span> <code>LaunchedEffect(mv.id, url, audioUrl)</code> 里 <code>addListener</code> 没有任何配对移除，而这个 key 含 <code>url</code>——切画质、全屏回来重解析直链都会让它重跑。日志里 <code>[mv] state=…</code>、<code>[mv] 视频尺寸 …</code> 同一毫秒打两行、<code>[bus] video/stream &lt;- lm4</code> 也两行，就是两份监听各回调一次；而且越换越多份，还会重复 <code>setSpeed</code> / <code>playWhenReady</code>。<br>
+<code>VideoScreen</code> 本来就是成对的（<code>DisposableEffect</code> 里 add + onDispose remove），不用动。</p>
+<div class="fix">
+<b>改法</b>：listener 提成局部变量 → <code>addListener</code> → <code>awaitCancellation()</code> 挂起到 key 变化/页面销毁 → <code>finally</code> 里 <code>removeListener</code>。
+</div>
+</div>
+
+<h2>三、全盘日志巡检（980 行）</h2>
+<table>
+<tr><th>项</th><th>日志证据</th><th>判定</th></tr>
+<tr><td>B 站 DASH 直链 / 节点探测</td><td>8 路最高 1080P、3 路探测 81–241ms、每次都选到最快节点</td><td><span class="tag t-ok">正常</span></td></tr>
+<tr><td>弹幕 seg 拉取与轨道调度</td><td>cid 44794512594 两段 214KB+2.5KB → 1843 条；8187 条的大视频画 3671 条</td><td><span class="tag t-ok">正常</span></td></tr>
+<tr><td>评论首屏 / 翻页 / 子回复</td><td>aid 117851755252374 → 20 条 / 共 6151；cursor 翻页 18–20 条；子回复 1 条</td><td><span class="tag t-ok">正常</span></td></tr>
+<tr><td>抖音 feed 现签退化路径</td><td>「裸 POST 成功 2,961,666 字节（无签名）」、排队复用上次现签</td><td><span class="tag t-ok">正常</span></td></tr>
+<tr><td>网易云音质诚实</td><td><code>请求=JYMASTER 实得=EXHIGH level=exhigh br=320000 type=mp3</code></td><td><span class="tag t-ok">正常</span></td></tr>
+<tr><td>qq 取流失败转跨源</td><td>STANDARD 档 <code>req_0.code=500003</code>，转 netease 命中</td><td><span class="tag t-ok">正常（未登录）</span></td></tr>
+<tr><td>26 个声明式源装载</td><td><code>[registry] 声明式源生效 26 个</code> + 脚本源 ximalaya_js 已装载</td><td><span class="tag t-ok">正常</span></td></tr>
+<tr><td>UP 主页 20 条 / 96 总</td><td>mid 333553457 → 投稿 20/96 hasMore=true</td><td><span class="tag t-ok">正常</span></td></tr>
+<tr><td>稿件缓存被失败态覆盖</td><td>见上第一节</td><td><span class="tag t-bad">已修</span></td></tr>
+<tr><td>冷却被同族 2xx 解除</td><td>21:17:57 恢复正常 → 21:17:59 又 412</td><td><span class="tag t-bad">已修</span></td></tr>
+<tr><td>自动重试差 1 秒</td><td>两次「还剩 1s」</td><td><span class="tag t-bad">已修</span></td></tr>
+<tr><td>视频页监听重复</td><td><code>[mv] state=</code> 同毫秒两行、<code>[bus] video/stream</code> 两行</td><td><span class="tag t-bad">已修</span></td></tr>
+<tr><td>21:17:26 → 21:17:34 为什么又打接口</td><td>7 秒空档内无任何 UI 点击；<code>force</code> 只由 reloadTick 给，<code>forget()</code> 无调用点</td><td><span class="tag t-warn">未定论，已加诊断日志</span></td></tr>
+<tr><td>ximalaya_js 桥</td><td>源已装载，但整份日志<b>没有一条 <code>[js]</code></b>（没搜索过喜马拉雅）</td><td><span class="tag t-warn">这份日志验不到</span></td></tr>
+<tr><td>弹幕丢弃量</td><td>8187 条里丢掉 4516（&gt;50%）、1843 条丢 1186</td><td><span class="tag t-warn">策略偏保守</span></td></tr>
+<tr><td><code>[bus] … （0 个订阅者）</code> 刷屏</td><td>每条 READY 都发一次，无订阅者也打 I 级</td><td><span class="tag t-warn">噪音</span></td></tr>
+<tr><td><code>上一击距今 160364802ms</code></td><td><code>lastTapAt</code> 初值 0，被当成设备 uptime（约 44.5 小时）</td><td><span class="tag t-warn">日志误导，功能无害</span></td></tr>
+</table>
+
+<h2>四、验证状态（如实）</h2>
+<div class="card">
+<ul>
+<li><b>编译</b>：<code>:app:compileReleaseKotlin</code> 通过（171s）。</li>
+<li><b>单测</b>：<span class="tag t-ok">154 / 0 失败 / 0 错误 / 跳过 4</span>　跳过项：<code>歌曲海_base64分享字段</code>、<code>五音_会话Cookie与通道候选</code>、<code>xmfwav_正则模式</code>、<code>qq_登录Cookie变量与封面后缀</code>（全是站点侧抖动，非代码问题）。本轮无新增用例：<code>AuthorHub.open</code> 依赖 <code>SourceRegistry</code> 与真站点，按规矩不上夹具。</li>
+<li><b>进包校验</b>：dex 里四处新字符串各命中 1 次（<code>回落到缓存</code> / <code>缓存没命中</code> / <code>同族另一条路径成功</code> / <code>手点重载</code>）。</li>
+<li><b>真机未验</b>：本机无 KVM（<code>x86_64 emulation currently requires hardware acceleration!</code>），模拟器起不来。</li>
+</ul>
+<p><b>下一份真机日志需要看的四条</b>：</p>
+<ul>
+<li><code>[hub/social] bili:xxxx 这次投稿没读到（N 个问题），回落到缓存 12 条</code> —— 说明回落生效。</li>
+<li><code>[hub/social] bili:xxxx 缓存没命中</code> —— 定位「第二次为什么又打接口」。</li>
+<li><code>[space] 手点重载 mid=xxxx</code> —— 区分手点重试和 effect 自跑。</li>
+<li><code>[rate] x/space/wbi 同族另一条路径成功，冷却继续</code> —— 确认冷却不再被提前解除。</li>
+</ul>
+</div>
+
+<div class="hr"></div>
+<div class="foot">
+包：<code>砚听0.21.11-投稿缓存与监听修复.apk</code> · 3,757,779 B · md5 <code>fbf1ba85232242cd3e4fb62282146168</code> · dex 5,754,284（0.21.10 为 5,753,272）<br>
+改动文件：<code>data/social/AuthorHub.kt</code>、<code>core/network/HostGate.kt</code>、<code>ui/screens/AuthorSpaceScreen.kt</code>、<code>ui/screens/MvPlayerScreen.kt</code>
+</div>
+
+</div></body></html>
