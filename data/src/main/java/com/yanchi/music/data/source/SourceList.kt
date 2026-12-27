@@ -75,6 +75,10 @@ object SourceList {
     fun registerAll(ctx: Context? = null) {
         builders.forEach { SourceRegistry.register(it()) }
 
+        // 直播源单独注册：它们不是 MusicSource（不该进热歌池/音乐主力源候选），
+        // 开关按 id 复用 B 站那个。以后接虎牙/斗鱼就往这里加一行。
+        SourceRegistry.registerLive(com.yanchi.music.data.source.bilibili.BilibiliLiveSource())
+
         // 声明式源：同一个 id 覆盖掉上面注册的内置实现。
         // 顺序是有意的——先内置、后覆盖。这样外置配置坏了/解析不了时，
         // 注册表里躺着的是内置那份，等于什么都没发生，绝不会出现「源直接消失」。

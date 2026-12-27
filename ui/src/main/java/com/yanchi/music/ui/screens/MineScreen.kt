@@ -429,7 +429,7 @@ fun MineScreen(
 
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TextButton(onClick = { exportLauncher.launch("砚听歌单.json") }) {
+                TextButton(onClick = { exportLauncher.launch("砚流歌单.json") }) {
                     Text("导出歌单", fontSize = 12.sp, color = Palette.Amber)
                 }
                 TextButton(onClick = { importText = ""; showImport = true }) {
@@ -470,7 +470,7 @@ fun MineScreen(
             Text(
                 // 别写死「网易云、酷我、咪咕」：用户可能已经把其中一个关掉了，
                 // 那句版权式的文案就变成「说有个你关掉的源」。按实际开着的源取前三个名字。
-                text = "砚听 ${versionName.substringBefore('-')} · 曲库来自" +
+                text = "砚流 ${versionName.substringBefore('-')} · 曲库来自" +
                     libSourceNames() + " ${libSourceCount()} 个源，直链实时解析。",
                 fontSize = 11.sp,
                 lineHeight = 16.sp,

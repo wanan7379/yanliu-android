@@ -1,0 +1,114 @@
+package com.yanchi.music.ui.live
+
+import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.live.LiveHub
+import com.yanchi.music.ui.UiState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/**
+ * 直播页的编排。**只跟 [LiveHub] 说话**，不认 `BilibiliLiveSource`
+ * （念澄 2026-12-27：所有内容源都要经过中间层，UI 不指定源）。
+ *
+ * 三种动作：首屏 / 换一批+翻页 / 搜索。搜索结果与推荐流共用同一个列表槽
+ * （`liveQuery` 区分是谁），这样「搜完清空关键词就回到推荐」不用存两份。
+ */
+class LiveController(
+    private val scope: CoroutineScope,
+    private val read: () -> UiState,
+    private val write: ((UiState) -> UiState) -> Unit,
+) {
+
+    private var inFlight = false
+
+    /** 首屏 / 换一批。refresh=true 回到第 0 页重新拿（推荐流是「换一批」语义） */
+    fun load(refresh: Boolean = false) {
+        if (inFlight) return
+        inFlight = true
+        val st = read()
+        write {
+            it.copy(
+                liveLoading = !refresh && it.liveRooms.isEmpty(),
+                liveRefreshing = refresh || it.liveRooms.isNotEmpty(),
+                liveError = null,
+            )
+        }
+        scope.launch {
+            val page = if (refresh) 0 else 0
+            val q = st.liveQuery
+            val feed = try {
+                if (q.isBlank()) LiveHub.recommend(page) else LiveHub.search(q, page)
+            } catch (e: Throwable) {
+                YLog.w("live", "首屏失败：${e.javaClass.simpleName} ${e.message}")
+                null
+            }
+            write {
+                it.copy(
+                    liveRooms = feed?.rooms ?: it.liveRooms,
+                    livePage = page,
+                    liveHasMore = feed?.hasMore ?: false,
+                    liveLoading = false,
+                    liveRefreshing = false,
+                    liveError = when {
+                        feed == null -> "直播列表没读到（网络或源被关掉了）"
+                        feed.rooms.isEmpty() -> feed.issues.firstOrNull()?.detail ?: "这个源现在没有直播间在播"
+                        else -> null
+                    },
+                )
+            }
+            if (feed != null) {
+                YLog.i("live", "首屏 ${feed.rooms.size} 条（来源 ${feed.answered.joinToString()}）关键词=${q.ifBlank { "推荐" }}")
+            }
+            inFlight = false
+        }
+    }
+
+    /** 触底续页：推荐流是 page+1，搜索也是 page+1 */
+    fun loadMore() {
+        if (inFlight) return
+        val st = read()
+        if (st.liveLoading || st.liveRefreshing || !st.liveHasMore) return
+        inFlight = true
+        write { it.copy(liveLoading = true) }
+        scope.launch {
+            val page = st.livePage + 1
+            val q = st.liveQuery
+            val feed = try {
+                if (q.isBlank()) LiveHub.recommend(page) else LiveHub.search(q, page)
+            } catch (e: Throwable) {
+                YLog.w("live", "第 ${page + 1} 页失败：${e.javaClass.simpleName} ${e.message}")
+                null
+            }
+            val fresh = feed?.rooms.orEmpty().filter { r -> read().liveRooms.none { it.sourceId == r.sourceId && it.id == r.id } }
+            write {
+                it.copy(
+                    liveRooms = it.liveRooms + fresh,
+                    livePage = page,
+                    liveHasMore = (feed?.hasMore ?: false) && fresh.isNotEmpty(),
+                    liveLoading = false,
+                    liveError = if (fresh.isEmpty()) "没有更多直播间了" else it.liveError,
+                )
+            }
+            YLog.i("live", "第 ${page + 1} 页 +${fresh.size}，共 ${read().liveRooms.size} 条")
+            inFlight = false
+        }
+    }
+
+    /** 搜直播间。空词 = 清掉搜索回到推荐 */
+    fun search(q: String) {
+        val kw = q.trim()
+        if (kw.isEmpty()) {
+            clearSearch()
+            return
+        }
+        write { it.copy(liveQuery = kw, liveRooms = emptyList(), livePage = 0, liveError = null) }
+        load(refresh = true)
+    }
+
+    fun clearSearch() {
+        if (read().liveQuery.isBlank()) return
+        LiveHub.reset("search|${read().liveQuery}")
+        write { it.copy(liveQuery = "", liveRooms = emptyList(), livePage = 0, liveError = null) }
+        load(refresh = true)
+    }
+}

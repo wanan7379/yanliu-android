@@ -56,7 +56,7 @@ fun PlaylistScreen(
     CollectionScreen(
         headerLabel = "歌单",
         title = title,
-        subtitle = "砚听",
+        subtitle = "砚流",
         coverUrl = songs.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl,
         description = null,
         note = null,

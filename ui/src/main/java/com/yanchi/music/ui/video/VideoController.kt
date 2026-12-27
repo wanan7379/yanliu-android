@@ -253,6 +253,7 @@ class VideoController(
 
     fun openComments() {
         write { it.copy(commentsOpen = true) }
+        refreshCommentAbility()
         // 打开面板顺手把平台表情包捞一遍：码表和图都落到本机，评论里的 [笑哭] 不再是死码
         scope.launch {
             com.yanchi.music.data.social.EmotePacks.ensure(ctx(), scope) {
@@ -330,6 +331,144 @@ class VideoController(
 
     fun collapseReplies(c: com.yanchi.music.data.model.VideoComment) = write {
         it.copy(mvReplies = it.mvReplies - c.rootId, mvRepliesLoading = it.mvRepliesLoading - c.rootId)
+    }
+
+    // ================= 评论写操作（点赞 / 发评论 / 回复）=================
+    // 界面只说「点了这条的心」「发这句话」，不按平台分派；能力由源的 canWriteComments 决定。
+
+    /** 打开评论面板时把「这个源能不能写」写进状态：不能写的源输入框就灰着，发了才失败更难看 */
+    private fun refreshCommentAbility() {
+        val src = videoOf(read().mvPlatform)
+        write { it.copy(commentsCanWrite = src?.canWriteComments == true) }
+    }
+
+    /**
+     * 点赞 / 取消点赞。**先乐观改本地**（心立刻实心、数字 +1），接口失败了再回滚并说明原因
+     * —— 点个赞等一次网络往返才有反馈，手感很差。
+     */
+    fun likeComment(c: com.yanchi.music.data.model.VideoComment) {
+        val st = read()
+        val src = videoOf(st.mvPlatform) ?: return
+        if (!src.canWriteComments) {
+            write { it.copy(notice = Notice(NoticeKind.Info, "这个源不支持点赞")) }
+            return
+        }
+        val liked = st.mvCommentLiked.contains(c.id)
+        val delta = if (liked) -1 else 1
+        write {
+            it.copy(
+                mvComments = it.mvComments.map { x -> if (x.id == c.id) x.copy(likes = (x.likes + delta).coerceAtLeast(0)) else x },
+                mvReplies = it.mvReplies.mapValues { (_, list) ->
+                    list.map { x -> if (x.id == c.id) x.copy(likes = (x.likes + delta).coerceAtLeast(0)) else x }
+                },
+                mvCommentLiked = if (liked) it.mvCommentLiked - c.id else it.mvCommentLiked + c.id,
+            )
+        }
+        scope.launch {
+            val r = runCatching { src.likeComment(st.mvCommentsFor, st.mvCommentsAid, c.id, !liked) }
+                .getOrElse { com.yanchi.music.data.model.CommentWrite.Fail("点赞请求出错：${it.message.orEmpty()}") }
+            when (r) {
+                is com.yanchi.music.data.model.CommentWrite.Ok -> Unit
+                else -> {
+                    val why = (r as? com.yanchi.music.data.model.CommentWrite.NeedLogin)?.message
+                        ?: (r as? com.yanchi.music.data.model.CommentWrite.Fail)?.message
+                        ?: "点赞失败"
+                    // 回滚
+                    write {
+                        it.copy(
+                            mvComments = it.mvComments.map { x ->
+                                if (x.id == c.id) x.copy(likes = (x.likes - delta).coerceAtLeast(0)) else x
+                            },
+                            mvReplies = it.mvReplies.mapValues { (_, list) ->
+                                list.map { x -> if (x.id == c.id) x.copy(likes = (x.likes - delta).coerceAtLeast(0)) else x }
+                            },
+                            mvCommentLiked = if (liked) it.mvCommentLiked + c.id else it.mvCommentLiked - c.id,
+                            notice = Notice(NoticeKind.Info, why),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** 点某条评论的「回复」：输入框切到回复态，显示「回复 @某某」；再点一次取消 */
+    fun setReplyTarget(c: com.yanchi.music.data.model.VideoComment) = write {
+        val same = it.mvReplyParent == c.id && it.mvReplyRoot.isNotBlank()
+        if (same) {
+            it.copy(mvReplyRoot = "", mvReplyToName = "", mvReplyParent = "")
+        } else {
+            it.copy(
+                // 根评论的 root 就是自己；子回复的 root 是它所属的楼（rootId）
+                mvReplyRoot = c.rootId.ifBlank { c.id },
+                mvReplyToName = c.user,
+                mvReplyParent = c.id,
+            )
+        }
+    }
+
+    fun clearReplyTarget() = write { it.copy(mvReplyRoot = "", mvReplyToName = "", mvReplyParent = "") }
+
+    /**
+     * 发评论 / 发回复。
+     *
+     * 成功时把接口原样回来的那条插进列表（不是本地拼的假条目）：
+     * - 新评论 → 插到第一页头部，总数 +1
+     * - 回复 → 插到该楼已展开的回复尾部；楼没展开就只把它的 replyCount +1（点开时自然拉到）
+     * 失败不改列表，只把原因说清（未登录 / csrf 过期 / 风控各是各的话）。
+     */
+    fun submitComment(text: String) {
+        val body = text.trim()
+        if (body.isEmpty()) return
+        val st = read()
+        if (st.mvCommentsSending) return
+        val src = videoOf(st.mvPlatform) ?: return
+        if (!src.canWriteComments) {
+            write { it.copy(notice = Notice(NoticeKind.Info, "这个源不支持发评论")) }
+            return
+        }
+        write { it.copy(mvCommentsSending = true) }
+        scope.launch {
+            val rootId = st.mvReplyRoot.takeIf { it.isNotBlank() }
+            val parentId = st.mvReplyParent.takeIf { it.isNotBlank() }
+            val r = runCatching {
+                src.postComment(st.mvCommentsFor, st.mvCommentsAid, body, rootId, parentId)
+            }.getOrElse { com.yanchi.music.data.model.CommentWrite.Fail("发评论出错：${it.message.orEmpty()}") }
+            when (r) {
+                is com.yanchi.music.data.model.CommentWrite.Ok -> {
+                    val made = r.comment
+                    write { s ->
+                        if (rootId == null) {
+                            s.copy(
+                                mvComments = listOfNotNull(made) + s.mvComments.filter { it.id != made?.id },
+                                mvCommentCount = s.mvCommentCount + 1,
+                                mvCommentsSending = false,
+                                mvReplyRoot = "", mvReplyToName = "", mvReplyParent = "",
+                                notice = Notice(NoticeKind.Info, "评论发出去了"),
+                            )
+                        } else {
+                            val opened = s.mvReplies.containsKey(rootId)
+                            s.copy(
+                                mvReplies = if (opened && made != null) {
+                                    s.mvReplies + (rootId to (s.mvReplies[rootId].orEmpty() + made))
+                                } else s.mvReplies,
+                                mvComments = s.mvComments.map { c ->
+                                    if (c.id == rootId) c.copy(replyCount = c.replyCount + 1) else c
+                                },
+                                mvCommentsSending = false,
+                                mvReplyRoot = "", mvReplyToName = "", mvReplyParent = "",
+                                notice = Notice(NoticeKind.Info, "回复发出去了"),
+                            )
+                        }
+                    }
+                }
+                is com.yanchi.music.data.model.CommentWrite.NeedLogin -> write {
+                    it.copy(mvCommentsSending = false, notice = Notice(NoticeKind.Info, r.message))
+                }
+                is com.yanchi.music.data.model.CommentWrite.Fail -> write {
+                    it.copy(mvCommentsSending = false, notice = Notice(NoticeKind.Info, r.message))
+                }
+            }
+        }
     }
 
 

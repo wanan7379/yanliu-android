@@ -57,9 +57,19 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     private val videoFlow = MutableStateFlow(snap.videoUi())
     private val discoverFlow = MutableStateFlow(snap.discoverUi())
     private val shellFlow = MutableStateFlow(snap.shellUi())
+    private val liveFlow = MutableStateFlow(snap.liveUi())
 
     val state: StateFlow<UiState> =
-        combine(playerFlow, searchFlow, videoFlow, discoverFlow, shellFlow) { _, _, _, _, _ -> snap }
+        // liveFlow 并到 shellFlow 那一路里再 combine：Kotlin 的 combine 只有到五路的
+        // 具名重载，六路会落到 vararg 版本、lambda 只剩一个 Array 参数。语义不变——
+        // 任一域变化就重新发一次快照。
+        combine(
+            playerFlow,
+            searchFlow,
+            videoFlow,
+            discoverFlow,
+            combine(shellFlow, liveFlow) { _, _ -> Unit },
+        ) { _, _, _, _, _ -> snap }
             .stateIn(viewModelScope, SharingStarted.Eagerly, snap)
 
     /** 同步读当前快照：ticker 与 Controller 写后立刻读，必须看到刚写进去的值 */
@@ -80,6 +90,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
             if (d != discoverFlow.value) discoverFlow.value = d
             val sh = next.shellUi()
             if (sh != shellFlow.value) shellFlow.value = sh
+            val lv = next.liveUi()
+            if (lv != liveFlow.value) liveFlow.value = lv
         }
     }
 
@@ -178,6 +190,10 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun loadMoreComments() = video.loadMoreComments()
     fun loadReplies(c: com.yanchi.music.data.model.VideoComment) = video.loadReplies(c)
     fun collapseReplies(c: com.yanchi.music.data.model.VideoComment) = video.collapseReplies(c)
+    fun likeComment(c: com.yanchi.music.data.model.VideoComment) = video.likeComment(c)
+    fun setReplyTarget(c: com.yanchi.music.data.model.VideoComment) = video.setReplyTarget(c)
+    fun clearReplyTarget() = video.clearReplyTarget()
+    fun submitComment(text: String) = video.submitComment(text)
     fun failoverVideoStream(mv: MvItem): Boolean = video.failoverVideoStream(mv)
     fun pickMvNode(url: String) = video.pickMvNode(url)
     fun failoverMvPlayback(): Boolean = video.failoverMvPlayback()
@@ -201,6 +217,19 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         write = { update(it) },
         sourcesFor = { activeSources(it) },
     )
+
+    // ==== 直播域：实现在 ui/live/LiveController.kt，这里只留薄转发 ====
+
+    internal val live = com.yanchi.music.ui.live.LiveController(
+        scope = viewModelScope,
+        read = { snapshot() },
+        write = { update(it) },
+    )
+
+    fun loadLive(refresh: Boolean = false) = live.load(refresh)
+    fun loadMoreLive() = live.loadMore()
+    fun searchLive(q: String) = live.search(q)
+    fun clearLiveSearch() = live.clearSearch()
 
     fun search() = searchCtl.search()
 

@@ -1,6 +1,7 @@
 package com.yanchi.music.data.source
 
 import com.yanchi.music.data.model.CommentPage
+import com.yanchi.music.data.model.CommentWrite
 import com.yanchi.music.data.model.DanmakuCue
 import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.MvStream
@@ -104,6 +105,40 @@ interface VideoSource {
         cursor: Long = 0L,
         size: Int = 10,
     ): CommentPage? = null
+
+    /**
+     * 这个源的评论能不能写（发评论 / 回复 / 点赞）。
+     *
+     * 默认 false：写操作要和登录态、csrf 绑一起，没接过就是没接过 —— 界面据此决定
+     * 是把输入框灰掉还是真的能发，而不是发出去再失败。
+     */
+    val canWriteComments: Boolean get() = false
+
+    /**
+     * 点赞 / 取消点赞一条评论（也可以是一条子回复）。
+     * [like] = true 点赞，false 取消。没实现能力的源返回 [CommentWrite.Fail]。
+     */
+    suspend fun likeComment(
+        videoId: String,
+        aid: Long = 0L,
+        rpid: String,
+        like: Boolean = true,
+    ): CommentWrite = CommentWrite.Fail("这个源不支持点赞")
+
+    /**
+     * 发评论或回复。
+     *
+     * [rootId] 为空 = 在视频下发一条新评论；非空 = 回复那条根评论。
+     * [parentId] 给「回复某一条子回复」用（B 站的 root/parent 两段式），
+     * 只回复楼时传 null —— 源自己把 parent 补成 root。
+     */
+    suspend fun postComment(
+        videoId: String,
+        aid: Long = 0L,
+        message: String,
+        rootId: String? = null,
+        parentId: String? = null,
+    ): CommentWrite = CommentWrite.Fail("这个源不支持发评论")
 
     companion object {
         /** 「MV」一栏的分类筛选项（B 站分区名）。界面的筛选条读这里，不读某个实现类。 */

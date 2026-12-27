@@ -623,6 +623,139 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     override suspend fun byBvid(bvid: String): com.yanchi.music.data.model.MvItem? =
         runCatching { mvMeta(bvid) }.getOrNull()
 
+    // ================= 评论写操作 =================
+    // 门槛是登录态：写接口必须带 SESSDATA，并且 csrf 参数要等于 Cookie 里的 bili_jct。
+    // 两个接口的路径和参数形状已实测过（无登录态回 code=-101「账号未登录」，
+    // 给个不存在的路径回 404 —— 不是猜的）。没登录态时如实回 NeedLogin，让界面去引导登录。
+
+    override val canWriteComments: Boolean = true
+
+    /** 写请求的头：必须带完整登录 Cookie（读评论那条刻意不带，写这条必须带） */
+    private fun writeHeaders() = mapOf(
+        "User-Agent" to UA,
+        "Referer" to "https://www.bilibili.com/",
+        "Origin" to "https://www.bilibili.com",
+        "Cookie" to identityCookie(),
+    )
+
+    /** csrf 就是 Cookie 里的 bili_jct，B 站每个写接口都拿它做 CSRF 校验 */
+    private fun csrf(): String? =
+        com.yanchi.music.core.auth.AuthHeaders.value("https://www.bilibili.com", "bili_jct")
+            ?.takeIf { it.isNotBlank() }
+
+    /** 写接口的 code → 三种结果（-101 未登录 / -111 csrf 不对 / 其它算失败） */
+    private fun writeFail(code: Int, message: String): com.yanchi.music.data.model.CommentWrite = when (code) {
+        -101 -> com.yanchi.music.data.model.CommentWrite.NeedLogin("没登录 B 站，去内容源里登录后再发")
+        -111 -> com.yanchi.music.data.model.CommentWrite.NeedLogin("登录态过期了（csrf 不对），重新登录一次 B 站")
+        else -> com.yanchi.music.data.model.CommentWrite.Fail("$message（code=$code）")
+    }
+
+    override suspend fun likeComment(
+        videoId: String,
+        aid: Long,
+        rpid: String,
+        like: Boolean,
+    ): com.yanchi.music.data.model.CommentWrite = io {
+        val csrf = csrf() ?: return@io com.yanchi.music.data.model.CommentWrite.NeedLogin(
+            "没登录 B 站，去内容源里登录后再点赞"
+        )
+        if (aid <= 0L || rpid.isBlank()) {
+            return@io com.yanchi.music.data.model.CommentWrite.Fail("这条评论缺 aid/rpid，没法点赞")
+        }
+        val body = listOf(
+            "oid" to aid.toString(),
+            "type" to "1",
+            "rpid" to rpid,
+            "action" to if (like) "1" else "0",
+            "csrf" to csrf,
+        ).joinToString("&") { (k, v) ->
+            "$k=" + java.net.URLEncoder.encode(v, "UTF-8")
+        }
+        val root = runCatching {
+            AppJson.parseToJsonElement(
+                post("https://api.bilibili.com/x/v2/reply/action", body, writeHeaders(), raw = true)
+            ).jsonObject
+        }.getOrNull() ?: return@io com.yanchi.music.data.model.CommentWrite.Fail("点赞请求没回来")
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        val msg = root["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (code == 0) {
+            com.yanchi.music.core.log.YLog.i(id, "评论 ${if (like) "点赞" else "取消赞"} rpid=$rpid ok")
+            com.yanchi.music.data.model.CommentWrite.Ok()
+        } else {
+            com.yanchi.music.core.log.YLog.w(id, "点赞 rpid=$rpid code=$code $msg")
+            writeFail(code, msg)
+        }
+    }
+
+    override suspend fun postComment(
+        videoId: String,
+        aid: Long,
+        message: String,
+        rootId: String?,
+        parentId: String?,
+    ): com.yanchi.music.data.model.CommentWrite = io {
+        val text = message.trim()
+        if (text.isEmpty()) return@io com.yanchi.music.data.model.CommentWrite.Fail("内容是空的")
+        val csrf = csrf() ?: return@io com.yanchi.music.data.model.CommentWrite.NeedLogin(
+            "没登录 B 站，去内容源里登录后再发"
+        )
+        if (aid <= 0L) return@io com.yanchi.music.data.model.CommentWrite.Fail("没拿到 aid，发不了")
+        val fields = ArrayList<Pair<String, String>>(8)
+        fields += "oid" to aid.toString()
+        fields += "type" to "1"
+        fields += "message" to text
+        fields += "plat" to "1"
+        // 回复是两段式：root 是被回复的那条「楼」，parent 是被回复的那条具体评论。
+        // 只回楼主时 parent 直接等于 root（B 站页面也是这么发的）。
+        val root = rootId?.takeIf { it.isNotBlank() }
+        if (root != null) {
+            fields += "root" to root
+            fields += "parent" to (parentId?.takeIf { it.isNotBlank() } ?: root)
+        }
+        fields += "csrf" to csrf
+        val body = fields.joinToString("&") { (k, v) ->
+            "$k=" + java.net.URLEncoder.encode(v, "UTF-8")
+        }
+        val rootJson = runCatching {
+            AppJson.parseToJsonElement(
+                post("https://api.bilibili.com/x/v2/reply/add", body, writeHeaders(), raw = true)
+            ).jsonObject
+        }.getOrNull() ?: return@io com.yanchi.music.data.model.CommentWrite.Fail("发评论请求没回来")
+        val code = rootJson["code"]?.jsonPrimitive?.intOrNull ?: -1
+        val msg = rootJson["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (code != 0) {
+            com.yanchi.music.core.log.YLog.w(id, "发评论 code=$code $msg")
+            return@io writeFail(code, msg)
+        }
+        val reply = rootJson["data"]?.jsonObject?.get("reply") as? JsonObject
+        val made = reply?.let { commentOf(it) }
+        com.yanchi.music.core.log.YLog.i(id, "发评论成功 ${made?.id ?: "（接口没回新评论）"} ${text.length} 字")
+        com.yanchi.music.data.model.CommentWrite.Ok(made)
+    }
+
+    /**
+     * 解析一条评论对象。和列表那两处同一套字段，单独抽出来是给「发评论接口把新评论原样回给我」用
+     * —— 这样发完插进列表的是服务端真给的那条，不是本地拼的假条目。
+     */
+    private fun commentOf(o: JsonObject): com.yanchi.music.data.model.VideoComment? {
+        val member = o["member"] as? JsonObject
+        val rpid = o["rpid_str"]?.jsonPrimitive?.contentOrNull
+            ?: (o["rpid"]?.jsonPrimitive?.longOrNull?.toString() ?: return null)
+        return com.yanchi.music.data.model.VideoComment(
+            id = rpid,
+            user = member?.get("uname")?.jsonPrimitive?.contentOrNull.orEmpty(),
+            userMid = member?.get("mid")?.jsonPrimitive?.longOrNull ?: 0L,
+            avatar = member?.get("avatar")?.jsonPrimitive?.contentOrNull
+                ?.let { if (it.startsWith("//")) "https:$it" else it },
+            text = (o["content"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull.orEmpty(),
+            likes = o["like"]?.jsonPrimitive?.intOrNull ?: 0,
+            timeSec = o["ctime"]?.jsonPrimitive?.longOrNull ?: 0L,
+            replyCount = o["rcount"]?.jsonPrimitive?.intOrNull ?: 0,
+            rootId = rpid,
+            emotes = emotesOf(o),
+        )
+    }
+
     private fun fetchPagesArray(bvid: String): JsonArray? {
         val url = "https://api.bilibili.com/x/player/pagelist".toHttpUrl().newBuilder()
             .addQueryParameter("bvid", bvid)

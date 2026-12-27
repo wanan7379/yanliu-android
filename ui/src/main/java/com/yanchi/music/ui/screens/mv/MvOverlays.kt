@@ -541,6 +541,19 @@ fun CommentsPanel(
     onCollapseReplies: (VideoComment) -> Unit = {},
     /** 点头像/昵称进作者主页（B 站用 mid，抖音用 sec_uid） */
     onOpenUser: (VideoComment) -> Unit = {},
+    /** 这个源能不能写（发评/回复/点赞）。不能写就把输入框灰掉，别让人写完才失败 */
+    canWrite: Boolean = false,
+    /** 正在发（发送按钮转圈、禁用） */
+    sending: Boolean = false,
+    /** 我赞过的评论 id：心是实心还是空心 */
+    liked: Set<String> = emptySet(),
+    /** 正在回复谁（空 = 在视频下发新评论） */
+    replyToName: String = "",
+    onLike: (VideoComment) -> Unit = {},
+    /** 点「回复」：把输入框切到回复态；再点一次取消 */
+    onReply: (VideoComment) -> Unit = {},
+    onCancelReply: () -> Unit = {},
+    onSubmit: (String) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     // 滚到倒数第 3 条就静默要下一页；不用「加载更多」按钮，抖音那套手感。
@@ -625,7 +638,24 @@ fun CommentsPanel(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(timeAgo(c.timeSec), color = Color(0xFF6F7278), fontSize = 10.sp)
                                 Spacer(Modifier.width(12.dp))
-                                Text("♡ ${formatLikes(c.likes)}", color = Color(0xFF6F7278), fontSize = 10.sp)
+                                // 心：点过就是实心琥珀色。点赞走源的能力接口（点不了时源会回原因），
+                                // 界面这里不判断「是哪个平台」
+                                val mine = liked.contains(c.id)
+                                Text(
+                                    (if (mine) "♥ " else "♡ ") + formatLikes(c.likes),
+                                    color = if (mine) Palette.Amber else Color(0xFF6F7278),
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.clickable(enabled = canWrite) { onLike(c) },
+                                )
+                                if (canWrite) {
+                                    Spacer(Modifier.width(14.dp))
+                                    Text(
+                                        "回复",
+                                        color = Color(0xFF6F7278),
+                                        fontSize = 10.sp,
+                                        modifier = Modifier.clickable { onReply(c) },
+                                    )
+                                }
                                 // 原来只认首屏的 rcount：B 站新版接口大量评论回 rcount=0，
                                 // 明明有回复却没有入口（B11-b）。改成「先给入口，点了再探真实条数」：
                                 // 有 rcount 就写条数，没有就写「查看回复」，点开空就当场说「没有回复」。
@@ -658,10 +688,24 @@ fun CommentsPanel(
                                     Modifier.fillMaxWidth().padding(top = 8.dp),
                                     verticalAlignment = Alignment.Top,
                                 ) {
+                                    // 层级竖线只占 2dp，不参与对齐：以前回复行没有头像，
+                                    // 和主评论并排看分不清谁说的（念澄要「展开回复也显示对应头像」）
                                     Box(
-                                        Modifier.width(2.dp).height(16.dp).background(Color(0xFF3A3A40)),
+                                        Modifier.width(2.dp).height(20.dp).background(Color(0xFF3A3A40)),
                                     )
-                                    Spacer(Modifier.width(10.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Box(
+                                        Modifier.size(20.dp).clip(CircleShape).background(Color(0xFF26262B))
+                                            .clickable(enabled = r.userMid > 0L || r.userSecUid.isNotBlank()) { onOpenUser(r) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        AsyncImage(
+                                            model = r.avatar,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp).clip(CircleShape),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(7.dp))
                                     Column(Modifier.weight(1f)) {
                                         Row {
                                             Text(
@@ -688,7 +732,22 @@ fun CommentsPanel(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(timeAgo(r.timeSec), color = Color(0xFF6F7278), fontSize = 9.sp)
                                             Spacer(Modifier.width(10.dp))
-                                            Text("♡ ${formatLikes(r.likes)}", color = Color(0xFF6F7278), fontSize = 9.sp)
+                                            val kidMine = liked.contains(r.id)
+                                            Text(
+                                                (if (kidMine) "♥ " else "♡ ") + formatLikes(r.likes),
+                                                color = if (kidMine) Palette.Amber else Color(0xFF6F7278),
+                                                fontSize = 9.sp,
+                                                modifier = Modifier.clickable(enabled = canWrite) { onLike(r) },
+                                            )
+                                            if (canWrite) {
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(
+                                                    "回复",
+                                                    color = Color(0xFF6F7278),
+                                                    fontSize = 9.sp,
+                                                    modifier = Modifier.clickable { onReply(r) },
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -727,12 +786,97 @@ fun CommentsPanel(
                 )
             }
         }
-        Text(
-            "发评论要登录态，这版只读",
-            color = Color(0xFF6F7278),
-            fontSize = 11.sp,
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+        // 发评论框：一直留在面板底部（面板是竖屏抽屉，不能让它跟着列表滚走）
+        CommentComposer(
+            canWrite = canWrite,
+            sending = sending,
+            replyToName = replyToName,
+            onCancelReply = onCancelReply,
+            onSubmit = onSubmit,
         )
+    }
+}
+
+/**
+ * 底部发评论 / 回复框。
+ *
+ * 为什么单独一个 composable：这个框要在「回复态」和「发新评论态」之间切换，
+ * 文字、提示语、按钮都变，塞在面板里会把那边已经 200 行的 Column 撑得更难读。
+ *
+ * 登录态检查不放在这里：能不能写由 [canWrite] 决定（来自源的 canWriteComments），
+ * 真发出去之后没登录、csrf 过期这些由源回 NeedLogin，界面只负责把话说清。
+ */
+@Composable
+private fun CommentComposer(
+    canWrite: Boolean,
+    sending: Boolean,
+    replyToName: String,
+    onCancelReply: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
+    var text by remember { androidx.compose.runtime.mutableStateOf("") }
+    val replying = replyToName.isNotBlank()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        if (replying) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("回复 @$replyToName", color = Palette.Amber, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                Text("取消", color = Color(0xFF9AA0A6), fontSize = 11.sp, modifier = Modifier.clickable { onCancelReply() })
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.text.BasicTextField(
+                value = text,
+                onValueChange = { if (it.length <= 500) text = it },
+                enabled = canWrite && !sending,
+                singleLine = false,
+                maxLines = 3,
+                modifier = Modifier.weight(1f).heightIn(min = 38.dp)
+                    .background(Color(0xFF1E1E23), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                textStyle = TextStyle(color = Color(0xFFE8E8EA), fontSize = 13.sp),
+                decorationBox = { inner ->
+                    if (text.isEmpty()) {
+                        Text(
+                            when {
+                                !canWrite -> "这个源还不支持发评论"
+                                replying -> "回复 @$replyToName…"
+                                else -> "说点什么…"
+                            },
+                            color = Color(0xFF6F7278),
+                            fontSize = 13.sp,
+                        )
+                    }
+                    inner()
+                },
+            )
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier.height(38.dp).widthIn(min = 60.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (!canWrite || sending || text.isBlank()) Color(0xFF2A2A30) else Palette.Amber
+                    )
+                    .clickable(enabled = canWrite && !sending && text.isNotBlank()) {
+                        onSubmit(text)
+                        text = ""
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (sending) {
+                    CircularProgressIndicator(color = Color(0xFF101014), modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(
+                        "发送",
+                        color = if (!canWrite || text.isBlank()) Color(0xFF6F7278) else Color(0xFF101014),
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1020,6 +1164,12 @@ data class MvSocialUi(
     val autoRotate: Boolean = true,
     /** 来源平台（bilibili / douyin）：弹幕与评论表情按平台各自的码表 */
     val platform: String = "bilibili",
+    /** 这个源能不能写评论（发评 / 回复 / 点赞）：由源的 canWriteComments 来，界面不按平台名判断 */
+    val canWriteComments: Boolean = false,
+    val commentSending: Boolean = false,
+    val commentLiked: Set<String> = emptySet(),
+    val replyRoot: String = "",
+    val replyToName: String = "",
 )
 
 /** 对应的回调束；没接的地方给空实现，默认就是「什么也不做」 */
@@ -1030,6 +1180,11 @@ data class MvSocialActions(
     val onLoadReplies: (VideoComment) -> Unit = {},
     val onCollapseReplies: (VideoComment) -> Unit = {},
     val onOpenUser: (VideoComment) -> Unit = {},
+    /** 点赞 / 回复 / 取消回复 / 发评论 */
+    val onLikeComment: (VideoComment) -> Unit = {},
+    val onReplyComment: (VideoComment) -> Unit = {},
+    val onCancelReply: () -> Unit = {},
+    val onSubmitComment: (String) -> Unit = {},
     val onToggleDanmaku: () -> Unit = {},
     val onDanmakuOpacity: (Float) -> Unit = {},
     val onDanmakuArea: (Float) -> Unit = {},

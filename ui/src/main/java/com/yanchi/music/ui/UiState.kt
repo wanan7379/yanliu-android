@@ -176,6 +176,18 @@ data class UiState(
     val mvReplies: Map<String, List<com.yanchi.music.data.model.VideoComment>> = emptyMap(),
     val mvRepliesLoading: Set<String> = emptySet(),
     val mvCommentsAid: Long = 0L,
+    /** 当前源允许写评论吗（发评 / 回复 / 点赞）。由源的 canWriteComments 决定，界面不按平台名判断 */
+    val commentsCanWrite: Boolean = false,
+    /** 正在发评论（禁用发送按钮 + 转圈） */
+    val mvCommentsSending: Boolean = false,
+    /** 我点过赞的评论 id：心是实心还是空心，按它渲染，不再靠本地改 likes 数字猜 */
+    val mvCommentLiked: Set<String> = emptySet(),
+    /** 回复目标：根评论 id（空 = 在视频下发新评论） */
+    val mvReplyRoot: String = "",
+    /** 回复目标显示名（「回复 @某某」那行） */
+    val mvReplyToName: String = "",
+    /** 回复的那条具体评论 id（点子回复的「回复」时用它当 parent；只回楼时等于 mvReplyRoot） */
+    val mvReplyParent: String = "",
     /** 当前这条 MV 的来源平台（bilibili / douyin）：表情表与评论面板按它分表 */
     val mvPlatform: String = "bilibili",
     /** 平台表情表 / 本地图缓存的版本号：变一次，评论里所有表情就重算一次映射 */
@@ -230,4 +242,18 @@ data class UiState(
     val artistLoading: Boolean = false,
     /** 音乐页自动热歌：0=就绪/未开始 1=正在拉 2=拉取失败（失败不自动重试，等用户点） */
     val hotState: HotState = HotState.Idle,
+
+    // ==== 直播域 ====
+
+    /** 当前这一屏直播间（推荐流或搜索结果，靠 [liveQuery] 区分） */
+    val liveRooms: List<com.yanchi.music.data.model.LiveRoom> = emptyList(),
+    val liveLoading: Boolean = false,
+    /** 换一批 / 翻页中（跟首屏 loading 分开，别把整屏刷掉） */
+    val liveRefreshing: Boolean = false,
+    val livePage: Int = 0,
+    val liveHasMore: Boolean = true,
+    /** 非空 = 现在显示的是搜索结果 */
+    val liveQuery: String = "",
+    /** 这一屏为什么是空的：不是「真没有」，是「都挂了」 */
+    val liveError: String? = null,
 )

@@ -479,13 +479,13 @@ fun SettingsScreen(
                 SettingDivider()
                 SettingRow(Icons.Rounded.DeleteSweep, "清空播放历史") { confirmClear = true }
                 SettingDivider()
-                SettingRow(Icons.Rounded.Info, "关于砚听") { showAbout = true }
+                SettingRow(Icons.Rounded.Info, "关于砚流") { showAbout = true }
             }
 
             Spacer(Modifier.height(20.dp))
 
             Text(
-                text = "砚听 ${versionName.substringBefore('-')}",
+                text = "砚流 ${versionName.substringBefore('-')}",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.42f),
             )
@@ -503,7 +503,7 @@ fun SettingsScreen(
     if (showAbout) {
         AlertDialog(
             onDismissRequest = { showAbout = false },
-            title = { Text("砚听") },
+            title = { Text("砚流") },
             text = {
                 Text(
                     "版本 $versionName\n" +
@@ -623,7 +623,7 @@ fun SettingsScreen(
                                     as? android.content.ClipboardManager
                                 if (cm != null) {
                                     cm.setPrimaryClip(
-                                        android.content.ClipData.newPlainText("砚听现签结果", txt)
+                                        android.content.ClipData.newPlainText("砚流现签结果", txt)
                                     )
                                     android.widget.Toast.makeText(context, "结果已复制", android.widget.Toast.LENGTH_SHORT).show()
                                 }

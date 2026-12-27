@@ -43,7 +43,7 @@ object CrashGuard {
                     runCatching {
                         Toast.makeText(
                             app,
-                            "砚听出错了：${e.javaClass.simpleName}（详情见「我的 - 运行日志」）",
+                            "砚流出错了：${e.javaClass.simpleName}（详情见「我的 - 运行日志」）",
                             Toast.LENGTH_LONG,
                         ).show()
                     }

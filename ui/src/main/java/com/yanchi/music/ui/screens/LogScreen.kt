@@ -103,7 +103,7 @@ fun LogScreen(onBack: () -> Unit) {
                         runCatching {
                             val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                                 as android.content.ClipboardManager
-                            cm.setPrimaryClip(android.content.ClipData.newPlainText("砚听日志", text))
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("砚流日志", text))
                             Toast.makeText(context, "已复制 ${entries.size} 条日志", Toast.LENGTH_SHORT).show()
                         }.onFailure {
                             Toast.makeText(context, "复制失败：${it.message}", Toast.LENGTH_SHORT).show()

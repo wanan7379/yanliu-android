@@ -289,4 +289,22 @@ object SourceRegistry {
     /** 开着的视频源，按注册顺序。视频流首屏就靠它问一圈、合并去重。 */
     fun videos(): List<VideoSource> =
         sources.values.filterIsInstance<VideoSource>().filter { SourceToggle.isEnabled(it.id) }
+
+    // ===== 直播能力（LiveSource）=====
+    //
+    // 直播源**不进 [sources]**：它们不是 MusicSource，塞进来会变成「能往热歌池交歌」。
+    // 开关仍然按 id 复用（B 站关掉，它的直播间和视频一起消失）。
+
+    private val liveSources = LinkedHashMap<String, com.yanchi.music.data.source.LiveSource>()
+
+    fun registerLive(source: com.yanchi.music.data.source.LiveSource) {
+        liveSources[source.id] = source
+    }
+
+    /** 某个 id 的直播源；没注册就是 null */
+    fun live(id: String): com.yanchi.music.data.source.LiveSource? = liveSources[id]
+
+    /** 开着的直播源，按注册顺序。直播页问的就是它。 */
+    fun lives(): List<com.yanchi.music.data.source.LiveSource> =
+        liveSources.values.filter { SourceToggle.isEnabled(it.id) }
 }

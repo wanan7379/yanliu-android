@@ -1,0 +1,115 @@
+package com.yanchi.music.data.live
+
+import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.data.discover.SourceIssue
+import com.yanchi.music.data.source.SourceRegistry
+
+/**
+ * 直播的中间层。**直播页只跟它说话，不认 `BilibiliLiveSource` 这个具体类**
+ * （念澄 2026-12-27：所有内容源都要经过中间层读，UI 不指定源）。
+ *
+ * 和 `ContentHub` 同一套调度思路，只是形状更简单：
+ * 1. 顺序由 `SourceRegistry.lives()` 给（已经按「开着的源 + 注册顺序」排好），
+ *    这里只按顺序走，不重排、不自己算主力。
+ * 2. 一源给一页，够 `size` 就停；不够就补下一个源。单源一轮只问一次
+ *    （直播推荐是「换一批」语义，同一个源连问两轮会拿到同一批）。
+ * 3. 出口固定带 `issues`：空列表时界面才能分清「真没有直播间」和「都挂了」。
+ * 4. 去重按 `sourceId + id`：各站房间号会撞，单看 roomid 会把两个站当成同一间。
+ *
+ * 以后接虎牙/斗鱼，只是 `SourceRegistry.registerLive(...)` 多一行 —— 这个文件一行都不用改。
+ */
+object LiveHub {
+
+    data class Feed(
+        val rooms: List<LiveRoom>,
+        val page: Int,
+        val hasMore: Boolean,
+        /** 这一页有哪几个源掺和了（给日志和「本页来自 XX」用） */
+        val answered: List<String> = emptyList(),
+        val issues: List<SourceIssue> = emptyList(),
+    )
+
+    /** 记住「哪个源到底了」：同一类+同一个词，翻到空就不用再问它 */
+    private val exhausted = HashMap<String, MutableSet<String>>()
+
+    fun reset(scope: String? = null) {
+        if (scope == null) exhausted.clear() else exhausted.remove(scope)
+    }
+
+    private fun key(kind: String, keyword: String) = "$kind|${keyword.trim()}"
+
+    suspend fun recommend(page: Int, size: Int = 30): Feed {
+        val sources = SourceRegistry.lives()
+        if (sources.isEmpty()) {
+            return Feed(
+                rooms = emptyList(),
+                page = page,
+                hasMore = false,
+                issues = listOf(SourceIssue("", "", "源已关闭", "直播源全被关掉了（内容源里开一个）")),
+            )
+        }
+        return collect(page, size, sources.map { it.id }, key("recommend", "")) { id, p ->
+            sources.first { it.id == id }.recommend(p, size)
+        }
+    }
+
+    suspend fun search(keyword: String, page: Int, size: Int = 30): Feed {
+        val kw = keyword.trim()
+        if (kw.isEmpty()) return Feed(emptyList(), page, false)
+        val sources = SourceRegistry.lives()
+        if (sources.isEmpty()) {
+            return Feed(
+                rooms = emptyList(),
+                page = page,
+                hasMore = false,
+                issues = listOf(SourceIssue("", "", "源已关闭", "直播源全被关掉了（内容源里开一个）")),
+            )
+        }
+        return collect(page, size, sources.map { it.id }, key("search", kw)) { id, p ->
+            sources.first { it.id == id }.search(kw, p, size)
+        }
+    }
+
+    private suspend fun collect(
+        page: Int,
+        size: Int,
+        order: List<String>,
+        scope: String,
+        ask: suspend (id: String, page: Int) -> List<LiveRoom>,
+    ): Feed {
+        val done = exhausted.getOrPut(scope) { mutableSetOf() }
+        val out = ArrayList<LiveRoom>(size)
+        val seen = HashSet<String>()
+        val answered = ArrayList<String>(order.size)
+        val issues = ArrayList<SourceIssue>(order.size)
+
+        for (id in order) {
+            if (out.size >= size) break
+            if (id in done) continue
+            val part = try {
+                ask(id, page)
+            } catch (e: Throwable) {
+                issues += SourceIssue(id, id, "接口没给", e.message ?: e.javaClass.simpleName)
+                YLog.w("live", "${scope} 源 $id 第 ${page + 1} 页失败：${e.javaClass.simpleName} ${e.message}")
+                continue
+            }
+            if (part.isEmpty()) {
+                // 这个源这一页没东西 = 到底了，后面的页不再问它
+                done += id
+                YLog.i("live", "${scope} 源 $id 第 ${page + 1} 页空，记为到底")
+                continue
+            }
+            if (answered.isEmpty() || answered.last() != id) answered += id
+            var took = 0
+            for (r in part) {
+                if (out.size >= size) break
+                if (!seen.add("${r.sourceId}:${r.id}")) continue
+                out += r
+                took++
+            }
+            YLog.i("live", "${scope} 源 $id 第 ${page + 1} 页 ${part.size} 条，收下 $took")
+        }
+        return Feed(out, page, hasMore = out.isNotEmpty(), answered = answered, issues = issues)
+    }
+}

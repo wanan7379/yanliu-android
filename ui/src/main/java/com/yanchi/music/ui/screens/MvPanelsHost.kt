@@ -47,6 +47,14 @@ internal fun MvPanelsHost(
             onLoadReplies = { socialActions.onLoadReplies(it) },
             onCollapseReplies = { socialActions.onCollapseReplies(it) },
             onOpenUser = { socialActions.onOpenUser(it) },
+            canWrite = social.canWriteComments,
+            sending = social.commentSending,
+            liked = social.commentLiked,
+            replyToName = social.replyToName,
+            onLike = { socialActions.onLikeComment(it) },
+            onReply = { socialActions.onReplyComment(it) },
+            onCancelReply = { socialActions.onCancelReply() },
+            onSubmit = { socialActions.onSubmitComment(it) },
         )
     }
     if (settingsOpen) {

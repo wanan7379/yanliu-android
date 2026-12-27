@@ -99,6 +99,12 @@ data class VideoUi(
     val mvReplies: Map<String, List<com.yanchi.music.data.model.VideoComment>> = emptyMap(),
     val mvRepliesLoading: Set<String> = emptySet(),
     val mvCommentsAid: Long = 0L,
+    val commentsCanWrite: Boolean = false,
+    val mvCommentsSending: Boolean = false,
+    val mvCommentLiked: Set<String> = emptySet(),
+    val mvReplyRoot: String = "",
+    val mvReplyToName: String = "",
+    val mvReplyParent: String = "",
     val emoteRev: Int = 0,
     val danmakuOn: Boolean = true,
     val danmakuOpacity: Float = 0.9f,
@@ -171,6 +177,9 @@ internal fun UiState.videoUi() = VideoUi(
     mvCommentsFor = mvCommentsFor, commentsOpen = commentsOpen, commentsError = commentsError,
     mvCommentsNext = mvCommentsNext, mvCommentsEnd = mvCommentsEnd, mvCommentsMore = mvCommentsMore,
     mvReplies = mvReplies, mvRepliesLoading = mvRepliesLoading, mvCommentsAid = mvCommentsAid,
+    commentsCanWrite = commentsCanWrite, mvCommentsSending = mvCommentsSending,
+    mvCommentLiked = mvCommentLiked, mvReplyRoot = mvReplyRoot, mvReplyToName = mvReplyToName,
+    mvReplyParent = mvReplyParent,
     emoteRev = emoteRev,
     danmakuOn = danmakuOn, danmakuOpacity = danmakuOpacity, danmakuArea = danmakuArea,
     danmakuSize = danmakuSize, danmakuSpeed = danmakuSpeed, mvAutoNext = mvAutoNext,
@@ -187,6 +196,25 @@ internal fun UiState.discoverUi() = DiscoverUi(
     discoverLoading = discoverLoading, discoverRefreshing = discoverRefreshing,
     discoverHasMore = discoverHasMore, discoverMvPage = discoverMvPage,
     discoverHostPage = discoverHostPage, discoverError = discoverError,
+)
+
+/**
+ * 直播域。单开一片是因为它写得很勤（换一批、搜一个词），
+ * 混进别的片会让整屏重组；而且它跟播放/搜索/视频都无关。
+ */
+data class LiveUi(
+    val rooms: List<com.yanchi.music.data.model.LiveRoom> = emptyList(),
+    val loading: Boolean = false,
+    val refreshing: Boolean = false,
+    val page: Int = 0,
+    val hasMore: Boolean = true,
+    val query: String = "",
+    val error: String? = null,
+)
+
+internal fun UiState.liveUi() = LiveUi(
+    rooms = liveRooms, loading = liveLoading, refreshing = liveRefreshing,
+    page = livePage, hasMore = liveHasMore, query = liveQuery, error = liveError,
 )
 
 internal fun UiState.shellUi() = ShellUi(resolvingId = resolvingId, notice = notice)

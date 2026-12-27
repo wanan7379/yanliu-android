@@ -53,3 +53,21 @@ data class CommentPage(
     val next: Long = 0L,
     val end: Boolean = true,
 )
+
+/**
+ * 评论写操作（发评论 / 回复 / 点赞）的结果。
+ *
+ * 三种分开说，因为界面要做的事完全不同：
+ * - [Ok]：成功，界面自己把结果并进列表（发评时带回来的那条评论就是真评论，不自己编一条假的）
+ * - [NeedLogin]：没登录态或 csrf 过期 —— 提示「去登录」，不是「失败」
+ * - [Fail]：接口明确拒绝（风控 / 被删 / 权限），把 code 和 message 原样报给用户
+ *
+ * 以前评论区只有一个「发评论要登录态，这版只读」的写死文案，就是因为
+ * 这三种情况在结构上分不开。念澄 2026-12-27：评论、回复、点赞都要接。
+ */
+sealed interface CommentWrite {
+    /** [comment] 只在「发评论 / 回复」时有值（B 站 add 接口会把新评论原样回来）；点赞为 null */
+    data class Ok(val comment: VideoComment? = null) : CommentWrite
+    data class NeedLogin(val message: String) : CommentWrite
+    data class Fail(val message: String) : CommentWrite
+}

@@ -35,7 +35,7 @@ object YLog {
 
     /** 导出全部日志成一段文本，供「复制」按钮拷出去发人 */
     fun dump(): String = buildString {
-        append("砚听运行日志 ").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
+        append("砚流运行日志 ").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
         append("\n")
         // 复制出去的也是时间倒序，和页面看到的一致（最新的在最上面）
         buffer.asReversed().forEach { append(it.time).append(' ').append(it.level).append(' ').append('[').append(it.module).append("] ").append(it.message).append('\n') }

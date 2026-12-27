@@ -46,6 +46,8 @@ import com.yanchi.music.ui.screens.CacheScreen
 import com.yanchi.music.ui.screens.DiscoverScreen
 import com.yanchi.music.ui.screens.DouyinVerifyScreen
 import com.yanchi.music.ui.screens.HistoryScreen
+import com.yanchi.music.ui.screens.LiveScreen
+import com.yanchi.music.ui.screens.LiveRoomScreen
 import com.yanchi.music.ui.screens.LocalScreen
 import com.yanchi.music.ui.screens.LogScreen
 import com.yanchi.music.ui.screens.AuthorSpaceScreen
@@ -80,6 +82,8 @@ sealed interface Overlay {
     data object DouyinVerify : Overlay
     /** 作者主页：B 站给 mid，抖音给 sec_uid（`douyin.com/user/{sec_uid}`） */
     data class AuthorSpace(val mid: Long, val name: String, val secUid: String = "") : Overlay
+    /** 直播间（全屏，走在覆盖层栈里，返回就是退出） */
+    data class LiveRoom(val room: com.yanchi.music.data.model.LiveRoom) : Overlay
 }
 
 /**
@@ -191,6 +195,16 @@ fun AppScaffold(
     initialSpace: Long? = null,
     /** 调试直达：启动就把某个抖音作者主页推上来（`--es yanting_dyspace <sec_uid>`） */
     initialDouyinSpace: String? = null,
+    /** 评论写操作：点赞 / 设回复目标 / 取消回复 / 发出去 */
+    onLikeComment: (com.yanchi.music.data.model.VideoComment) -> Unit = {},
+    onReplyComment: (com.yanchi.music.data.model.VideoComment) -> Unit = {},
+    onCancelReply: () -> Unit = {},
+    onSubmitComment: (String) -> Unit = {},
+    /** 直播页：首屏 / 换一批 / 触底续页 / 搜直播间 / 清空搜索 */
+    onLoadLive: (Boolean) -> Unit = {},
+    onLoadMoreLive: () -> Unit = {},
+    onSearchLive: (String) -> Unit = {},
+    onClearLiveSearch: () -> Unit = {},
     /** 调试直达：启动直接播某条 B 站视频（`--es yanting_mv BV1xx…`），给弹幕/图片弹幕取证用 */
     initialMvBvid: String? = null,
     /** 配合 `yanting_mv` 的起播位置（`--es yanting_mv_start 270000`），默认 24s */
@@ -319,6 +333,8 @@ fun AppScaffold(
     // hotStatus 的判断在 ViewModel 里，这里只管「进页就试一次」。
     LaunchedEffect(tab, state.current?.id) {
         if (tab == AppTab.Music && state.current == null) onEnsureHotQueue()
+        // 第一次进直播页铺一屏推荐；已有内容就不动（切 tab 回来不打断正在看的那屏）
+        if (tab == AppTab.Live && state.liveRooms.isEmpty() && !state.liveLoading) onLoadLive(false)
     }
 
     // 返回键只认两件事：覆盖层有没有东西，搜索页开没开。播放页与队列自己截住返回。
@@ -468,6 +484,11 @@ fun AppScaffold(
                             smallWindow = state.mvSmallWindow,
                             autoRotate = state.mvAutoRotate,
                             platform = state.mvPlatform,
+                            canWriteComments = state.commentsCanWrite,
+                            commentSending = state.mvCommentsSending,
+                            commentLiked = state.mvCommentLiked,
+                            replyRoot = state.mvReplyRoot,
+                            replyToName = state.mvReplyToName,
                         ),
                         socialActions = com.yanchi.music.ui.screens.mv.MvSocialActions(
                             onOpenComments = { onOpenComments() },
@@ -475,6 +496,10 @@ fun AppScaffold(
                             onLoadMoreComments = { onLoadMoreComments() },
                             onLoadReplies = { onLoadReplies(it) },
                             onCollapseReplies = { onCollapseReplies(it) },
+                            onLikeComment = { onLikeComment(it) },
+                            onReplyComment = { onReplyComment(it) },
+                            onCancelReply = { onCancelReply() },
+                            onSubmitComment = { onSubmitComment(it) },
                             onOpenUser = { c ->
                                 if (c.userSecUid.isNotBlank()) {
                                     overlays = overlays + Overlay.AuthorSpace(0L, c.user, c.userSecUid)
@@ -551,6 +576,20 @@ fun AppScaffold(
                         },
                     )
 
+                    tab == AppTab.Live -> LiveScreen(
+                        rooms = state.liveRooms,
+                        loading = state.liveLoading,
+                        refreshing = state.liveRefreshing,
+                        query = state.liveQuery,
+                        error = state.liveError,
+                        hasMore = state.liveHasMore,
+                        onRefresh = { onLoadLive(true) },
+                        onLoadMore = { onLoadMoreLive() },
+                        onSearch = { q: String -> onSearchLive(q) },
+                        onClearSearch = { onClearLiveSearch() },
+                        onOpen = { room: com.yanchi.music.data.model.LiveRoom -> overlays = overlays + Overlay.LiveRoom(room) },
+                    )
+
                     tab == AppTab.Music -> MusicScreen(
                         current = state.current,
                         queue = state.queue,
@@ -615,7 +654,8 @@ fun AppScaffold(
                 !(tab == AppTab.Music && !searchOpen) &&
                 !(tab == AppTab.Discover && !searchOpen) &&
                 !(tab == AppTab.Mine && !searchOpen) &&
-                !(tab == AppTab.Video && !searchOpen)
+                !(tab == AppTab.Video && !searchOpen) &&
+                !(tab == AppTab.Live && !searchOpen)
             // 搜索页也留一条迷你播放条：以前搜索态下没有进播放页的路，点了歌只能听不能看
             if (showMiniPlayer) {
                 MiniPlayer(
@@ -655,6 +695,10 @@ fun AppScaffold(
                     onBack = { pop() },
                     onCaptured = { pop() },
                 )
+            }
+
+            is Overlay.LiveRoom -> OverlaySurface(zIndex = 2.6f) {
+                LiveRoomScreen(room = topOverlay.room, onClose = { pop() })
             }
 
             is Overlay.AuthorSpace -> OverlaySurface(zIndex = 2f) {
@@ -880,6 +924,11 @@ fun AppScaffold(
                         smallWindow = state.mvSmallWindow,
                         autoRotate = state.mvAutoRotate,
                         platform = state.mvPlatform,
+                        canWriteComments = state.commentsCanWrite,
+                        commentSending = state.mvCommentsSending,
+                        commentLiked = state.mvCommentLiked,
+                        replyRoot = state.mvReplyRoot,
+                        replyToName = state.mvReplyToName,
                     ),
                     socialActions = com.yanchi.music.ui.screens.mv.MvSocialActions(
                         onOpenComments = { onOpenComments() },
@@ -887,6 +936,10 @@ fun AppScaffold(
                         onLoadMoreComments = { onLoadMoreComments() },
                         onLoadReplies = { onLoadReplies(it) },
                         onCollapseReplies = { onCollapseReplies(it) },
+                        onLikeComment = { onLikeComment(it) },
+                        onReplyComment = { onReplyComment(it) },
+                        onCancelReply = { onCancelReply() },
+                        onSubmitComment = { onSubmitComment(it) },
                         onOpenUser = { c ->
                             if (c.userSecUid.isNotBlank()) {
                                 overlays = overlays + Overlay.AuthorSpace(0L, c.user, c.userSecUid)

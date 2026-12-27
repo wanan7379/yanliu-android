@@ -1,0 +1,289 @@
+package com.yanchi.music.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.yanchi.music.data.model.LiveRoom
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+/**
+ * 直播页。布局照 B 站直播首页：双列卡片，封面左下角人气、右下角「看过」，
+ * 卡片下方一行主播头像 + 昵称（+ 分区当副标题），点开进直播间。
+ *
+ * 它只读 `UiState` 里那几个 live 字段，**不知道底下是哪个源**
+ * （念澄 2026-12-27：所有内容源都要经过中间层读）。以后接虎牙/斗鱼，
+ * 这个文件一行都不用改 —— 新源注册进 `SourceRegistry.registerLive` 就自动混进来。
+ */
+@Composable
+fun LiveScreen(
+    rooms: List<LiveRoom>,
+    loading: Boolean,
+    refreshing: Boolean,
+    query: String,
+    error: String?,
+    hasMore: Boolean,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onSearch: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onOpen: (LiveRoom) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var input by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val grid = rememberLazyGridState()
+
+    // 触底续页。和 UP 主页那次是同一个坑：LaunchedEffect 只在 key 变时跑，
+    // 所以必须用 snapshotFlow 盯滚动位置，否则滑到底永远不会再问一句。
+    LaunchedEffect(grid) {
+        snapshotFlow {
+            val info = grid.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: -1) to info.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (last, total) ->
+                if (last < 0 || total <= 0) return@collect
+                if (last < total - 4) return@collect
+                onLoadMore()
+            }
+    }
+
+    Column(modifier.fillMaxSize()) {
+        // ---- 顶栏：标题 + 搜索 ----
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 8.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("直播", color = MaterialTheme.colorScheme.onBackground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(10.dp))
+            if (query.isNotBlank()) {
+                Text(
+                    "「$query」的结果",
+                    color = Color(0xFF9AA0A6),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            IconButton(onClick = { searching = !searching }) {
+                Icon(
+                    if (searching) Icons.Rounded.Close else Icons.Rounded.Search,
+                    contentDescription = "搜索直播间",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            IconButton(onClick = onRefresh) {
+                Text("换一批", color = Color(0xFFFF8A3D), fontSize = 11.sp)
+            }
+        }
+
+        if (searching) {
+            TextField(
+                value = input,
+                onValueChange = { input = it },
+                placeholder = { Text("搜直播间 / 主播名", color = Color(0xFF6F7278), fontSize = 13.sp) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    focus.clearFocus()
+                    onSearch(input)
+                    searching = false
+                }),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color(0xFF1B1C21),
+                    unfocusedContainerColor = Color(0xFF1B1C21),
+                    focusedTextColor = Color(0xFFE8E8EA),
+                    unfocusedTextColor = Color(0xFFE8E8EA),
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(12.dp)),
+            )
+        }
+
+        if (query.isNotBlank()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("清空搜索回到推荐", color = Color(0xFFFF8A3D), fontSize = 11.sp,
+                    modifier = Modifier.clickable { input = ""; onClearSearch() })
+            }
+        }
+
+        when {
+            rooms.isEmpty() && (loading || refreshing) -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Color(0xFFFF6A1A), modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+            }
+            rooms.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(error ?: "现在没有直播间在播", color = Color(0xFF9AA0A6), fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Text("换一批", color = Color(0xFFFF8A3D), fontSize = 13.sp,
+                        modifier = Modifier.clickable { onRefresh() })
+                }
+            }
+            else -> LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                state = grid,
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(rooms, key = { "${it.sourceId}:${it.id}" }) { room ->
+                    LiveCard(room = room, onClick = { onOpen(room) })
+                }
+                if (loading && rooms.isNotEmpty()) {
+                    item {
+                        Box(Modifier.fillMaxWidth().height(60.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Color(0xFFFF6A1A), modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveCard(room: LiveRoom, onClick: () -> Unit) {
+    // 封面 16:10，比视频卡更方一点：直播首页就是这个比例，太宽封面上的人和画都糊
+    Column(Modifier.clickable(onClick = onClick)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 10f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF1B1C21)),
+        ) {
+            AsyncImage(
+                model = room.cover,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // 底部压一层黑：两个数字直接压在画上，不压就看不清
+            Box(
+                Modifier.fillMaxWidth().height(26.dp).align(Alignment.BottomCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))),
+            )
+            Text(
+                "👁 ${compact(room.online)}",
+                color = Color.White, fontSize = 10.sp,
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 5.dp),
+            )
+            Text(
+                "✋ ${compact(room.watched)}",
+                color = Color(0xFFD6D6DA), fontSize = 10.sp,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 5.dp),
+            )
+            if (room.area.isNotBlank()) {
+                Text(
+                    room.area,
+                    color = Color.White, fontSize = 9.sp,
+                    modifier = Modifier.align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(22.dp).clip(CircleShape).background(Color(0xFF26262B)),
+                contentAlignment = Alignment.Center,
+            ) {
+                AsyncImage(
+                    model = room.avatar,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(22.dp).clip(CircleShape),
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (room.area.isNotBlank()) room.area else room.anchor,
+                    color = Color(0xFF9AA0A6), fontSize = 10.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    room.title,
+                    color = Color(0xFFE8E8EA), fontSize = 12.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    room.anchor,
+                    color = Color(0xFF6F7278), fontSize = 10.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** 125000 → 12.5万。和 B 站卡片一个口径，别把 6 位数原样怼在封面上 */
+private fun compact(n: Long): String = when {
+    n >= 100_000_000L -> "${(n / 10_000_000L) / 10.0}亿"
+    n >= 10_000L -> "${(n / 1_000L) / 10.0}万"
+    n <= 0L -> "—"
+    else -> n.toString()
+}

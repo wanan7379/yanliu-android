@@ -36,7 +36,7 @@ object AuthPort {
     fun exportJson(): String {
         val root = JSONObject()
         root.put("version", VERSION)
-        root.put("app", "砚听")
+        root.put("app", "砚流")
         root.put(
             "exportedAt",
             SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date()),
