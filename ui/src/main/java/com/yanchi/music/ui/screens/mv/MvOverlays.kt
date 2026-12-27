@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.SentimentSatisfied
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -51,6 +52,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,19 +61,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.yanchi.music.data.model.DanmakuCue
+import com.yanchi.music.data.social.DouyinEmotes
 import com.yanchi.music.data.social.EmotePacks
+import com.yanchi.music.data.social.insertEmote
 import com.yanchi.music.data.model.VideoComment
+import com.yanchi.music.ui.text.EmotePicker
 import com.yanchi.music.ui.text.EmoteText
 import com.yanchi.music.ui.theme.Palette
 
@@ -809,6 +818,8 @@ fun CommentsPanel(
             canWrite = canWrite,
             sending = sending,
             replyToName = replyToName,
+            platform = platform,
+            emoteRev = emoteRev,
             onCancelReply = onCancelReply,
             onSubmit = onSubmit,
         )
@@ -829,11 +840,32 @@ private fun CommentComposer(
     canWrite: Boolean,
     sending: Boolean,
     replyToName: String,
+    platform: String,
+    emoteRev: Int,
     onCancelReply: () -> Unit,
     onSubmit: (String) -> Unit,
 ) {
-    var text by remember { androidx.compose.runtime.mutableStateOf("") }
+    // 用 TextFieldValue 而不是 String：插表情必须知道光标在哪，插完还要把光标放到码后面，
+    // 否则连点两个表情要么全插到末尾、要么覆盖前面的内容。
+    var value by remember { mutableStateOf(TextFieldValue("")) }
+    var picker by remember { mutableStateOf(false) }
+    val kb = LocalSoftwareKeyboardController.current
     val replying = replyToName.isNotBlank()
+
+    // 表情表跟着平台 + 缓存版本走：图从远端切到本地文件后 rev 会变，这里重取一次
+    val emoteGroups = remember(platform, emoteRev) {
+        if (platform == "douyin") DouyinEmotes.groups() else EmotePacks.groups()
+    }
+    val emoteUrls = remember(platform, emoteRev) {
+        if (platform == "douyin") DouyinEmotes.merged(emptyMap()) else EmotePacks.merged(emptyMap())
+    }
+    val emoteTip = if (platform != "douyin" && emoteGroups.isEmpty()) "B 站表情包要在登录后才有" else null
+
+    fun insert(code: String) {
+        val r = insertEmote(value.text, value.selection.min, value.selection.max, code) ?: return
+        value = TextFieldValue(r.first, selection = TextRange(r.second))
+    }
+
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
         if (replying) {
             Row(
@@ -847,18 +879,19 @@ private fun CommentComposer(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.text.BasicTextField(
-                value = text,
-                onValueChange = { if (it.length <= 500) text = it },
+                value = value,
+                onValueChange = { if (it.text.length <= 500) value = it },
                 enabled = canWrite && !sending,
                 singleLine = false,
                 maxLines = 3,
                 modifier = Modifier.weight(1f).heightIn(min = 38.dp)
                     .background(Color(0xFF1E1E23), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                    .onFocusChanged { if (it.isFocused) picker = false },
                 textStyle = TextStyle(color = Color(0xFFE8E8EA), fontSize = 13.sp),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(Palette.Amber),
                 decorationBox = { inner ->
-                    if (text.isEmpty()) {
+                    if (value.text.isEmpty()) {
                         Text(
                             when {
                                 !canWrite -> "这个源还不支持发评论"
@@ -872,16 +905,37 @@ private fun CommentComposer(
                     inner()
                 },
             )
-            Spacer(Modifier.width(10.dp))
+            if (canWrite) {
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
+                        .background(if (picker) Color(0xFF33333B) else Color.Transparent)
+                        .clickable(enabled = !sending) {
+                            picker = !picker
+                            // 面板和键盘不叠着占屏：开面板就收键盘，点输入框再抬起来
+                            if (picker) kb?.hide()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.SentimentSatisfied,
+                        "表情",
+                        tint = if (picker) Palette.Amber else Color(0xFF9AA0A6),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
             Box(
                 Modifier.height(38.dp).widthIn(min = 60.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(
-                        if (!canWrite || sending || text.isBlank()) Color(0xFF2A2A30) else Palette.Amber
+                        if (!canWrite || sending || value.text.isBlank()) Color(0xFF2A2A30) else Palette.Amber
                     )
-                    .clickable(enabled = canWrite && !sending && text.isNotBlank()) {
-                        onSubmit(text)
-                        text = ""
+                    .clickable(enabled = canWrite && !sending && value.text.isNotBlank()) {
+                        onSubmit(value.text)
+                        value = TextFieldValue("")
+                        picker = false
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -890,11 +944,21 @@ private fun CommentComposer(
                 } else {
                     Text(
                         "发送",
-                        color = if (!canWrite || text.isBlank()) Color(0xFF6F7278) else Color(0xFF101014),
+                        color = if (!canWrite || value.text.isBlank()) Color(0xFF6F7278) else Color(0xFF101014),
                         fontSize = 13.sp,
                     )
                 }
             }
+        }
+        // 表情面板：与 [EmotePicker] 同高的区域，弹在输入行下方，不挤压上面的评论列表
+        if (picker) {
+            Spacer(Modifier.height(6.dp))
+            EmotePicker(
+                groups = emoteGroups,
+                urls = emoteUrls,
+                onPick = { insert(it) },
+                tip = emoteTip,
+            )
         }
     }
 }

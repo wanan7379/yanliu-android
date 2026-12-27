@@ -43,6 +43,8 @@ object EmotePacks {
     private const val REENSURE_MS = 60_000L    // 同一次会话里别反复打接口
 
     @Volatile private var remote: Map<String, String> = emptyMap()
+    /** 按包分组的结构，专门给「选表情」那块面板用（渲染仍然走 [remote]/[local] 拍平表） */
+    @Volatile private var packs: List<EmoteGroup> = emptyList()
     @Volatile private var local: Map<String, String> = emptyMap()
     @Volatile private var warming = false
     @Volatile private var lastEnsureAt = 0L
@@ -52,6 +54,9 @@ object EmotePacks {
         private set
 
     fun remoteCount(): Int = remote.size
+
+    /** 面板用：按包分组。空 = 没登录或还没拉过（B 站表情包必须登录才有） */
+    fun groups(): List<EmoteGroup> = packs
     fun localCount(): Int = local.size
 
     /**
@@ -75,6 +80,7 @@ object EmotePacks {
     fun root(ctx: Context): File = File(ctx.filesDir, "emote/$PLATFORM")
     private fun imgDir(ctx: Context) = File(root(ctx), "img")
     private fun indexFile(ctx: Context) = File(root(ctx), "panel.json")
+    private fun groupFile(ctx: Context) = File(root(ctx), "groups.json")
 
     fun bytes(ctx: Context): Long = walk(root(ctx))
 
@@ -82,6 +88,7 @@ object EmotePacks {
         warming = false
         remote = emptyMap()
         local = emptyMap()
+        packs = emptyList()
         rev++
         lastEnsureAt = 0L
         runCatching { root(ctx).deleteRecursively() }
@@ -102,14 +109,24 @@ object EmotePacks {
                     runCatching { parseIndex(idx.readText()) }.getOrDefault(emptyMap()).let {
                         if (it.isNotEmpty()) remote = it
                     }
+                    runCatching { EmoteGroupCodec.decode(groupFile(ctx).readText()) }.getOrDefault(emptyList()).let {
+                        if (it.isNotEmpty()) packs = it
+                    }
                 }
-                if (!fresh || remote.isEmpty()) {
+                if (!fresh || remote.isEmpty() || packs.isEmpty()) {
                     val got = fetchPanel()
-                    if (got.isNotEmpty()) {
-                        remote = got
+                    if (got.urls.isNotEmpty()) {
+                        remote = got.urls
                         idx.parentFile?.mkdirs()
-                        runCatching { idx.writeText(toIndexJson(got)) }
-                        YLog.i(TAG, "表情面板 -> ${got.size} 个码（已落盘）")
+                        runCatching { idx.writeText(toIndexJson(got.urls)) }
+                        // 分组单独一份：旧缓存只有拍平表，没有分组时这一轮补上，不用等 7 天
+                        if (got.groups.isNotEmpty()) {
+                            packs = got.groups
+                            runCatching { groupFile(ctx).writeText(EmoteGroupCodec.encode(got.groups)) }
+                        } else if (packs.isEmpty()) {
+                            packs = listOf(EmoteGroup("all", "全部", got.urls.keys.toList()))
+                        }
+                        YLog.i(TAG, "表情面板 -> ${got.urls.size} 个码 / ${packs.size} 个包（已落盘）")
                     } else if (remote.isEmpty()) {
                         YLog.i(TAG, "表情面板没取到（未登录或接口空），只吃评论自带的 emote")
                     }
@@ -170,7 +187,10 @@ object EmotePacks {
         local = out
     }
 
-    private suspend fun fetchPanel(): Map<String, String> {
+    /** 面板接口一次给两样：拍平的码→图（渲染用）+ 按包分组（选表情用） */
+    private data class Panel(val urls: Map<String, String>, val groups: List<EmoteGroup>)
+
+    private suspend fun fetchPanel(): Panel {
         val cookie = AuthHeaders.cookie("https://www.bilibili.com")
         val body = runCatching {
             Http.call(
@@ -181,26 +201,35 @@ object EmotePacks {
                     if (cookie.isNotBlank()) put("Cookie", cookie)
                 },
             ) { resp -> if (resp.isSuccessful) resp.body?.string() else null }
-        }.getOrNull() ?: return emptyMap()
-        val root = runCatching { AppJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: return emptyMap()
+        }.getOrNull() ?: return Panel(emptyMap(), emptyList())
+        val root = runCatching { AppJson.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: return Panel(emptyMap(), emptyList())
         if (root["code"]?.jsonPrimitive?.intOrNull != 0) {
             YLog.w(TAG, "表情面板 code=${root["code"]} ${root["message"]?.jsonPrimitive?.contentOrNull}")
-            return emptyMap()
+            return Panel(emptyMap(), emptyList())
         }
-        val packages = (root["data"] as? JsonObject)?.get("packages") as? JsonArray ?: return emptyMap()
+        val packages = (root["data"] as? JsonObject)?.get("packages") as? JsonArray
+            ?: return Panel(emptyMap(), emptyList())
         val out = LinkedHashMap<String, String>()
-        for (p in packages) {
+        val groups = ArrayList<EmoteGroup>(packages.size)
+        for ((pi, p) in packages.withIndex()) {
             val pkg = p as? JsonObject ?: continue
+            val id = pkg["id"]?.jsonPrimitive?.contentOrNull
+                ?: pkg["id"]?.jsonPrimitive?.intOrNull?.toString()
+                ?: "p$pi"
+            val name = pkg["text"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "表情 ${pi + 1}"
             val emotes = pkg["emote"] as? JsonArray ?: continue
+            val codes = ArrayList<String>(emotes.size)
             for (e in emotes) {
                 val o = e as? JsonObject ?: continue
                 val code = o["text"]?.jsonPrimitive?.contentOrNull ?: continue
                 val url = o["url"]?.jsonPrimitive?.contentOrNull ?: continue
                 if (code.isBlank() || url.startsWith("http").not()) continue
-                out[code] = url
+                if (out.put(code, url) == null) codes += code
             }
+            if (codes.isNotEmpty()) groups += EmoteGroup(id, name, codes)
         }
-        return out
+        return Panel(out, groups)
     }
 
     private fun parseIndex(text: String): Map<String, String> {

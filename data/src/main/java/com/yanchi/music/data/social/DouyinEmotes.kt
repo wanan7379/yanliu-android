@@ -44,6 +44,7 @@ object DouyinEmotes {
 
     @Volatile private var remote: Map<String, String> = emptyMap()
     @Volatile private var local: Map<String, String> = emptyMap()
+    @Volatile private var packs: List<EmoteGroup> = emptyList()
     @Volatile private var warming = false
 
     /** 表/本地图变了就 +1，UI 当 remember key 用 */
@@ -51,6 +52,13 @@ object DouyinEmotes {
         private set
 
     fun remoteCount(): Int = remote.size
+
+    /** 面板用：抖音表情表是一整张，按「显示包」词切两组（默认 / 会员），方便面板分页 */
+    fun groups(): List<EmoteGroup> {
+        if (remote.isEmpty()) return emptyList()
+        if (packs.isNotEmpty()) return packs
+        return listOf(EmoteGroup("all", "抖音表情", remote.keys.toList()))
+    }
     fun localCount(): Int = local.size
 
     fun localSnapshot(): Map<String, String> = if (local.isEmpty()) emptyMap() else HashMap(local)
@@ -79,6 +87,7 @@ object DouyinEmotes {
         warming = false
         remote = emptyMap()
         local = emptyMap()
+        packs = emptyList()
         rev++
         runCatching { root(ctx).deleteRecursively() }
         YLog.i(TAG, "抖音表情缓存已清")
