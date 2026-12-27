@@ -230,6 +230,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun loadMoreLive() = live.loadMore()
     fun searchLive(q: String) = live.search(q)
     fun clearLiveSearch() = live.clearSearch()
+    fun loadLiveAreas() = live.loadAreas()
+    fun selectLiveParent(id: String) = live.selectParent(id)
+    fun selectLiveArea(id: String) = live.selectArea(id)
 
     fun search() = searchCtl.search()
 

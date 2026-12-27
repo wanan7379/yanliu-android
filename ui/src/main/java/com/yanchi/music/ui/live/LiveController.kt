@@ -36,8 +36,13 @@ class LiveController(
         scope.launch {
             val page = if (refresh) 0 else 0
             val q = st.liveQuery
+            // 三路：选了分区就按分区要（搜索优先，搜的时候不该被分区卡住）→ 搜索 → 全站推荐
             val feed = try {
-                if (q.isBlank()) LiveHub.recommend(page) else LiveHub.search(q, page)
+                when {
+                    st.liveParent.isNotBlank() && q.isBlank() -> LiveHub.byArea(st.liveParent, st.liveArea, page)
+                    q.isBlank() -> LiveHub.recommend(page)
+                    else -> LiveHub.search(q, page)
+                }
             } catch (e: Throwable) {
                 YLog.w("live", "首屏失败：${e.javaClass.simpleName} ${e.message}")
                 null
@@ -74,7 +79,11 @@ class LiveController(
             val page = st.livePage + 1
             val q = st.liveQuery
             val feed = try {
-                if (q.isBlank()) LiveHub.recommend(page) else LiveHub.search(q, page)
+                when {
+                    st.liveParent.isNotBlank() && q.isBlank() -> LiveHub.byArea(st.liveParent, st.liveArea, page)
+                    q.isBlank() -> LiveHub.recommend(page)
+                    else -> LiveHub.search(q, page)
+                }
             } catch (e: Throwable) {
                 YLog.w("live", "第 ${page + 1} 页失败：${e.javaClass.simpleName} ${e.message}")
                 null
@@ -102,6 +111,39 @@ class LiveController(
             return
         }
         write { it.copy(liveQuery = kw, liveRooms = emptyList(), livePage = 0, liveError = null) }
+        load(refresh = true)
+    }
+
+    /** 分区树只在进直播页时拉一次（换源不用重拉，源没变树不会变） */
+    fun loadAreas() {
+        if (read().liveAreas.isNotEmpty()) return
+        scope.launch {
+            val areas = runCatching { LiveHub.areas() }.getOrElse { e ->
+                YLog.w("live", "分区树失败：${e.javaClass.simpleName} ${e.message}")
+                emptyList()
+            }
+            write { it.copy(liveAreas = areas) }
+        }
+    }
+
+    /** 点一级分区 chip；空 = 回到全站推荐。点「全站」时才把二级清掉 */
+    fun selectParent(parentId: String) {
+        val cur = read()
+        if (cur.liveParent == parentId && cur.liveArea.isBlank()) return
+        write {
+            it.copy(
+                liveParent = parentId, liveArea = "", liveRooms = emptyList(),
+                livePage = 0, liveQuery = "", liveError = null,
+            )
+        }
+        load(refresh = true)
+    }
+
+    /** 点二级分区 chip；空 = 这个一级下的全部 */
+    fun selectArea(areaId: String) {
+        val cur = read()
+        if (cur.liveArea == areaId) return
+        write { it.copy(liveArea = areaId, liveRooms = emptyList(), livePage = 0, liveError = null) }
         load(refresh = true)
     }
 

@@ -1,5 +1,6 @@
 package com.yanchi.music.data.source
 
+import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveRoom
 
 /**
@@ -31,4 +32,16 @@ interface LiveSource {
      * 搜不到就空列表，不抛；没法搜的源（接口要登录/要签名）直接留默认空。
      */
     suspend fun search(keyword: String, page: Int = 0, size: Int = 30): List<LiveRoom> = emptyList()
+
+    /**
+     * 分区树（一级 + 它下面的二级，摊平成一个列表也行、按 [LiveArea.parentId] 认父子）。
+     * 没有分区概念的源留空：界面不会画那排 chip，只走推荐 + 搜索。
+     */
+    suspend fun areas(): List<LiveArea> = emptyList()
+
+    /**
+     * 按分区要直播间一页。`parentId` 一级分区，`areaId` 二级分区（空 = 这个一级下的全部）。
+     * 默认空 = 这个源不支持分区筛选，中间层会把它跳过。
+     */
+    suspend fun areaRooms(parentId: String, areaId: String = "", page: Int = 0, size: Int = 30): List<LiveRoom> = emptyList()
 }

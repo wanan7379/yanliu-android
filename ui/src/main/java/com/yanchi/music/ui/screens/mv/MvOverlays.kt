@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -473,6 +474,9 @@ fun SheetScaffold(
                     }
                 )
                 .background(areaColor)
+                // 键盘：不给这层 imePadding，输入框会被键盘整个盖住（写评论看不到自己打的字）。
+                // 系统是 adjustResize + edge-to-edge，ime inset 由 Compose 派发到这里。
+                .imePadding()
                 .padding(bottom = bottomSpace)
                 .navigationBarsPadding(),
         ) {
@@ -560,6 +564,20 @@ fun CommentsPanel(
     // 触发只认「用户真的滚了」（first/last visible 变了）：以前用 nearEnd 的 Boolean 当 key，
     // 追加一页后 size 变 → effect 重跑 → 还在底部 → 立刻再要一页，实测 3 分钟自动拉了 1300 条，
     // 这种连环请求也正好容易被 B 站当爬虫（-352）。
+    // 发评成功会把新评论插进列表头部，列表整体下移 —— 用户正看着某一条时会觉得"列表自己刷新了"。
+    // 这里只在「头部多了 N 条」时把滚动位置补回去，保持视口不动。
+    var prevSize by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(comments.size) }
+    var prevHead by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(comments.firstOrNull()?.id) }
+    androidx.compose.runtime.LaunchedEffect(comments.size, comments.firstOrNull()?.id) {
+        val head = comments.firstOrNull()?.id
+        val grew = comments.size - prevSize
+        if (grew > 0 && head != prevHead && listState.firstVisibleItemIndex > 0) {
+            runCatching { listState.scrollToItem(listState.firstVisibleItemIndex + grew) }
+            com.yanchi.music.core.log.YLog.i("comments", "头部插入 $grew 条，视口下移 $grew 保持不动")
+        }
+        prevSize = comments.size
+        prevHead = head
+    }
     val curComments by rememberUpdatedState(comments)
     val curMore by rememberUpdatedState(moreLoading)
     val curHasMore by rememberUpdatedState(hasMore)
@@ -838,6 +856,7 @@ private fun CommentComposer(
                     .background(Color(0xFF1E1E23), RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 textStyle = TextStyle(color = Color(0xFFE8E8EA), fontSize = 13.sp),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Palette.Amber),
                 decorationBox = { inner ->
                     if (text.isEmpty()) {
                         Text(

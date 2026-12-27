@@ -210,11 +210,15 @@ data class LiveUi(
     val hasMore: Boolean = true,
     val query: String = "",
     val error: String? = null,
+    val areas: List<com.yanchi.music.data.model.LiveArea> = emptyList(),
+    val parent: String = "",
+    val area: String = "",
 )
 
 internal fun UiState.liveUi() = LiveUi(
     rooms = liveRooms, loading = liveLoading, refreshing = liveRefreshing,
     page = livePage, hasMore = liveHasMore, query = liveQuery, error = liveError,
+    areas = liveAreas, parent = liveParent, area = liveArea,
 )
 
 internal fun UiState.shellUi() = ShellUi(resolvingId = resolvingId, notice = notice)

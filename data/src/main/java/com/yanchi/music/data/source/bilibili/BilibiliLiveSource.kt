@@ -2,6 +2,7 @@ package com.yanchi.music.data.source.bilibili
 
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
+import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.source.LiveSource
 import kotlinx.serialization.json.JsonArray
@@ -104,6 +105,70 @@ class BilibiliLiveSource : LiveSource {
             parseRoom(o, searchMode = true)
         }
         YLog.i(id, "直播搜索 kw=$kw p=${p + 1} -> ${list.size} 条")
+        return list
+    }
+
+    /**
+     * 分区树 + 按分区要房间。**2026-12-28 真打验过**：
+     *
+     * - 分区树 `room/v1/Area/getList?show_pinyin=1`：无签名、无 Cookie，`code=0`，
+     *   返回 网游(118 子) / 手游(205) / 单机(91) / 娱乐(5) / 电台(3) / 虚拟主播(7) / 聊天室(3) / 生活(11)。
+     * - 分区房间 `room/v3/area/getRoomList?platform=web&parent_area_id=&area_id=&sort_type=online&page=&page_size=`：
+     *   **连 buvid 都不用**，裸 GET 就 `code=0` + 30 条（`data.count` 是总数）。
+     *   之前走的 `xlive/web-interface/v1/second/getList` 回 -352，不是缺身份，是**接口本身要 wbi**，
+     *   而这条 v3 老接口不要；替它是自找麻烦。
+     */
+    override suspend fun areas(): List<LiveArea> {
+        val url = "https://api.live.bilibili.com/room/v1/Area/getList?show_pinyin=1"
+        val root = runCatching { getJson(url, "https://live.bilibili.com/") }.getOrElse { e ->
+            YLog.w(id, "直播分区树失败 ${e.javaClass.simpleName} ${e.message}")
+            return emptyList()
+        }
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: 0
+        if (code != 0) {
+            YLog.w(id, "直播分区树 code=$code")
+            return emptyList()
+        }
+        val arr = root["data"] as? JsonArray ?: return emptyList()
+        val out = ArrayList<LiveArea>()
+        for (el in arr) {
+            val p = el as? JsonObject ?: continue
+            val pid = p["id"]?.jsonPrimitive?.intOrNull?.toString() ?: continue
+            val pname = p["name"].str()
+            if (pname.isBlank()) continue
+            out += LiveArea(id = pid, name = pname, sourceId = id)
+            (p["list"] as? JsonArray)?.forEach { c ->
+                val o = c as? JsonObject ?: return@forEach
+                val cid = o["id"]?.jsonPrimitive?.intOrNull?.toString() ?: return@forEach
+                val cname = (o["name"] ?: o["subName"]).str()
+                if (cname.isNotBlank()) {
+                    out += LiveArea(id = cid, name = cname, parentId = pid, parentName = pname, sourceId = id)
+                }
+            }
+        }
+        YLog.i(id, "直播分区树 ${out.count { it.isChild }} 个二级 / ${out.count { !it.isChild }} 个一级")
+        return out
+    }
+
+    override suspend fun areaRooms(parentId: String, areaId: String, page: Int, size: Int): List<LiveRoom> {
+        if (parentId.isBlank()) return emptyList()
+        val p = page.coerceAtLeast(0)
+        val url = "https://api.live.bilibili.com/room/v3/area/getRoomList" +
+            "?platform=web&parent_area_id=$parentId&area_id=${areaId.ifBlank { "0" }}" +
+            "&sort_type=online&page=${p + 1}&page_size=${size.coerceIn(1, 30)}"
+        val root = runCatching { getJson(url, "https://live.bilibili.com/") }.getOrElse { e ->
+            YLog.w(id, "分区房间失败 parent=$parentId area=$areaId ${e.javaClass.simpleName} ${e.message}")
+            return emptyList()
+        }
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: 0
+        if (code != 0) {
+            YLog.w(id, "分区房间 code=$code parent=$parentId area=$areaId")
+            return emptyList()
+        }
+        val data = root["data"] as? JsonObject ?: return emptyList()
+        val arr = data["list"] as? JsonArray ?: return emptyList()
+        val list = arr.mapNotNull { parseRoom(it as? JsonObject ?: return@mapNotNull null) }
+        YLog.i(id, "分区房间 parent=$parentId area=$areaId p=${p + 1} -> ${list.size} 条")
         return list
     }
 

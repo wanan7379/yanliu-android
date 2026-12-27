@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveRoom
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -78,6 +80,14 @@ fun LiveScreen(
     onSearch: (String) -> Unit,
     onClearSearch: () -> Unit,
     onOpen: (LiveRoom) -> Unit,
+    /** 分区树（一级 + 二级摊平）。界面只按 parentId 认父子，不认是哪个站 */
+    areas: List<LiveArea> = emptyList(),
+    /** 选中的一级分区 id（空 = 全站推荐） */
+    parent: String = "",
+    /** 选中的二级分区 id（空 = 这个一级下的全部） */
+    area: String = "",
+    onSelectParent: (String) -> Unit = {},
+    onSelectArea: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var input by remember { mutableStateOf("") }
@@ -166,6 +176,37 @@ fun LiveScreen(
                 Text("清空搜索回到推荐", color = Color(0xFFFF8A3D), fontSize = 11.sp,
                     modifier = Modifier.clickable { input = ""; onClearSearch() })
             }
+        }
+
+        // ---- 分区 chip：一级一排（推荐 = 全站），点开一级再出一排二级 ----
+        if (areas.isNotEmpty() && query.isBlank()) {
+            val tops = remember(areas) { areas.filter { !it.isChild } }
+            val subs = remember(areas, parent) { areas.filter { it.parentId == parent } }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            ) {
+                item { AreaChip("推荐", parent.isEmpty()) { onSelectParent("") } }
+                items(tops.size) { i ->
+                    val a = tops[i]
+                    AreaChip(a.name, parent == a.id) { onSelectParent(a.id) }
+                }
+            }
+            if (subs.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                ) {
+                    item { AreaChip("全部", area.isEmpty(), small = true) { onSelectArea("") } }
+                    items(subs.size) { i ->
+                        val a = subs[i]
+                        AreaChip(a.name, area == a.id, small = true) { onSelectArea(a.id) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
         }
 
         when {
@@ -286,4 +327,27 @@ private fun compact(n: Long): String = when {
     n >= 10_000L -> "${(n / 1_000L) / 10.0}万"
     n <= 0L -> "—"
     else -> n.toString()
+}
+
+/**
+ * 分区 chip。一级字号 12、二级 11 且更矮：两排并排时看着不打架。
+ * 选中 = 橙底黑字，未选 = 深灰底浅字（和内容源页的 chip 同一套，别自成一家）。
+ */
+@Composable
+private fun AreaChip(text: String, selected: Boolean, small: Boolean = false, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(if (small) 8.dp else 10.dp))
+            .background(if (selected) Color(0xFFFF6A1A) else Color(0xFF1B1C21))
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (small) 10.dp else 12.dp, vertical = if (small) 5.dp else 6.dp),
+    ) {
+        Text(
+            text,
+            color = if (selected) Color(0xFF101014) else Color(0xFFB9BEC6),
+            fontSize = if (small) 11.sp else 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+        )
+    }
 }

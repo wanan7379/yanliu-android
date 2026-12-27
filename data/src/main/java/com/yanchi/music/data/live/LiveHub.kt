@@ -1,6 +1,7 @@
 package com.yanchi.music.data.live
 
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.discover.SourceIssue
 import com.yanchi.music.data.source.SourceRegistry
@@ -68,6 +69,38 @@ object LiveHub {
         }
         return collect(page, size, sources.map { it.id }, key("search", kw)) { id, p ->
             sources.first { it.id == id }.search(kw, p, size)
+        }
+    }
+
+    /**
+     * 分区树：问一圈源，把各自的分区摊平成一个列表（一级在前、二级紧随其后）。
+     * 界面只认「一级 = parentId 为空的那些」，不认哪个站。
+     */
+    suspend fun areas(): List<LiveArea> {
+        val out = ArrayList<LiveArea>()
+        for (src in SourceRegistry.lives()) {
+            val part = runCatching { src.areas() }.getOrElse { e ->
+                YLog.w("live", "分区树 源 ${src.id} 失败：${e.javaClass.simpleName} ${e.message}")
+                emptyList()
+            }
+            if (part.isEmpty()) continue
+            // 一父一组地插：一级紧跟它的二级，界面按 parentId 切的时候不用再排序
+            val parents = part.filter { !it.isChild }
+            for (p in parents) {
+                out += p
+                out += part.filter { it.parentId == p.id }
+            }
+            YLog.i("live", "分区树 源 ${src.id} -> ${part.size} 个（一级 ${parents.size}）")
+        }
+        return out
+    }
+
+    /** 按分区要一页。只有一个源有这能力时就直接问它；多源时按注册顺序混（同 [recommend] 的规矩） */
+    suspend fun byArea(parentId: String, areaId: String, page: Int, size: Int = 30): Feed {
+        val scope = key("area", "$parentId/$areaId")
+        val sources = SourceRegistry.lives()
+        return collect(page, size, sources.map { it.id }, scope) { id, p ->
+            sources.first { it.id == id }.areaRooms(parentId, areaId, p, size)
         }
     }
 

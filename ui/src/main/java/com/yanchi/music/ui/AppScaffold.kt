@@ -205,6 +205,9 @@ fun AppScaffold(
     onLoadMoreLive: () -> Unit = {},
     onSearchLive: (String) -> Unit = {},
     onClearLiveSearch: () -> Unit = {},
+    onLoadLiveAreas: () -> Unit = {},
+    onSelectLiveParent: (String) -> Unit = {},
+    onSelectLiveArea: (String) -> Unit = {},
     /** 调试直达：启动直接播某条 B 站视频（`--es yanting_mv BV1xx…`），给弹幕/图片弹幕取证用 */
     initialMvBvid: String? = null,
     /** 配合 `yanting_mv` 的起播位置（`--es yanting_mv_start 270000`），默认 24s */
@@ -335,6 +338,8 @@ fun AppScaffold(
         if (tab == AppTab.Music && state.current == null) onEnsureHotQueue()
         // 第一次进直播页铺一屏推荐；已有内容就不动（切 tab 回来不打断正在看的那屏）
         if (tab == AppTab.Live && state.liveRooms.isEmpty() && !state.liveLoading) onLoadLive(false)
+        // 分区树是进页才拉（一次就够，源没变树不会变）
+        if (tab == AppTab.Live && state.liveAreas.isEmpty()) onLoadLiveAreas()
     }
 
     // 返回键只认两件事：覆盖层有没有东西，搜索页开没开。播放页与队列自己截住返回。
@@ -594,6 +599,11 @@ fun AppScaffold(
                         onSearch = { q: String -> onSearchLive(q) },
                         onClearSearch = { onClearLiveSearch() },
                         onOpen = { room: com.yanchi.music.data.model.LiveRoom -> overlays = overlays + Overlay.LiveRoom(room) },
+                        areas = state.liveAreas,
+                        parent = state.liveParent,
+                        area = state.liveArea,
+                        onSelectParent = { id: String -> onSelectLiveParent(id) },
+                        onSelectArea = { id: String -> onSelectLiveArea(id) },
                     )
 
                     tab == AppTab.Music -> MusicScreen(
