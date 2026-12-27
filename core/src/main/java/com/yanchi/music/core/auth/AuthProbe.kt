@@ -114,6 +114,9 @@ object AuthProbe {
                 if (resp.code >= 400) "" else resp.body.string()
             }
         }.getOrElse { e ->
+            // 页面销毁会取消探针协程，那不是「体检失败」，也不能把 UNKNOWN 写进缓存。
+            // 取消必须原样往上抛：吞掉它等于让 withContext 里的后续代码继续跑在被销毁的页面上。
+            if (e is kotlinx.coroutines.CancellationException) throw e
             YLog.w(LOG, "${spec.sourceId} 体检失败：${e.message}")
             return Result(State.UNKNOWN, "核验失败：网络不通", System.currentTimeMillis())
                 .also { cache[spec.sourceId] = it }

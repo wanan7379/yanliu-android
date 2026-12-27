@@ -20,8 +20,20 @@ data class LyricLine(val timeMs: Long, val text: String, val translation: String
  * 落在末尾就从最后一个时间戳起每 4 秒递推。
  */
 object LrcParser {
-    private val TAG = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
+    /**
+     * 时间标签。**尾部允许 `-N` / `+N` 后缀**：网易云有一批歌词写成 `[00:00.00-1]`，
+     * 那是逐字轨的人声编号（`-1` = 主唱），不是时间的一部分。
+     * 老正则要求 `]` 紧跟毫秒，于是整首歌词**一行都认不出来**，全被当成「无标签行」，
+     * 界面上就是原样显示 `[00:00.00-1] 作词 : …`（真机 2026-12-27 截图）。
+     */
+    private val TAG = Regex("""\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?(?:[-+]\d+)?]""")
     private val META = Regex("""^\[[a-zA-Z]{2,}:.*]""")
+
+    /**
+     * 行内逐字角标 `<00:12.34>`（QQ 音乐 qrc 转 lrc、部分 KTV 版 LRC 会带）。
+     * 不剥掉就会连标签一起画在歌词行里，和 [TAG] 漏认是同一类症状。
+     */
+    private val ANGLE_TAG = Regex("""<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>""")
 
     /** 歌词里夹带的制作人员行，汽水那种歌词页不显示，这里一并剔除 */
     private val CREDITS = Regex(
@@ -85,7 +97,7 @@ object LrcParser {
                 val ms = if (fracRaw.isEmpty()) 0L else fracRaw.padEnd(3, '0').take(3).toLongOrNull() ?: 0L
                 min * 60_000L + sec * 1000L + ms
             }.toList()
-            val body = line.replace(TAG, "").trim()
+            val body = line.replace(TAG, "").replace(ANGLE_TAG, "").trim()
 
             if (times.isEmpty()) {
                 if (body.isNotEmpty()) pending += body

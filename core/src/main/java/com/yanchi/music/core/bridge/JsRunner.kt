@@ -75,6 +75,8 @@ object JsRunner {
                     if (done) return
                     done = true
                     YLog.i(LOG, "js 结束（$why）：${v?.length ?: 0} 字节，${System.currentTimeMillis() - t0}ms")
+                    // 空回传单看「0 字节」分不清是脚本返回了空串、还是分片协议对不上，把协议状态一起打出来
+                    if (v.isNullOrEmpty()) YLog.w(LOG, "回传为空：分片 want=$want 收到=${parts.size}")
                     if (v != null && v.trimStart().startsWith("{\"__error\"")) {
                         YLog.w(LOG, "脚本报错：${v.take(300)}")
                     }
@@ -126,9 +128,9 @@ object JsRunner {
                             append(").then(function(r){__vgDone(r)}).catch(function(e){__vgFail(e)})")
                             append("}catch(e){__vgFail(e)}})();")
                         }
-                        view.evaluateJavascript(js) { r ->
-                            if (r == null || r == "null") YLog.w(LOG, "注入返回 $r（脚本语法错或页面已跳走）")
-                        }
+                        // 回调拿到的 "null" 是**正常**的：注入的是一段异步 IIFE，同步返回 undefined。
+                        // 真失败会由 __vgFail 或超时体现，这里记 W 只会制造假警报。
+                        view.evaluateJavascript(js) { }
                     }
 
                     override fun onReceivedError(
@@ -136,6 +138,7 @@ object JsRunner {
                         request: WebResourceRequest,
                         error: android.webkit.WebResourceError,
                     ) {
+                        if (isHostNoise(request.url)) return
                         YLog.w(LOG, "页面错误 ${error.errorCode} ${error.description} ${request.url}")
                     }
                 }
@@ -146,6 +149,19 @@ object JsRunner {
                 YLog.i(LOG, "打开 $pageUrl 后执行 $call")
                 web.loadUrl(pageUrl)
             }
+        } ?: run {
+            YLog.w(LOG, "js 超时：${timeoutMs}ms 没拿到结果（$pageUrl）")
+            null
         }
+    }
+
+    /**
+     * 页面自己去探测宿主机的端口（127.0.0.1:35000 / localhost:50213 / local.adspower.net:50325
+     * 这些是代理和指纹浏览器的服务端口），WebView 会继承系统代理设置，于是打一串
+     * ERR_CONNECTION_REFUSED。跟取数完全无关，记下来只会淹没真错误。
+     */
+    private fun isHostNoise(url: android.net.Uri): Boolean {
+        val h = url.host?.lowercase() ?: return false
+        return h == "127.0.0.1" || h == "localhost" || h == "0.0.0.0" || h.endsWith("adspower.net")
     }
 }
