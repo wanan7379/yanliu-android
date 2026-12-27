@@ -142,7 +142,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     // 都是「联网之后才有值」的，所以传的是取值函数，不是值。
 
     private val net: DeclNet by lazy {
-        DeclNet(id, cfg.decode, { v.cookie }, { v.headers })
+        DeclNet(id, cfg.decode, cfg.encode, { v.cookie }, { v.headers })
     }
 
     private suspend fun fetchWith(

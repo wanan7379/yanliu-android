@@ -211,16 +211,51 @@ internal fun LyricView(
                     ((smoothMs - start) / (end - start).toFloat()).coerceIn(0f, 1f)
                 } else if (i < current) 1f else 0f
 
-                KaraokeLine(
-                    text = line.text,
-                    progress = progress,
-                    fontSize = sizeSp.sp,
-                    color = activeColor,
-                    dimAlpha = appear,
-                    weight = weight,
-                    align = align,
-                    verticalPad = if (active) 12.dp else 8.dp,
-                )
+                // 译文与原文**同屏上下两行**（汽水音乐、网易云自己的歌词页都这么做）：
+                // 拼成一行会在中英混排时撑爆换行，而且逐字染色没法只染原文。
+                // 译文不参与逐字进度，只用同一个 appear 透明度跟着淡入淡出。
+                val tr = line.translation
+                if (tr.isNullOrBlank()) {
+                    KaraokeLine(
+                        text = line.text,
+                        progress = progress,
+                        fontSize = sizeSp.sp,
+                        color = activeColor,
+                        dimAlpha = appear,
+                        weight = weight,
+                        align = align,
+                        verticalPad = if (active) 12.dp else 8.dp,
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = if (align == TextAlign.Center) Alignment.CenterHorizontally else Alignment.Start,
+                    ) {
+                        KaraokeLine(
+                            text = line.text,
+                            progress = progress,
+                            fontSize = sizeSp.sp,
+                            color = activeColor,
+                            dimAlpha = appear,
+                            weight = weight,
+                            align = align,
+                            verticalPad = if (active) 12.dp else 8.dp,
+                        )
+                        Text(
+                            text = tr,
+                            fontSize = (sizeSp * 0.72f).sp,
+                            color = activeColor.copy(alpha = 0.62f),
+                            fontWeight = FontWeight.Normal,
+                            textAlign = align,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer { alpha = appear }
+                                .padding(start = 24.dp, end = 24.dp, bottom = if (active) 12.dp else 8.dp),
+                        )
+                    }
+                }
             }
         }
     }

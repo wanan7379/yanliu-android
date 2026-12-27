@@ -3,7 +3,6 @@ package com.yanchi.music.data.source.decl
 import com.yanchi.music.core.bridge.HiddenShell
 import com.yanchi.music.core.bridge.HiddenWeb
 import com.yanchi.music.core.bridge.WebIdentity
-import com.yanchi.music.core.crypto.MiguCrypto
 import com.yanchi.music.core.crypto.WbiSign
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
@@ -33,8 +32,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
  */
 internal class DeclNet(
     private val id: String,
-    /** 响应体解密方式（`migu` / null），见 [SourceConfig.decode] */
+    /** 响应体解密方式：注册表里的名字，见 [Codecs] 与 [SourceConfig.decode] */
     private val decode: String?,
+    /** 请求体加密方式：注册表里的名字，见 [Codecs] 与 [SourceConfig.encode] */
+    private val encode: String? = null,
     /** 每次请求现读：`boot` 之后才有值 */
     private val cookie: () -> String?,
     /** 同上，`boot` 里声明成请求头的那些 */
@@ -249,31 +250,47 @@ internal class DeclNet(
         extraHeaders().forEach { (name, value) ->
             if (hs.keys.none { k -> k.equals(name, ignoreCase = true) }) hs[name] = value
         }
-        val reqBody = requestBodyOf(body, contentType, ctx, bodyJson)
+        val reqBody = encodeBody(requestBodyOf(body, contentType, ctx, bodyJson))
         // 没指定 client 时走默认那条（带 raw 语义）；flow 才换成 Cookie 罐客户端
         val resp = if (client == null) fetch(url, hs, raw, reqBody) else fetchWith(client, url, hs, reqBody)
         return decodeResp(resp)
     }
 
     /**
-     * 响应体解密，`SourceConfig.decode` 只认白名单。
+     * 响应体解密。名字去 [Codecs] 里查，**框架不再有 `when (名字)`**。
      *
-     * 明文响应照样从这儿过——`MiguCrypto.decode` 自带自检（`AB CD 01` 头或 `signature: 1`），
+     * 明文响应照样从这儿过——codec 自带自检（咪咕看 `AB CD 01` 头或 `signature: 1`），
      * 没加密就原样返回，所以源里写一次 `decode` 不用管哪个接口加过密。
      */
     private fun decodeResp(resp: HttpSource.Resp): HttpSource.Resp {
-        return when (decode?.lowercase()) {
-            null, "none" -> resp
-            "migu" -> {
-                val fixed = MiguCrypto.decode(resp.bytes, resp.header("signature"))
-                if (fixed === resp.bytes) resp
-                else {
-                    YLog.i(log, "$id 解密 ${resp.bytes.size}B -> ${String(fixed, Charsets.UTF_8).take(48)}")
-                    HttpSource.Resp(resp.code, fixed, resp.headers, resp.url)
-                }
+        val codec = Codecs.get(decode)
+        if (codec == null) {
+            // 名字写错不能静默当成「不处理」——那样整个源会「能连上但一条数据都没有」
+            if (!decode.isNullOrBlank() && !decode.equals("none", true)) {
+                throw Fails.schema("$id 不认识的 decode：$decode（已注册：${Codecs.names().joinToString()}）")
             }
-            else -> throw Fails.schema("$id 不认识的 decode：$decode")
+            return resp
         }
+        val fixed = codec.decode(resp.bytes) { resp.header(it) }
+        if (fixed === resp.bytes) return resp
+        YLog.i(log, "$id 解密 ${resp.bytes.size}B -> ${String(fixed, Charsets.UTF_8).take(48)}")
+        return HttpSource.Resp(resp.code, fixed, resp.headers, resp.url)
+    }
+
+    /**
+     * 请求体加密。同样查 [Codecs]；codec 返回 null 表示「它不管请求体」，原样发。
+     *
+     * 整包变换（把 JSON 变成 `params=<十六进制>`）也走这里，所以 eapi 那类「不加密就不给数据」
+     * 的站可以在配置里写一句 `"encode": "netease-eapi"`，不用改框架。
+     */
+    private fun encodeBody(body: RequestBody?): RequestBody? {
+        if (body == null) return null
+        val codec = Codecs.get(encode) ?: return body
+        val buf = okio.Buffer()
+        body.writeTo(buf)
+        val out = codec.encode(buf.readByteArray()) ?: return body
+        YLog.i(log, "$id 加密请求体 ${buf.size}B -> ${out.size}B（${codec.name}）")
+        return out.toRequestBody(body.contentType())
     }
 
     /**

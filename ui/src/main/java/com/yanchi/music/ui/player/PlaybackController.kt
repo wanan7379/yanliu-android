@@ -583,14 +583,21 @@ class PlaybackController(
         }
         write { it.copy(lyrics = emptyList(), lyricsLoading = true) }
         lyricJob = scope.launch {
-            val raw = fetchLyricWithFallback(song)
-            val lines = withContext(Dispatchers.Default) { LrcParser.parse(raw) }
+            val pair = fetchLyricWithFallback(song)
+            val raw = pair?.first
+            // 译文（网易云 tlyric / QQ 翻译 LRC）按时间戳并进同一行，界面画成原文下一行小字
+            val lines = withContext(Dispatchers.Default) { LrcParser.parse(raw, pair?.second) }
             if (raw.isNullOrBlank()) {
                 YLog.w("lyric", "${song.sourceId}/${song.id} 没有拿到歌词")
             } else if (lines.isEmpty()) {
                 YLog.w("lyric", "${song.sourceId}/${song.id} 拿到 ${raw.length} 字符但解析不出时间戳")
             } else {
-                YLog.i("lyric", "${song.sourceId}/${song.id} -> ${raw.length} 字符, ${lines.size} 行")
+                val withTr = lines.count { !it.translation.isNullOrBlank() }
+                YLog.i(
+                    "lyric",
+                    "${song.sourceId}/${song.id} -> ${raw.length} 字符, ${lines.size} 行" +
+                        if (withTr > 0) "（其中 $withTr 行带译文）" else "",
+                )
             }
             write { it.copy(lyrics = lines, lyricsLoading = false) }
         }
@@ -600,11 +607,11 @@ class PlaybackController(
      * 歌词：先问曲目自己的源；它没有（酷我、B站都不给）就拿「歌名 + 歌手」
      * 去别的源找同名曲借歌词——这才是「酷我播的歌也有歌词」的关键。
      */
-    private suspend fun fetchLyricWithFallback(song: Song): String? {
+    private suspend fun fetchLyricWithFallback(song: Song): Pair<String, String?>? {
         SourceRegistry.byId(song.sourceId)?.let { src ->
-            val own = runCatching { src.lyric(song) }.getOrNull()
-            if (!own.isNullOrBlank() && own.contains("[0")) {
-                YLog.i("lyric", "${src.id} 本源歌词命中: ${song.title}")
+            val own = runCatching { src.lyricPair(song) }.getOrNull()
+            if (!own?.first.isNullOrBlank() && own.first.contains("[0")) {
+                YLog.i("lyric", "${src.id} 本源歌词命中: ${song.title}${if (!own.second.isNullOrBlank()) "（带译文）" else ""}")
                 return own
             }
         }
@@ -616,10 +623,10 @@ class PlaybackController(
                 val t = it.title.trim()
                 t == song.title.trim() || t.startsWith(song.title.trim())
             } ?: continue
-            val lrc = runCatching { src.lyric(match) }.getOrNull()
-            if (!lrc.isNullOrBlank() && lrc.contains("[0")) {
+            val pair = runCatching { src.lyricPair(match) }.getOrNull()
+            if (!pair?.first.isNullOrBlank() && pair.first.contains("[0")) {
                 YLog.i("lyric", "跨源借歌词 ${src.id}: ${match.title} / ${match.artist}")
-                return lrc
+                return pair
             }
         }
         return null

@@ -62,6 +62,13 @@ data class SourceConfig(
      */
     val decode: String? = null,
     /**
+     * 请求体加密。注册表里的名字，见 [Codecs] 与 [Codec.encode]。
+     *
+     * 有些站「不加密请求体就不给数据」（网易云 eapi 把整段 JSON 变成 `params=<十六进制>`），
+     * 这种变换与 [decode] 一样属于站点知识，所以同一张表注册，配置只写一行名字。
+     */
+    val encode: String? = null,
+    /**
      * 从**本地登录态**里取变量：源需要「用户在 App 里登录过才有」的值时用这个。
      *
      * ```json
@@ -162,6 +169,13 @@ data class FieldRule(
      * 换字用 `replace` 表达（`#`→`H`、`%`→`S`），这里只管解码，两件事不糅在一起。
      */
     val decode: String? = null,
+    /**
+     * 请求体加密。注册表里的名字，见 [Codecs] 与 [Codec.encode]。
+     *
+     * 有些站「不加密请求体就不给数据」（网易云 eapi 把整段 JSON 变成 `params=<十六进制>`），
+     * 这种变换与 [decode] 一样属于站点知识，所以同一张表注册，配置只写一行名字。
+     */
+    val encode: String? = null,
     /**
      * `decode` 之后再跑一次正则取第 1 个分组。
      *

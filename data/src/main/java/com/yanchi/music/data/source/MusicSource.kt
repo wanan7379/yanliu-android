@@ -139,6 +139,14 @@ interface MusicSource {
     suspend fun lyric(song: Song): String?
 
     /**
+     * 歌词 + 译文（原文 LRC, 译文 LRC?）。
+     *
+     * 有翻译版的源（网易云 `tlyric`、QQ 的翻译 LRC）覆盖它；其余源什么都不用改，
+     * 默认就拿 [lyric] 的原文、译文为 null。界面按「原文主行 + 译文次行」渲染。
+     */
+    suspend fun lyricPair(song: Song): Pair<String, String?>? = lyric(song)?.let { it to null }
+
+    /**
      * 列表里没带封面的源（音乐库这类要按 pic_id 现问的），播放前来补一张。
      * 默认 null，表示该源自己也不提供封面。
      */

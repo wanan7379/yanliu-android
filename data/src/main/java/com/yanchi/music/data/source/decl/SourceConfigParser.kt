@@ -90,6 +90,7 @@ object SourceConfigParser {
             }?.toMap().orEmpty(),
             artist = o.obj("artist")?.let { parseArtist(it) },
             decode = o.str("decode")?.trim()?.takeIf { it.isNotEmpty() },
+            encode = o.str("encode")?.trim()?.takeIf { it.isNotEmpty() },
             cookieVars = o.obj("cookieVars")?.entries?.mapNotNull { (k, v) ->
                 val rule = when (v) {
                     is JsonPrimitive -> CookieVar(domain = v.contentOrNull.orEmpty())

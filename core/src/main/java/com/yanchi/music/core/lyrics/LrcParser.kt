@@ -1,7 +1,14 @@
 package com.yanchi.music.core.lyrics
 
-/** 一行歌词。timeMs 为这一行开始的时间点 */
-data class LyricLine(val timeMs: Long, val text: String)
+/**
+ * 一行歌词。timeMs 为这一行开始的时间点。
+ *
+ * [translation] 是这一行的译文（网易云的 `tlyric`、汽水的翻译行都会给）——
+ * 两个产品都是**原文主行 + 译文次行、同屏上下两行**，不是拼成一行：
+ * 拼一行在中英混排里会把句子撑爆换行，而且逐字染色没法只染原文。所以译文挂在这一行上，
+ * 由界面画在下面一行小字，不参与逐字进度。
+ */
+data class LyricLine(val timeMs: Long, val text: String, val translation: String? = null)
 
 /**
  * LRC 解析。兼容 [mm:ss]、[mm:ss.x]、[mm:ss.xx]、[mm:ss.xxx]，
@@ -21,7 +28,45 @@ object LrcParser {
         """^\s*(作词|作曲|编曲|制作人|监制|出品|录音|混音|母带|吉他|贝斯|键盘|和音|弦乐|企划|统筹|发行|OP|SP)\s*[:：]"""
     )
 
-    fun parse(raw: String?): List<LyricLine> {
+    /**
+     * 主歌词 + 译文歌词各解析一份，按时间戳合并。
+     *
+     * 两份 LRC 的时间戳通常逐字相同，但跨源拼来的会差十几毫秒，所以给 [ALIGN_TOLERANCE_MS] 容差；
+     * 超出的译文**不硬塞**（宁可不显示，也不要把上一句翻到这一行上）。
+     */
+    fun parse(raw: String?, translation: String?): List<LyricLine> {
+        val main = parseOne(raw)
+        if (main.isEmpty() || translation.isNullOrBlank()) return main
+        val trans = parseOne(translation)
+        if (trans.isEmpty()) return main
+        return align(main, trans)
+    }
+
+    /** 对齐容差：两份 LRC 同一句最多差这么多毫秒 */
+    private const val ALIGN_TOLERANCE_MS = 400L
+
+    private fun align(main: List<LyricLine>, trans: List<LyricLine>): List<LyricLine> {
+        val out = ArrayList<LyricLine>(main.size)
+        var j = 0
+        for (line in main) {
+            // 双指针：trans 也按时间升序，只往前走，不会回头找（长歌词也不会变慢）
+            while (j + 1 < trans.size &&
+                kotlin.math.abs(trans[j + 1].timeMs - line.timeMs) <= kotlin.math.abs(trans[j].timeMs - line.timeMs)
+            ) j++
+            val near = trans.getOrNull(j)
+            val tr = near?.text?.takeIf {
+                it.isNotBlank() && kotlin.math.abs(near.timeMs - line.timeMs) <= ALIGN_TOLERANCE_MS &&
+                    // 译文和原文完全一样就当没有（有的站把原文抄一份进 tlyric）
+                    it.trim() != line.text.trim()
+            }
+            out += if (tr != null) line.copy(translation = tr) else line
+        }
+        return out
+    }
+
+    fun parse(raw: String?): List<LyricLine> = parseOne(raw)
+
+    private fun parseOne(raw: String?): List<LyricLine> {
         if (raw.isNullOrBlank()) return emptyList()
         // 有的源把换行写成字面 \n，先还原
         val text0 = raw.replace("\\n", "\n")

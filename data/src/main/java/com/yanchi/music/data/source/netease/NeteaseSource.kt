@@ -173,7 +173,14 @@ class NeteaseSource : HttpSource() {
         }
     }
 
-    override suspend fun lyric(song: Song): String? = io {
+    /**
+     * 歌词：一次请求同时取原文与翻译（`lrc` / `tlyric`）。
+     *
+     * 网易云的翻译是**另一份完整 LRC**，时间戳与原文对齐，不是行内字段——
+     * 所以这里返回两份原文，由 `LrcParser.parse(raw, translation)` 按时间戳合并。
+     * 界面上一行原文、一行译文，与汽水/网易云自己的歌词页一致（不拼成一行）。
+     */
+    override suspend fun lyricPair(song: Song): Pair<String, String?>? = io {
         val form = FormBody.Builder()
             .add("id", song.id)
             .add("cp", "false").add("tv", "0").add("lv", "0")
@@ -188,10 +195,15 @@ class NeteaseSource : HttpSource() {
         val root = AppJson.parseToJsonElement(body).jsonObject
         val code = root["code"]?.jsonPrimitive?.intOrNull
         if (code != null && code != 200) YLog.w("netease", "lyric code=$code id=${song.id}")
-        root["lrc"]?.jsonObject?.get("lyric")?.jsonPrimitive?.contentOrNull
+        val raw = root["lrc"]?.jsonObject?.get("lyric")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() } ?: return@io null
+        val tr = root["tlyric"]?.jsonObject?.get("lyric")?.jsonPrimitive?.contentOrNull
             ?.takeIf { it.isNotBlank() }
+        if (tr != null) YLog.i("netease", "歌词带翻译 id=${song.id} 原文 ${raw.length} 字 / 译文 ${tr.length} 字")
+        raw to tr
     }
 
+    override suspend fun lyric(song: Song): String? = lyricPair(song)?.first
 
     /** 综合页「歌手」分区：同一个 cloudsearch，type=100 */
     suspend fun searchArtists(keyword: String, limit: Int = 6, page: Int = 0): List<ArtistHit> =
