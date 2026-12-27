@@ -209,18 +209,24 @@ fun LiveScreen(
                     item { AreaChip("全部", area.isEmpty(), small = true) { onSelectArea("") } }
                     items(subs.size) { i ->
                         val a = subs[i]
-                        AreaChip(a.name, area == a.id, small = true) { onSelectArea(a.id) }
+                        // 同一个归并组里两个源常有同名二级（英雄联盟 B站/虎牙都有）：
+                        // 只在真撞名时补站名，正常单源时 chip 还是干净的名字
+                        val dup = subs.count { it.name == a.name } > 1
+                        val text = if (dup) "${a.name}·${SourceRegistry.label(a.sourceId)}" else a.name
+                        AreaChip(text, area == a.id, small = true) { onSelectArea(a.id) }
                     }
                 }
             }
-            // 选了分区却只有部分源有这维度时，说清是谁：不然「主力源设了虎牙、点完分区全是 B 站」
-            // 看起来像主力源失效（念澄 2026-12-28 的疑问），其实是虎牙根本没分区接口
-            val owners = LiveHub.areaOwners
-            val liveCount = SourceRegistry.lives().size
-            if ((parent.isNotEmpty() || area.isNotEmpty()) && owners.isNotEmpty() && owners.size < liveCount) {
-                val names = owners.mapNotNull { SourceRegistry.live(it)?.liveName }
+            // 这一组分区只有部分源有时，说清是谁：不然「点完网游全是这两个站的，斗鱼怎么没有」
+            // 看起来像漏接，其实是这个源压根没这条分类维度（虎牙有、斗鱼没有）
+            val owners = if (parent.isNotEmpty()) LiveHub.areaOwners(parent) else emptyList()
+            val liveAll = SourceRegistry.lives()
+            if (parent.isNotEmpty() && owners.isNotEmpty() && owners.size < liveAll.size) {
+                val names = owners.map { SourceRegistry.label(it) }
+                val missing = liveAll.map { it.id }.filter { it !in owners }
+                    .map { SourceRegistry.label(it) }
                 Text(
-                    "分区只有 ${names.joinToString(" / ")} 提供，其它源只在「推荐」里出",
+                    "这组分区只有 ${names.joinToString(" / ")} 有，${missing.joinToString(" / ")} 只在「推荐」里出",
                     color = Color(0xFF6F7278), fontSize = 11.sp,
                     modifier = Modifier.padding(start = 16.dp, top = 6.dp),
                 )

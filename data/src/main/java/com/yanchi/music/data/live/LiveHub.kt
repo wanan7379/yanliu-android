@@ -36,16 +36,25 @@ object LiveHub {
     private val exhausted = HashMap<String, MutableSet<String>>()
 
     /**
-     * 最近一次 [areas] 里**真正给出分区**的源 id。
-     *
-     * 直播页要拿它说一句话：虎牙/斗鱼没有分区接口（B46/L14 实测），
-     * 用户把主力源设成虎牙、再点一个分区 chip，画面就只剩 B 站的内容 ——
-     * 看起来像「主力源没生效」，其实是那次查询虎牙压根没有这个分区维度。
-     * 界面读它拼一句「分区只有 B站 提供」，让这件事在界面上成立，而不是让用户猜。
+     * 最近一次 [areas] 里**至少给了一类分区**的源 id。
+     * 界面用它说一句实话：没分区的源只在「推荐」里出。
      */
     @Volatile
     var areaOwners: List<String> = emptyList()
         private set
+
+    /**
+     * 归并组 → 这个组里各源的一级分区（`sourceId` / 源内 parentId / 源内一级名）。
+     *
+     * 为什么要这张表：点「网游」时要**同时**问 B 站 `parent_area_id=2` 和虎牙 `gameId=网游竞技页`，
+     * 两家的 parentId 是各自的站内值，界面拿到的是组名，映射只能在这一层做。
+     */
+    @Volatile
+    private var areaPlan: Map<String, List<Triple<String, String, String>>> = emptyMap()
+
+    /** 某个归并组里有哪些源真的有分区（给界面说「这组只有 X 有」） */
+    fun areaOwners(group: String): List<String> =
+        areaPlan[group]?.map { it.first }?.distinct().orEmpty()
 
     fun reset(scope: String? = null) {
         if (scope == null) exhausted.clear() else exhausted.remove(scope)
@@ -86,12 +95,20 @@ object LiveHub {
     }
 
     /**
-     * 分区树：问一圈源，把各自的分区摊平成一个列表（一级在前、二级紧随其后）。
-     * 界面只认「一级 = parentId 为空的那些」，不认哪个站。
+     * 分区树：问一圈源，按**跨源归并组**合并后交给界面。
+     *
+     * 输出形状（界面不用改判断）：
+     * - 一级：`id = 组名`（如「网游」）、`name = 组名`、`sourceId = ""`（跨源，不属于哪一家）；
+     * - 二级：`id = "源id:站内分区id"`（各站 id 会撞，必须带前缀）、`parentId = 组名`、`sourceId = 源id`。
+     *
+     * 归并组由源自己声明（`LiveArea.group`）：B 站「网游」与虎牙「网游竞技」并成同一个「网游」，
+     * 点一次就能同时拿到两家的房间。没有同类的源自己占一组，不会被强行塞进别人的组。
      */
     suspend fun areas(): List<LiveArea> {
-        val out = ArrayList<LiveArea>()
+        val plan = LinkedHashMap<String, MutableList<Triple<String, String, String>>>()
+        val subs = LinkedHashMap<String, MutableList<LiveArea>>()
         val owners = ArrayList<String>()
+
         for (src in SourceRegistry.lives()) {
             val part = runCatching { src.areas() }.getOrElse { e ->
                 YLog.w("live", "分区树 源 ${src.id} 失败：${e.javaClass.simpleName} ${e.message}")
@@ -99,24 +116,72 @@ object LiveHub {
             }
             if (part.isEmpty()) continue
             owners += src.id
-            // 一父一组地插：一级紧跟它的二级，界面按 parentId 切的时候不用再排序
             val parents = part.filter { !it.isChild }
+            // 一级：记进 plan（这个组由 src 的这个 parentId 供货）
             for (p in parents) {
-                out += p
-                out += part.filter { it.parentId == p.id }
+                val g = p.groupKey
+                plan.getOrPut(g) { mutableListOf() } += Triple(src.id, p.id, p.name)
+                subs.getOrPut(g) { mutableListOf() }
+            }
+            // 二级：parentId 换成组名，id 加源前缀
+            for (c in part.filter { it.isChild }) {
+                val owner = parents.firstOrNull { it.id == c.parentId }
+                val g = owner?.groupKey ?: c.groupKey
+                subs.getOrPut(g) { mutableListOf() } += c.copy(
+                    id = "${c.sourceId}:${c.id}",
+                    parentId = g,
+                    parentName = g,
+                )
             }
             YLog.i("live", "分区树 源 ${src.id} -> ${part.size} 个（一级 ${parents.size}）")
         }
+
+        areaPlan = plan
         areaOwners = owners
+
+        val out = ArrayList<LiveArea>()
+        for ((g, list) in subs) {
+            val gPlan = plan[g].orEmpty()
+            // 组名后面带一句「哪几家」：同组多源时用户点进去能预期到混排
+            val who = gPlan.map { it.first }.distinct()
+            out += LiveArea(id = g, name = g, sourceId = "", group = g)
+            out += list
+            YLog.i("live", "归并组「$g」一级来自 $who，二级 ${list.size} 个")
+        }
         return out
     }
 
-    /** 按分区要一页。只有一个源有这能力时就直接问它；多源时按注册顺序混（同 [recommend] 的规矩） */
+    /**
+     * 按分区要一页。`parentId` 现在是**归并组名**（[areas] 给的一级 id）。
+     * - `areaId` 空 = 这一组下各源的一级分区**一起问**，混排（这才是「点网游，B站+虎牙都出」）；
+     * - `areaId` 非空 = `"源id:站内分区id"`，只问那一家。
+     */
     suspend fun byArea(parentId: String, areaId: String, page: Int, size: Int = 30): Feed {
-        val scope = key("area", "$parentId/$areaId")
+        val plan = areaPlan[parentId].orEmpty()
+        if (plan.isEmpty()) {
+            YLog.w("live", "分区组「$parentId」没有来源表（areas 没跑过或这一步换了组），如实回空")
+            return Feed(emptyList(), page, hasMore = false)
+        }
+        val scoped: List<Triple<String, String, String>> = if (areaId.isBlank()) {
+            plan
+        } else {
+            val (sid, cid) = splitAreaKey(areaId)
+            plan.filter { it.first == sid }.map { Triple(it.first, it.second, cid) }
+        }
+        // 一个组里同一个源可能挂了好几个一级分区（B 站「网游」就把 parent=2 和 parent=13「赛事」都并进来了）：
+        // 按源聚起来逐个问再拼，不能只取第一个 —— 只取第一个会把「赛事」整段吞掉
+        val bySource: Map<String, List<String>> = scoped.groupBy({ it.first }, { it.second })
+        val cid = if (areaId.isBlank()) "" else splitAreaKey(areaId).second
         val sources = SourceRegistry.lives()
-        return collect(page, size, sources.map { it.id }, scope) { id, p ->
-            sources.first { it.id == id }.areaRooms(parentId, areaId, p, size)
+        val scope = key("area", "$parentId/$areaId")
+        return collect(page, size, bySource.keys.toList(), scope) { id, p ->
+            val src = sources.first { it.id == id }
+            val picked = ArrayList<LiveRoom>(size)
+            for (pid in bySource.getValue(id)) {
+                if (picked.size >= size) break
+                picked += src.areaRooms(pid, cid, p, size)
+            }
+            picked
         }
     }
 
@@ -151,6 +216,15 @@ object LiveHub {
             if (it == null) YLog.i("live", "取流 $sourceId/$roomId 没有可播地址，界面走网页兜底")
             else YLog.i("live", "取流 $sourceId/$roomId -> ${it.format} ${it.line}（可播 ${it.playable}）")
         }
+    }
+
+    /**
+     * 拆二级分区的出口值 `"源id:站内分区id"`。
+     * 不带前缀（老数据 / 单源）时源 id 为空串，原值原样当分区 id 用。
+     */
+    internal fun splitAreaKey(areaId: String): Pair<String, String> {
+        val cut = areaId.indexOf(':')
+        return if (cut > 0) areaId.substring(0, cut) to areaId.substring(cut + 1) else "" to areaId
     }
 
     private suspend fun collect(

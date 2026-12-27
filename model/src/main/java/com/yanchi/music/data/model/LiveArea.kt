@@ -19,6 +19,17 @@ data class LiveArea(
     val parentName: String = "",
     /** 这条来自哪个源：分区 id 各站会撞 */
     val sourceId: String = "bilibili",
+    /**
+     * **跨源归并组**。各家把「同一类内容」叫不同名字（B 站「网游」/ 虎牙「网游竞技」），
+     * 界面第一排 chip 按这个字段归并，点一次就能拿到多个源的内容。
+     *
+     * 空 = 用 [name] 自己当组（这个分区只有一家有，不需要和别人并）。
+     * 这个字段由**源自己**声明（它最清楚自己的分类对应哪一类），界面不维护映射表。
+     */
+    val group: String = "",
 ) {
     val isChild: Boolean get() = parentId.isNotBlank()
+
+    /** 归并组名；没声明就用自己名字 */
+    val groupKey: String get() = group.ifBlank { name }
 }

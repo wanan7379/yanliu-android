@@ -31,8 +31,18 @@ import kotlinx.serialization.json.longOrNull
  *    `betard/<房间号>` 只给元信息（`room_name` / `nickname` / `second_lvl_name`），
  *    `video_url` 是 null，拿不到直链，别改用它。
  *
- * 3. 分区树、搜索：没有可直接用的接口。`japi/search/api/getSearchRec` 只回联想词，
- *    `searchShow` 回 `error=9 搜索过于频繁`。都留默认空实现。
+ * 3. 分区树（**2026-12-28 实测过 4 条路，都不通，留空不是偷懒**）：
+ *    - `japi/weblist/apinc/allpage/<cate>/<n>` 的 `cate=1..6` **不是分区维度**：
+ *      cate=1 里是王者荣耀/热门游戏/和平精英混排，cate=6 里是 CS2/王者荣耀/英雄联盟混排；
+ *      追加 `?cate_id=1` 也无效。`allpagebycategory` / `cateRoom` / `getCateList` / `japi/nav/getCatList` 全 404。
+ *    - `directory/columnRoom/{djry|PCgame|syxx|znl}` 四个一级页都 200，但页面里抓到的 `/g_xxx`
+ *      四页**完全一样**（那是顶部热门游戏导航），不是该分类下的二级列表。
+ *    - 唯一有数据的是 `g_<short>` 单游戏页（如 `g_LOL`），SSR 里内嵌 40 个房间对象，
+ *      但页面里没有任何 `/japi`、`/wgapi`、`/lapi` 可抄的接口路径，也搜不到 `__NUXT__`/`__INITIAL_STATE__`。
+ *      走它就得在 Kotlin 里解析一大坨页面内嵌 JSON，站方一改版就全废 —— 这条明确不做。
+ *    所以斗鱼现在只能在「推荐」里出，界面上跟用户说清楚（见 LiveHub.areaOwners）。
+ *
+ * 4. 搜索：`japi/search/api/getSearchRec` 只回联想词，`searchShow` 回 `error=9 搜索过于频繁`，留默认空实现。
  */
 class DouyuLiveSource : LiveSource {
 

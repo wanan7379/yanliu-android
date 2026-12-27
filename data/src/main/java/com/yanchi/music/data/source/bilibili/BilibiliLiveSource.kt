@@ -142,13 +142,26 @@ class BilibiliLiveSource : LiveSource {
             val pid = p["id"]?.jsonPrimitive?.intOrNull?.toString() ?: continue
             val pname = p["name"].str()
             if (pname.isBlank()) continue
-            out += LiveArea(id = pid, name = pname, sourceId = id)
+            // 跨源归并组：和虎牙同类的并到一起，界面第一排 chip 才会只出现一次「网游」
+            //   B 站「赛事」(13) 是电竞比赛，虎牙把同类放在「网游竞技」页下 → 并进「网游」
+            //   其余各一级（虚拟主播/聊天室/生活/知识/电台/互动玩法/购物）虎牙没有同类，自己成组
+            val group = when (pid) {
+                "2", "13" -> "网游"
+                "3" -> "手游"
+                "6" -> "单机游戏"
+                "1" -> "娱乐"
+                else -> pname
+            }
+            out += LiveArea(id = pid, name = pname, sourceId = id, group = group)
             (p["list"] as? JsonArray)?.forEach { c ->
                 val o = c as? JsonObject ?: return@forEach
                 val cid = o["id"]?.jsonPrimitive?.intOrNull?.toString() ?: return@forEach
                 val cname = (o["name"] ?: o["subName"]).str()
                 if (cname.isNotBlank()) {
-                    out += LiveArea(id = cid, name = cname, parentId = pid, parentName = pname, sourceId = id)
+                    out += LiveArea(
+                        id = cid, name = cname, parentId = pid, parentName = pname,
+                        sourceId = id, group = group,
+                    )
                 }
             }
         }

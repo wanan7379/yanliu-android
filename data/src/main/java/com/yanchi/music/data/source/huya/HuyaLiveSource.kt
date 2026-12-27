@@ -2,6 +2,7 @@ package com.yanchi.music.data.source.huya
 
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
+import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.data.source.LiveSource
@@ -28,9 +29,18 @@ import kotlinx.serialization.json.longOrNull
  *    不能只取第一条。flv 那条 `stream.flv.multiLine[]` 也 200（517 KB），但 media3 不吃，
  *    只在 hls 全废时照实回给界面做回落判断。
  *
- * 3. 分区与搜索：**没接**。`m=LiveList&do=json2` / `do=getCateList` 现在一律回 HTML 首页（接口下线），
- *    `m=Search&do=searchAnchor` 同样回 HTML；`tagAll=<gid>` 也不是分区过滤（1/2/3 返回同一批）。
- *    没有实测支撑就先留空实现 —— 界面不会画分区 chip，也不会假装能搜。
+ * 3. 分区（**2026-12-28 补测后接入，此前 0.23.2 写的「没有分区树」是错的**）：
+ *    - 过滤参数是 **`gameId`**，不是 `tagAll`。`...&do=getLiveListByPage&gameId=1&page=1`
+ *      120 条**全是英雄联盟**，`data.totalPage=2`；而 `tagAll=0/1/2/3` 四种取值返回同一份 120 条混排
+ *      （虚拟偶像/星秀/吃鸡混在一起），`tagId`/`area` 只是回落到某个默认，都不是分区维度。
+ *    - 分区树在**页面**上：`/g_ol`(网游竞技)、`/g_pc`(单机热游)、`/g_yl`(娱乐天地)、`/g_sy`(手游休闲)
+ *      四个一级页，二级是 `<li class="g-gameCard-item" data-gid="N" title="名字">`，
+ *      正则数出来 81 / 117 / 19 / 105 个；`data-gid` 与 `gameId` 同值（`/g/1` 是英雄联盟，`gameId=1` 也回英雄联盟）。
+ *      这四个页的 `<title>` 全退化成「虎牙直播-年轻人喜爱的…」，一级名字**拿不到**，只能按页面路径固定。
+ *    - 没有「整个一级分类混排」的接口：只有 gameId 维度。所以一级 chip 下选「全部」时虎牙这一段返回空，
+ *      如实交给中间层（B 站那段照出），不编一个假的混排。
+ *
+ * 4. 搜索：`m=Search&do=searchAnchor` 回 HTML 首页（接口下线），仍留空实现。
  */
 class HuyaLiveSource : LiveSource {
 
@@ -44,9 +54,22 @@ class HuyaLiveSource : LiveSource {
     private companion object {
         const val PER_PAGE = 120
         const val MEMO_MS = 120_000L
+
+        /** 虎牙一级分类页：路径尾 / 界面名 / 跨源归并组 */
+        val TOP_PAGES = listOf(
+            Triple("g_ol", "网游竞技", "网游"),
+            Triple("g_sy", "手游休闲", "手游"),
+            Triple("g_pc", "单机热游", "单机游戏"),
+            Triple("g_yl", "娱乐天地", "娱乐"),
+        )
+
+        /** 二级游戏卡：`<li class="g-gameCard-item" data-gid="1" title="英雄联盟">` */
+        val GAME_CARD =
+            Regex("""<li[^>]*class="g-gameCard-item"[^>]*data-gid="(\d+)"[^>]*title="([^"]*)["]""")
     }
 
     private val pageMemo = HashMap<Int, Pair<Long, List<LiveRoom>>>()
+    private val gameMemo = HashMap<String, Pair<Long, List<LiveRoom>>>()
 
     private suspend fun getJson(url: String, referer: String): JsonObject {
         val body = Http.call(
@@ -58,6 +81,95 @@ class HuyaLiveSource : LiveSource {
             ),
         ) { it.body?.string().orEmpty() }
         return com.yanchi.music.core.json.AppJson.parseToJsonElement(body).jsonObject
+    }
+
+    /**
+     * 分区树。一级只有 4 个（页面路径固定），二级从页面卡片里正则取。
+     * `group` 是**跨源归并组**：让界面把「网游」「网游竞技」并成同一个 chip。
+     */
+    override suspend fun areas(): List<LiveArea> {
+        val out = ArrayList<LiveArea>()
+        for ((path, topName, group) in TOP_PAGES) {
+            val html = runCatching {
+                Http.call(
+                    "https://www.huya.com/$path",
+                    mapOf("User-Agent" to Http.UA, "Referer" to "https://www.huya.com/"),
+                ) { it.body?.string().orEmpty() }
+            }.getOrElse { e ->
+                YLog.w(id, "分区页 $path 失败 ${e.javaClass.simpleName} ${e.message}")
+                continue
+            }
+            if (html.isBlank()) {
+                YLog.w(id, "分区页 $path 空")
+                continue
+            }
+            val kids = GAME_CARD.findAll(html)
+                .mapNotNull { m ->
+                    val gid = m.groupValues[1].trim()
+                    val gname = m.groupValues[2].trim()
+                    if (gid.isBlank() || gname.isBlank()) null else gid to gname
+                }
+                .distinctBy { it.first }
+                .toList()
+            if (kids.isEmpty()) {
+                YLog.w(id, "分区页 $path 没解析到游戏卡（页面结构可能变了）")
+                continue
+            }
+            out += LiveArea(id = path, name = topName, sourceId = id, group = group)
+            for ((gid, gname) in kids) {
+                out += LiveArea(
+                    id = gid, name = gname, parentId = path, parentName = topName,
+                    sourceId = id, group = group,
+                )
+            }
+            YLog.i(id, "分区页 $path -> ${kids.size} 个二级")
+        }
+        return out
+    }
+
+    /**
+     * 分区取房间。**只认 gameId 维度**：`areaId` 空（＝一级下的「全部」）时虎牙没有对应接口，返回空。
+     */
+    override suspend fun areaRooms(parentId: String, areaId: String, page: Int, size: Int): List<LiveRoom> {
+        if (areaId.isBlank() || size <= 0) {
+            YLog.i(id, "分区 parent=$parentId area=(全部) 虎牙无整类混排接口，交回空")
+            return emptyList()
+        }
+        val p = page.coerceAtLeast(0)
+        val start = p * size
+        val apiPage = start / PER_PAGE + 1
+        val offset = start % PER_PAGE
+        val all = loadGamePage(areaId, apiPage)
+        if (all.isEmpty()) return emptyList()
+        val from = offset.coerceAtMost(all.size)
+        val to = (from + size).coerceAtMost(all.size)
+        val slice = all.subList(from, to)
+        YLog.i(id, "分区 area=$areaId p=${p + 1} 接口页 $apiPage 偏移 $offset -> ${slice.size} 条")
+        return slice
+    }
+
+    /** 分区页拉一页（gameId 维度），同样记 2 分钟 */
+    private suspend fun loadGamePage(gameId: String, apiPage: Int): List<LiveRoom> {
+        val key = "g$gameId-$apiPage"
+        val now = System.currentTimeMillis()
+        gameMemo[key]?.let { (at, rooms) -> if (now - at < MEMO_MS) return rooms }
+        val url = "https://www.huya.com/cache.php?m=LiveList&do=getLiveListByPage" +
+            "&gameId=$gameId&page=$apiPage"
+        val root = runCatching { getJson(url, "https://www.huya.com/g/$gameId") }.getOrElse { e ->
+            YLog.w(id, "分区列表失败 game=$gameId page=$apiPage ${e.javaClass.simpleName} ${e.message}")
+            return emptyList()
+        }
+        val code = root["status"]?.jsonPrimitive?.intOrNull ?: 0
+        if (code != 200) {
+            YLog.w(id, "分区列表 status=$code game=$gameId page=$apiPage")
+            return emptyList()
+        }
+        val data = root["data"] as? JsonObject ?: return emptyList()
+        val arr = data["datas"] as? JsonArray ?: return emptyList()
+        val rooms = arr.mapNotNull { parseRoom(it as? JsonObject ?: return@mapNotNull null) }
+        gameMemo[key] = now to rooms
+        YLog.i(id, "分区接口 game=$gameId page=$apiPage -> ${rooms.size} 条（totalPage ${data["totalPage"]?.jsonPrimitive?.intOrNull}）")
+        return rooms
     }
 
     override suspend fun recommend(page: Int, size: Int): List<LiveRoom> {
@@ -161,8 +273,12 @@ class HuyaLiveSource : LiveSource {
     private fun parseRoom(o: JsonObject): LiveRoom? {
         val roomId = o["profileRoom"]?.jsonPrimitive?.longOrNull ?: return null
         if (roomId <= 0L) return null
+        // 分区接口（gameId 维度）**不返回 roomName**，只有主播简介 introduction；
+        // 再兜一层 gameFullName，保证卡片标题永远不为空（实测 5937 前三条全是这种）
         val title = o["roomName"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank {
             o["introduction"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        }.ifBlank {
+            o["gameFullName"]?.jsonPrimitive?.contentOrNull.orEmpty()
         }
         val cover = o["screenshot"]?.jsonPrimitive?.contentOrNull.orEmpty()
         if (title.isBlank() && cover.isBlank()) return null
