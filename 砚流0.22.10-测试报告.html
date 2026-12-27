@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚流 0.22.10 测试报告 · 表情与键盘</title>
+<style>
+:root{--bg:#0F0F12;--card:#17171C;--line:#26262D;--ink:#E8E8EA;--dim:#9AA0A6;--fa:#FF6A1A;--ok:#4CC38A;--warn:#E5A50A;--bad:#E5484D}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,"PingFang SC","Noto Sans SC",sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:36px 22px 80px}
+h1{font-size:26px;margin:0 0 6px}
+h2{font-size:18px;margin:38px 0 12px;padding-left:10px;border-left:3px solid var(--fa)}
+h3{font-size:15px;margin:20px 0 8px;color:var(--fa)}
+.sub{color:var(--dim);font-size:13px}
+.hero{background:linear-gradient(135deg,#1B1B22,#121216);border:1px solid var(--line);border-radius:16px;padding:22px 24px;margin:20px 0 28px}
+.kv{display:grid;grid-template-columns:100px 1fr;gap:6px 14px;font-size:13.5px}
+.kv b{color:var(--dim);font-weight:500}
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0 4px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500;font-size:12.5px;background:#141419}
+code{background:#22222A;border-radius:5px;padding:1px 5px;font-size:12.5px;color:#FFB47A}
+pre{background:#141419;border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow-x:auto;font-size:12px;line-height:1.65;color:#C9CCD1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:14px 0}
+ul,ol{margin:8px 0 8px 20px;padding:0}
+li{margin:5px 0}
+.tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11.5px;margin-right:6px}
+.ok{background:rgba(76,195,138,.16);color:var(--ok)}
+.bad{background:rgba(229,72,77,.16);color:var(--bad)}
+.warn{background:rgba(229,165,10,.16);color:var(--warn)}
+.good{color:var(--ok)}
+.note{border-left:2px solid var(--fa);padding:2px 0 2px 14px;color:#C9CCD1;font-size:13.5px;margin:14px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>砚流 0.22.10 · 表情与键盘</h1>
+<div class="sub">构建 2026-12-28 02:42 · 本机无 KVM，未跑模拟器</div>
+
+<div class="hero">
+<div class="kv">
+<b>版本</b><span>0.22.10（vc279） <code>0.22.10-12280242</code></span>
+<b>APK</b><span>砚流0.22.10-表情键盘间隙修复.apk · 3,839,791 B · md5 <code>5f3fba18a381c9b0c98a09cf153ad7d5</code></span>
+<b>dex</b><span>5,915,568 B（0.22.9 为 5,914,648）</span>
+<b>耗时</b><span>编译 101 s（失败 1 次）+ 出包 296 s</span>
+</div>
+</div>
+
+<h2>一、先说好消息：B 站表情面板真机跑通了</h2>
+<p>你 02:33 的截图里，tab 出来了「<b>小黄脸 / 热词系列一 / tv_小电视 / 喵 / 星座系</b>」，网格里全是真图，输入框插进了 <code>[doge_金箍]嘿嘿[蹲蹲]嘿</code>，日志还有 <code>[emote] 抖音表情图 -> 本地共 214 张</code>。</p>
+<div class="note">0.22.7 那块不是纸面功能：分组是从 <code>packages</code> 真的解析出来的，插入也是按光标位置落的。我原先担心「未登录只验到空数组」这半，现在整条链在真机上闭环了。</div>
+
+<h2>二、你红框那块空白是什么</h2>
+<p>那不是面板，是 <b>92dp 的底栏让位</b>。</p>
+<p>面板是 <code>fillMaxHeight(0.84f)</code> 的抽屉，为了不压住底部导航，一直留着 <code>bottomSpace = 92.dp</code>。键盘弹起后：底栏已经被键盘盖住，<code>imePadding()</code> 也已经把键盘高度垫在下面了 —— 这 92dp 纯属多余，就是你圈出来的那块。</p>
+<p><b>修法</b>：<code>padding(bottom = if (imeOnScreen()) 0.dp else bottomSpace)</code>。</p>
+
+<h3>顺着这条挖出的第二个坑</h3>
+<p>表情面板和键盘**可以同时存在**。原来只靠 <code>onFocusChanged</code> 收面板 —— 但「面板开着时点输入框」这条路上，焦点本来就在输入框里，不会产生焦点变化事件，面板不收；面板 224dp + 键盘 350dp 加起来把抽屉 84% 撑破，塞不下的部分被裁。</p>
+<p><b>修法</b>：不再依赖焦点事件，盯 ime 本身 —— <code>LaunchedEffect(imeUp) { if (imeUp &amp;&amp; picker) picker = false }</code>。</p>
+
+<h2>三、日志里另一条值得记的</h2>
+<pre>W [douyin] 自检常驻页没过：verdict=NoSdk acrawler=object sign=undefined
+   sigCookie=有 nonce=有 @ https://www.douyin.com/jingxuan
+I [douyin] feed 裸 POST 成功 2928580 字节（无签名）</pre>
+<p><code>byted_acrawler</code> 挂上了但 <code>.sign</code> 是 <code>undefined</code>。与此同时 feed 裸 POST 照样拿到 2.9 MB 数据。<b>自检失败只影响评论 / 搜索，不影响 feed</b> —— 别看到这行就以为抖音整体挂了。这是自检该有的分因能力，不是误报。</p>
+
+<h2>四、失败记录</h2>
+<p>编译首轮失败：<code>WindowInsets.ime</code> 是扩展属性，必须 <code>import androidx.compose.foundation.layout.ime</code>，写全限定 <code>WindowInsets.ime</code> 认不到。加 import 后通过。</p>
+
+<h2>五、还有一件没验到</h2>
+<p>你 02:33 那份日志跑的是 <b>0.22.8</b>（有「点赞 18/18」这行，但没有 0.22.9 加的「视频流 p=0 rcmd=…」）。所以 ranking 兜底那行日志还没见过，装 0.22.10 后搜「视频流 p=0」就能看到三路条数。</p>
+
+<h2>六、限界</h2>
+<ul>
+<li><span class="tag warn">无新增单测</span>本轮是布局与互斥逻辑，<code>ui</code> 模块无 test 源集；不写假用例。</li>
+<li><span class="tag warn">未跑模拟器</span>本机无 KVM，AVD 全 x86_64。</li>
+<li><span class="tag warn">观感需真机</span>92dp 归零后输入框是否贴住键盘上沿，只有你在机器上看才算数。</li>
+</ul>
+
+</div>
+</body>
+</html>

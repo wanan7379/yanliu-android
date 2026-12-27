@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -486,7 +487,10 @@ fun SheetScaffold(
                 // 键盘：不给这层 imePadding，输入框会被键盘整个盖住（写评论看不到自己打的字）。
                 // 系统是 adjustResize + edge-to-edge，ime inset 由 Compose 派发到这里。
                 .imePadding()
-                .padding(bottom = bottomSpace)
+                // 键盘弹起时 bottomSpace（默认 92dp，给浮起面板下方的底栏让位）就成了纯空白：
+                // 底栏已经被键盘盖住，imePadding 也已经把键盘高度垫在下面了。
+                // 真机截图红框那块「输入框下到键盘上一大片空」就是这 92dp。
+                .padding(bottom = if (imeOnScreen()) 0.dp else bottomSpace)
                 .navigationBarsPadding(),
         ) {
             Row(
@@ -826,6 +830,12 @@ fun CommentsPanel(
     }
 }
 
+/** 键盘是不是在屏上（ime inset 底部大于 0）。用来做「面板与键盘互斥」和「键盘在时不留底栏空隙」 */
+@Composable
+private fun imeOnScreen(): Boolean =
+    androidx.compose.foundation.layout.WindowInsets.ime
+        .getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+
 /**
  * 底部发评论 / 回复框。
  *
@@ -851,6 +861,11 @@ private fun CommentComposer(
     var picker by remember { mutableStateOf(false) }
     val kb = LocalSoftwareKeyboardController.current
     val replying = replyToName.isNotBlank()
+    // 面板和键盘互斥：以前只靠 onFocusChanged 收面板，但「面板开着时点输入框」这条路上
+    // 焦点本来就在输入框里、不会产生焦点变化事件，于是面板和键盘同时存在，固定高度相加
+    // 把抽屉 84% 的高度撑破、塞不下的部分被裁。改成盯 ime 本身。
+    val imeUp = imeOnScreen()
+    LaunchedEffect(imeUp) { if (imeUp && picker) picker = false }
 
     // 表情表跟着平台 + 缓存版本走：图从远端切到本地文件后 rev 会变，这里重取一次
     val emoteGroups = remember(platform, emoteRev) {
