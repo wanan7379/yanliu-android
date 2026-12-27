@@ -24,6 +24,10 @@ enum class Quality(val label: String, val rank: Int) {
     companion object {
         /** 从高到低的降级顺序，排除 dolby（需要 mp4 容器，播放器另作处理） */
         val fallbackChain: List<Quality> = listOf(JYMASTER, HIRES, LOSSLESS, EXHIGH, HIGH, STANDARD)
+
+        /** 网易云回包里的 `level` 名 → 档位；认不出返回 null（调用方再按容器/码率推） */
+        fun fromNeteaseLevel(level: String): Quality? =
+            entries.firstOrNull { it.neteaseLevel() == level.lowercase() }
     }
 }
 

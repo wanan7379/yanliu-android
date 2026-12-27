@@ -86,6 +86,10 @@ class NeteaseSource : HttpSource() {
             songs.mapNotNull { el ->
                 val o = el.jsonObject
                 val id = o["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                // 能不能播看 privilege.pl（可播码率），不看 fee：2026-12-27 实测 fee=8 的试听曲
+                // `pl=320000` 能正常取到 320k，而 fee=1 且 `pl=0` 的歌全档回 code=-110、url 为空。
+                // 按 fee 标「要会员」会把能放的歌标成放不了。
+                val pl = o["privilege"]?.jsonObject?.get("pl")?.jsonPrimitive?.longOrNull
                 Song(
                     id = id.toString(),
                     sourceId = this@NeteaseSource.id,
@@ -97,19 +101,24 @@ class NeteaseSource : HttpSource() {
                     coverUrl = o["al"]?.jsonObject?.get("picUrl")?.jsonPrimitive?.contentOrNull
                         ?.takeIf { it.startsWith("http") },
                     durationMs = o["dt"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    paid = pl != null && pl <= 0L,
                 )
             }
         }
 
+    /**
+     * 取流只打**一次**，档位就按用户选的那个请求。
+     *
+     * 以前是 `fallbackChain` 从高到低逐档试（最多 6 次请求），理由是「高档拿不到就降档」。
+     * 2026-12-27 实测这个理由不成立：**服务端自己会把超额档降到能给的最优档**——
+     * 请求 `jymaster`，回包里 `level=exhigh`、`br=320000`、`url` 有值，不是空、也不是错。
+     * 而真拿不到的（`pl=0` 的付费/无版权曲）是全档一起回 `code=-110`，降档试 6 次也是 6 次 -110。
+     * 所以逐档循环只是把请求数乘以 6、顺手给风控多攒 strike，什么也没换来。
+     *
+     * 真实档位一律读回包的 `level`（缺失才按 `type`/`br` 推），**绝不拿「我请求的档」冒充「拿到的档」**。
+     */
     override suspend fun resolveStream(song: Song, preferred: Quality): StreamInfo? =
-        io {
-            val chain = Quality.fallbackChain.filter { it.rank <= preferred.rank }
-            for (q in chain) {
-                val info = requestStream(song.id, q)
-                if (info != null) return@io info
-            }
-            null
-        }
+        io { requestStream(song.id, preferred) }
 
     private fun requestStream(songId: String, quality: Quality): StreamInfo? {
         val requestId = Random.nextLong(20_000_000L, 30_000_000L)
@@ -140,14 +149,26 @@ class NeteaseSource : HttpSource() {
             val code = first["code"]?.jsonPrimitive?.intOrNull ?: -1
             val url = first["url"]?.jsonPrimitive?.contentOrNull
             if (code != 200 || url.isNullOrBlank()) {
-                YLog.w("netease", "stream 失败 id=$songId ${quality.name} code=$code url=${url?.take(50)}")
+                // -110 = 这首歌要会员或没有版权（实测非 VIP 账号请求 pl=0 的曲目，全档一致 -110）
+                YLog.w("netease", "stream 失败 id=$songId 请求=${quality.name} code=$code url=${url?.take(50)}")
                 return null
+            }
+            val level = first["level"]?.jsonPrimitive?.contentOrNull
+            val br = first["br"]?.jsonPrimitive?.longOrNull ?: 0L
+            val type = first["type"]?.jsonPrimitive?.contentOrNull ?: "mp3"
+            val real = NeteaseQuality.of(level, br, type, quality)
+            if (real != quality) {
+                // 降档是常态（非 VIP 请求无损，服务端给 320k mp3），记一条便于对账
+                YLog.i(
+                    "netease",
+                    "stream 降档 id=$songId 请求=${quality.name} 实得=${real.name} level=$level br=$br type=$type",
+                )
             }
             StreamInfo(
                 url = url,
-                quality = quality,
+                quality = real,
                 sizeBytes = first["size"]?.jsonPrimitive?.longOrNull ?: 0L,
-                format = first["type"]?.jsonPrimitive?.contentOrNull ?: "mp3",
+                format = type,
             )
         }
     }
