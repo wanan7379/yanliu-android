@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚流 0.22.7 测试报告 · 评论表情面板</title>
+<style>
+:root{--bg:#0F0F12;--card:#17171C;--line:#26262D;--ink:#E8E8EA;--dim:#9AA0A6;--fa:#FF6A1A;--ok:#4CC38A;--warn:#E5A50A;--bad:#E5484D}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,"PingFang SC","Noto Sans SC",sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:36px 22px 80px}
+h1{font-size:26px;margin:0 0 6px}
+h2{font-size:18px;margin:38px 0 12px;padding-left:10px;border-left:3px solid var(--fa)}
+h3{font-size:15px;margin:22px 0 8px;color:var(--fa)}
+.sub{color:var(--dim);font-size:13px}
+.hero{background:linear-gradient(135deg,#1B1B22,#121216);border:1px solid var(--line);border-radius:16px;padding:22px 24px;margin:20px 0 28px}
+.kv{display:grid;grid-template-columns:104px 1fr;gap:6px 14px;font-size:13.5px}
+.kv b{color:var(--dim);font-weight:500}
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0 4px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500;font-size:12.5px;background:#141419}
+code{background:#22222A;border-radius:5px;padding:1px 5px;font-size:12.5px;color:#FFB47A}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:14px 0}
+ul,ol{margin:8px 0 8px 20px;padding:0}
+li{margin:5px 0}
+.tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11.5px;margin-right:6px}
+.ok{background:rgba(76,195,138,.16);color:var(--ok)}
+.bad{background:rgba(229,72,77,.16);color:var(--bad)}
+.warn{background:rgba(229,165,10,.16);color:var(--warn)}
+.big{font-size:22px;font-weight:600}
+.good{color:var(--ok)}
+.note{border-left:2px solid var(--fa);padding:2px 0 2px 14px;color:#C9CCD1;font-size:13.5px;margin:14px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>砚流 0.22.7 · 评论表情面板</h1>
+<div class="sub">构建 2026-12-28 02:14 · 单测后出包 · 本机无 KVM，未跑模拟器</div>
+
+<div class="hero">
+<div class="kv">
+<b>版本</b><span>0.22.7（vc276） <code>0.22.7-12280214</code></span>
+<b>APK</b><span>砚流0.22.7-评论表情.apk · 3,839,787 B · md5 <code>28796d7b1401c026b718c69b2d460f14</code></span>
+<b>dex</b><span>5,912,868 B（0.22.6 为 5,903,404，+9,464）</span>
+<b>单测</b><span class="good">177 条 · 失败 0 · 错误 0 · 跳过 1</span>
+<b>耗时</b><span>编译 101 s / 单测 156 s / 出包 353 s</span>
+</div>
+</div>
+
+<h2>一、这轮做了什么</h2>
+<p>评论本来只能显示表情（正文自带 <code>[笑哭]</code> → 图），<b>发不出去</b>。这轮补的是输入侧：输入框右边一个笑脸，点开是「一包一页」的表情面板，点一个往光标处插码。插图的光标算术抽成纯函数，下一步接弹幕时直接复用。</p>
+
+<h2>二、实测：表情接口到底认什么</h2>
+<table>
+<tr><th>探测</th><th>结果</th><th>结论</th></tr>
+<tr><td><code>x/emote/user/panel/web?business=reply</code></td><td>code=0，<b>packages 空</b>（未登录）</td><td>接口活着，<b>表情包必须登录</b>才有</td></tr>
+<tr><td><code>business=dynamic</code></td><td>code=0，空</td><td>合法枚举，动态场景</td></tr>
+<tr><td><code>business=danmaku</code></td><td><span class="tag bad">-400 请求错误</span></td><td><b>弹幕不是合法枚举 → B 站弹幕没有站内表情包</b></td></tr>
+<tr><td><code>business=article / space / message / video</code></td><td>-400 ×4</td><td>business 是有限白名单</td></tr>
+<tr><td><code>x/v2/dm/emoticon</code></td><td>404</td><td>已下线</td></tr>
+<tr><td>抖音 <code>aweme/v1/web/emoji/list/</code></td><td>214 码，不需要登录、不需要签名</td><td>抖音面板开箱可用</td></tr>
+</table>
+<div class="note">这条实测直接决定了弹幕方案：<b>能把评论这块面板「复用」给弹幕的，只有插入器和光标算术，不是表情源</b>。B 站弹幕只能发 Unicode emoji（😂🙂），把 <code>[doge]</code> 插进弹幕是无效文本。</div>
+
+<h2>三、改动</h2>
+<div class="card">
+<h3>数据层</h3>
+<ul>
+<li><code>EmoteGroup.kt</code>（新）—— <code>(id, name, codes)</code>，一包一页。以前 <code>EmotePacks</code> 把七八套包拍平成一张 <code>code→url</code>，渲染够用，选表情时没法按包展示。</li>
+<li><code>EmoteGroupCodec.kt</code>（新）—— <code>groups.json</code> 编解码，与 <code>panel.json</code> 分文件：旧缓存只补分组结构，不作废已下好的图。</li>
+<li><code>EmotePacks</code> —— <code>fetchPanel()</code> 返回 <code>Panel(urls, groups)</code>；新增 <code>groups()</code>；旧缓存缺分组时用单组「全部」兜底。</li>
+<li><code>DouyinEmotes.groups()</code> —— 整张表按单组「抖音表情」返回。</li>
+<li><code>EmoteInsert.kt</code>（新）—— <code>insertEmote(text, selStart, selEnd, code, limit)</code>：有选区替换、无选区插入、光标落码后、超 500 拒绝。</li>
+</ul>
+</div>
+<div class="card">
+<h3>界面层</h3>
+<ul>
+<li><code>EmotePicker.kt</code>（新）—— 多包时顶部 tab，7 列网格（48dp 点击区 / 30dp 图），空态写明「B 站表情包要在登录后才有」。</li>
+<li><code>CommentComposer</code> —— 输入内容 <code>String</code> → <code>TextFieldValue</code>（插表情必须知道光标）；加笑脸按钮；开面板自动收键盘、点输入框收面板；发送后清空并收面板。</li>
+<li>平台区分：<code>platform=="douyin"</code> 走 <code>DouyinEmotes</code>，其余走 <code>EmotePacks</code>。</li>
+</ul>
+</div>
+
+<h2>四、单测</h2>
+<table>
+<tr><th>用例文件</th><th>条数</th><th>覆盖</th></tr>
+<tr><td>EmoteInsertTest</td><td>7</td><td>末尾插入 / 中间插入 / 选区替换 / 连点两个 / 超限拒绝 / 越界与倒置 / 空码</td></tr>
+<tr><td>EmoteGroupCodecTest</td><td>3</td><td>编解码往返 / 码里带引号反斜杠 / 坏 JSON / 无名与空包被丢</td></tr>
+<tr><td colspan="2"><span class="tag ok">合计 177 条 0 失败</span></td><td>0.22.6 为 166 条，+11</td></tr>
+</table>
+
+<h2>五、真机待验（装上看这三眼）</h2>
+<ol>
+<li><b>B 站已登录</b>：评论面板点笑脸 → 是否出包名 tab 与表情网格；点一个 → 是否插到光标处、光标停在码后。</li>
+<li><b>B 站未登录</b>：点笑脸 → 是否显示「B 站表情包要在登录后才有」，而不是一片空白。</li>
+<li><b>抖音</b>：评论面板点笑脸 → 是否有 214 个码；发出去后列表里是否显示成图而不是方括号。</li>
+</ol>
+
+<h2>六、限界（不粉饰）</h2>
+<ul>
+<li><span class="tag warn">未做</span>弹幕发送整体未接；B 站弹幕表情只能是 Unicode，这一条是接口事实，不是没写。</li>
+<li><span class="tag warn">未验</span>登录态下的真实分组面板：本机没有 B 站登录 Cookie，只验到「未登录 → 空数组」这一半。</li>
+<li><span class="tag warn">未跑</span>模拟器：本机无 KVM，AVD 全 x86_64，起不来。布局观感需真机确认。</li>
+</ul>
+
+</div>
+</body>
+</html>
