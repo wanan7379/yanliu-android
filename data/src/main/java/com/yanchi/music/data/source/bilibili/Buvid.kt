@@ -25,6 +25,27 @@ internal object Buvid {
     @Volatile private var at = 0L
     private const val TTL_MS = 6L * 3600 * 1000
 
+    /**
+     * `buvid_fp`：32 位十六进制的浏览器指纹串。
+     *
+     * 2026-12-28 单变量实测（宿主机 Chromium 138，同 URL / 同 w_rid / 同 UA / 同 Referer）：
+     *
+     * | Cookie | 结果 |
+     * |---|---|
+     * | `buvid3` + `buvid4` + `b_nut`（原来就这些） | **HTTP 412**（WAF 的 HTML 风控页） |
+     * | 上面再加一条 `buvid_fp=<随机 32 hex>` | **200 / code=0 / vlist=20** |
+     *
+     * → 412 的判据是「**有没有 `buvid_fp`**」，不是参数、不是签名、不是 Referer。
+     * 值本身不校验内容（随手 random 的 32 hex 也过，只有 `buvid3/4` 是假的才会拦），
+     * 所以这里进程内固定生成一个就够 —— 不做持久化，重启换一个也不影响。
+     */
+    private val fpLazy: String by lazy {
+        java.util.UUID.randomUUID().toString().replace("-", "")
+    }
+
+    /** 拼 Cookie 用；永远非空 */
+    fun fp(): String = fpLazy
+
     /** 已取到且还没过期的真身份（同步读，拼请求头时用）；没有就 null */
     fun current(): Pair<String, String>? {
         val c3 = b3 ?: return null

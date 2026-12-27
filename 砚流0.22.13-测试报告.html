@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>砚流 0.22.13 测试报告 · B站 UP 主页 412 修复</title>
+<style>
+:root{--bg:#0F0F12;--card:#17171C;--line:#26262D;--ink:#E8E8EA;--dim:#9AA0A6;--fa:#FF6A1A;--ok:#4CC38A;--warn:#E5A50A;--bad:#E5484D}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.7 -apple-system,"PingFang SC","Noto Sans SC",sans-serif}
+.wrap{max-width:940px;margin:0 auto;padding:36px 22px 80px}
+h1{font-size:26px;margin:0 0 6px}
+h2{font-size:18px;margin:38px 0 12px;padding-left:10px;border-left:3px solid var(--fa)}
+h3{font-size:14.5px;margin:22px 0 8px;color:var(--fa)}
+.sub{color:var(--dim);font-size:13px}
+.hero{background:linear-gradient(135deg,#1B1B22,#121216);border:1px solid var(--line);border-radius:16px;padding:22px 24px;margin:20px 0 26px}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:7px 14px;font-size:13.5px}
+.kv b{color:var(--dim);font-weight:500}
+table{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0 4px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500;font-size:12.5px;background:#141419}
+code{background:#22222A;border-radius:5px;padding:1px 5px;font-size:12.3px;color:#FFB47A}
+pre{background:#141419;border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow-x:auto;font-size:12px;line-height:1.65;color:#C9CCD1;margin:10px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:14px 0}
+ul,ol{margin:8px 0 8px 20px;padding:0}
+li{margin:6px 0}
+.tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11.5px;margin-right:6px}
+.ok{background:rgba(76,195,138,.16);color:var(--ok)}
+.bad{background:rgba(229,72,77,.16);color:var(--bad)}
+.warn{background:rgba(229,165,10,.16);color:var(--warn)}
+.note{border-left:2px solid var(--fa);padding:3px 0 3px 14px;color:#C9CCD1;font-size:13.5px;margin:14px 0}
+.hit{color:var(--ok);font-weight:600}
+.miss{color:var(--bad);font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>砚流 0.22.13 · B站 UP 主页 412 修复</h1>
+<div class="sub">构建 2026-12-28 03:36</div>
+
+<div class="hero">
+<div class="kv">
+<b>版本</b><span>0.22.13（vc282） <code>0.22.13-12280331</code></span>
+<b>APK</b><span>砚流0.22.13-B站主页412修复.apk · 3,839,791 B · md5 <code>77e638d1bc7bda472cd006d0a813a992</code></span>
+<b>dex</b><span>5,919,036 B（0.22.12 为 5,918,712，+324）</span>
+<b>单测</b><span>179 用例 / 0 失败 / 0 错误 / 1 跳过（<code>xmfwav_正则模式</code>，历史就有）</span>
+</div>
+</div>
+
+<h2>一、你截图里那是什么情况</h2>
+<p>UP 主页：头像、粉丝 2920、关注 1285、签名全都在，唯独投稿列表报 <b>HTTP 412 被风控</b>、投稿数「0+」。</p>
+<div class="note">同一个页面里「资料成功、作品 412」这个组合本身就是线索：它不是整站封 IP，是 <code>x/space/wbi/arc/search</code> 这一条接口单独有一层拦截。</div>
+
+<h2>二、宿主机实测：单变量对照，根因只有一个</h2>
+<p>用与 App 内系统 WebView <b>同引擎</b>的 Chromium 138，同一个 mid、同一份 <code>w_rid</code>、同一个 UA、同一个 Referer，只改 Cookie 一项：</p>
+<table>
+<tr><th>Cookie</th><th>结果</th></tr>
+<tr><td><code>buvid3</code> + <code>buvid4</code> + <code>b_nut</code>（<b>App 原来就这三条</b>）</td><td class="miss">HTTP 412 · WAF 的 HTML 风控页</td></tr>
+<tr><td>上面再加一条 <code>buvid_fp=&lt;随机 32 位 hex&gt;</code></td><td class="hit">200 · code=0 · vlist=20 · count=2664</td></tr>
+</table>
+<p>所以 412 的判据是「<b>有没有 <code>buvid_fp</code></b>」，而且值不校验内容 —— 我随手生成的 32 位 hex 直接过。</p>
+
+<h3>顺手排掉两个旧结论</h3>
+<table>
+<tr><th>原来的说法</th><th>实测</th></tr>
+<tr><td>「Referer 必须是 <code>space.bilibili.com/&lt;mid&gt;</code>，不带就 -403」</td><td>Referer 用 <code>space.bilibili.com/</code>、<code>space.bilibili.com/&lt;mid&gt;</code>、<code>.../video</code> 三种都试了，带齐 fp 时都能 200。<b>Referer 不是这一层的原因。</b></td></tr>
+<tr><td>「参数补齐 tid/keyword/special_type/order_avoided 就能过 412」</td><td>App 现在这套参数（<code>ps=20/pn=1/tid=0/keyword=/special_type=0/order_avoided=true</code>）配页面 cookie 直接 200、vlist=20。<b>参数也是对的，不是它。</b></td></tr>
+</table>
+<div class="card">
+<p>另外注意：412 一旦被判定，会连带接下来一小段时间的请求一起 412（我连续打 6 次时，第 3 次之后全 412）。这解释了真机上为什么「冷却 17 秒后重试还是 412」—— 根因不修，光等冷却没用。</p>
+</div>
+
+<h2>三、改了什么</h2>
+<ul>
+<li><code>Buvid</code> 新增 <code>fp()</code>：进程内 <code>lazy</code> 生成一个 32 位 hex 串（<code>UUID</code> 去横杠），重启换一个也不影响。</li>
+<li><code>spaceHeaders()</code> 的 Cookie 由 <code>buvid3; buvid4; b_nut</code> 改成 <code>buvid3; buvid4; buvid_fp; b_nut</code>。</li>
+<li><b>只改空间接口</b>。搜索、取流、评论、直播那几处拼 Cookie 的地方没动 —— 它们现在都正常，没有实测支撑就不碰。</li>
+</ul>
+<p>同时更正了 <code>spaceHeaders()</code> 上那段写错的注释（原文把 412 归给 Referer），换成实测结论。</p>
+
+<h2>四、另一张图：键盘间隙</h2>
+<p>评论面板那张是键盘弹起态，输入框紧贴键盘上沿、中间没有那块 92dp 空白 —— <b>0.22.10 的修复在真机上生效了</b>。这条可以划掉。</p>
+
+<h2>五、限界</h2>
+<ul>
+<li><span class="tag warn">未真机验证</span>本轮是靠宿主机同引擎单变量对照定的因，改动本身很小（多一条 cookie）。真机上看 UP 主页能不能出投稿列表即可。</li>
+<li><span class="tag warn">fp 没有持久化</span>重启 App 会换一个值。实测不校验内容所以无所谓；如果以后发现 B 站开始比对 fp 稳定性，再改成随 buvid 一起落盘。</li>
+<li><span class="tag warn">未跑模拟器</span>本机无 KVM。</li>
+<li><span class="tag bad">没说 412 会彻底消失</span>它本来还有频控的一面：短时间内反复进主页仍可能撞。只是「每次必 412」这个由 fp 缺失导致的必然失败，现在没了。</li>
+</ul>
+
+</div>
+</body>
+</html>

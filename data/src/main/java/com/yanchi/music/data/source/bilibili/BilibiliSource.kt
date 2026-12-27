@@ -1030,20 +1030,30 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     }
 
     /**
-     * 空间接口的头。三条都是硬门槛（0.18.7 实测）：
-     * 1. Referer 必须是 `space.bilibili.com/<mid>`（不带直接 -403，随便写别的域名也不行）；
-     * 2. Cookie 必须是 spi 下发的真 `buvid3` + `buvid4`（自己拼的 `UUIDinfoc` 会 -352）；
-     * 3. 查询参数还要带 `dm_img_*` 那组指纹，见 [spaceFingerprint]。
+     * 空间接口的头。
+     *
+     * **412 那条线（2026-12-28 宿主机 Chromium 138 单变量实测，与 App 内系统 WebView 同引擎）**：
+     * 同一 URL、同一份 `w_rid`、同一 UA、同一 Referer 下只改 Cookie ——
+     * `buvid3` + `buvid4` + `b_nut` → **HTTP 412**（WAF 的 HTML 风控页）；
+     * 再加一条 `buvid_fp=<随机 32 hex>` → **200 / code=0 / vlist=20**。
+     * 也就是说 `x/space/wbi/arc/search` 的 412 判据是「有没有 `buvid_fp`」，
+     * 不是参数缺项、不是签名算错、也不是 Referer 写错（`space.bilibili.com/` 与 `/<mid>` 两种都试过，
+     * 差别只在有没有这条 fp）。而 `acc/info` 对这条不敏感 —— 所以真机上「头像有、作品 412」是这么来的。
+     *
+     * 另外两条老门槛仍然算数：
+     * 1. Cookie 必须是 spi 下发的真 `buvid3` + `buvid4`（自己拼的 `UUIDinfoc` 会 -352）；
+     * 2. 查询参数要带 `dm_img_*` 那组指纹，见 [spaceFingerprint]。
      * 拿不到 buvid 就返回 null，让调用方报失败，不拿假 Cookie 硬打。
      */
     private suspend fun spaceHeaders(): Map<String, String>? {
-        val fp = Buvid.finger(mapOf("User-Agent" to UA, "Referer" to "https://www.bilibili.com/")) ?: return null
+        val id = Buvid.finger(mapOf("User-Agent" to UA, "Referer" to "https://www.bilibili.com/")) ?: return null
         return mapOf(
             "User-Agent" to UA,
             "Referer" to "https://space.bilibili.com/",
             "Origin" to "https://space.bilibili.com",
             "Accept" to "application/json, text/plain, */*",
-            "Cookie" to "buvid3=${fp.first}; buvid4=${fp.second}; b_nut=${System.currentTimeMillis() / 1000}",
+            "Cookie" to "buvid3=${id.first}; buvid4=${id.second}; buvid_fp=${Buvid.fp()}; " +
+                "b_nut=${System.currentTimeMillis() / 1000}",
         )
     }
 
