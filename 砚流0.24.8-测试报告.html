@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>砚流 0.24.8 · 评论不刷新、主页转圈、直播断流</title>
+<style>
+  :root{
+    --bg:#0E0F12; --card:#17191E; --card2:#1E2127; --line:#262A31;
+    --txt:#E8EAED; --dim:#9AA0A6; --dim2:#6F7278; --orange:#FF6A1A; --orange2:#FF8A3D;
+    --ok:#3DD68C; --warn:#FFC24B; --bad:#FF5C5C;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    line-height:1.65;padding:28px 18px 60px;max-width:900px;margin:0 auto}
+  h1{font-size:23px;letter-spacing:.4px;margin:0 0 4px}
+  h1 span{color:var(--orange)}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:22px}
+  h2{font-size:17px;margin:30px 0 10px;padding-left:10px;border-left:3px solid var(--orange)}
+  h3{font-size:14px;margin:18px 0 8px;color:var(--orange2)}
+  p,li{font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .kv div{background:var(--card2);border-radius:10px;padding:10px 12px}
+  .kv b{display:block;font-size:19px;color:var(--orange);font-weight:600}
+  .kv small{color:var(--dim);font-size:11px}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px;background:var(--card2)}
+  td code,p code,li code{background:#20242B;color:var(--orange2);border-radius:5px;padding:1px 5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+  ul,ol{padding-left:22px;margin:8px 0}
+  li{margin:5px 0}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  .quote{border-left:3px solid #3A3F47;padding:2px 0 2px 12px;color:var(--dim);font-size:13px;margin:10px 0}
+  .hr{height:1px;background:var(--line);margin:26px 0}
+  .big{background:linear-gradient(135deg,#1F1409,#17191E);border:1px solid #4A2A10}
+  .flow{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;color:var(--dim);
+    background:#131519;border:1px solid var(--line);border-radius:12px;padding:14px;overflow-x:auto;white-space:pre}
+</style>
+</head>
+<body>
+
+<h1>砚流 <span>0.24.8</span> · 评论不刷新、主页转圈、直播断流</h1>
+<div class="sub">版本 0.24.8-12281514 · vc295 · 3,855,762 字节 · dex 6,020,356 · 2026-12-28</div>
+
+<div class="card big">
+  <p style="margin:0 0 10px"><b>先说我怎么理解你这轮的四件事</b>：切视频评论不刷新、抖音主页转圈、直播偶尔报错，这三条是缺陷，我按「当日必修」做了；<b>抖音发评论 + 两家评论带图</b>是一条新能力，我去真站实测了一轮，卡在签名上——<span class="bad">这条没接上</span>，原因和需要你配合的一步写在第五节，不猜、不先写个假能用的。</p>
+  <p style="margin:0">模拟器我没起（你没给指令）。所以下面的结论全部来自代码 + 你这份 14:06 的日志 + 我刚跑的接口实测。</p>
+</div>
+
+<h2>1. 切视频不刷新评论：不是没刷，是「旧列表一直留着」</h2>
+
+<p>这条有三处叠加，缺一个都不会变成你看到的样子：</p>
+
+<table>
+  <tr><th style="width:30%">位置</th><th>问题</th></tr>
+  <tr><td><code>MvPlayerScreen.kt</code> 进页面补拉</td>
+      <td>判据是「弹幕空 <b>且</b> 评论空」才拉。切到下一条时，表里是<b>上一条</b>的数据（非空）→ 永远不拉。这就是主因。</td></tr>
+  <tr><td><code>VideoController.openMv</code></td>
+      <td>切条时只换了 <code>playingMv</code>，<code>mvComments</code> / <code>mvCommentCount</code> / <code>mvReplies</code> 一个都没清。</td></tr>
+  <tr><td><code>loadVideoSocial</code> 失败分支</td>
+      <td>失败只写 <code>commentsError</code>，列表照旧留着。于是「拉失败」长得跟「已经拉好」一模一样。</td></tr>
+</table>
+
+<h3>改法</h3>
+<ul>
+  <li><code>MvSocialUi</code> 加 <code>danmakuFor</code> / <code>commentsFor</code> 两个字段，写明「这批数据属于哪条」。进页面按 <code>danmakuFor.substringBefore(":") != mv.id || commentsFor != mv.id</code> 判断，<b>切条必重拉</b>，不再看空不空。</li>
+  <li><code>loadVideoSocial</code> 一进来先把上一条的评论、计数、回复、游标全清掉，界面立刻是 loading 而不是旧内容。</li>
+  <li>同一条已经装过（有列表或已有错误文案）就<b>不再自动重拉</b>——抖音一条现签 5 秒以上，上下滑回来重拉一次等于把常驻页又占 5 秒，后面真该拉的时候反而超时。</li>
+</ul>
+
+<h2>2. 抖音主页一直转圈：页面「没动」，所以一条请求都没发</h2>
+
+<p>你这份日志把整条链摆得很清楚，按毫秒看：</p>
+
+<div class="card">
+<div class="quote">
+14:06:21.600 I [douyin] 页面完成 https://www.douyin.com/user/MS4wLjABAAAAAYh_n4L0kCP2myu-8FpzWDHna0MabVA_…<br>
+14:06:24.377 I [douyin] 复放成功 11432 字节（GET）<br>
+14:06:24.379 I [douyin] 主页 95后中登 粉丝=75 作品数=14<br>
+<span class="warn">14:06:24.440 I [douyin] 常驻页已经在这个页面，不重载，直接补点击</span><br>
+<span class="bad">14:06:39.790 W [douyin] 超时：页面没发出 aweme/post 请求</span><br>
+<span class="bad">14:06:39.790 I [douyin] 现签结束：0 字节，耗时 15408ms（页面完成 0 次，常驻页保留）</span>
+</div>
+<p style="margin:8px 0 0">第一次（资料）成功了：5.2 秒、11432 字节、粉丝 75 作品 14。紧接着第二次（投稿列表）走的是「常驻页已经在这个页面」这条复用分支——然后整整 15 秒，页面<b>什么都没发</b>。</p>
+</div>
+
+<h3>真因：复用分支里「没东西可点」时就真的什么也没干</h3>
+<p><code>DyPage.grab</code> 原来的逻辑是：地址已经等于目标页 → 不重载，只执行一次 <code>clickJs</code>。但<b>作者主页的投稿是滚到底才发出的</b>，那条链根本没有可点的元素，<code>clickJs</code> 是 null → 页面静止 → 一条 <code>aweme/post</code> 都不产生 → 15 秒到点报超时。而<b>第一次</b>之所以成功，是因为冷路径 <code>loadUrl</code> 让页面自己首屏发了请求。</p>
+
+<h3>改法（<code>DyPage.kt</code>）</h3>
+<ul>
+  <li>复用页一律先滚一次：<code>window.scrollTo(0, document.body.scrollHeight)</code>，日志写「常驻页已经在这个页面，先滚一下催请求」。有 <code>clickJs</code> 的（评论）照旧再补一次点击。</li>
+  <li><b>8 秒还没等到任何请求</b>，强制 <code>loadUrl</code> 重载一次（页面状态坏了只有重载能救），不让剩下 7 秒白等。</li>
+  <li>主页转圈那条链在界面上加了交代：抖音主页的加载圈下面写「抖音主页要借浏览器内核现算一次签名，通常 5–15 秒」。以前只有一个圈，你自己看不出它在干活还是在卡死。</li>
+</ul>
+
+<h2>3. 直播偶尔报错：是地址过期，不是头不对</h2>
+
+<p>0.24.6 补的 Referer/UA/Cookie 是对付「一进房就 403」的，那部分没退。这次你截图里的是<b>播着播着</b>顶上冒出 <code>ERROR_CODE_IO_BAD_HTTP_STATUS</code>，画面还在——直播地址里带 expire（虎牙 hs / tx.hls 族尤其短），时间一到分片就 403，播放器报的正是这个码。重试一次拿到新地址就好，这也是为什么你点右上角重试总能恢复。</p>
+
+<h3>改法（<code>LiveRoomScreen.kt</code>）</h3>
+<ul>
+  <li><code>onPlayerError</code> 时如果自动重连次数 &lt; 2，<b>静默重取一次流</b>（<code>reloadTick += 1</code>），不弹红字——用户不必自己点。</li>
+  <li>两次都救不回来才把错误交给界面，文案不变。</li>
+  <li>重连成功后<b>稳定播满 8 秒</b>才把计数归零，避免地址持续失效时变成每 2 秒重取一次的死循环。手动点右上角重试也会把计数清零。</li>
+</ul>
+
+<h2>4. 评论带图 / 抖音发评论：真站实测结果（这条没接上）</h2>
+
+<p>我没有猜，直接打了真站。四个结果：</p>
+
+<table>
+  <tr><th style="width:44%">接口</th><th>实测</th><th>说明</th></tr>
+  <tr><td>抖音 <code>POST /aweme/v1/web/comment/publish/</code></td>
+      <td class="bad">HTTP 403 · 0 字节</td><td>无 a_bogus 直接被拒</td></tr>
+  <tr><td>抖音 <code>POST /aweme/v1/web/commit/item/digg/</code>（点赞）</td>
+      <td class="bad">HTTP 403 · 0 字节</td><td>同上，写接口比读接口严得多</td></tr>
+  <tr><td>B 站 <code>POST /x/v2/reply/add</code></td>
+      <td class="ok">200 · code -101「账号未登录」</td><td>接口在，门槛就是登录态 + csrf（0.24.x 已经接好的那套）</td></tr>
+  <tr><td>B 站图片上传</td>
+      <td class="ok"><code>/x/upload/web/image</code> → 200 · code -101</td>
+      <td>另试的 <code>/x/v2/reply/upload</code>、<code>/x/reply/image/upload</code>、<code>/x/dynamic/feed/dyn_img/upload</code> 全是 404——所以能用的就是 <code>x/upload/web/image</code></td></tr>
+</table>
+
+<h3>为什么抖音这条我这轮不敢硬写</h3>
+<p>本项目现有的抖音签名设施是「<b>借页面身份截一条它已经发出去的 URL，再原生复放</b>」。读接口（feed、评论列表、主页）都能这么过，所以之前都成了。但<b>发布</b>是写操作：页面自己不会替你发一条评论，也就<b>截不到那条签名 URL</b>。要接只有一条路——在常驻页里直接调页面内的签名函数（<code>window.byted_acrawler</code> 那一族），为任意参数现算 a_bogus。</p>
+<p>而你的日志里自检结果是 <code>acrawler=object sign=undefined frontier=function keys=10 trySign=16字</code>：<code>sign</code> 是 undefined，<code>frontierSign</code> 只回 16 字。16 字是短签，不是 a_bogus（a_bogus 是上百字符）。<b>也就是说：现在页面上没有任何一个我能确认「拿去就能给发布接口签名」的函数。</b> 这时候把 <code>postComment</code> 写进去，等于先写一个必定 403 的按钮，再让你去点——这种事我不做。</p>
+
+<h3>要接上，需要你配合的只有一步</h3>
+<ol>
+  <li>在 App 里打开抖音登录页，登录你自己的账号（这步你早就会了）；</li>
+  <li>随便进一条视频，<b>手动发一条真实评论</b>（比如「测试」两个字）。我会让这个动作在你手机上的 WebView 里被截到——参数形状、签名字段、接口路径一次全拿到；</li>
+  <li>之后我照读接口那套「截一条再复放」把它接进去，发评论、回复、点赞三件事一次做完。</li>
+</ol>
+<p>这一步本质是「用你的账号发一条评论」，属于对外发送，<b>我不会自己动手，等你点头</b>。</p>
+<p>B 站那边相反，条件已经齐了（登录态 + csrf + 上传接口实测存在）：<b>下一步可以做「发评论时选一张图 → 上传 → 带图发出去」</b>，其中 <code>pictures</code> 字段的确切形状我打算用一次登录态实测确定，不靠记忆。你要是同意，我下一轮就做 B 站这条，抖音等上面那一步。</p>
+
+<h2>5. 单测与构建</h2>
+
+<div class="kv">
+  <div><b>199</b><small>用例（3 skip）</small></div>
+  <div><b>1</b><small>失败 · 喜马拉雅取流</small></div>
+  <div><b>30s</b><small>按需编译</small></div>
+  <div><b>295s</b><small>出包</small></div>
+</div>
+
+<p style="margin-top:12px">失败那条是 <code>DeclarativeSourceTest.喜马拉雅_免费集能取到直链</code>，断言「取流为空」，耗时 0.8 秒。<b>它和这轮改动无关</b>（我一行都没碰声明源），我单独重跑了一次，<b>仍然失败</b>——是喜马拉雅那边此刻不给直链了，站点侧变化。测试我没删、没改断言掩盖，记在这里。</p>
+<p>构建这次走的是新脚本 <code>./tools/fast.sh</code>：<code>check</code> 第一次就撞上了一条作废锁，脚本自己停 daemon、清锁、重试成功（63s→78s 两轮），这正是它该干的事。出包 30s 编译 + 295s assemble。</p>
+
+<h2>6. 改了哪些文件</h2>
+<div class="flow">ui/.../video/VideoController.kt        loadVideoSocial：切条先清空、同条不重拉、弹幕按 key 判断
+ui/.../screens/MvPlayerScreen.kt        进页面判定改 danmakuFor/commentsFor，切条必拉
+ui/.../screens/mv/MvOverlays.kt        MvSocialUi 加 danmakuFor / commentsFor
+ui/.../AppScaffold.kt                  两处 MvSocialUi 构造填新字段
+ui/.../screens/LiveRoomScreen.kt       断流自动重取流 ×2 + 稳定 8 秒归零 + 手动重试清零
+ui/.../screens/AuthorSpaceScreen.kt    抖音主页加载中写明「5–15 秒现签」
+data/.../source/douyin/DyPage.kt       复用页先滚动、8 秒无请求强制重载
+app/build.gradle.kts                   0.24.8 / vc295</div>
+
+<h2>7. 还没验的</h2>
+<ul>
+  <li>这四条都是代码层修完、编译通过，<b>没上真机跑</b>（你没给起模拟器的指令）。装上后如果哪条没好转，把运行日志复制给我，我按日志改。</li>
+  <li>抖音主页这次改的是「让它真的发出请求」，成功率能不能到十拿九稳，要看你下次进主页的日志里 <code>aweme/post</code> 有没有被抓到。</li>
+  <li>评论面板那块留白（0.24.7 改的自适应高度）和这轮的四条一起，值得你上手再摸一次。</li>
+</ul>
+
+<div class="hr"></div>
+<p style="color:var(--dim2);font-size:12px">砚流 0.24.8 · 2026-12-28 · 报告由砚迟整理，数据全部来自本机构建日志与真站实测</p>
+
+</body>
+</html>

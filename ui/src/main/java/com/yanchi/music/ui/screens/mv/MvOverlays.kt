@@ -1256,6 +1256,9 @@ private fun formatLikes(n: Int): String = when {
  */
 data class MvSocialUi(
     val danmaku: List<DanmakuCue> = emptyList(),
+    /** 这批弹幕/评论属于哪条（`<mvId>:<cid>` / `<mvId>`）；切条时界面拿它判断要不要重拉 */
+    val danmakuFor: String = "",
+    val commentsFor: String = "",
     val comments: List<VideoComment> = emptyList(),
     val commentsLoading: Boolean = false,
     val commentsError: String? = null,

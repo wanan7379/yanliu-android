@@ -168,7 +168,11 @@ fun MvPlayerScreen(
 ) {
     val context = LocalContext.current
     LaunchedEffect(mv.id) {
-        if (social.danmaku.isEmpty() && social.comments.isEmpty()) onNeedSocial()
+        // 以前判的是「弹幕和评论都空才拉」：切到新的一条时，表里是**上一条**的数据（非空），
+        // 于是永远不拉 —— 用户看到的就是「切了视频，评论还是上一条的」。
+        // 现在按「这批数据属于哪条」判断，切条必重拉。
+        val stale = social.danmakuFor.substringBefore(":") != mv.id || social.commentsFor != mv.id
+        if (stale) onNeedSocial()
     }
     var player by remember(mv.id) { mutableStateOf<ExoPlayer?>(null) }
     var playWhenReady by remember(mv.id) { mutableStateOf(true) }

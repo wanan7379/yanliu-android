@@ -202,10 +202,16 @@ internal object DyPage {
 
             cont.invokeOnCancellation { if (destroyOnFinish) HiddenShell.cleanup(web) }
 
-            // 常驻页可能已经停在这条视频上：那就别再 loadUrl，直接补点击。
-            // 冷路径刚建出来的 web，url 是空串，走 loadUrl 分支。
-            if (pageUrl.isNotBlank() && web.url == pageUrl) {
-                YLog.i("douyin", "常驻页已经在这个页面，不重载，直接补点击")
+            // 常驻页可能已经停在这个地址上。以前这里一律「不重载，直接补点击」——但作者主页的
+            // 投稿是**滚到底**才发出的，根本没有可点的地方（clickJs 为空），于是页面静止、
+            // 15 秒一条 aweme/post 都没有，界面就一直转圈（0.24.8 前的真实现场）。
+            // 现在：有 clickJs 才补点击，同时一律先滚一下催它发请求。
+            val reusedPage = pageUrl.isNotBlank() && web.url == pageUrl
+            if (reusedPage) {
+                YLog.i("douyin", "常驻页已经在这个页面，先滚一下催请求")
+                web.evaluateJavascript(
+                    "window.scrollTo(0,document.body.scrollHeight);document.body.scrollHeight",
+                ) { h -> YLog.i("douyin", "滚到底(复用页) -> ${(h ?: "null").take(20)}") }
                 if (clickJs != null) {
                     web.evaluateJavascript(clickJs) { r ->
                         YLog.i("douyin", "补点击(复用页) -> ${(r ?: "null").take(60)}")
@@ -214,6 +220,7 @@ internal object DyPage {
             } else if (pageUrl.isNotBlank()) {
                 web.loadUrl(pageUrl)
             }
+            var reloaded = false
 
             val ua = web.settings.userAgentString
             val ck = HiddenShell.cookieOf("www.douyin.com")
@@ -233,6 +240,13 @@ internal object DyPage {
                     }
                     val pending = synchronized(grabbed) { grabbed.toList() }.filter { it !in tried }
                     if (pending.isEmpty() || busy) {
+                        // 复用页滚过还是啥都没发：8 秒时强制重载一次（页面状态坏了只有重载能救），
+                        // 别把剩下 7 秒白等完再报超时。
+                        if (reusedPage && !reloaded && ticks > (8_000 / POLL_MS) && synchronized(grabbed) { grabbed.isEmpty() }) {
+                            reloaded = true
+                            YLog.w("douyin", "复用页 8 秒没发出任何请求，强制重载一次")
+                            web.loadUrl(pageUrl)
+                        }
                         HiddenShell.main.postDelayed(this, POLL_MS)
                         return
                     }

@@ -243,7 +243,27 @@ class VideoController(
      * 但控制器不再需要知道这些。
      */
     fun loadVideoSocial(mv: MvItem, cid: Long) {
-        write { it.copy(mvCid = cid, mvPlatform = mv.sourceId) }
+        // 同一条：弹幕/评论已经装过就别再拉一次（上下滑回来、面板开关都会走到这里）。
+        // 现签一条要 5 秒以上，重复拉等于把常驻页一直占着，下一次真该拉的时候反而超时。
+        val same = read().mvCommentsFor == mv.id
+        write {
+            it.copy(
+                mvCid = if (cid > 0) cid else mv.cid,
+                mvPlatform = mv.sourceId,
+                mvCommentsFor = mv.id,
+                // 换条：先把上一条的评论清空。以前不清，切条后列表里还是上一条的内容，
+                // 标题也还是上一条的「评论 202」——用户看到的就是「切了视频评论没刷新」。
+                mvComments = if (same) it.mvComments else emptyList(),
+                mvCommentCount = if (same) it.mvCommentCount else 0,
+                mvCommentsNext = 0L,
+                mvCommentsEnd = true,
+                mvCommentsMore = false,
+                mvReplies = emptyMap(),
+                mvRepliesLoading = emptySet(),
+                mvCommentsAid = 0L,
+                commentsError = null,
+            )
+        }
         val src = videoOf(mv.sourceId)
         if (src == null) {
             write {
@@ -258,9 +278,21 @@ class VideoController(
         }
         scope.launch {
             val realCid = if (cid > 0) cid else mv.cid
-            val cues = runCatching { src.danmaku(mv.id, realCid, mv.durationMs) }.getOrNull().orEmpty()
-            write { it.copy(mvCid = realCid, mvDanmaku = cues, mvDanmakuFor = "${mv.id}:$realCid") }
-            YLog.i("mv", "这条的弹幕 ${cues.size} 条（${src.id} ${mv.id}）")
+            val danmakuKey = "${mv.id}:$realCid"
+            if (!same || read().mvDanmakuFor != danmakuKey) {
+                val cues = runCatching { src.danmaku(mv.id, realCid, mv.durationMs) }.getOrNull().orEmpty()
+                write { it.copy(mvCid = realCid, mvDanmaku = cues, mvDanmakuFor = danmakuKey) }
+                YLog.i("mv", "这条的弹幕 ${cues.size} 条（${src.id} ${mv.id}）")
+            }
+            if (same) {
+                // 这一条的评论试过了就不再自动拉：成功有列表、失败有文案，两种都别在用户
+                // 上下滑回来时再花一次现签（抖音一条 5 秒以上）。
+                val st = read()
+                if (st.mvComments.isNotEmpty() || st.commentsError != null) {
+                    YLog.i("mv", "这条的评论已经装过（${st.mvComments.size} 条），不再重拉")
+                    return@launch
+                }
+            }
 
             write { it.copy(mvCommentsLoading = true, mvCommentsFor = mv.id) }
             val page = runCatching { src.comments(mv.id, mv.aid, 0L, 20) }.getOrNull()

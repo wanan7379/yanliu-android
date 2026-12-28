@@ -472,6 +472,8 @@ fun AppScaffold(
                         onNeedSocial = onNeedVideoSocial,
                         social = com.yanchi.music.ui.screens.mv.MvSocialUi(
                             danmaku = state.mvDanmaku,
+                            danmakuFor = state.mvDanmakuFor,
+                            commentsFor = state.mvCommentsFor,
                             comments = state.mvComments,
                             commentsLoading = state.mvCommentsLoading,
                             commentsError = state.commentsError,
@@ -917,6 +919,8 @@ fun AppScaffold(
                     onNeedSocial = { onNeedVideoSocial(mv) },
                     social = com.yanchi.music.ui.screens.mv.MvSocialUi(
                         danmaku = state.mvDanmaku,
+                        danmakuFor = state.mvDanmakuFor,
+                        commentsFor = state.mvCommentsFor,
                         comments = state.mvComments,
                         commentsLoading = state.mvCommentsLoading,
                         commentsError = state.commentsError,

@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -109,6 +110,10 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
     var fullscreen by remember { mutableStateOf(false) }
     // 播放器自己报的错（和「取不到地址」分开：一个是没地址，一个是地址播不动）
     var playerErr by remember(room.id) { mutableStateOf<String?>(null) }
+    // 断流自动重连次数。直播地址里带 expire（虎牙 hs / tx.hls 族尤其短），房间里播着播着
+    // 分片就会 403 —— 表现就是「画面还在，顶上突然一条 ERROR_CODE_IO_BAD_HTTP_STATUS」。
+    // 这种错重取一次流（拿到新 expire 的地址）就能好，不该让用户自己去点右上角。
+    var autoRelink by remember(room.id) { mutableStateOf(0) }
     // 只有声音。null = 还没判出来（还在取流/未就绪），此时按「有画面」排版，别先给一个假的语音面
     var voice by remember(room.id) { mutableStateOf<Boolean?>(null) }
     var muted by remember(room.id) { mutableStateOf(false) }
@@ -125,6 +130,15 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
             p == null -> "这个源没给到直链，用站方网页播"
             !p.playable -> "取到的地址 ${p.format} 播放器不支持，用站方网页播"
             else -> ""
+        }
+    }
+
+    // 重连成功后稳定播 8 秒，才把自动重连计数归零：一重连成功就归零的话，
+    // 地址持续失效会变成死循环重取流（每 2 秒一次），比留着红字更糟。
+    LaunchedEffect(livePlay) {
+        if (livePlay?.playable == true) {
+            delay(8_000)
+            autoRelink = 0
         }
     }
 
@@ -155,7 +169,18 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
                 room = room,
                 muted = muted,
                 onMuteChange = { muted = it },
-                onPlayerError = { msg -> playerErr = msg },
+                onPlayerError = { msg ->
+                    // 播到一半断流（最常见是地址过期 403）：自动重取一次流，静默重连。
+                    // 两次还不行才把红字交给用户，让他自己决定要不要出去换房间。
+                    if (autoRelink < 2) {
+                        autoRelink += 1
+                        YLog.w("live", "播放出错，第 ${autoRelink} 次自动重取流：$msg")
+                        playerErr = null
+                        reloadTick += 1
+                    } else {
+                        playerErr = msg
+                    }
+                },
                 onVoiceOnly = { v ->
                     if (voice != v) {
                         voice = v
@@ -235,7 +260,7 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
                         }
                     }
                     IconButton(
-                        onClick = { reloadTick += 1 },
+                        onClick = { autoRelink = 0; reloadTick += 1 },
                         modifier = Modifier.size(38.dp),
                     ) {
                         Icon(Icons.Rounded.Refresh, "重试", tint = Color.White, modifier = Modifier.size(20.dp))

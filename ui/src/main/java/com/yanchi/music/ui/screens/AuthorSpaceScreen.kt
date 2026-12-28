@@ -292,11 +292,21 @@ fun AuthorSpaceScreen(
                 }
                 if (loading) {
                     item {
-                        Row(
+                        Column(
                             Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                            horizontalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             CircularProgressIndicator(Modifier.size(22.dp), color = Palette.Amber, strokeWidth = 2.dp)
+                            // 抖音主页要开页面现签（实测首拉 5 秒，复用页也可能十几秒）。
+                            // 以前这里只有一个圈，用户看到的就是「一直转圈、什么都没发生」。
+                            if (dy != null) {
+                                Text(
+                                    "抖音主页要借浏览器内核现算一次签名，通常 5–15 秒",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 10.dp),
+                                )
+                            }
                         }
                     }
                 }
