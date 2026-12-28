@@ -95,6 +95,8 @@ internal object DyPage {
         waitMs: Long = 30_000,
         clickJs: String? = null,
         mobileUa: Boolean = false,
+        /** 常驻页那轮把页面加载完成了几次（0 = 页面压根没加载完，才值得再开一次冷路径） */
+        loadedOnce: (Boolean) -> Unit = {},
     ): Triple<String, String, String>? = withContext(Dispatchers.Main) {
         val box = HiddenShell.host()
         val ctx = box.context.applicationContext
@@ -116,12 +118,31 @@ internal object DyPage {
             try {
                 val warm = runCatching { DyWarm.ensure(ctx, desktop = !mobileUa) }.getOrNull()
                 if (warm != null) {
-                    val got = grab(warm, pageUrl, matches, waitMs, clickJs, destroyOnFinish = false)
+                    var pagesSeen = 0
+                    val got = grab(
+                        warm, pageUrl, matches, waitMs, clickJs,
+                        destroyOnFinish = false,
+                        onPages = { pagesSeen = it },
+                    )
                     if (got != null) return@withContext got
                     // 常驻页这轮没抓到：可能是页面状态坏了（被导航走、登录态失效），
                     // 销毁它，下次重建 —— 不要带着坏状态继续用。
-                    YLog.w("douyin", "常驻签名页这轮没抓成，销毁后走冷路径")
+                    //
+                    // 但**页面如果已经加载完成过**，就别再开冷路径了：同一个地址、同一份 cookie，
+                    // 再开一次也是同样的结果，只是把等待时间翻倍。
+                    // 真机日志（2026-12-28 18:36）就是这样：常驻页 15.4 秒 0 请求 → 销毁 →
+                    // 冷路径又 loadUrl 同一个视频页又来一遍，用户看到的是「转圈三十秒」。
+                    loadedOnce(pagesSeen > 0)
+                    YLog.w("douyin", "常驻签名页这轮没抓成（页面完成 $pagesSeen 次），销毁后走冷路径")
                     DyWarm.drop()
+                    if (pagesSeen > 0) {
+                        YLog.w(
+                            "douyin",
+                            "这页已经加载完成过还是没发出请求 —— 同一页面再开一次也是同样结果，" +
+                                "这次不再开冷路径（省一轮 ${waitMs}ms）",
+                        )
+                        return@withContext null
+                    }
                 }
             } finally {
                 DyWarm.mutex.unlock()
@@ -149,6 +170,7 @@ internal object DyPage {
         waitMs: Long,
         clickJs: String?,
         destroyOnFinish: Boolean,
+        onPages: (Int) -> Unit = {},
     ): Triple<String, String, String>? = withTimeoutOrNull(waitMs + 30_000) {
         suspendCancellableCoroutine<Triple<String, String, String>?> { cont ->
             val grabbed = Collections.synchronizedList(ArrayList<String>())
@@ -165,6 +187,7 @@ internal object DyPage {
             fun finish(v: Triple<String, String, String>?) {
                 if (done) return
                 done = true
+                onPages(pages)
                 YLog.i(
                     "douyin",
                     "现签结束：${v?.second?.length ?: 0} 字节，耗时 ${System.currentTimeMillis() - t0}ms" +
@@ -310,7 +333,7 @@ internal object DyPage {
             YLog.i("douyin", "页面就绪，等它自己发 ${matches.joinToString("/")}（cookie ${ck.length} 字符）")
 
             // 每 250ms 试一次：抓到的新 URL 逐条复放，谁先给出像样的 JSON 就用谁
-            HiddenShell.main.post(object : Runnable {
+            HiddenShell.main.postDelayed(object : Runnable {
                 private var ticks = 0
                 private var busy = false
                 private var fails = 0
@@ -373,7 +396,7 @@ internal object DyPage {
                         }
                     }
                 }
-            }.also { HiddenShell.main.postDelayed(it, POLL_MS) })
+            }, POLL_MS)
         }
     }
 }

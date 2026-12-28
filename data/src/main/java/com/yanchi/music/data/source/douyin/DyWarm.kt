@@ -41,6 +41,10 @@ internal object DyWarm {
     private var web: WebView? = null
     private var ua: String = ""
 
+    /** 上次往签名池里塞预热签名的时间（0 = 还没塞过） */
+    @Volatile
+    private var warmAt: Long = 0L
+
     /** App 启动时预热：把首页开起来，之后第一次点评论就不用等引擎初始化 */
     suspend fun prewarm() {
         if (!mutex.tryLock()) return
@@ -88,6 +92,37 @@ internal object DyWarm {
 
     /** 空闲时的 client：只负责「崩了就把自己扔掉」，抓请求的 client 由 DyPage 临时换上 */
     private val IdleClient = object : WebViewClient() {
+
+        /**
+         * 预热顺手截一条签名入池。
+         *
+         * 为什么值得：打开评论时若池里一条签名都没有，「借签」那级就没有任何东西可借，
+         * 只能老老实实开页面等 15 秒。而抖音首页一加载就会自己发一堆带 `a_bogus` 的 XHR ——
+         * 顺手记一条，App 启动后评论就能走借签（几百毫秒），不必每次开页。
+         *
+         * 只截 `/aweme/v1/web/` 下的接口请求，静态资源和埋点不管；20 分钟最多截一条
+         * （签名 TTL 30 分钟，留 10 分钟余量），避免每条请求都写一遍。
+         */
+        override fun shouldInterceptRequest(
+            view: WebView,
+            request: android.webkit.WebResourceRequest,
+        ): android.webkit.WebResourceResponse? {
+            runCatching {
+                val now = System.currentTimeMillis()
+                if (now - warmAt < 20 * 60 * 1000L) return null
+                val u = request.url.toString()
+                if (u.contains("a_bogus=") && u.contains("/aweme/v1/web/")) {
+                    warmAt = now
+                    DySignPool.put("warm", u, request.method)
+                    YLog.i(
+                        "douyin",
+                        "预热顺手抓到一条签名入池（${u.substringAfter("/aweme/v1/web/").take(32)}，${u.length} 字符）",
+                    )
+                }
+            }
+            return null
+        }
+
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             YLog.w("douyin", "常驻签名页 renderer 崩了 didCrash=${detail.didCrash()}，销毁重建")
             drop()

@@ -351,6 +351,21 @@ object DouyinSocial {
             commentSign = null
             YLog.i("douyin", "评论全局签名失效，重新截一条")
         }
+        // 借签**提到开页面之前**：借签是一次 HTTP（几百毫秒），开页面是十几秒。
+        // 2026-12-28 18:36 的真机日志里，评论区点开就是「开页面 → 15.4 秒 0 请求 → 销毁 →
+        // 再开一次冷路径」——用户看到的是转圈三十秒。既然评论的 a_bogus 可以借，
+        // 就该先花几百毫秒试一次，试不成再去开页面。
+        if (System.currentTimeMillis() >= borrowColdUntil) {
+            borrowComment(awemeId, 0L, 5)?.let { (url, body) ->
+                YLog.i("douyin", "评论借签成功（没开页面，用池里别的签名重拼的）")
+                commentSign = Signed(url, "GET", System.currentTimeMillis())
+                DySignPool.put("comment/list", url, "GET")
+                return Triple(url, body, "GET")
+            }
+        } else {
+            YLog.i("douyin", "借签在冷却中（还剩 ${(borrowColdUntil - System.currentTimeMillis()) / 1000}s），直接开页面")
+        }
+
         val got = DouyinWeb.signed(
             "https://www.douyin.com/video/$awemeId",
             listOf("comment/list"),
@@ -362,19 +377,16 @@ object DouyinSocial {
             return got
         }
 
-        // 页面这轮偏偏没弹评论（真机日志里最常见：15 秒 0 请求，按钮点不开）。
-        // 但 comment/list 的 a_bogus 不绑 aweme_id、换别的接口的签名照样 200（2026-12-16 实测），
-        // 所以借池里任意一条签名，把 path 换成 comment/list、把 aweme_id/cursor/count 换掉，重发一次。
-        // 这不是「猜参数」：query 整段来自页面上真实发出过的请求，只换了 path 和这三个业务值。
-        borrowComment(awemeId, 0L, 5)?.let { (url, body) ->
-            YLog.i("douyin", "评论借签成功（页面没弹评论区，用池里别的签名重拼的）")
-            commentSign = Signed(url, "GET", System.currentTimeMillis())
-            DySignPool.put("comment/list", url, "GET")
-            return Triple(url, body, "GET")
-        }
-        YLog.w("douyin", "评论借签也没成（池里：${DySignPool.keys()}），这次评论就是读不到")
+        YLog.w("douyin", "评论这次彻底没拿到（没开第二轮页面；池里：${DySignPool.keys()}）")
         return null
     }
+
+    /**
+     * 借签失败的冷却：借签不成立时（抖音不认这条签名），每条评论都白花一次 HTTP。
+     * 冷却 10 分钟内不再试，直接去开页面 —— 反正开页面是唯一剩下的路。
+     */
+    @Volatile
+    private var borrowColdUntil: Long = 0L
 
     /**
      * 借一条池里的签名（任意接口）重拼成 `comment/list`。
@@ -402,16 +414,20 @@ object DouyinSocial {
             append("&item_type=0")
         }
         YLog.i("douyin", "借签重拼：来源池 key=$key，path=${base.rawPath}")
+        // 复放本身失败（网络/超时）：不冷却，这是偶发，下次还该试
         val body = replay(rebuilt, "GET") ?: return null
         if (body.length < 300) {
             YLog.w("douyin", "借签复放 ${body.length} 字节（太短，不算）")
+            // 200 但空/太短 = 抖音这条签名不认这个接口，值得冷静一会儿，别每条评论都白花一次 HTTP
+            borrowColdUntil = System.currentTimeMillis() + 10 * 60 * 1000L
             return null
         }
         val code = runCatching {
             AppJson.parseToJsonElement(body).jsonObject["status_code"]?.jsonPrimitive?.intOrNull
         }.getOrNull() ?: -1
         if (code != 0) {
-            YLog.w("douyin", "借签复放 status_code=$code（这条签名对 comment/list 不认）")
+            YLog.w("douyin", "借签复放 status_code=$code（这条签名对 comment/list 不认），借签冷却 10 分钟")
+            borrowColdUntil = System.currentTimeMillis() + 10 * 60 * 1000L
             return null
         }
         return rebuilt to body

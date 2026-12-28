@@ -207,7 +207,7 @@ internal fun BoxScope.VideoFeedOverlays(
             canPostImages = social.canPostImages,
             // 这批评论属于哪条视频：切条时输入框里的草稿图跟着清掉
             ownerKey = social.commentsFor,
-            waitHint = if (social.commentsNeedPage) "正在开页面现算签名，通常 5–15 秒" else null,
+            waitHint = if (social.commentsNeedPage) "正在取评论签名（能复用的秒出，首次要开页面，约十几秒）" else null,
             sending = social.commentSending,
             liked = social.commentLiked,
             replyToName = social.replyToName,
