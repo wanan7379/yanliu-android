@@ -36,16 +36,18 @@ object PlaybackHeaders {
         fixed: Map<String, String>? = null,
         withCookie: Boolean = false,
     ): HttpDataSource.Factory {
-        val snapshot = fixed ?: current
         if (withCookie) {
-            // 这里的头要和快照一致；Cookie 由数据源按 URL 自己补，别在这里预置
-            val ua = snapshot["User-Agent"]
-            val map = snapshot.filterKeys { !it.equals("User-Agent", ignoreCase = true) }.toMutableMap()
-            if (!ua.isNullOrBlank()) map["User-Agent"] = ua
-            return CookieHttpDataSource.Factory(map)
+            // Cookie 由数据源按每个请求自己的 URL 补，这里只给固定头；
+            // 传 lambda 而不是 map：**要在真正建数据源那一刻读快照**，不能在这里就固化
+            return CookieHttpDataSource.Factory(headers = { normalize(fixed ?: current) })
         }
         return object : HttpDataSource.Factory {
             override fun createDataSource(): HttpDataSource {
+                // 快照必须在**建数据源时**读，不能在 createHttpFactory() 时就捕获：
+                // VideoEngine 的工厂整个进程只建一次，PlaybackHeaders.apply() 每次换片才写入。
+                // 0.24.15 曾把这一行提到函数开头，结果视频从第二个起就丢了 Referer/UA，
+                // 抖音直链一律 403（ERROR_CODE_IO_BAD_HTTP_STATUS，真机 20:51 整屏播不动）。
+                val snapshot = fixed ?: current
                 val factory = DefaultHttpDataSource.Factory()
                     .setAllowCrossProtocolRedirects(true)
                 val ua = snapshot["User-Agent"]
@@ -59,5 +61,13 @@ object PlaybackHeaders {
                 defaultRequestProperties: Map<String, String>
             ): HttpDataSource.Factory = this
         }
+    }
+
+    /** 把快照整理成一份「UA 单独留、其余照带」的 map，给 [CookieHttpDataSource] 用 */
+    private fun normalize(from: Map<String, String>): Map<String, String> {
+        val ua = from["User-Agent"]
+        val map = from.filterKeys { !it.equals("User-Agent", ignoreCase = true) }.toMutableMap()
+        if (!ua.isNullOrBlank()) map["User-Agent"] = ua
+        return map
     }
 }

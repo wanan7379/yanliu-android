@@ -197,12 +197,13 @@ class CookieHttpDataSource(
 
     /** 工厂：每次 `createDataSource()` 都给一个新的数据源，头由它自己按 URL 决定 */
     class Factory(
-        private val headers: Map<String, String>,
+        /** 传 lambda：头必须在建数据源那一刻取，不能在建工厂时就固化（换片会换头） */
+        private val headers: () -> Map<String, String>,
         private val transferListener: TransferListener? = null,
     ) : HttpDataSource.Factory {
 
         override fun createDataSource(): HttpDataSource =
-            CookieHttpDataSource(headers).also { src ->
+            CookieHttpDataSource(headers()).also { src ->
                 transferListener?.let { src.addTransferListener(it) }
             }
 
