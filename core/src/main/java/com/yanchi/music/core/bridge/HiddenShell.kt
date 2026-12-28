@@ -34,6 +34,25 @@ object HiddenShell {
     const val UA_DESKTOP =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
+    /**
+     * **Linux 桌面** UA：与真机 WebView 的 `navigator.platform`（`Linux aarch64`）自洽的那种。
+     *
+     * 为什么要单独一条：抖音 web 按 UA 把页面分成两套 ——
+     *  - 移动 UA（真机 WebView 的真实 UA）→ `www.douyin.com/video/{id}` **302 到 `m.douyin.com/share/video/{id}`**。
+     *    那一页是纯 SSR 的分享页，**一条 `/aweme/v1/` 接口都不发**（2026-12-28 宿主机同引擎实测：30 秒 0 条），
+     *    而且页面自己会拉起 `snssdk1128://` 深链；Android WebView 处理不了未知 scheme，
+     *    直接 `ERR_UNKNOWN_URL_SCHEME` 把页面换成「网页无法打开」——日志里的 `chrome-error://chromewebdata` 就是它。
+     *    于是签名 SDK 挂不上、comment/list/reply 永远截不到。
+     *  - Linux 桌面 UA → 停在 `www.douyin.com/video/{id}`，页面 1.4MB、评论区正常，
+     *    `comment/list` 会发（实测 200 / 16,532B / 5 条），点「展开 N 条回复」会真的发
+     *    `comment/list/reply`（实测带 a_bogus）。
+     *
+     * 不用 [UA_DESKTOP]（Windows）：那是 `navigator.platform=Win32` 的口径，与 Linux 内核、`Linux aarch64`
+     * 自相矛盾，acrawler 判环境不自洽时只给一个首页壳（这条以前实测过）。
+     */
+    const val UA_DESKTOP_LINUX =
+        "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+
     /** 所有 WebView 回调都必须回主线程，统一从这里 post */
     val main: Handler = Handler(Looper.getMainLooper())
 

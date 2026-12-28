@@ -1,5 +1,6 @@
 package com.yanchi.music.data.source.douyin
 
+import com.yanchi.music.core.bridge.HiddenShell
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
@@ -76,13 +77,28 @@ object DouyinSocial {
     /** 预热（`DouyinSource.warm`）也用它：脚本只写一份，两处共用 */
     fun clickCommentJs(): String = CLICK_COMMENT_JS
 
-    /** 页面里的「展开 N 条回复」：点开它页面才会去发 comment/list/reply */
+    /**
+     * 页面里的「展开 N 条回复」：点开它，页面才会自己发 `comment/list/reply`
+     * （这条接口的 a_bogus 派生不出来 —— 2026-12-28 宿主机实测：把 `comment/list` 的签名 URL
+     * path 改成 `comment/list/reply/` 再补 `comment_id`，服务端回 **200 + 0 字节**，
+     * 所以只能截页面自己发的那条）。
+     *
+     * 桌面版那个按钮**没有** `data-e2e`，就是一个 `<span>展开1条回复</span>`
+     * （宿主机同引擎实测，注意「展开」和「1」之间没有空格）。原来只按
+     * `data-e2e="comment-reply-expand"` 找，在桌面页上一个都找不到，点了个寂寞。
+     * 现在：先试 data-e2e，再按文本正则兜底；按钮可能在视口外，先 `scrollIntoView` 再点。
+     */
     private const val CLICK_REPLY =
-        "(function(){var n=0;var t=setInterval(function(){n++;" +
-            "var b=document.querySelector('[data-e2e=\"comment-reply-expand\"]')" +
-            "||document.querySelector('[data-e2e=\"comment-reply\"]')" +
-            "||document.querySelector('.reply-expand');" +
-            "if(b&&n<6){try{b.click()}catch(e){}}if(n>10)clearInterval(t);},1200);return 'arming'})()"
+        "(function(){if(window.__ytReplyClick)return 'arming';window.__ytReplyClick=1;" +
+            "window.__ytReplyLog=[];var n=0;var t=setInterval(function(){n++;" +
+            "var hit=null;" +
+            "try{hit=document.querySelector('[data-e2e=\"comment-reply-expand\"]')" +
+            "||document.querySelector('[data-e2e=\"comment-reply\"]')}catch(e){}" +
+            "if(!hit){try{document.querySelectorAll('span,div,p,a').forEach(function(e){" +
+            "if(!hit&&e.children.length===0&&/^展开\\s*\\d+\\s*条回复$/.test((e.innerText||'').trim()))hit=e;})}catch(e){}}" +
+            "if(hit){try{hit.scrollIntoView({block:'center'})}catch(e){}try{hit.click()}catch(e){}" +
+            "window.__ytReplyLog.push(n+':click')}else{window.__ytReplyLog.push(n+':none')}" +
+            "if(n>=8)clearInterval(t);},1500);return 'arming'})()"
 
     /** 一条签名 URL + 它的方法（feed 是 POST，其余 GET）+ 截取时间 */
     private class Signed(val url: String, val method: String, val at: Long)
@@ -317,14 +333,17 @@ object DouyinSocial {
         pageUrl: String,
         matches: List<String>,
         clickJs: String? = null,
+        /** 桌面 UA 冷页面（评论/回复），复放也必须用同一个 UA，否则同一份签名换 UA 就 0 字节 */
+        desktop: Boolean = false,
     ): Triple<String, String, String>? {
+        val ua = if (desktop) HiddenShell.UA_DESKTOP_LINUX else Http.UA
         val hit = cache[key]
         if (hit != null && System.currentTimeMillis() - hit.at < URL_TTL_MS) {
-            replay(hit.url, hit.method)?.let { return Triple(hit.url, it, hit.method) }
+            replay(hit.url, hit.method, ua = ua)?.let { return Triple(hit.url, it, hit.method) }
             cache.remove(key)
             YLog.i("douyin", "签名 URL 过期或失效，重新截一条（$key）")
         }
-        val got = DouyinWeb.signed(pageUrl, matches, clickJs = clickJs) ?: return null
+        val got = DouyinWeb.signed(pageUrl, matches, clickJs = clickJs, desktop = desktop) ?: return null
         cache[key] = Signed(got.first, got.third, System.currentTimeMillis())
         return got
     }
@@ -456,52 +475,33 @@ object DouyinSocial {
     }
 
     /**
-     * 回复：先缓存，再「comment/list 派生」，最后「开页面截 comment/list/reply」。
-     * 派生那步必带 status_code 检查，非 0 就当没成，不把错误包当数据。
+     * 回复列表的签名 URL：**只能**截页面自己发的那条。
+     *
+     * 以前这里先试「拿 comment/list 的签名，把 path 改成 `comment/list/reply/` + 补 comment_id 复放」，
+     * 2026-12-28 宿主机同引擎实测结果是 **200 + 0 字节**（软拒，和主页那条一样）—— 派生不通，
+     * 留着只是每次白花一次请求、还把「没数据」误判成「没签名」。已删除。
+     *
+     * 页面必须用 **Linux 桌面 UA** 打开：移动 UA 下 `www.douyin.com/video/{id}` 会 302 到
+     * `m.douyin.com/share/video/{id}`，那页是纯 SSR 分享页，一条 `/aweme/v1/` 都不发
+     * （实测 30 秒 0 条），请求 30 秒也截不到东西。
      */
     private suspend fun replyBody(awemeId: String, commentId: String, cursor: Long, count: Int): String? {
         val key = "$awemeId:$commentId"
         val hit = replyUrls[key]
         if (hit != null && System.currentTimeMillis() - hit.at < URL_TTL_MS) {
-            val body = replay(hit.url, hit.method)
+            val body = replay(hit.url, hit.method, ua = HiddenShell.UA_DESKTOP_LINUX)
             if (body != null && statusOf(body) == 0) return body
             replyUrls.remove(key)
             YLog.i("douyin", "回复签名 URL 过期或失效，重新取（$key）")
-        }
-        val derived = deriveReplyUrl(awemeId, commentId, cursor, count)
-        if (derived != null) {
-            replyUrls[key] = Signed(derived, "GET", System.currentTimeMillis())
-            return replay(derived)
         }
         val got = signed(
             replyUrls, key, "https://www.douyin.com/video/$awemeId",
             listOf("comment/list/reply", "comment/reply"),
             clickJs = CLICK_REPLY,
+            desktop = true,
         )
+        if (got == null) YLog.w("douyin", "回复现签这轮没截到（$key）")
         return got?.second
-    }
-
-    /** 从 comment/list 的签名 URL 派生 reply URL；派生后先探一次，非 0 返回 null */
-    private suspend fun deriveReplyUrl(awemeId: String, commentId: String, cursor: Long, count: Int): String? {
-        val (base, _, _) = signedComment(awemeId) ?: return null
-        if (!base.contains("comment/list")) return null
-        var derived = base.replaceFirst("/comment/list/", "/comment/list/reply/")
-        if (derived == base) return null
-        derived = if (derived.contains("comment_id=")) {
-            derived.replace(Regex("comment_id=[0-9]+"), "comment_id=$commentId")
-        } else {
-            "$derived&comment_id=$commentId"
-        }
-        derived = derived
-            .replace(Regex("cursor=[0-9]+"), "cursor=$cursor")
-            .replace(Regex("count=[0-9]+"), "count=$count")
-        val probe = replay(derived) ?: return null
-        val code = statusOf(probe)
-        if (code != 0) {
-            YLog.w("douyin", "派生 reply URL 复放 status_code=$code（路径改写不放行，改走页面截取）")
-            return null
-        }
-        return derived
     }
 
     private fun statusOf(body: String): Int = runCatching {
@@ -509,8 +509,11 @@ object DouyinSocial {
     }.getOrNull() ?: -1
 
     /** 原生复放：GET 原样、POST 补 form 头 + 空 body。短于 300 字节算失败，不把风控包当数据 */
-    private suspend fun replay(url: String, method: String = "GET"): String? =
-        DouyinWeb.replay(url, method, ua = Http.UA)?.takeIf { it.length > 300 }
+    private suspend fun replay(
+        url: String,
+        method: String = "GET",
+        ua: String = Http.UA,
+    ): String? = DouyinWeb.replay(url, method, ua = ua)?.takeIf { it.length > 300 }
 
     private fun parseComments(root: JsonObject): List<VideoComment> {
         val arr = root["comments"] as? JsonArray ?: return emptyList()

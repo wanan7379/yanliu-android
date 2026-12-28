@@ -35,7 +35,9 @@ object DouyinWeb {
         waitMs: Long = 30_000,
         clickJs: String? = null,
         ua: String? = null,
-    ): Triple<String, String, String>? = DyPage.signed(pageUrl, matches, waitMs, clickJs, ua)
+        /** 走桌面 UA 冷页面（评论/回复专用，见 [DyPage.signed]） */
+        desktop: Boolean = false,
+    ): Triple<String, String, String>? = DyPage.signed(pageUrl, matches, waitMs, clickJs, ua, desktop)
 
     /** 搜索原始 JSON（`kind` = video / general） */
     suspend fun searchJson(keyword: String, kind: String = "video", waitMs: Long = 22_000): String? =

@@ -97,6 +97,14 @@ internal object DyPage {
         waitMs: Long = 30_000,
         clickJs: String? = null,
         ua: String? = null,
+        /**
+         * 走「Linux 桌面 UA 的冷页面」，**不碰常驻页**。
+         *
+         * 给评论/回复这条链用：真机 WebView 的真实 UA 是移动的，抖音会 302 到 `m.douyin.com/share/video`，
+         * 那页纯 SSR、一条接口都不发（还自己拉 `snssdk1128://` 把页面砸成错误页）。
+         * 常驻页的 UA 是真实 UA（feed 那条链依赖它），所以这里只能自己新建一个桌面 UA 的页面。
+         */
+        desktop: Boolean = false,
         /** 常驻页那轮把页面加载完成了几次（0 = 页面压根没加载完，才值得再开一次冷路径） */
         loadedOnce: (Boolean) -> Unit = {},
     ): Triple<String, String, String>? = withContext(Dispatchers.Main) {
@@ -108,6 +116,18 @@ internal object DyPage {
         if (WebViewInfo.tooOld(ctx)) {
             YLog.w("douyin", "系统 WebView 内核 ${WebViewInfo.short(ctx)} 低于 ${WebViewInfo.MIN_MAJOR}，这次不跑现签")
             return@withContext null
+        }
+
+        // ⓪ 桌面 UA 冷页面（评论/回复专用）：不排队、不用常驻页
+        if (desktop) {
+            YLog.i("douyin", "桌面 UA 开页（${pageUrl}）—— 移动 UA 会被 302 到 m 分享页，那页不发任何接口")
+            val web = HiddenShell.makeWeb(ctx, HiddenShell.UA_DESKTOP_LINUX)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+            HiddenShell.attach(box, web)
+            return@withContext grab(
+                web, pageUrl, matches, waitMs, clickJs,
+                destroyOnFinish = true, putPool = false,
+            )
         }
 
         // ① 常驻签名页：能用就用，省掉建页 + webmssdk 首次初始化（3–8s）
@@ -172,6 +192,12 @@ internal object DyPage {
         waitMs: Long,
         clickJs: String?,
         destroyOnFinish: Boolean,
+        /**
+         * 抓到的签名要不要进全局签名池。
+         * 桌面 UA 截到的签名不能进池：池里的 [DySignPool.anySign] 会被评论「借签」拿去用移动 UA 复放，
+         * 同一份 a_bogus 换 UA 就是 0 字节，等于把借签那条路毒掉 10 分钟。
+         */
+        putPool: Boolean = true,
         onPages: (Int) -> Unit = {},
     ): Triple<String, String, String>? = withTimeoutOrNull(waitMs + 30_000) {
         suspendCancellableCoroutine<Triple<String, String, String>?> { cont ->
@@ -184,6 +210,8 @@ internal object DyPage {
             val tried = HashSet<String>()
             var done = false
             var pages = 0
+            /** 深链拦截只记一次日志，别每条导航刷屏 */
+            var nonHttpLogged = false
             val t0 = System.currentTimeMillis()
 
             fun finish(v: Triple<String, String, String>?) {
@@ -270,6 +298,28 @@ internal object DyPage {
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     pages++
                     YLog.i("douyin", "打开 $url")
+                }
+
+                /**
+                 * 拦掉页面自己发起的 App 深链。
+                 *
+                 * 真机日志（2026-12-28 20:51）：`m.douyin.com/share/video/…` 加载完立刻跳
+                 * `snssdk1128://aweme/detail/…`（`launch_h5_method=…_video_auto_open`，是页面自动拉起的），
+                 * Android WebView 处理不了未知 scheme → `onReceivedError -10 ERR_UNKNOWN_URL_SCHEME`
+                 * → 当前文档被换成「网页无法打开」（`outerHTML` 只剩 2652 字节、`chrome-error://chromewebdata`），
+                 * 之后 acrawler 挂不上、任何接口都不会再发。返回 true 只是取消这次导航，页面本身留着。
+                 */
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: WebResourceRequest,
+                ): Boolean {
+                    val scheme = request.url.scheme.orEmpty()
+                    if (scheme == "http" || scheme == "https" || scheme.isBlank()) return false
+                    if (!nonHttpLogged) {
+                        nonHttpLogged = true
+                        YLog.w("douyin", "拦下页面自动拉起的深链 $scheme://（不拦就会把页面砸成「网页无法打开」）")
+                    }
+                    return true
                 }
 
                 override fun onReceivedError(view: WebView, code: Int, desc: String, failingUrl: String) {
@@ -380,7 +430,7 @@ internal object DyPage {
                             val good = body.orEmpty()
                             YLog.i("douyin", "复放成功 ${good.length} 字节（$m）")
                             // 存进签名池：同 path 之后 30 分钟内零开页复用
-                            DySignPool.put(matches.first(), u, m)
+                            if (putPool) DySignPool.put(matches.first(), u, m)
                             finish(Triple(u, good, m))
                         } else {
                             fails++

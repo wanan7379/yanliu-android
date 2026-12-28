@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>砚流 0.24.13 · 评论借签：页面不弹评论区也能读</title>
+<style>
+  :root{
+    --bg:#0E0F12; --card:#17191E; --card2:#1E2127; --line:#262A31;
+    --txt:#E8EAED; --dim:#9AA0A6; --dim2:#6F7278; --orange:#FF6A1A; --orange2:#FF8A3D;
+    --ok:#3DD68C; --warn:#FFC24B; --bad:#FF5C5C;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    line-height:1.65;padding:28px 18px 60px;max-width:900px;margin:0 auto}
+  h1{font-size:23px;letter-spacing:.4px;margin:0 0 4px}
+  h1 span{color:var(--orange)}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:22px}
+  h2{font-size:17px;margin:30px 0 10px;padding-left:10px;border-left:3px solid var(--orange)}
+  h3{font-size:14px;margin:18px 0 8px;color:var(--orange2)}
+  p,li{font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .kv div{background:var(--card2);border-radius:10px;padding:10px 12px}
+  .kv b{display:block;font-size:19px;color:var(--orange);font-weight:600}
+  .kv small{color:var(--dim);font-size:11px}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px;background:var(--card2)}
+  td code,p code,li code{background:#20242B;color:var(--orange2);border-radius:5px;padding:1px 5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+  ul,ol{padding-left:22px;margin:8px 0}
+  li{margin:5px 0}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  .quote{border-left:3px solid #3A3F47;padding:2px 0 2px 12px;color:var(--dim);font-size:13px;margin:10px 0}
+  .hr{height:1px;background:var(--line);margin:26px 0}
+  .big{background:linear-gradient(135deg,#1F1409,#17191E);border:1px solid #4A2A10}
+  .flow{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;color:var(--dim);
+    background:#131519;border:1px solid var(--line);border-radius:12px;padding:14px;overflow-x:auto;white-space:pre}
+</style>
+</head>
+
+
+
+<body>
+<div class="wrap">
+
+  <div class="sec big">
+    <div class="k">砚流 0.24.19 · vc306 · 0.24.19-12282233 · 2026-12-28 22:47</div>
+    <h1>抖音「展开 N 条回复」一直加载不出来</h1>
+    <p class="sub">不是接口慢，是那个签名页面根本没活下来 —— 页面被自己拉起的 App 深链砸成了「网页无法打开」。</p>
+    <div class="tags">
+      <span class="tag">arm64 发布包 · 3,888,534 B</span><span class="tag">dex 6,084,592</span><span class="tag">md5 fe39085…58e</span><span class="tag">单测 199 / 失败 1（已知喜马拉雅）</span>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>一、日志已经把这条链走完了</h2>
+    <div class="flow">20:51:43.407 页面就绪，等它自己发 comment/list/reply（cookie 10942 字符）
+20:51:44.380 打开 https://m.douyin.com/share/video/7707252514176994611
+20:51:45.195 页面完成 https://m.douyin.com/share/video/… 标题=【华语乐坛神仙打架】…
+20:51:45.286 打开 snssdk1128://aweme/detail/7707252514176994611?…launch_h5_method=click_wap_rf_video_auto_open…
+20:51:45.287 加载失败 -10 net::ERR_UNKNOWN_URL_SCHEME
+20:51:45.287 页面完成 snssdk1128://…（第 2 次）
+20:52:15.060 超时：等满 30000ms 没截到 comment/list/reply（催请求滚动 0 次，页面完成 2 次）
+20:52:15.081 页面特征："2652|0|0|0|0|网页无法打开|-"</div>
+    <p>三件事连起来就是全部答案：</p>
+    <ul>
+      <li><b>要的是 `www.douyin.com/video/{id}`，打开却是 `m.douyin.com/share/video/{id}`</b> —— 服务端按 UA 做了 302，我们把移动 UA 的真实 WebView 交上去了。</li>
+      <li>那个分享页加载完**自己拉起 App 深链**（`launch_h5_method=…_video_auto_open`），Android WebView 处理不了未知 scheme，
+          直接把当前文档换成「网页无法打开」—— `outerHTML` 只剩 2652 字节，`chrome-error://chromewebdata`。</li>
+      <li>这一换，webmssdk 再没机会挂上（自检那三行 `verdict=NoSdk … @ chrome-error://chromewebdata/` 就是它），
+          页面也再不会发任何接口。等满 30 秒，界面上的「加载回复…」就一直转。</li>
+    </ul>
+  </div>
+
+  <div class="sec">
+    <h2>二、宿主机同引擎实测（四条，全是真请求）</h2>
+    <table>
+      <tr><th>实验</th><th>结果</th></tr>
+      <tr><td>移动 UA 打开 `www.douyin.com/video/{id}`</td>
+          <td>302 到 `m.douyin.com/share/video/{id}`，页面 176KB；30 秒内 `/aweme/v1/` 请求 <b>0 条</b>（纯 SSR 分享页，评论数据在 HTML 里，不走接口）</td></tr>
+      <tr><td>Linux 桌面 UA 打开同一个 URL</td>
+          <td>停在 `www.douyin.com/video/{id}`，页面 1.4MB、标题正确；发出 `comment/list/`（带 a_bogus）</td></tr>
+      <tr><td>复放那条 `comment/list` 签名 URL</td>
+          <td><code>200 / 16,532 B / status_code=0 / 5 条</code></td></tr>
+      <tr><td>桌面页里点「展开1条回复」</td>
+          <td>页面自己发出 <code>comment/list/reply/?…a_bogus=…</code> ✔</td></tr>
+      <tr><td>拿 `comment/list` 的签名把 path 改成 `comment/list/reply/` + 补 `comment_id` 再复放</td>
+          <td><b>200 / 0 字节</b> —— 派生不通（和主页那条一样是软拒）</td></tr>
+    </table>
+    <p>所以路只有一条：<b>让页面真的停在桌面版、真的点开那条回复，然后截它自己发的那条 URL。</b></p>
+  </div>
+
+  <div class="sec">
+    <h2>三、改了四处</h2>
+    <ol>
+      <li><b>回复改走「Linux 桌面 UA 的独立页面」</b>（`HiddenShell.UA_DESKTOP_LINUX`，`X11; Linux aarch64`）。
+          不用 Windows UA：真机 `navigator.platform` 是 `Linux aarch64`，写 Windows 就是自相矛盾（这条以前踩过）。
+          也**不碰常驻签名页** —— 常驻页的 UA 是真实 UA，feed 那条链靠它，改 UA 会把播放一起搞坏。</li>
+      <li><b>拦掉页面自己拉起的 App 深链</b>（`shouldOverrideUrlLoading` 里非 http(s) 一律返回 true）。
+          不拦就会被砸成错误页，这是这次黑屏式失败的直接原因。日志里只记一行，不刷屏。</li>
+      <li><b>「展开 N 条回复」的按钮选择器重写</b>。桌面版那个按钮就是个 `<span>展开1条回复</span>`，
+          **没有** `data-e2e`（原来只按 `data-e2e="comment-reply-expand"` 找，一个都找不到）。
+          现在先试 data-e2e，再按 `^展开\s*\d+\s*条回复$` 文本兜底，点之前先 `scrollIntoView`。</li>
+      <li><b>删掉「派生 reply URL」那条分支</b>。实测 200 + 0 字节，留着只是每次白花一次请求，
+          还会把「没数据」误报成「签名问题」。顺手把这次失败的日志补上。</li>
+    </ol>
+    <p>另外：桌面页截到的签名<b>不进全局签名池</b>。池里的「借签」会被评论拿去用移动 UA 复放，同一份 a_bogus 换 UA 就是 0 字节，
+    放进去等于把借签那条路毒 10 分钟。</p>
+  </div>
+
+  <div class="sec">
+    <h2>四、这一版没做的</h2>
+    <ul>
+      <li><b>评论首屏还是走原路径</b>。它现在能出 21 条，是因为命中了 30 分钟内池里/借来的签名；真要开页面，同样会被 302 到分享页。
+          我没顺手改，是因为评论的签名会被 feed 借、被复放，动 UA 要连复放一起改 —— 想先看这一版回复能不能成，再统一收。</li>
+      <li><b>回复翻页没做</b>。页面发的第一条 reply URL 只带第一页，`cursor` 能不能改还<b>没有实测</b>，不往里写猜的东西。</li>
+      <li><b>桌面 UA 与真机屏幕指纹是否自洽，没有真机数据</b>。桌面 UA 声称 Linux 桌面，而真机 screen 361×801 / dpr 3.5 / 触摸 5 点是移动特征。
+          宿主机里 UA 与 platform 一致时页面完全正常，真机这一层<b>只能靠你装上看</b>。</li>
+    </ul>
+  </div>
+
+  <div class="sec">
+    <h2>五、装上后请点一下那条回复</h2>
+    <ol>
+      <li>点「展开 1 条回复」。成功会直接铺出回复列表；失败也会**立刻**说清楚，不会再无声转 30 秒。</li>
+      <li>日志按这四种对号入座：
+        <ul>
+          <li><code>桌面 UA 开页（https://www.douyin.com/video/…）</code> —— 说明走对路了</li>
+          <li><code>拦下页面自动拉起的深链 snssdk1128://</code> —— 拦截生效（这条出现是正常的）</li>
+          <li><code>截到请求，复放：…comment/list/reply…</code> + <code>复放成功 N 字节</code> —— 通了</li>
+          <li><code>页面特征：…</code> 里带 `captcha` 或标题是「网页无法打开」—— 环境还是没被认，把那行发我</li>
+        </ul>
+      </li>
+    </ol>
+  </div>
+
+</div>
+</body>
+</html>
