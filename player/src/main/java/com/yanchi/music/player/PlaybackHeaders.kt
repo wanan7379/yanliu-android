@@ -24,11 +24,16 @@ object PlaybackHeaders {
     /** 当前快照里的 Referer 域，仅用于诊断日志 */
     fun currentReferer(): String = current["Referer"]?.take(28) ?: "-"
 
-    fun createHttpFactory(): HttpDataSource.Factory = object : HttpDataSource.Factory {
+    /**
+     * @param fixed 传了就固定用这份头，**不读全局快照**。
+     *  直播和音乐共用这个 object，但直播页自己建 ExoPlayer，如果也走全局，
+     *  一边改头另一边就串味（音乐带着虎牙 Referer 去请求酷狗）。直播走 fixed。
+     */
+    fun createHttpFactory(fixed: Map<String, String>? = null): HttpDataSource.Factory = object : HttpDataSource.Factory {
         override fun createDataSource(): HttpDataSource {
             val factory = DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
-            val snapshot = current
+            val snapshot = fixed ?: current
             val ua = snapshot["User-Agent"]
             if (!ua.isNullOrBlank()) factory.setUserAgent(ua)
             val rest = snapshot.filterKeys { !it.equals("User-Agent", ignoreCase = true) }

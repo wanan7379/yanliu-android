@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>砚流 0.24.6 · 抖音与直播的两个真因</title>
+<style>
+  :root{
+    --bg:#0E0F12; --card:#17191E; --card2:#1E2127; --line:#262A31;
+    --txt:#E8EAED; --dim:#9AA0A6; --dim2:#6F7278; --orange:#FF6A1A; --orange2:#FF8A3D;
+    --ok:#3DD68C; --warn:#FFC24B; --bad:#FF5C5C;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    line-height:1.65;padding:28px 18px 60px;max-width:900px;margin:0 auto}
+  h1{font-size:23px;letter-spacing:.4px;margin:0 0 4px}
+  h1 span{color:var(--orange)}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:22px}
+  h2{font-size:17px;margin:30px 0 10px;padding-left:10px;border-left:3px solid var(--orange)}
+  h3{font-size:14px;margin:18px 0 8px;color:var(--orange2)}
+  p,li{font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .kv div{background:var(--card2);border-radius:10px;padding:10px 12px}
+  .kv b{display:block;font-size:19px;color:var(--orange);font-weight:600}
+  .kv small{color:var(--dim);font-size:11px}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px;background:var(--card2)}
+  td code,p code,li code{background:#20242B;color:var(--orange2);border-radius:5px;padding:1px 5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+  ul,ol{padding-left:22px;margin:8px 0}
+  li{margin:5px 0}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  .quote{border-left:3px solid #3A3F47;padding:2px 0 2px 12px;color:var(--dim);font-size:13px;margin:10px 0}
+  .hr{height:1px;background:var(--line);margin:26px 0}
+  .big{background:linear-gradient(135deg,#1F1409,#17191E);border:1px solid #4A2A10}
+  .flow{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;color:var(--dim);
+    background:#131519;border:1px solid var(--line);border-radius:12px;padding:14px;overflow-x:auto;white-space:pre}
+</style>
+</head>
+<body>
+
+<h1>砚流 <span>0.24.6</span> · 抖音与直播的两个真因</h1>
+<div class="sub">版本 0.24.6-12281338 · vc293 · 3,855,762 字节 · dex 6,017,040 · 2026-12-28</div>
+
+<div class="card big">
+  <p style="margin:0"><b>一句话</b>：抖音播不了<b class="ok">不是现签脚本的锅</b>——签名自检 Ready、feed 裸 POST 成功 1.48 MB、9 条全带直链，问题在卡片身上写的是 <code>"douyin"</code> 而源注册 id 是 <code>"soda"</code>，取流的入口压根认不出这条是谁家的，直接返回空。直播那个红字是另一码事：<b>播放器是裸建的，一个请求头都没带</b>，同一 CDN 用 OkHttp 探测能过、播放器一问就 403。</p>
+</div>
+
+<h2>1. 先排掉你怀疑的那条：现签脚本是好的</h2>
+
+<p>你那份日志里三处独立证据，都不支持「签名脚本坏了」：</p>
+
+<div class="card">
+  <div class="quote">
+    [douyin] 自检常驻页：verdict=Ready acrawler=object sign=undefined <b>frontier=function keys=10 trySign=16字</b> jsvmp=1 sigCookie=有 nonce=有 → 签名 SDK 正常（frontierSign 能算出 16 字签名）<br>
+    [douyin] feed 裸 POST 成功 <b>1488339 字节（无签名）</b><br>
+    [douyin] feed 解析出 <b>9 条（含直链 9）</b>，点赞 9/9
+  </div>
+  <p style="margin:8px 0 0">自检能真算出一个 16 字签名 → SDK 活着；feed 走裸 POST 就拿到了 1.48 MB → 连签名都没用上；解析出 9 条、每条都带直链 → 取流数据齐了。<b>数据到手了，是后面一段弄丢了。</b></p>
+</div>
+
+<h2>2. 抖音真因：sourceId 对不上，取流入口认不出它</h2>
+
+<h3>2.1 断在哪一步</h3>
+<div class="flow">卡片 MvItem(sourceId = "douyin")
+      ↓
+SourceRegistry.video("douyin")  → 按注册 id 查表
+      ↓
+注册表里抖音这条的 id 是 <span style="color:#FF8A3D">"soda"</span>（DouyinSource.ID）
+      ↓
+查不到 → src = null → <span style="color:#FF5C5C">resolveMvStream 静默 return null</span>
+      ↓
+markVideoStreamDead() → 界面「这条取不到可播地址：直链播不动（网络/风控）」</div>
+
+<p>这就是为什么症状长得像「网络/风控」：文案是统一的失败模板，而真正的失败原因（没有源认领这条）<b>一个字都没打</b>。你那条 12:48 截图里的「直链播不动」和标签 <code>douyin 8129·17:20</code> 就是这么出来的。</p>
+
+<h3>2.2 为什么「之前可以」</h3>
+<p>某个版本为了给源开关用固定 key，把 <code>DouyinSource.id</code> 从 <code>"douyin"</code> 改成了 <code>"soda"</code>，但构造卡片的两处还写着 <code>"douyin"</code>：</p>
+<ul>
+  <li><code>data/…/douyin/DouyinFeed.kt:119</code>（feed 卡片）</li>
+  <li><code>data/…/douyin/DouyinSocial.kt:250</code>（主页/搜索出来的卡片）</li>
+</ul>
+<p>其它源都是「id 与构造点同源」所以没事，只有抖音这两处是硬写的字符串。改 id 那天没人跟着改这两行，之后视频流里每条抖音就都取不到流了。</p>
+
+<h3>2.3 改法</h3>
+<ol>
+  <li>两处都改成 <code>sourceId = DouyinSource.ID</code>——不再抄字面量，以后改 id 不会再脱钩。</li>
+  <li><code>VideoController.resolveMvStream</code> 里那个静默 <code>?: return@io null</code> 加了日志：<code>[mv] 没有源认领这条：sourceId=…，注册 id 可能对不上 —— 标题</code>。这类「查表查不到」以后日志里一眼可见，不会再被伪装成网络失败。</li>
+</ol>
+
+<h2>3. 直播真因：播放器一个请求头都没带</h2>
+
+<h3>3.1 同一个 URL，两条腿走路，一条通一条 403</h3>
+<table>
+  <tr><th style="width:36%">谁去请求这个 hls</th><th>带什么头</th><th>结果</th></tr>
+  <tr>
+    <td>取流探测（<code>HuyaLiveSource</code> 走 OkHttp）</td>
+    <td>Cookie（日志里 <code>注入 Cookie -&gt; hs.hls.huya.com (2306 字符)</code>）+ UA + Referer</td>
+    <td class="ok">通过 → <code>[huya] 取流 room=30080214 线路 HS(0) 通过</code></td>
+  </tr>
+  <tr>
+    <td>直播播放器（<code>ExoPlayer.Builder(ctx).build()</code>）</td>
+    <td class="bad">什么都没有</td>
+    <td class="bad">403 → <code>ERROR_CODE_IO_BAD_HTTP_STATUS</code></td>
+  </tr>
+</table>
+
+<p>日志把这两条腿排在同几秒里，对照非常干净：</p>
+<div class="card">
+  <div class="quote">
+    12:58:18.502 W [rate] tx.hls.huya.com … 被风控（HTTP 403），该族冷却 20s<br>
+    12:58:18.504 I [huya] 取流 room=31189969 线路 TX(100) 不通，试下一条<br>
+    12:58:18.963 I [huya] 取流 room=31189969 线路 <b>HS(0) 通过</b><br>
+    12:58:19.009 I [live] 原生播放装载 hls https://hs.hls.huya.com/…<br>
+    12:59:04.955 W [live] 原生播放出错 <b>ERROR_CODE_IO_BAD_HTTP_STATUS</b> Source error
+  </div>
+  <p style="margin:8px 0 0">探测拿到的 HS 线路是通的（200），交给播放器立刻 403。同一个 URL、同一秒、同一个 App——差别只有请求头。</p>
+</div>
+
+<h3>3.2 全工程就它一个漏了</h3>
+<p><code>PlaybackService</code>（音乐）和 <code>VideoEngine</code>（视频流）都在用 <code>PlaybackHeaders.createHttpFactory()</code>，只有直播那处是 <code>ExoPlayer.Builder(ctx).build()</code> 裸建。虎牙的 HLS 边缘节点要 Referer 才认，B 站要 Referer，缺了就 403——正好是你头顶那行红字。</p>
+
+<h3>3.3 改法：头由源给出，播放器只负责照带</h3>
+<table>
+  <tr><th style="width:34%">文件</th><th>改了什么</th></tr>
+  <tr><td><code>data/…/source/LiveSource.kt</code></td><td><code>LivePlay</code> 加 <code>headers: Map&lt;String,String&gt;</code>（默认空）。注释写明：各站要什么头只有各站知道，播放器不该猜。</td></tr>
+  <tr><td><code>data/…/huya/HuyaLiveSource.kt</code></td><td>返回 <code>headers = PLAY_HEADERS</code>：<code>User-Agent</code> 用 <code>HiddenShell.UA_ANDROID</code>，<code>Referer = https://www.huya.com/</code></td></tr>
+  <tr><td><code>data/…/bilibili/BilibiliLiveSource.kt</code></td><td>同上，<code>Referer = https://live.bilibili.com/</code></td></tr>
+  <tr><td><code>player/…/PlaybackHeaders.kt</code></td><td><code>createHttpFactory(fixed: Map? = null)</code>：传入就只用这一份，不传走全局快照。理由：直播和音乐共用这个 object，都读全局会把虎牙的 Referer 串到酷狗请求上。</td></tr>
+  <tr><td><code>ui/…/screens/LiveRoomScreen.kt</code></td><td><code>NativePlayer</code> 加 <code>headers</code> 参数，ExoPlayer 换成 <code>ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(PlaybackHeaders.createHttpFactory(headers)))</code>；<code>remember(headers)</code> 保证换房间换头时重建。</td></tr>
+</table>
+
+<p>另有一处顺手的：<code>Player.Listener.onPlayerError</code> 在 <code>PlaybackService</code> 里本来就打 <code>[player] ExoPlayer 错误 &lt;code&gt;: &lt;msg&gt;</code>，你这轮日志里一条都没有——因为抖音那条<b>根本没进播放器</b>，正好反证了第 2 节。</p>
+
+<h2>4. 这版验到哪</h2>
+<div class="card">
+  <div class="kv">
+    <div><b>3m26s</b><small>编译 :data + :ui，零 error</small></div>
+    <div><b>199 / 0</b><small>单测全过，skip 1</small></div>
+    <div><b>371s</b><small>出包，vc293</small></div>
+    <div><b>+768 B</b><small>dex 增量</small></div>
+  </div>
+</div>
+<p>改动面 8 个文件：<code>LiveSource.kt</code>、<code>HuyaLiveSource.kt</code>、<code>BilibiliLiveSource.kt</code>、<code>PlaybackHeaders.kt</code>、<code>LiveRoomScreen.kt</code>、<code>DouyinFeed.kt</code>、<code>DouyinSocial.kt</code>、<code>VideoController.kt</code>。只编 arm64，无 debug 包。</p>
+
+<p class="warn" style="font-size:13px">如实交代：这两条修复都<b>没有真机/模拟器复测</b>。根因是读代码 + 你那份日志推出来的，链路各自闭环（第 2 节的「查表查不到」可以靠新加的日志证伪，第 3 节靠「探测 200 / 播放 403」对照），但修完能不能真播，得你手上跑一次才算。</p>
+<p>另外核过包：<code>classes.dex</code> 里能搜到新加的 <code>没有源认领这条</code>、<code>https://www.huya.com/</code>、<code>https://live.bilibili.com/</code> 三条字符串——改动确实进包了，不是「打了个旧包」。</p>
+
+<h2>5. 待你真机看</h2>
+<ol>
+  <li><b>视频流划到抖音那条</b>：应该直接开播。若还是「直链播不动」，去运行日志搜 <code>没有源认领这条</code>——有这行说明还有别的地方在写错 sourceId（比如历史缓存里的旧卡片）。</li>
+  <li><b>直播进虎牙房间</b>：顶部不该再出 <code>ERROR_CODE_IO_BAD_HTTP_STATUS</code>。若还有，日志里会同时有 <code>[player] ExoPlayer 错误</code> 的具体码，把它发我。</li>
+  <li><b>B 站直播</b>同看一遍（这版也给它补了 Referer）。</li>
+</ol>
+
+<h2>6. 顺带记一笔（没改）</h2>
+<ul>
+  <li><code>[bus] video/stream &lt;- ss4（0 个订阅者）</code> 一份日志 53 次，这条通道从头到尾没人订阅。删之前要先确认调试面板 <code>BusPanel</code> 有没有在读。</li>
+  <li><code>[comments] scroll first=0 last=-1 size=0 hasMore=true</code> 与「这个源没有弹幕/评论接口」同现——评论总数 1498 有，列表却是空的，还没查。</li>
+  <li><code>AuthProbe.kt:99</code> 有 <code>if (spec.sourceId == "douyin")</code>，而抖音的 id 现在是 <code>soda</code>。这轮<b>没动</b>：它比的是登录配置的字段，与卡片 sourceId 不是同一个东西，改错会误伤登录态判定。已记进清单待确认。</li>
+  <li>抖音 feed 播放量恒 0：日志自己写着「若确实是 0，就是 web feed 不给播放量，不是解析错」，这轮不动。</li>
+</ul>
+
+<div class="hr"></div>
+<p style="color:var(--dim2);font-size:12px">砚迟 · 2026-12-28 · 数字均来自构建输出与你那份 13:02 的运行日志实测，没有估算。</p>
+
+</body>
+</html>

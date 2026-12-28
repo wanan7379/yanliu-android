@@ -145,7 +145,12 @@ class VideoController(
                     return@io hit
                 }
             }
-            val src = videoOf(mv.sourceId) ?: return@io null
+            val src = videoOf(mv.sourceId) ?: run {
+                // 这里以前静默返回 null：卡片 sourceId 与注册 id 对不上时，界面只说「直链播不动」，
+                // 日志里查不到任何线索（0.24.5 抖音播不了就是这么被藏住的）。
+                YLog.w("mv", "没有源认领这条：sourceId=${mv.sourceId}，注册 id 可能对不上 —— ${mv.title}")
+                return@io null
+            }
             runCatching { src.stream(mv.id, cid, resign) }
                 .getOrElse {
                     YLog.w("mv", "MV 解析失败 ${mv.title}: ${it.message}")

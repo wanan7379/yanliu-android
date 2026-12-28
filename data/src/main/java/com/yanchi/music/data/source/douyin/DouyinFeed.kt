@@ -113,7 +113,10 @@ object DouyinFeed {
                 durationMs = video["duration"]?.jsonPrimitive?.longOrNull ?: 0L,
                 playCount = playCountOf(o),
                 likeCount = likeCountOf(o),
-                sourceId = "douyin",
+                // 必须是注册 id（"soda"）。以前这里写 "douyin"，而 DouyinSource.id 是 "soda"，
+                // SourceRegistry.video("douyin") 查不到源 → 视频流里每条抖音都 resolve 返回 null
+                // → 界面「这条取不到可播地址：直链播不动」。feed 有直链也播不了，就是这个（0.24.5 真机）。
+                sourceId = DouyinSource.ID,
             )
         }
         // 播放量不是每条都稳定给：先看一眼这一批里 statistics 长什么样，

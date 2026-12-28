@@ -88,6 +88,15 @@ data class LivePlay(
     val qualities: List<LiveQuality> = emptyList(),
     /** 取自哪条线路（B 站 CDN / 虎牙 HS·TX，只进日志与排查） */
     val line: String = "",
+    /**
+     * 播放这条地址必须带的请求头（Referer / User-Agent / Cookie）。
+     *
+     * 以前源层只用 OkHttp 探测「这条 m3u8 通不通」，而播放器那边是
+     * `ExoPlayer.Builder(ctx).build()` 裸建的：同一个 CDN，探测带着 Cookie 和 UA 拿到 200，
+     * 播放器裸请求就 403 → 界面上「播放失败 ERROR_CODE_IO_BAD_HTTP_STATUS」（0.24.5 真机反复出现）。
+     * 头必须在源层给出来（各站要什么头只有各站知道），播放器只负责照带。
+     */
+    val headers: Map<String, String> = emptyMap(),
 ) {
     /**
      * 能不能交给 media3 播。

@@ -245,7 +245,12 @@ class HuyaLiveSource : LiveSource {
             val u = if (lineUrl.startsWith("http://")) "https://" + lineUrl.removePrefix("http://") else lineUrl
             if (probeOk(u)) {
                 YLog.i(id, "取流 room=$roomId 线路 $cdn($rate) 通过")
-                return LivePlay(url = u, format = "hls", line = "hls-$cdn")
+                return LivePlay(
+                    url = u,
+                    format = "hls",
+                    line = "hls-$cdn",
+                    headers = PLAY_HEADERS,
+                )
             }
             YLog.i(id, "取流 room=$roomId 线路 $cdn($rate) 不通，试下一条")
         }
@@ -295,4 +300,10 @@ class HuyaLiveSource : LiveSource {
             sourceId = id,
         )
     }
+
+/** 虎牙 CDN（hs/tx.hls.huya.com）校验 Referer + UA，缺一样就 403 */
+private val PLAY_HEADERS = mapOf(
+    "User-Agent" to com.yanchi.music.core.bridge.HiddenShell.UA_ANDROID,
+    "Referer" to "https://www.huya.com/",
+)
 }

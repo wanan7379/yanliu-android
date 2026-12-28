@@ -247,7 +247,7 @@ object DouyinSocial {
             coverUrl = cover,
             durationMs = dur,
             playCount = playCount,
-            sourceId = "douyin",
+            sourceId = DouyinSource.ID,
             authorSecUid = author?.get("sec_uid")?.jsonPrimitive?.contentOrNull
                 ?: fallbackSecUid.orEmpty(),
             directUrl = play,

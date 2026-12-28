@@ -323,6 +323,7 @@ class BilibiliLiveSource : LiveSource {
             quality = qualities.firstOrNull { it.key == qn.toString() }?.label.orEmpty(),
             qualities = qualities,
             line = "$fmt/$codecName",
+            headers = PLAY_HEADERS,
         )
     }
 
@@ -367,4 +368,11 @@ class BilibiliLiveSource : LiveSource {
     private fun String.stripTags(): String = replace(Regex("<[^>]+>"), "").trim()
 
     private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
+
+
+/** B 站直播 CDN 校验 Referer，缺了 m3u8/ts 直接 403 */
+private val PLAY_HEADERS = mapOf(
+    "User-Agent" to com.yanchi.music.core.bridge.HiddenShell.UA_ANDROID,
+    "Referer" to "https://live.bilibili.com/",
+)
 }

@@ -67,6 +67,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import com.yanchi.music.player.PlaybackHeaders
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
@@ -150,6 +151,7 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
             livePlay!!.playable -> NativePlayer(
                 url = livePlay!!.url,
                 format = livePlay!!.format,
+                headers = livePlay!!.headers,
                 room = room,
                 muted = muted,
                 onMuteChange = { muted = it },
@@ -272,6 +274,7 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
 private fun NativePlayer(
     url: String,
     format: String,
+    headers: Map<String, String>,
     room: LiveRoom,
     muted: Boolean,
     onMuteChange: (Boolean) -> Unit,
@@ -288,8 +291,15 @@ private fun NativePlayer(
     // 全是错的语义。这里关掉 useController，点画面自己切 playWhenReady，暂停时中间给一个播放图标。
     val pausedState = remember(url) { mutableStateOf(false) }
 
-    val exo = remember {
-        ExoPlayer.Builder(ctx).build().apply {
+    // 播放器要跟取流用同一套头：虎牙 hs/tx.hls.huya.com 与 B 站直播 CDN 都校验 Referer，
+    // 裸建的 ExoPlayer 一律 403 —— 界面就是「播放失败 ERROR_CODE_IO_BAD_HTTP_STATUS」。
+    val exo = remember(headers) {
+        ExoPlayer.Builder(ctx)
+            .setMediaSourceFactory(
+                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(ctx)
+                    .setDataSourceFactory(PlaybackHeaders.createHttpFactory(headers)),
+            )
+            .build().apply {
             // 直播不带进度，也不能被「上一首/下一首」这类操作影响
             playWhenReady = true
             repeatMode = Player.REPEAT_MODE_OFF
