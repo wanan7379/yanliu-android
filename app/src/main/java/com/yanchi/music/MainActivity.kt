@@ -196,6 +196,7 @@ class MainActivity : ComponentActivity() {
                     onLoadLiveAreas = { vm.loadLiveAreas() },
                     onSelectLiveParent = { id -> vm.selectLiveParent(id) },
                     onSelectLiveArea = { id -> vm.selectLiveArea(id) },
+                    onSelectLiveSort = { sort -> vm.selectLiveSort(sort) },
                     onSelectLiveFollow = { vm.selectLiveFollow() },
                     onToggleLiveFollow = { room -> vm.toggleLiveFollow(room) },
                     onLoadVideo = { vm.loadVideo(false) },

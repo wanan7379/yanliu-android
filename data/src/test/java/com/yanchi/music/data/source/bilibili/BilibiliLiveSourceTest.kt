@@ -2,6 +2,7 @@ package com.yanchi.music.data.source.bilibili
 
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.data.source.LiveSort
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -135,5 +136,30 @@ class BilibiliLiveSourceTest {
         val unknown = src.parseRoomBase(obj("""{}"""))
         assertEquals("", unknown.liveStatus)
         assertNull(unknown.isLive)
+    }
+
+    @Test
+    fun `分区排序键映射_人气online_最新live_time_其它回落人气`() {
+        val src = BilibiliLiveSource()
+        assertEquals("online", src.areaSortType(LiveSort.HOT))
+        assertEquals("live_time", src.areaSortType(LiveSort.LATEST))
+        assertEquals("online", src.areaSortType(""))
+        assertEquals("online", src.areaSortType("unknown"))
+        assertEquals(listOf(LiveSort.HOT, LiveSort.LATEST), src.areaSorts)
+    }
+
+    @Test
+    fun `areaRoomsUrl 按排序键拼 sort_type 并限制每页上限30`() {
+        val src = BilibiliLiveSource()
+        assertEquals(
+            "https://api.live.bilibili.com/room/v3/area/getRoomList" +
+                "?platform=web&parent_area_id=2&area_id=86&sort_type=live_time&page=1&page_size=30",
+            src.areaRoomsUrl("2", "86", 0, 30, LiveSort.LATEST),
+        )
+        assertEquals(
+            "https://api.live.bilibili.com/room/v3/area/getRoomList" +
+                "?platform=web&parent_area_id=2&area_id=0&sort_type=online&page=3&page_size=30",
+            src.areaRoomsUrl("2", "", 2, 99, LiveSort.HOT),
+        )
     }
 }

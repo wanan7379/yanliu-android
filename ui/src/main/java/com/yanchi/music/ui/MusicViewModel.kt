@@ -243,6 +243,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun loadLiveAreas() = live.loadAreas()
     fun selectLiveParent(id: String) = live.selectParent(id)
     fun selectLiveArea(id: String) = live.selectArea(id)
+    fun selectLiveSort(sort: String) = live.selectSort(sort)
     fun selectLiveFollow() = live.selectFollow()
     fun toggleLiveFollow(room: com.yanchi.music.data.model.LiveRoom) = live.toggleFollow(room)
     fun setLiveForeground(on: Boolean) = live.setForeground(on)

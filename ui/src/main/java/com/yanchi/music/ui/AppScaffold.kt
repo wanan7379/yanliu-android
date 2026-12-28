@@ -208,6 +208,7 @@ fun AppScaffold(
     onLoadLiveAreas: () -> Unit = {},
     onSelectLiveParent: (String) -> Unit = {},
     onSelectLiveArea: (String) -> Unit = {},
+    onSelectLiveSort: (String) -> Unit = {},
     onSelectLiveFollow: () -> Unit = {},
     onToggleLiveFollow: (com.yanchi.music.data.model.LiveRoom) -> Unit = {},
     /** 调试直达：启动直接播某条 B 站视频（`--es yanting_mv BV1xx…`），给弹幕/图片弹幕取证用 */
@@ -608,8 +609,10 @@ fun AppScaffold(
                         areas = state.liveAreas,
                         parent = state.liveParent,
                         area = state.liveArea,
+                        sort = state.liveSort,
                         onSelectParent = { id: String -> onSelectLiveParent(id) },
                         onSelectArea = { id: String -> onSelectLiveArea(id) },
+                        onSelectSort = { s: String -> onSelectLiveSort(s) },
                         followed = state.liveFollowed,
                         followSelected = state.liveFollowSelected,
                         onSelectFollow = onSelectLiveFollow,

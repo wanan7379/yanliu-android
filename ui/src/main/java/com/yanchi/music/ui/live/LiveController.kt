@@ -55,7 +55,8 @@ class LiveController(
             // 三路：选了分区就按分区要（搜索优先，搜的时候不该被分区卡住）→ 搜索 → 全站推荐
             val feed = try {
                 when {
-                    st.liveParent.isNotBlank() && q.isBlank() -> LiveHub.byArea(st.liveParent, st.liveArea, page)
+                    st.liveParent.isNotBlank() && q.isBlank() ->
+                        LiveHub.byArea(st.liveParent, st.liveArea, page, sort = st.liveSort)
                     q.isBlank() -> LiveHub.recommend(page)
                     else -> LiveHub.search(q, page)
                 }
@@ -102,7 +103,8 @@ class LiveController(
             val q = st.liveQuery
             val feed = try {
                 when {
-                    st.liveParent.isNotBlank() && q.isBlank() -> LiveHub.byArea(st.liveParent, st.liveArea, page)
+                    st.liveParent.isNotBlank() && q.isBlank() ->
+                        LiveHub.byArea(st.liveParent, st.liveArea, page, sort = st.liveSort)
                     q.isBlank() -> LiveHub.recommend(page)
                     else -> LiveHub.search(q, page)
                 }
@@ -190,6 +192,22 @@ class LiveController(
                 liveFollowSelected = false,
             )
         }
+        load(refresh = true)
+    }
+
+    /** 切分区排序（人气 / 最新）。清空列表重拉第 0 页；不支持的源由 LiveHub/源保持默认 */
+    fun selectSort(sort: String) {
+        val cur = read()
+        if (cur.liveSort == sort) return
+        write {
+            it.copy(
+                liveSort = sort,
+                liveRooms = emptyList(),
+                livePage = 0,
+                liveError = null,
+            )
+        }
+        YLog.i("live", "分区排序 -> $sort")
         load(refresh = true)
     }
 

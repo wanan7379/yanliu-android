@@ -9,6 +9,7 @@ import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.discover.Recommend
 import com.yanchi.music.core.lyrics.LyricLine
+import com.yanchi.music.data.source.LiveSort
 import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.ui.Notice
 
@@ -278,6 +279,8 @@ data class UiState(
     val liveParent: String = "",
     /** 选中的二级分区 id。空 = 这个一级下的全部 */
     val liveArea: String = "",
+    /** 分区房间排序：LiveSort.HOT / LiveSort.LATEST；只影响分区态，不伪造不支持的源 */
+    val liveSort: String = LiveSort.HOT,
     /** 「我关注的」本地表（不依赖站点也能显示） */
     val liveFollowed: List<com.yanchi.music.data.model.LiveRoom> = emptyList(),
     /** 已关注的 key（`sourceId:id`），直播间「关注/已关注」按它判断 */

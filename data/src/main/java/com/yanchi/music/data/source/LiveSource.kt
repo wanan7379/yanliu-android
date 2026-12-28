@@ -6,6 +6,19 @@ import com.yanchi.music.data.model.LiveRoom
 import kotlinx.coroutines.flow.Flow
 
 /**
+ * 分区房间的排序键。只收有站点接口实测支撑的：
+ * - [HOT] 人气（默认）：B 站 `room/v3/area/getRoomList?sort_type=online`
+ * - [LATEST] 最新开播：B 站同一接口 `sort_type=live_time`（2026-12-28 真打：一级/二级分区都 `code=0`，
+ *   返回 30 条且顺序与 online 完全不同，逐房 `getRoomBaseInfo` 核对 `live_time` 严格递减）
+ *
+ * 没探到排序参数的源不要覆盖 [LiveSource.areaSorts]：保持站点默认，不硬造排序。
+ */
+object LiveSort {
+    const val HOT = "hot"
+    const val LATEST = "latest"
+}
+
+/**
  * 直播能力的契约。**和 [MusicSource] / [VideoSource] 平行**，但故意不继承任何一个：
  * 直播源不是音乐源（不能往热歌池交歌、不该出现在「音乐主力源」候选里），
  * 也不是视频源（没有分P/弹幕/取流这套东西）。
@@ -73,10 +86,22 @@ interface LiveSource {
     suspend fun areas(): List<LiveArea> = emptyList()
 
     /**
+     * 这个源的分区房间支持哪些 [LiveSort] 键。空 = 只有站点默认排序，界面不画「人气 / 最新」切换。
+     */
+    val areaSorts: List<String> get() = emptyList()
+
+    /**
      * 按分区要直播间一页。`parentId` 一级分区，`areaId` 二级分区（空 = 这个一级下的全部）。
+     * `sort` 传 [LiveSort] 里的键；不支持的源保持自己的默认排序，不伪造顺序。
      * 默认空 = 这个源不支持分区筛选，中间层会把它跳过。
      */
-    suspend fun areaRooms(parentId: String, areaId: String = "", page: Int = 0, size: Int = 30): List<LiveRoom> = emptyList()
+    suspend fun areaRooms(
+        parentId: String,
+        areaId: String = "",
+        page: Int = 0,
+        size: Int = 30,
+        sort: String = LiveSort.HOT,
+    ): List<LiveRoom> = emptyList()
 
     /**
      * 取一个能直接喂给播放器的地址。

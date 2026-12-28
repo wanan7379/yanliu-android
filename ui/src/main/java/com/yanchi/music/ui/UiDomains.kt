@@ -9,6 +9,7 @@ import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
+import com.yanchi.music.data.source.LiveSort
 import com.yanchi.music.data.source.MediaKind
 
 /**
@@ -216,6 +217,7 @@ data class LiveUi(
     val areas: List<com.yanchi.music.data.model.LiveArea> = emptyList(),
     val parent: String = "",
     val area: String = "",
+    val sort: String = LiveSort.HOT,
     val followed: List<com.yanchi.music.data.model.LiveRoom> = emptyList(),
     val followKeys: Set<String> = emptySet(),
     val followSelected: Boolean = false,
@@ -224,7 +226,7 @@ data class LiveUi(
 internal fun UiState.liveUi() = LiveUi(
     rooms = liveRooms, loading = liveLoading, refreshing = liveRefreshing,
     page = livePage, hasMore = liveHasMore, query = liveQuery, error = liveError,
-    areas = liveAreas, parent = liveParent, area = liveArea,
+    areas = liveAreas, parent = liveParent, area = liveArea, sort = liveSort,
     followed = liveFollowed, followKeys = liveFollowKeys, followSelected = liveFollowSelected,
 )
 

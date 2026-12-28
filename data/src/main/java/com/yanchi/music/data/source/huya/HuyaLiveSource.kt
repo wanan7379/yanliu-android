@@ -130,8 +130,15 @@ class HuyaLiveSource : LiveSource {
 
     /**
      * 分区取房间。**只认 gameId 维度**：`areaId` 空（＝一级下的「全部」）时虎牙没有对应接口，返回空。
+     * 排序参数没探到，`sort` 忽略，保持站点默认（不硬造人气/最新）。
      */
-    override suspend fun areaRooms(parentId: String, areaId: String, page: Int, size: Int): List<LiveRoom> {
+    override suspend fun areaRooms(
+        parentId: String,
+        areaId: String,
+        page: Int,
+        size: Int,
+        sort: String,
+    ): List<LiveRoom> {
         if (areaId.isBlank() || size <= 0) {
             YLog.i(id, "分区 parent=$parentId area=(全部) 虎牙无整类混排接口，交回空")
             return emptyList()

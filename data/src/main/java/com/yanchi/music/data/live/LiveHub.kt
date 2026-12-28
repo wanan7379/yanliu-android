@@ -6,6 +6,7 @@ import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.discover.SourceIssue
 import com.yanchi.music.data.source.LivePlay
+import com.yanchi.music.data.source.LiveSort
 import com.yanchi.music.data.source.LiveState
 import com.yanchi.music.data.source.SourceRegistry
 import kotlinx.coroutines.flow.Flow
@@ -160,35 +161,60 @@ object LiveHub {
         return out
     }
 
+    /** byArea / areaSorts 共用的筛选：空 areaId 问整组，否则只问前缀指定的那家 */
+    private fun scopedPlan(parentId: String, areaId: String): List<Triple<String, String, String>> {
+        val plan = areaPlan[parentId].orEmpty()
+        if (areaId.isBlank()) return plan
+        val (sid, cid) = splitAreaKey(areaId)
+        return plan.filter { it.first == sid }.map { Triple(it.first, it.second, cid) }
+    }
+
+    /**
+     * 这组 / 这个分区实际会问到的源支持哪些 [LiveSort]。
+     * 空 = 没有源支持（例如只有虎牙的二级分区）→ 界面不画「人气 / 最新」，各源保持站点默认。
+     */
+    fun areaSorts(parentId: String, areaId: String): List<String> {
+        val plan = areaPlan[parentId].orEmpty()
+        if (plan.isEmpty()) return emptyList()
+        val ids = scopedPlan(parentId, areaId).map { it.first }.distinct()
+        val sources = SourceRegistry.lives()
+        return ids.mapNotNull { sid -> sources.firstOrNull { it.id == sid } }
+            .flatMap { it.areaSorts }
+            .distinct()
+    }
+
     /**
      * 按分区要一页。`parentId` 现在是**归并组名**（[areas] 给的一级 id）。
      * - `areaId` 空 = 这一组下各源的一级分区**一起问**，混排（这才是「点网游，B站+虎牙都出」）；
      * - `areaId` 非空 = `"源id:站内分区id"`，只问那一家。
+     * - `sort` 是 [LiveSort] 键；不支持排序的源忽略它，按站点默认返回。
      */
-    suspend fun byArea(parentId: String, areaId: String, page: Int, size: Int = 30): Feed {
+    suspend fun byArea(
+        parentId: String,
+        areaId: String,
+        page: Int,
+        size: Int = 30,
+        sort: String = LiveSort.HOT,
+    ): Feed {
         val plan = areaPlan[parentId].orEmpty()
         if (plan.isEmpty()) {
             YLog.w("live", "分区组「$parentId」没有来源表（areas 没跑过或这一步换了组），如实回空")
             return Feed(emptyList(), page, hasMore = false)
         }
-        val scoped: List<Triple<String, String, String>> = if (areaId.isBlank()) {
-            plan
-        } else {
-            val (sid, cid) = splitAreaKey(areaId)
-            plan.filter { it.first == sid }.map { Triple(it.first, it.second, cid) }
-        }
+        val scoped = scopedPlan(parentId, areaId)
         // 一个组里同一个源可能挂了好几个一级分区（B 站「网游」就把 parent=2 和 parent=13「赛事」都并进来了）：
         // 按源聚起来逐个问再拼，不能只取第一个 —— 只取第一个会把「赛事」整段吞掉
         val bySource: Map<String, List<String>> = scoped.groupBy({ it.first }, { it.second })
         val cid = if (areaId.isBlank()) "" else splitAreaKey(areaId).second
         val sources = SourceRegistry.lives()
-        val scope = key("area", "$parentId/$areaId")
+        val effectiveSort = sort.ifBlank { LiveSort.HOT }
+        val scope = key("area", "$parentId/$areaId|$effectiveSort")
         return collect(page, size, bySource.keys.toList(), scope) { id, p ->
             val src = sources.first { it.id == id }
             val picked = ArrayList<LiveRoom>(size)
             for (pid in bySource.getValue(id)) {
                 if (picked.size >= size) break
-                picked += src.areaRooms(pid, cid, p, size)
+                picked += src.areaRooms(pid, cid, p, size, effectiveSort)
             }
             picked
         }

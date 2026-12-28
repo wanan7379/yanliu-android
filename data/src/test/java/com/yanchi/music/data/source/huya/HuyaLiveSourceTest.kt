@@ -4,6 +4,7 @@ import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.data.model.LiveRoom
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 虎牙 profileRoom 状态解析（纯解析，不联网） */
@@ -46,5 +47,10 @@ class HuyaLiveSourceTest {
         assertEquals("", st.liveStatus)
         assertEquals(0L, st.startedAt)
         assertEquals(null, st.isLive)
+    }
+
+    @Test
+    fun `分区排序没探到_不声明假排序`() {
+        assertTrue(HuyaLiveSource().areaSorts.isEmpty())
     }
 }

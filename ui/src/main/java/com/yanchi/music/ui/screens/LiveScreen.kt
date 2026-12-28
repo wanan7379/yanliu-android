@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.live.LiveHub
+import com.yanchi.music.data.source.LiveSort
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.data.model.LiveRoom
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -89,8 +90,11 @@ fun LiveScreen(
     parent: String = "",
     /** 选中的二级分区 id（空 = 这个一级下的全部） */
     area: String = "",
+    /** 分区排序（LiveSort.HOT / LiveSort.LATEST） */
+    sort: String = LiveSort.HOT,
     onSelectParent: (String) -> Unit = {},
     onSelectArea: (String) -> Unit = {},
+    onSelectSort: (String) -> Unit = {},
     /** 「我关注的」本地列表（不依赖站点也要能显示） */
     followed: List<LiveRoom> = emptyList(),
     /** 当前选中的是「关注」分组 */
@@ -263,6 +267,23 @@ fun LiveScreen(
                     }
                 }
             }
+            // 分区排序：只在当前这组/分区真会问到支持排序的源时出现（目前 B 站），
+            // 只有虎牙这类没探到排序参数的源不画假开关。
+            if (!showingFollow && parent.isNotEmpty()) {
+                val sorts = LiveHub.areaSorts(parent, area)
+                if (sorts.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("排序", color = Color(0xFF6F7278), fontSize = 11.sp)
+                        sorts.forEach { key ->
+                            AreaChip(sortLabel(key), sort == key, small = true) { onSelectSort(key) }
+                        }
+                    }
+                }
+            }
             // 这一组分区只有部分源有时，说清是谁：不然「点完网游全是这两个站的，斗鱼怎么没有」
             // 看起来像漏接，其实是这个源压根没这条分类维度（虎牙有、斗鱼没有）
             val owners = if (!showingFollow && parent.isNotEmpty()) LiveHub.areaOwners(parent) else emptyList()
@@ -430,6 +451,12 @@ private fun compact(n: Long): String = when {
     n >= 10_000L -> "${(n / 1_000L) / 10.0}万"
     n <= 0L -> "—"
     else -> n.toString()
+}
+
+/** 排序键 → 界面短名；界面只认契约里的两个键，其它兜底人气 */
+private fun sortLabel(key: String): String = when (key) {
+    LiveSort.LATEST -> "最新"
+    else -> "人气"
 }
 
 /**

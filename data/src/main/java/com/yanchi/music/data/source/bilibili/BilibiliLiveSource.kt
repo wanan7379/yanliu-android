@@ -10,6 +10,7 @@ import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.data.source.LiveQuality
+import com.yanchi.music.data.source.LiveSort
 import com.yanchi.music.data.source.LiveSource
 import com.yanchi.music.data.source.LiveState
 import kotlinx.coroutines.flow.Flow
@@ -48,6 +49,9 @@ class BilibiliLiveSource : LiveSource {
     override val id = "bilibili"
     override val liveName = "B站直播"
     override val nativePlay = true
+
+    /** 分区排序：人气（`online`）/ 最新开播（`live_time`）都在 `getRoomList` 真打验过 */
+    override val areaSorts: List<String> = listOf(LiveSort.HOT, LiveSort.LATEST)
 
     /** 兜底网页：`live.bilibili.com/{房间号}`。地址形态是站点自己的事，不给界面去拼 */
     override fun webUrl(roomId: String): String = "https://live.bilibili.com/$roomId"
@@ -157,6 +161,9 @@ class BilibiliLiveSource : LiveSource {
      *   **连 buvid 都不用**，裸 GET 就 `code=0` + 30 条（`data.count` 是总数）。
      *   之前走的 `xlive/web-interface/v1/second/getList` 回 -352，不是缺身份，是**接口本身要 wbi**，
      *   而这条 v3 老接口不要；替它是自找麻烦。
+     * - 排序 `sort_type=live_time`（最新开播）2026-12-28 真打验过：一级 `parent=2,area=0` 与二级
+     *   `parent=2,area=86` 都 `code=0` + 30 条，与 `online` 顺序完全不同；逐房问 `getRoomBaseInfo`，
+     *   `live_time` 严格递减（`online` 那份不是）。所以只给 B 站声明 [areaSorts]，虎牙/斗鱼保持默认。
      */
     override suspend fun areas(): List<LiveArea> {
         val url = "https://api.live.bilibili.com/room/v1/Area/getList?show_pinyin=1"
@@ -203,12 +210,17 @@ class BilibiliLiveSource : LiveSource {
         return out
     }
 
-    override suspend fun areaRooms(parentId: String, areaId: String, page: Int, size: Int): List<LiveRoom> {
+    override suspend fun areaRooms(
+        parentId: String,
+        areaId: String,
+        page: Int,
+        size: Int,
+        sort: String,
+    ): List<LiveRoom> {
         if (parentId.isBlank()) return emptyList()
         val p = page.coerceAtLeast(0)
-        val url = "https://api.live.bilibili.com/room/v3/area/getRoomList" +
-            "?platform=web&parent_area_id=$parentId&area_id=${areaId.ifBlank { "0" }}" +
-            "&sort_type=online&page=${p + 1}&page_size=${size.coerceIn(1, 30)}"
+        val sortType = areaSortType(sort)
+        val url = areaRoomsUrl(parentId, areaId, p, size, sort)
         val root = runCatching { getJson(url, "https://live.bilibili.com/") }.getOrElse { e ->
             YLog.w(id, "分区房间失败 parent=$parentId area=$areaId ${e.javaClass.simpleName} ${e.message}")
             return emptyList()
@@ -221,8 +233,22 @@ class BilibiliLiveSource : LiveSource {
         val data = root["data"] as? JsonObject ?: return emptyList()
         val arr = data["list"] as? JsonArray ?: return emptyList()
         val list = arr.mapNotNull { parseRoom(it as? JsonObject ?: return@mapNotNull null) }
-        YLog.i(id, "分区房间 parent=$parentId area=$areaId p=${p + 1} -> ${list.size} 条")
+        YLog.i(id, "分区房间 parent=$parentId area=$areaId sort=$sortType p=${p + 1} -> ${list.size} 条")
         return list
+    }
+
+    /** [LiveSort] 键 → B 站 `sort_type`；不认识的键回落到默认人气 */
+    internal fun areaSortType(sort: String): String = when (sort) {
+        LiveSort.LATEST -> "live_time"
+        else -> "online"
+    }
+
+    /** 单独抽出来给单测核对 `sort_type` / 页码 / 每页上限，不联网 */
+    internal fun areaRoomsUrl(parentId: String, areaId: String, page: Int, size: Int, sort: String): String {
+        val p = page.coerceAtLeast(0)
+        return "https://api.live.bilibili.com/room/v3/area/getRoomList" +
+            "?platform=web&parent_area_id=$parentId&area_id=${areaId.ifBlank { "0" }}" +
+            "&sort_type=${areaSortType(sort)}&page=${p + 1}&page_size=${size.coerceIn(1, 30)}"
     }
 
     /**

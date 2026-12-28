@@ -4,6 +4,7 @@ import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.data.model.LiveRoom
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 斗鱼 betard 状态解析（纯解析，不联网） */
@@ -34,5 +35,10 @@ class DouyuLiveSourceTest {
         assertEquals("", unknown.liveStatus)
         assertEquals(null, unknown.isLive)
         assertEquals(0L, src.parseBetardState(obj("""{"show_status":1,"show_time":0}""")).startedAt)
+    }
+
+    @Test
+    fun `分区排序没探到_不声明假排序`() {
+        assertTrue(DouyuLiveSource().areaSorts.isEmpty())
     }
 }
