@@ -96,7 +96,7 @@ object AuthProbe {
 
         // 抖音没有免签名的「当前用户」接口（要 a_bogus 现签），但 `sid_guard` 是站点自己下发的
         // 会话有效期，形如 `hash|过期秒|下发秒|…`。按它判，不猜别的。
-        if (spec.sourceId == "douyin") {
+        if (spec.sourceId == LoginSpecs.DOUYIN_ID) {
             return douyinLocal().also { cache[spec.sourceId] = it }
         }
 

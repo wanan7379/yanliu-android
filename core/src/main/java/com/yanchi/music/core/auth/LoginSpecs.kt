@@ -88,6 +88,8 @@ data class LoginSpec(
 )
 
 object LoginSpecs {
+    const val DOUYIN_ID = "soda"
+
     val all: List<LoginSpec> = listOf(
         LoginSpec(
             sourceId = "quark",
@@ -100,7 +102,7 @@ object LoginSpecs {
             standalone = true,
         ),
         LoginSpec(
-            sourceId = "soda",
+            sourceId = DOUYIN_ID,
             displayName = "抖音",
             loginUrl = "https://www.douyin.com/",
             cookieHost = "https://www.douyin.com",
