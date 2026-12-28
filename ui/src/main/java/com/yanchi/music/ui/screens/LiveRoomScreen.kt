@@ -82,6 +82,7 @@ import com.yanchi.music.data.live.LiveModes
 import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.source.LivePlay
+import com.yanchi.music.ui.live.LivePip
 
 /**
  * 直播间。
@@ -108,6 +109,8 @@ fun LiveRoomScreen(
     /** 本地关注表里是否已关注 */
     followed: Boolean = false,
     onToggleFollow: () -> Unit = {},
+    /** 当前是否在系统画中画小窗：小窗只留画面，不画顶栏 / 弹幕 / 控件 */
+    inPip: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val activity = ctx.findActivity()
@@ -192,6 +195,19 @@ fun LiveRoomScreen(
         room.copy(online = online, liveStatus = liveStatus)
     }
 
+    // 有原生画面才允许按 Home 进画中画；网页兜底 / 语音房不进（PiP 抓不到 WebView 画面）
+    DisposableEffect(hasPicture) {
+        LivePip.setReady(hasPicture)
+        onDispose { LivePip.setReady(false) }
+    }
+    // 全屏横屏时按 Home 进小窗：先把方向放开，避免小窗仍被锁在横屏
+    LaunchedEffect(inPip) {
+        if (inPip && fullscreen) {
+            fullscreen = false
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
     // 竖屏退出时把方向还原：这个页面被系统回收时也要还原，否则整机卡在横屏
     DisposableEffect(Unit) {
         onDispose {
@@ -214,6 +230,7 @@ fun LiveRoomScreen(
                 headers = livePlay!!.headers,
                 room = shownRoom,
                 muted = muted,
+                inPip = inPip,
                 onMuteChange = { muted = it },
                 onPlayerError = { msg ->
                     // 播到一半断流（最常见是地址过期 403）：自动重取一次流，静默重连。
@@ -252,13 +269,13 @@ fun LiveRoomScreen(
 
         // 直播弹幕：**只在「有原生画面 + 这个源真给了弹幕能力」时叠**。
         // 没有弹幕层的直播间就该是干净画面，所以这里不写「这个源没有弹幕」那种解释文案。
-        // 中间层按 room 问，界面不认具体是哪一家站。
-        if (native) {
+        // 中间层按 room 问，界面不认具体是哪一家站。小窗里不叠弹幕，只留画面。
+        if (native && !inPip) {
             LiveDanmakuLayer(shownRoom)
         }
 
-        // 加载中：压在画面上的一层，不挡住已出的画面
-        if (loading) {
+        // 加载中：压在画面上的一层，不挡住已出的画面（小窗里也不画）
+        if (loading && !inPip) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(color = Color(0xFFFF6A1A), strokeWidth = 2.dp)
@@ -268,7 +285,7 @@ fun LiveRoomScreen(
             }
         }
 
-        if (!fullscreen) {
+        if (!inPip && !fullscreen) {
             Column(
                 Modifier.fillMaxWidth().background(Color(0xCC101012)).statusBarsPadding(),
             ) {
@@ -353,7 +370,7 @@ fun LiveRoomScreen(
                     )
                 }
             }
-        } else {
+        } else if (!inPip) {
             // 全屏态：只留一个退出角标，其余交给画面
             IconButton(
                 onClick = {
@@ -437,6 +454,7 @@ private fun NativePlayer(
     headers: Map<String, String>,
     room: LiveRoom,
     muted: Boolean,
+    inPip: Boolean = false,
     onMuteChange: (Boolean) -> Unit,
     onPlayerError: (String) -> Unit,
     /** 播起来了（STATE_READY）要把红字清掉。**必须和 [onPlayerError] 分开**：
@@ -596,7 +614,7 @@ private fun NativePlayer(
                 onRelease = { v -> v.player = null },
                 update = { v -> v.setPlayer(exo) },
             )
-            if (pausedState.value) {
+            if (pausedState.value && !inPip) {
                 Box(
                     Modifier.align(Alignment.Center).size(64.dp)
                         .background(Color(0x66000000), CircleShape),

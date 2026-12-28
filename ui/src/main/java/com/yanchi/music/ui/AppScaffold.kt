@@ -216,6 +216,8 @@ fun AppScaffold(
     /** 配合 `yanting_mv` 的起播位置（`--es yanting_mv_start 270000`），默认 24s */
     initialMvStartMs: Long = 24_000L,
     onOpenMvByBvid: (String, Long) -> Unit = { _, _ -> },
+    /** 当前 Activity 是否在系统画中画小窗（MainActivity 的 onPictureInPictureModeChanged 写入） */
+    inPip: Boolean = false,
 ) {
     val context = LocalContext.current
     // 启动落在「音乐」页（用户要求）：进来就能看播放台和热歌榜，发现页退回第二入口
@@ -733,6 +735,7 @@ fun AppScaffold(
                     onClose = { pop() },
                     followed = followKey in state.liveFollowKeys,
                     onToggleFollow = { onToggleLiveFollow(topOverlay.room) },
+                    inPip = inPip,
                 )
             }
 

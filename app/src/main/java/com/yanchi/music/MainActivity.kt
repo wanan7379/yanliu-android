@@ -52,6 +52,8 @@ class MainActivity : ComponentActivity() {
     private val mvDirect = mutableStateOf<String?>(null)
     /** 配合 mvDirect 的起播位置（毫秒）：图片来源弹幕只集中在某几秒，得能直接坐到那里 */
     private val mvStartMs = mutableStateOf(24_000L)
+    /** 当前 Activity 是否在系统画中画小窗（直播间进入 PiP 时由系统回调写入） */
+    private val pipMode = mutableStateOf(false)
 
     private var shotTarget: String? = null
     private var debugTab: com.yanchi.music.ui.components.AppTab? = null
@@ -278,9 +280,26 @@ class MainActivity : ComponentActivity() {
                             ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                         }
                     },
+                    inPip = pipMode.value,
                 )
             }
         }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (com.yanchi.music.ui.live.LivePip.enter(this)) {
+            YLog.i("live", "按 Home -> 直播间进入画中画")
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipMode.value = isInPictureInPictureMode
+        YLog.i("live", "画中画状态 -> ${if (isInPictureInPictureMode) "小窗" else "全屏"}")
     }
 
     override fun onNewIntent(intent: Intent) {
