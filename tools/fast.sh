@@ -21,7 +21,7 @@
 # 出包省不掉：R8 全量重跑 + 只编 arm64 已经在 tools/build-release.sh 里定死了。
 #
 # 用法：
-#   tools/fast.sh                 # 按需：编改动模块 + data 改了才跑单测（不出包）
+#   tools/fast.sh                 # 按需：编改动模块 + data/core 改了才跑单测（不出包）
 #   tools/fast.sh check           # 只编，看语法/类型有没有过
 #   tools/fast.sh test            # 只跑单测（默认 up-to-date，--force 才 --rerun）
 #   tools/fast.sh release         # 编 → 按需测 → 出包（一条龙，等价以前的手工三步）
@@ -253,18 +253,21 @@ do_check() {
 
 do_test() {
   local mods="$1"
-  # 只有 data 模块有 test 源集（199 用例）。别的模块改了不必拉它一起跑。
-  if [ "$FORCE" -eq 0 ] && [ -n "$mods" ] && ! printf '%s\n' $mods | grep -qx data; then
-    say "改动不涉及 :data（全工程只有它有单测），跳过单测；要强跑加 --force"
+  # 只有 data / core 有 test 源集。别的模块改了不必拉它们一起跑。
+  if [ "$FORCE" -eq 0 ] && [ -n "$mods" ] && ! printf '%s\n' $mods | grep -Eqx 'data|core'; then
+    say "改动不涉及 :data/:core（只有它们有单测），跳过单测；要强跑加 --force"
     return 0
   fi
-  local args=(":data:testDebugUnitTest")
+  local tasks=(":data:testDebugUnitTest")
+  [ -d "$ROOT/core/src/test" ] && tasks+=(":core:testDebugUnitTest")
+  local args=()
   if [ "$FORCE" -eq 1 ]; then
     # 以前每次都带这个，代价是 3m55s。它的用途只有「怀疑 up-to-date 误判」。
-    args+=(--rerun)
+    for t in "${tasks[@]}"; do args+=("$t" "--rerun"); done
     say "单测：强制重跑全部（--force）"
   else
-    say "单测：沿用 Gradle up-to-date（data 没变就是 16s 跳过；要强跑加 --force）"
+    args=("${tasks[@]}")
+    say "单测：沿用 Gradle up-to-date（没改就是跳过；要强跑加 --force）"
   fi
   run_gradle test "${args[@]}"
   local rc=$?
@@ -274,10 +277,11 @@ do_test() {
 import glob, sys, xml.etree.ElementTree as ET
 root = sys.argv[1]
 t = f = e = s = 0
-for p in glob.glob(root + "/data/build/test-results/testDebugUnitTest/TEST-*.xml"):
-    r = ET.parse(p).getroot()
-    t += int(r.get("tests")); f += int(r.get("failures"))
-    e += int(r.get("errors")); s += int(r.get("skipped"))
+for mod in ("data", "core"):
+    for p in glob.glob(f"{root}/{mod}/build/test-results/testDebugUnitTest/TEST-*.xml"):
+        r = ET.parse(p).getroot()
+        t += int(r.get("tests")); f += int(r.get("failures"))
+        e += int(r.get("errors")); s += int(r.get("skipped"))
 print(f"用例 {t} 失败 {f} 错误 {e} 跳过 {s}")
 PY
 )
