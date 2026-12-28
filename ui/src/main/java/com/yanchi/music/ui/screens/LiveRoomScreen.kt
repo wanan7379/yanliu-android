@@ -174,7 +174,13 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
                     // 两次还不行才把红字交给用户，让他自己决定要不要出去换房间。
                     if (autoRelink < 2) {
                         autoRelink += 1
-                        YLog.w("live", "播放出错，第 ${autoRelink} 次自动重取流：$msg")
+                        // 把这次播的地址也打出来：光有错误码看不出是哪个 CDN 族在拒，
+                        // 而虎牙 hs/tx/al 三族的限额是分开算的
+                        YLog.w(
+                            "live",
+                            "播放出错，第 $autoRelink 次自动重取流：$msg" +
+                                "（原地址 ${livePlay?.line ?: "?"} ${livePlay?.url?.take(60) ?: "-"}）",
+                        )
                         playerErr = null
                         reloadTick += 1
                     } else {
@@ -309,6 +315,8 @@ private fun NativePlayer(
     val ctx = LocalContext.current
     val cbErr = rememberUpdatedState(onPlayerError)
     val cbVoice = rememberUpdatedState(onVoiceOnly)
+    // 断流后先原地重建一次，不行再重新取流
+    var localRetry by remember(url) { mutableStateOf(0) }
     // 用 MutableState 而不是 `by` 委托：listener 里要写它，捕获委托变量会拿到快照值
     val voiceState: MutableState<Boolean> = remember(url) { mutableStateOf(false) }
 
@@ -322,7 +330,7 @@ private fun NativePlayer(
         ExoPlayer.Builder(ctx)
             .setMediaSourceFactory(
                 androidx.media3.exoplayer.source.DefaultMediaSourceFactory(ctx)
-                    .setDataSourceFactory(PlaybackHeaders.createHttpFactory(headers)),
+                    .setDataSourceFactory(PlaybackHeaders.createHttpFactory(headers, withCookie = true)),
             )
             .build().apply {
             // 直播不带进度，也不能被「上一首/下一首」这类操作影响
@@ -369,7 +377,20 @@ private fun NativePlayer(
 
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                YLog.w("live", "原生播放出错 ${error.errorCodeName} ${error.message}")
+                // 把整条 cause 链打出来：只有 errorCodeName 看不出是「HTTP 403」还是「连不上」，
+                // 而这两种的修法完全不同（一个是头/身份，一个是网络）
+                val chain = generateSequence(error.cause) { it.cause }
+                    .take(4)
+                    .joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" }
+                YLog.w("live", "原生播放出错 ${error.errorCodeName}(${error.errorCode}) $chain")
+                // 第一次不惊动外层：重新取流会再向 CDN 打一次探测请求（虎牙同一条 m3u8
+                // 被连拉几次就会被判风控 403），先原地用同一个地址重建一次 MediaSource。
+                // 地址本身还新鲜时，这一步就能救回来。
+                if (localRetry < 1) {
+                    localRetry += 1
+                    YLog.w("live", "同一地址原地重建一次（本地第 $localRetry 次），先不打 CDN")
+                    return
+                }
                 cbErr.value("播放失败 ${error.errorCodeName}，可点右上角重试")
             }
 
@@ -398,7 +419,7 @@ private fun NativePlayer(
         }
     }
     // m3u8 明确按 HLS 处理：默认嗅探对带一堆参数的直播地址不稳
-    LaunchedEffect(url, format) {
+    LaunchedEffect(url, format, localRetry) {
         // m3u8 明确按 HLS 处理：默认嗅探对带一堆参数的直播地址不稳。
         // flv 走 ProgressiveMediaSource + FlvExtractor，mime 用字面量 "video/x-flv"：
         // media3 1.11.1 的 MimeTypes 里没有 FLV 的应用层常量（只有 FlvExtractor.sniff 按

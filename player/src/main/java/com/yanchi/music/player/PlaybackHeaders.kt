@@ -28,21 +28,36 @@ object PlaybackHeaders {
      * @param fixed 传了就固定用这份头，**不读全局快照**。
      *  直播和音乐共用这个 object，但直播页自己建 ExoPlayer，如果也走全局，
      *  一边改头另一边就串味（音乐带着虎牙 Referer 去请求酷狗）。直播走 fixed。
+     * @param withCookie 要不要在**每个请求**按它自己的主机补登录态 Cookie。
+     *  默认关：音乐直链（网易云/咪咕/酷我）不校验，多带一份反而多一事。
+     *  直播与 B 站/抖音视频直链必须开 —— 见 [CookieHttpDataSource] 顶部的真机现场。
      */
-    fun createHttpFactory(fixed: Map<String, String>? = null): HttpDataSource.Factory = object : HttpDataSource.Factory {
-        override fun createDataSource(): HttpDataSource {
-            val factory = DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-            val snapshot = fixed ?: current
+    fun createHttpFactory(
+        fixed: Map<String, String>? = null,
+        withCookie: Boolean = false,
+    ): HttpDataSource.Factory {
+        val snapshot = fixed ?: current
+        if (withCookie) {
+            // 这里的头要和快照一致；Cookie 由数据源按 URL 自己补，别在这里预置
             val ua = snapshot["User-Agent"]
-            if (!ua.isNullOrBlank()) factory.setUserAgent(ua)
-            val rest = snapshot.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
-            if (rest.isNotEmpty()) factory.setDefaultRequestProperties(rest)
-            return factory.createDataSource()
+            val map = snapshot.filterKeys { !it.equals("User-Agent", ignoreCase = true) }.toMutableMap()
+            if (!ua.isNullOrBlank()) map["User-Agent"] = ua
+            return CookieHttpDataSource.Factory(map)
         }
+        return object : HttpDataSource.Factory {
+            override fun createDataSource(): HttpDataSource {
+                val factory = DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true)
+                val ua = snapshot["User-Agent"]
+                if (!ua.isNullOrBlank()) factory.setUserAgent(ua)
+                val rest = snapshot.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+                if (rest.isNotEmpty()) factory.setDefaultRequestProperties(rest)
+                return factory.createDataSource()
+            }
 
-        override fun setDefaultRequestProperties(
-            defaultRequestProperties: Map<String, String>
-        ): HttpDataSource.Factory = this
+            override fun setDefaultRequestProperties(
+                defaultRequestProperties: Map<String, String>
+            ): HttpDataSource.Factory = this
+        }
     }
 }
