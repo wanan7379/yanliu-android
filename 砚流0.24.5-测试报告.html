@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>砚流 0.24.5 · 重试要有反应</title>
+<style>
+  :root{
+    --bg:#0E0F12; --card:#17191E; --card2:#1E2127; --line:#262A31;
+    --txt:#E8EAED; --dim:#9AA0A6; --dim2:#6F7278; --orange:#FF6A1A; --orange2:#FF8A3D;
+    --ok:#3DD68C; --warn:#FFC24B; --bad:#FF5C5C;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    line-height:1.65;padding:28px 18px 60px;max-width:900px;margin:0 auto}
+  h1{font-size:23px;letter-spacing:.4px;margin:0 0 4px}
+  h1 span{color:var(--orange)}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:22px}
+  h2{font-size:17px;margin:30px 0 10px;padding-left:10px;border-left:3px solid var(--orange)}
+  h3{font-size:14px;margin:18px 0 8px;color:var(--orange2)}
+  p,li{font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .kv div{background:var(--card2);border-radius:10px;padding:10px 12px}
+  .kv b{display:block;font-size:19px;color:var(--orange);font-weight:600}
+  .kv small{color:var(--dim);font-size:11px}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px;background:var(--card2)}
+  td code,p code,li code{background:#20242B;color:var(--orange2);border-radius:5px;padding:1px 5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+  ul,ol{padding-left:22px;margin:8px 0}
+  li{margin:5px 0}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  .quote{border-left:3px solid #3A3F47;padding:2px 0 2px 12px;color:var(--dim);font-size:13px;margin:10px 0}
+  .hr{height:1px;background:var(--line);margin:26px 0}
+  .big{background:linear-gradient(135deg,#1F1409,#17191E);border:1px solid #4A2A10}
+</style>
+</head>
+<body>
+
+<h1>砚流 <span>0.24.5</span> · 重试要有反应</h1>
+<div class="sub">版本 0.24.5-12281259 · vc292 · 3,855,762 字节 · dex 6,016,272 · 2026-12-28</div>
+
+<div class="card big">
+  <p style="margin:0"><b>一句话</b>：你点「点这里重试」，代码里其实去取了，但——失败文案跟上次一模一样、日志一个字不留、还有四道静默挡板，所以看起来就是「没反应」。这版把这四道挡板全部留痕，并让文案随重试次数变。评论面板那块透底也一起改成完全不透明。</p>
+</div>
+
+<h2>1. 你说「点击重试没反应」，日志证实了</h2>
+
+<div class="card">
+  <p style="margin:0 0 6px"><b>你那份日志（12:45–12:48，959 行）里：</b></p>
+  <ul style="margin:0">
+    <li><code>直链播不动</code>：<b class="bad">0 条</b></li>
+    <li><code>取流异常</code>：<b class="bad">0 条</b></li>
+    <li>12:48 段（你点重试的时段）：只有 <code>点击设置</code>、<code>点击运行日志</code>，<b class="bad">没有任何取流记录</b></li>
+  </ul>
+</div>
+
+<p>但界面上明明写着「这条取不到可播地址：直链播不动（网络/风控）」——这个措辞只可能来自 <code>markVideoStreamDead()</code>，而那个函数<b>一行日志都不打</b>。也就是说：状态改了，人却查不到。</p>
+
+<h2>2. 根因：四道静默挡板 + 一句不变的文案</h2>
+
+<table>
+  <tr><th style="width:34%">位置</th><th>原来</th><th>为什么等于「没反应」</th></tr>
+  <tr>
+    <td><code>requestVideoStream</code><br><span style="color:var(--dim2);font-size:12px">已经有流</span></td>
+    <td><code>return</code></td>
+    <td>不打日志，重试点了跟没点一样</td>
+  </tr>
+  <tr>
+    <td>…<span style="color:var(--dim2);font-size:12px">30 秒冷却中</span></td>
+    <td><code>return</code></td>
+    <td>刚失败 30 秒内点重试会被吞掉，用户不知道要先等</td>
+  </tr>
+  <tr>
+    <td>…<span style="color:var(--dim2);font-size:12px">同时在飞 ≥ 3 条</span></td>
+    <td><code>return</code></td>
+    <td class="bad">最要命的一条：卡住三条之后，之后所有条目都永久静默取不到流</td>
+  </tr>
+  <tr>
+    <td>…<span style="color:var(--dim2);font-size:12px">这条正在取</span></td>
+    <td><code>return</code></td>
+    <td>同上</td>
+  </tr>
+  <tr>
+    <td><code>markVideoStreamDead</code><br><span style="color:var(--dim2);font-size:12px">失败落款</span></td>
+    <td>固定写「直链播不动」</td>
+    <td class="bad">重试一次还是失败 → 界面文案逐字相同 → 用户判断「按钮是死的」</td>
+  </tr>
+</table>
+
+<h2>3. 改法</h2>
+
+<h3>3.1 四道挡板全部留痕</h3>
+<div class="quote">
+取流跳过：这条已经有流了 &lt;标题&gt;<br>
+取流跳过：冷却中（还剩 27s）&lt;标题&gt;<br>
+取流跳过：同时在飞已满 3 条 [a, b, c]，&lt;标题&gt; 这轮不要了<br>
+取流跳过：这条正在取流中 &lt;标题&gt;
+</div>
+<p>第三条不只是打日志——同时给用户一句 <code>notice</code>：「同时在取 3 条，等一条回来再点」。以前这种情况界面完全没动静。</p>
+
+<h3>3.2 文案随重试次数变</h3>
+<table>
+  <tr><th>第几次</th><th>界面文案</th></tr>
+  <tr><td>第一次失败</td><td><code>这条取不到可播地址：直链播不动（网络/风控）</code></td></tr>
+  <tr><td>点了 1 次重试仍失败</td><td><code>这条取不到可播地址：重试 1 次仍取不到直链（网络/风控）</code></td></tr>
+  <tr><td>点了 3 次仍失败</td><td><code>这条取不到可播地址：重试 3 次仍取不到直链（网络/风控）</code></td></tr>
+</table>
+<p>取流成功时计数清零，不会把上一条的旧账带到下一条。</p>
+
+<h3>3.3 点重试必定留一行日志</h3>
+<p><code>用户点重试，第 1 次取流：&lt;标题&gt;</code> —— 以后真机再遇到，日志里一眼能看出「点上了没有」「点了第几次」。</p>
+
+<h3>3.4 取流卡死 60 秒自动摘掉</h3>
+<p>给每条 pending 记了开始时间（<code>videoStreamSince</code>），每次请求前先摘掉超 60 秒的，并打 <code>取流卡死超过 60s，摘掉 [...]</code>。以前三条卡住就永久堵死整个视频流的取流通道——这条一起修了。点重试也会先把自己的 pending 摘掉，避免「重试被自己上次的请求挡住」。</p>
+
+<h3>3.5 评论面板不再透底</h3>
+<p>你圈的那块（评论列表面板里透出视频的大字字幕）：<code>SheetScaffold</code> 的面板底色是 <code>Color(0xF2141416)</code>，95% 不透明，白色的描边大字正好从剩下 5% 透上来。改成 <code>Color(0xFF141416)</code>，一点不透。横屏右侧抽屉的遮罩 <code>0x26000000</code> 不动——那是刻意让左边画面保持亮的。</p>
+
+<h2>4. 这版验到哪</h2>
+<div class="card">
+  <div class="kv">
+    <div><b>2m11s</b><small>编译 :data + :ui，零 error</small></div>
+    <div><b>199 / 0</b><small>单测全过，skip 2（要真网的那几条这轮跑通了 4 条）</small></div>
+    <div><b>335s</b><small>出包，vc292</small></div>
+    <div><b>+1,872 B</b><small>dex 增量</small></div>
+  </div>
+</div>
+<p>改动面：<code>VideoController.kt</code>（四道挡板 + 计数 + 泄漏清理）、<code>MvOverlays.kt</code>（面板底色）。两个文件。</p>
+
+<h2>5. 待你真机看</h2>
+<ol>
+  <li>再碰到「这条取不到可播地址」，点一次重试 → 文案应变成「<b>重试 1 次仍取不到直链</b>」，日志里出现「用户点重试，第 1 次取流」。</li>
+  <li>如果当时正有三条在取，会看到一句「同时在取 3 条，等一条回来再点」，而不是毫无动静。</li>
+  <li>打开评论面板，面板里不该再透出视频字幕。</li>
+</ol>
+
+<h2>6. 顺带记一笔（没改）</h2>
+<p>日志里 <code>[bus] video/stream &lt;- ss4（0 个订阅者）</code> 出现 <b>53 次</b>——这条总线通道从头到尾没有订阅者。视频流真正的数据流走的是 state，不走 Bus。这个 publish 现在纯属白跑，但删它要先确认调试面板（<code>BusPanel</code>）有没有在读，这版不动，记进清单待办。</p>
+
+<div class="hr"></div>
+<p style="color:var(--dim2);font-size:12px">砚迟 · 2026-12-28 · 数字均来自构建输出与你那份 959 行日志的实测，没有估算。</p>
+
+</body>
+</html>

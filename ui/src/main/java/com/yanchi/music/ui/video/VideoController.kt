@@ -38,6 +38,10 @@ class VideoController(
 
     /** 视频流列表里当前屏的直链缓存（id -> 直链），滑回来不用重解析 */
     private val videoStreamPending = java.util.Collections.synchronizedSet(HashSet<String>())
+    /** 每条取流是什么时候开始要的：用来揪出卡死不放的 pending（见 [pruneStalePending]） */
+    private val videoStreamSince = java.util.Collections.synchronizedMap(HashMap<String, Long>())
+    /** 这条用户点了几次重试：界面文案要据此说「重试 N 次仍取不到」，不能点了跟没点一样 */
+    private val videoRetryCount = java.util.Collections.synchronizedMap(HashMap<String, Int>())
 
     /** 失败过的视频 id -> 失败时刻，防止在列表里反复重试同一条 */
     private val videoStreamFailedAt = java.util.Collections.synchronizedMap(HashMap<String, Long>())
@@ -156,12 +160,30 @@ class VideoController(
      */
     fun requestVideoStream(mv: MvItem) {
         val st = read()
-        if (st.videoStreams.containsKey(mv.id)) return
+        // 下面每个 return 以前都是静默的：用户在真机上点「点这里重试」，
+        // 日志里一个字都不留，根本没法判断是没点上、被挡了、还是又失败了（0.24.4 真机）。
+        if (st.videoStreams.containsKey(mv.id)) {
+            YLog.i("video", "取流跳过：这条已经有流了 ${mv.title}")
+            return
+        }
         val failedAt = videoStreamFailedAt[mv.id]
-        if (failedAt != null && System.currentTimeMillis() - failedAt < 30_000L) return
-        if (videoStreamPending.size >= 3) return
+        if (failedAt != null && System.currentTimeMillis() - failedAt < 30_000L) {
+            val left = (30_000L - (System.currentTimeMillis() - failedAt)) / 1000L
+            YLog.i("video", "取流跳过：冷却中（还剩 ${left}s）${mv.title}")
+            return
+        }
+        pruneStalePending()
+        if (videoStreamPending.size >= 3) {
+            YLog.w("video", "取流跳过：同时在飞已满 3 条 ${videoStreamPending}，${mv.title} 这轮不要了")
+            write { it.copy(notice = Notice(NoticeKind.Info, "同时在取 3 条，等一条回来再点")) }
+            return
+        }
         pausePlayer()
-        if (!videoStreamPending.add(mv.id)) return
+        if (!videoStreamPending.add(mv.id)) {
+            YLog.i("video", "取流跳过：这条正在取流中 ${mv.title}")
+            return
+        }
+        videoStreamSince[mv.id] = System.currentTimeMillis()
         scope.launch {
             try {
                 val stream = resolveMvStream(mv)
@@ -173,6 +195,7 @@ class VideoController(
                     val m = read().videoStreams + (mv.id to stream)
                     if (m.size <= 60) m else m.entries.drop(m.size - 60).associate { it.key to it.value }
                 }
+                videoRetryCount.remove(mv.id)
                 write { it.copy(videoStreams = merged, videoStreamErrors = it.videoStreamErrors - mv.id) }
                 YLog.i("video", "直链就绪：${mv.title} (${stream.label})")
             } catch (e: Exception) {
@@ -180,6 +203,7 @@ class VideoController(
                 markVideoStreamDead(mv)
             } finally {
                 videoStreamPending.remove(mv.id)
+                videoStreamSince.remove(mv.id)
             }
         }
     }
@@ -532,11 +556,17 @@ class VideoController(
 
     fun markVideoStreamDead(mv: MvItem) {
         videoStreamPending.remove(mv.id)
+        videoStreamSince.remove(mv.id)
         videoStreamFailedAt[mv.id] = System.currentTimeMillis()
+        val tries = videoRetryCount[mv.id] ?: 0
+        // 一次没取到说「播不动」，点了重试还是不行就得换句话——
+        // 原样再写一遍，用户看到的就是「点了没反应」。
+        val text = if (tries <= 0) "直链播不动" else "重试 $tries 次仍取不到直链"
+        YLog.w("video", "取流失败 ${mv.title}：$text（累计重试 $tries 次）")
         write {
             it.copy(
                 videoStreams = it.videoStreams - mv.id,
-                videoStreamErrors = it.videoStreamErrors + (mv.id to Notice(NoticeKind.Network, "直链播不动")),
+                videoStreamErrors = it.videoStreamErrors + (mv.id to Notice(NoticeKind.Network, text)),
             )
         }
         Bus.publish(
@@ -547,12 +577,27 @@ class VideoController(
     }
 
     fun retryVideoStream(mv: MvItem) {
+        val n = (videoRetryCount[mv.id] ?: 0) + 1
+        videoRetryCount[mv.id] = n
+        YLog.i("video", "用户点重试，第 $n 次取流：${mv.title}")
         videoStreamFailedAt.remove(mv.id)
+        // 上一次可能卡在 pending 里没退（现签页慢的时候会这样），先摘掉，别让重试被自己挡住
+        videoStreamPending.remove(mv.id)
+        videoStreamSince.remove(mv.id)
         videoTryIndex[mv.id] = 0
         write {
             it.copy(videoStreams = it.videoStreams - mv.id, videoStreamErrors = it.videoStreamErrors - mv.id)
         }
         requestVideoStream(mv)
+    }
+
+    /** 取流卡死超过 60 秒就视为泄漏，摘掉；否则三条一卡，之后所有条目都静默取不到流 */
+    private fun pruneStalePending() {
+        val now = System.currentTimeMillis()
+        val stale = videoStreamSince.entries.filter { now - it.value > 60_000L }.map { it.key }
+        if (stale.isEmpty()) return
+        YLog.w("video", "取流卡死超过 60s，摘掉 $stale")
+        stale.forEach { videoStreamPending.remove(it); videoStreamSince.remove(it) }
     }
 
     /** 取流完自动挑「上次记住的那一档」；拿不到同名档就保持默认最高档 */

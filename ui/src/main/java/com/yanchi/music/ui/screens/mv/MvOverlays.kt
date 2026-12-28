@@ -455,7 +455,9 @@ fun SheetScaffold(
     fullHeight: Boolean = false,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    val areaColor = Color(0xF2141416)
+    // 之前是 0xF2（95% 不透），视频里白描边的大字会透上评论面板，看着像一块脏斑（0.24.4 真机截图）。
+    // 面板就做死的，一点不透。
+    val areaColor = Color(0xFF141416)
     // 遮罩单独一层放在最底下：原来遮罩和面板是父子关系（遮罩 clickable(onClose) 在外层），
     // 面板里的列表一拖动就被判定成「点空白关闭」，评论列表因此根本滚不动。
     Box(modifier.fillMaxSize()) {
