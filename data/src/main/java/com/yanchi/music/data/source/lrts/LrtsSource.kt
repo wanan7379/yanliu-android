@@ -1,5 +1,7 @@
 package com.yanchi.music.data.source.lrts
 
+import com.yanchi.music.core.bridge.HiddenShell
+
 import com.yanchi.music.data.source.HttpSource
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.log.YLog
@@ -66,7 +68,7 @@ class LrtsSource : HttpSource() {
     /** bookId|index -> 直链（含拿到的时刻），ttl 24h 内复用，省一次 WebView */
     private val urls = HashMap<String, Pair<String, Long>>()
 
-    private fun ua() = "Mozilla/5.0 (Linux; Android 13; PGT-AN10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+    private fun ua() = HiddenShell.UA_ANDROID
 
     private suspend fun api(path: String): JsonObject? {
         val headers = buildMap {

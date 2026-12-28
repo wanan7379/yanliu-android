@@ -1,5 +1,7 @@
 package com.yanchi.music.data.source.douyin
 
+import com.yanchi.music.core.bridge.HiddenShell
+
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
@@ -33,8 +35,8 @@ import kotlinx.serialization.json.longOrNull
 object DouyinBarrage {
 
     private const val API = "https://www.douyin.com/aweme/v1/web/danmaku/list/"
-    private const val UA =
-        "Mozilla/5.0 (Linux; Android 13; PGT-AN10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+    /** 跟签名页同一个手机 UA，不另抄一份 */
+    private const val UA = HiddenShell.UA_ANDROID
 
     /**
      * 拉一条视频的弹幕。[maxPages] 默认 8 页（每页 200~250 条），够覆盖一部几分钟的短视频；

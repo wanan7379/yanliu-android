@@ -56,7 +56,12 @@ class LiveController(
                     liveRefreshing = false,
                     liveError = when {
                         feed == null -> "直播列表没读到（网络或源被关掉了）"
-                        feed.rooms.isEmpty() -> feed.issues.firstOrNull()?.detail ?: "这个源现在没有直播间在播"
+                        // 全空时别再写「这个源」：模拟器上三个源都空，文案还指着一个源（0.24.4）
+                        feed.rooms.isEmpty() -> feed.issues.firstOrNull()?.detail ?: when {
+                            feed.asked <= 1 -> "这个源现在没有直播间在播"
+                            feed.asked <= 4 -> "问过的 ${feed.asked} 个直播源都没有直播间在播"
+                            else -> "问过的 ${feed.asked} 个直播源都没有直播间在播，换一批或稍后再试"
+                        }
                         else -> null
                     },
                 )

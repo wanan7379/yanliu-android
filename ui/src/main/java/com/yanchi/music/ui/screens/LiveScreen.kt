@@ -37,6 +37,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,6 +96,12 @@ fun LiveScreen(
     var input by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
+    // 搜索态下返回键先关搜索，别直接退出 App（0.24.4 模拟器实测：按返回整个 App 退到桌面）
+    BackHandler(enabled = searching) {
+        searching = false
+        input = ""
+        focus.clearFocus()
+    }
     val grid = rememberLazyGridState()
 
     // 触底续页。和 UP 主页那次是同一个坑：LaunchedEffect 只在 key 变时跑，

@@ -23,11 +23,17 @@ import com.yanchi.music.data.source.VideoSource
  * 以前没有这一行，用户在界面上关不掉它。
  */
 class DouyinSource : MusicSource, VideoSource {
-    override val id = "soda"
+
+    companion object {
+        /** 开关 key、注册 id、视频流那边读的也是这一个 */
+        const val ID = "soda"
+    }
+
+    override val id = ID
     override val displayName = "抖音"
     override val kinds: Set<MediaKind> = setOf(MediaKind.VIDEO)
     override val spec = SourceSpec(
-        id = "soda",
+        id = ID,
         displayName = "抖音",
         kinds = setOf(MediaKind.VIDEO),
         group = SourceSpec.GROUP_PLATFORM,

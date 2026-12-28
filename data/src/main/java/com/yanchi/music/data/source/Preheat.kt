@@ -1,6 +1,8 @@
 package com.yanchi.music.data.source
 
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.core.source.SourceToggle
+import com.yanchi.music.data.source.douyin.DouyinSource
 import com.yanchi.music.data.source.douyin.DyWarm
 
 /**
@@ -15,6 +17,12 @@ import com.yanchi.music.data.source.douyin.DyWarm
 object Preheat {
 
     suspend fun start() {
+        // 关掉的源不预热。用户在「内容源」把抖音关了，还替它常驻一个 WebView
+        // 就是白占内存 + 白跑一次 https（0.24.4 模拟器实测：开关关了照样起）。
+        if (!SourceToggle.isEnabled(DouyinSource.ID)) {
+            YLog.i("preheat", "抖音源已关，跳过预热")
+            return
+        }
         runCatching { DyWarm.prewarm() }
             .onFailure { YLog.w("preheat", "预热失败：${it.message}") }
     }

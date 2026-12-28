@@ -30,6 +30,12 @@ object LiveHub {
         /** 这一页有哪几个源掺和了（给日志和「本页来自 XX」用） */
         val answered: List<String> = emptyList(),
         val issues: List<SourceIssue> = emptyList(),
+        /**
+         * 这一页实际问过几个源（不含「以前就到底了、这次没问」的）。
+         * 全空时 `answered` 是空的，界面光看它只能猜「一个源」还是「几个源」——
+         * 0.24.4 模拟器上三个源都空，界面却写「这个源」，就是缺这个数。
+         */
+        val asked: Int = 0,
     )
 
     /** 记住「哪个源到底了」：同一类+同一个词，翻到空就不用再问它 */
@@ -239,10 +245,12 @@ object LiveHub {
         val seen = HashSet<String>()
         val answered = ArrayList<String>(order.size)
         val issues = ArrayList<SourceIssue>(order.size)
+        var asked = 0
 
         for (id in order) {
             if (out.size >= size) break
             if (id in done) continue
+            asked++
             val part = try {
                 ask(id, page)
             } catch (e: Throwable) {
@@ -266,6 +274,6 @@ object LiveHub {
             }
             YLog.i("live", "${scope} 源 $id 第 ${page + 1} 页 ${part.size} 条，收下 $took")
         }
-        return Feed(out, page, hasMore = out.isNotEmpty(), answered = answered, issues = issues)
+        return Feed(out, page, hasMore = out.isNotEmpty(), answered = answered, issues = issues, asked = asked)
     }
 }
