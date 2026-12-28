@@ -204,6 +204,7 @@ internal fun BoxScope.VideoFeedOverlays(
             onCollapseReplies = { socialActions.onCollapseReplies(it) },
             onOpenUser = { socialActions.onOpenUser(it) },
             canWrite = social.canWriteComments,
+            waitHint = if (social.commentsNeedPage) "正在开页面现算签名，通常 5–15 秒" else null,
             sending = social.commentSending,
             liked = social.commentLiked,
             replyToName = social.replyToName,

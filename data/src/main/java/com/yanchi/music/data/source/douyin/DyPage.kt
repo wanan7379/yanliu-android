@@ -76,7 +76,12 @@ internal object DyPage {
         }
 
         // ① 常驻签名页：能用就用，省掉建页 + webmssdk 首次初始化（3–8s）
-        if (DyWarm.mutex.tryLock()) {
+        // 抢不到常驻页先**排队等**（最多 8 秒），不要一抢不到就自己新建 WebView：
+        // 0.24.9 前的真机日志里，视频流几条同时要签名，抢不到的全走冷路径，几个页面
+        // 各自 loadUrl 互相打断，6 次现签 5 次「页面没发出 comment/list」超时。
+        // 排队 8 秒仍轮不到（前一个任务确实卡着），才走冷路径兜底。
+        val locked = kotlinx.coroutines.withTimeoutOrNull(8_000) { DyWarm.mutex.lock() }
+        if (locked != null) {
             try {
                 val warm = runCatching { DyWarm.ensure(ctx, desktop = !mobileUa) }.getOrNull()
                 if (warm != null) {
@@ -91,7 +96,7 @@ internal object DyPage {
                 DyWarm.mutex.unlock()
             }
         } else {
-            YLog.i("douyin", "常驻签名页正被别的任务占用，这次走冷路径")
+            YLog.w("douyin", "常驻签名页排队 8 秒没轮到（前一个任务卡着），这次走冷路径")
         }
 
         // ② 冷路径：新建一个 WebView

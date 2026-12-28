@@ -284,43 +284,77 @@ class VideoController(
                 write { it.copy(mvCid = realCid, mvDanmaku = cues, mvDanmakuFor = danmakuKey) }
                 YLog.i("mv", "这条的弹幕 ${cues.size} 条（${src.id} ${mv.id}）")
             }
+            // 要开页面现签的源（抖音）不在这里拉评论：一条 5–15 秒还独占常驻页，
+            // 切一条拉一次会把签名页打爆（0.24.9 前的日志：6 次现签 5 次超时）。
+            // 这类源等用户真的打开评论面板时再拉一次。
+            if (src.commentsNeedPage) {
+                if (!same) YLog.i("mv", "这条的评论要现签，等打开面板再拉（${src.id} ${mv.id}）")
+                return@launch
+            }
             if (same) {
                 // 这一条的评论试过了就不再自动拉：成功有列表、失败有文案，两种都别在用户
-                // 上下滑回来时再花一次现签（抖音一条 5 秒以上）。
+                // 上下滑回来时再花一次请求。
                 val st = read()
                 if (st.mvComments.isNotEmpty() || st.commentsError != null) {
                     YLog.i("mv", "这条的评论已经装过（${st.mvComments.size} 条），不再重拉")
                     return@launch
                 }
             }
+            fetchComments(mv.id, mv.aid, src)
+        }
+    }
 
-            write { it.copy(mvCommentsLoading = true, mvCommentsFor = mv.id) }
-            val page = runCatching { src.comments(mv.id, mv.aid, 0L, 20) }.getOrNull()
-            if (page == null) {
-                write { it.copy(mvCommentsLoading = false, commentsError = src.commentFailText) }
-                return@launch
-            }
-            val list = page.list
-            write {
-                it.copy(
-                    mvComments = list,
-                    mvCommentCount = if (page.total > 0) page.total else list.size,
-                    mvCommentsLoading = false,
-                    mvCommentsFor = mv.id,
-                    commentsError = if (list.isEmpty()) "这条还没读到评论（可能已关闭评论区）" else null,
-                    mvCommentsNext = page.next,
-                    mvCommentsEnd = page.end && page.next <= 0L || list.isEmpty(),
-                    mvCommentsMore = false,
-                    mvReplies = emptyMap(),
-                    mvCommentsAid = mv.aid,
-                )
-            }
+    /**
+     * 拉这一条的第一页评论（调用方保证 mv.id == mvCommentsFor，且当前没有列表也还没报错）。
+     *
+     * 从 [loadVideoSocial] 里抽出来，是因为「开页面现签」的源要等用户打开面板才值得花这一次
+     * 5–15 秒 —— 两条链要共用同一段读写状态的代码。
+     */
+    private suspend fun fetchComments(
+        videoId: String,
+        aid: Long,
+        src: com.yanchi.music.data.source.VideoSource,
+    ) {
+        write { it.copy(mvCommentsLoading = true, mvCommentsFor = videoId) }
+        val page = runCatching { src.comments(videoId, aid, 0L, 20) }.getOrNull()
+        if (page == null) {
+            write { it.copy(mvCommentsLoading = false, commentsError = src.commentFailText) }
+            return
+        }
+        val list = page.list
+        write {
+            it.copy(
+                mvComments = list,
+                mvCommentCount = if (page.total > 0) page.total else list.size,
+                mvCommentsLoading = false,
+                mvCommentsFor = videoId,
+                commentsError = if (list.isEmpty()) "这条还没读到评论（可能已关闭评论区）" else null,
+                mvCommentsNext = page.next,
+                mvCommentsEnd = page.end && page.next <= 0L || list.isEmpty(),
+                mvCommentsMore = false,
+                mvReplies = emptyMap(),
+                mvCommentsAid = aid,
+            )
         }
     }
 
     fun openComments() {
         write { it.copy(commentsOpen = true) }
         refreshCommentAbility()
+        // 要开页面现签的源，评论到这一步才拉：面板已经开着，界面显示的就是这条的 loading。
+        val st = read()
+        // 具体是哪一条由 mvCommentsFor 说了算：它由 loadVideoSocial 在切条时写好。
+        // 「这条还没装过」= 列表空、没有错误文案、也没在拉 —— 这时才值得花一次现签。
+        val awemeId = st.mvCommentsFor
+        if (awemeId.isNotBlank() && st.mvComments.isEmpty() &&
+            st.commentsError == null && !st.mvCommentsLoading
+        ) {
+            val src = videoOf(st.mvPlatform)
+            if (src != null && src.commentsNeedPage) {
+                YLog.i("comments", "面板打开，开始现签拉这条的评论（$awemeId）")
+                scope.launch { fetchComments(awemeId, st.mvCommentsAid, src) }
+            }
+        }
         // 打开面板顺手把平台表情包捞一遍：码表和图都落到本机，评论里的 [笑哭] 不再是死码
         scope.launch {
             // 把注册表里所有站的表情包各备一份（B 站要登录态、抖音 214 个码不要签名），
@@ -402,7 +436,12 @@ class VideoController(
     /** 打开评论面板时把「这个源能不能写」写进状态：不能写的源输入框就灰着，发了才失败更难看 */
     private fun refreshCommentAbility() {
         val src = videoOf(read().mvPlatform)
-        write { it.copy(commentsCanWrite = src?.canWriteComments == true) }
+        write {
+            it.copy(
+                commentsCanWrite = src?.canWriteComments == true,
+                commentsNeedPage = src?.commentsNeedPage == true,
+            )
+        }
     }
 
     /**
@@ -787,15 +826,10 @@ class VideoController(
             }
             write { it.copy(discoverLoading = false, discoverRefreshing = false, discoverHasMore = true) }
 
-            // 一屏铺完再预热评论签名：慢源（抖音）的现签刚跑完，立刻再开一个 WebView 是抢网络，
-            // 所以停 2.5 秒；期间用户切走/列表被清空就放弃。预热的是「列表第一条那个源的」
-            // 评论签名 —— 控制器只问 VideoSource.warm()，不认识抖音这个类。
-            kotlinx.coroutines.delay(2_500)
-            val head = read().discoverVideo.firstOrNull() ?: return@launch
-            videoOf(head.sourceId)?.let { src ->
-                YLog.i("discover", "预热 ${head.sourceId} 的评论签名（${head.id}）")
-                runCatching { src.warm(head.id) }
-            }
+            // 0.24.9：这里原来会「停 2.5 秒再预热一条评论签名」。真机日志（14:41）显示
+            // 首屏预热、切页拉评论、主页取数三条链各抢一次常驻签名页，互相 loadUrl 打断，
+            // 结果 6 次现签 5 次「页面没发出 comment/list」超时，唯一成功那次 14.4 秒。
+            // 预付的这次预热几乎总是白花，还占着签名页不放 —— 直接取消，评论改为开面板才拉。
         }
     }
 

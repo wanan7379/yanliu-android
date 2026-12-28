@@ -558,6 +558,8 @@ fun CommentsPanel(
     side: Boolean = false,
     comments: List<VideoComment>,
     loading: Boolean,
+    /** loading 时的一句交代（要开页面现签的源才会给）；null = 只显示圈 */
+    waitHint: String? = null,
     error: String?,
     count: Int,
     platform: String,
@@ -630,7 +632,19 @@ fun CommentsPanel(
     ) {
         if (loading) {
             Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Palette.Amber, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = Palette.Amber, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                    // 抖音这类源要开页面现算签名，实测 5–15 秒。只给一个圈，用户会以为卡死了，
+                    // 一遍遍关掉再打开——每次关开都是一次新的现签，反而更慢。
+                    if (waitHint != null) {
+                        Text(
+                            waitHint,
+                            color = Color(0xFF9AA0A6),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
+                    }
+                }
             }
         } else if (comments.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1286,6 +1300,8 @@ data class MvSocialUi(
     val platform: String = "bilibili",
     /** 这个源能不能写评论（发评 / 回复 / 点赞）：由源的 canWriteComments 来，界面不按平台名判断 */
     val canWriteComments: Boolean = false,
+    /** 这个源的评论要开页面现签（抖音）：面板 loading 时写一句耗时预期 */
+    val commentsNeedPage: Boolean = false,
     val commentSending: Boolean = false,
     val commentLiked: Set<String> = emptySet(),
     val replyRoot: String = "",

@@ -136,6 +136,9 @@ class DouyinSource : MusicSource, VideoSource {
      */
     override val commentFailText: String get() = DySelfCheck.failText()
 
+    /** 评论要开页面现签（一条 5–15 秒）：只在用户打开评论面板时拉，不随切页自动拉 */
+    override val commentsNeedPage: Boolean = true
+
     /** 现签要开页面，2.5 秒起：首屏让 B 站先铺，这一批后补 */
     override val feedIsSlow: Boolean = true
 
