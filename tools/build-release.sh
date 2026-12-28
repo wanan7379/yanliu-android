@@ -203,6 +203,9 @@ if [ -f "$APK" ]; then
   say "APK  $APK"
   say "大小 $SIZE 字节（$((SIZE / 1024)) KB）  时间 $STAMP"
   if [ -x "$AAPT2" ]; then
-    "$AAPT2" dump badging "$APK" 2>/dev/null | head -1
+    # 末尾必须有 `|| true`：脚本开了 pipefail，`head -1` 读一行就关管道，
+    # aapt2 拿到 SIGPIPE（141），整条 pipeline 的退出码就变成 141，
+    # 于是「构建成功」的脚本最后给调用方返回 141（正常情况都会误报失败）。
+    { "$AAPT2" dump badging "$APK" 2>/dev/null || true; } | head -1 || true
   fi
 fi
