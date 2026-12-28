@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -879,8 +880,13 @@ fun CommentsPanel(
     }
 }
 
-/** 一条评论最多带几张图：B 站 web 端上限 9，这里收 4，够用且不至于让上传耗时离谱 */
-private const val MAX_COMMENT_IMAGES = 4
+/**
+ * 一条评论最多带几张图。
+ *
+ * 9 不是我们定的：B 站 web 端评论配图上限就是 9 张，超过的被站方拒。
+ * 界面按同一个数收，用户选到第 10 张时按钮直接置灰（而不是选完再被服务端退回）。
+ */
+private const val MAX_COMMENT_IMAGES = 9
 
 /** 界面里的一张贴图：`uri` 给缩略图用，`image` 是交给源的字节与尺寸 */
 private class PickedImage(val uri: Uri, val image: com.yanchi.music.data.model.CommentImage)
@@ -968,7 +974,8 @@ private fun CommentComposer(
         scope.launch {
             reading = true
             val made = withContext(Dispatchers.IO) {
-                // 已选够就不再加：B 站一条评论最多 9 张，这里按 4 张收，超过的静默丢掉
+                // 已选够就不再加：B 站一条评论上限 9 张，系统选择器也只放 9 张进来，
+                // 这里再按剩余额度截一次，防止「先选 7 张、再选时又挑了 9 张」叠成 16 张
                 val room = MAX_COMMENT_IMAGES - pics.size
                 uris.take(room).mapNotNull { u -> readCommentImage(ctx, u)?.let { PickedImage(u, it) } }
             }
@@ -1020,14 +1027,16 @@ private fun CommentComposer(
                 Text("取消", color = Color(0xFF9AA0A6), fontSize = 11.sp, modifier = Modifier.clickable { onCancelReply() })
             }
         }
-        // 已选图片：一排缩略图，右上角小叉可删。放在输入行上方，不挤输入框
+        // 已选图片：最多 9 张，一行摆不下（9×52dp 超过屏宽），所以用 FlowRow 自动换行，
+        // 不用 Row —— Row 不换行，第 6 张起会被裁到屏幕外面去。
         if (pics.isNotEmpty() || reading) {
-            Row(
+            FlowRow(
                 Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 pics.forEach { p ->
-                    Box(Modifier.padding(end = 6.dp)) {
+                    Box {
                         AsyncImage(
                             model = p.uri,
                             contentDescription = null,
@@ -1048,11 +1057,14 @@ private fun CommentComposer(
                     }
                 }
                 if (reading) {
-                    CircularProgressIndicator(
-                        color = Palette.Amber,
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                    )
+                    // 读图占位：和缩略图同尺寸，别让这一行在读图时塌成 0 高又弹回来
+                    Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(
+                            color = Palette.Amber,
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
                 }
             }
         }
