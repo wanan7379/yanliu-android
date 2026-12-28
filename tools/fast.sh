@@ -129,7 +129,11 @@ run_gradle() {
   fi
 
   local spent=$(( $(date +%s) - t0 ))
-  printf '%s\t%s\t%s\n' "$(date '+%m-%d %H:%M')" "$tag" "$spent" >>"$TIMES"
+  # 与 build-release.sh 记同一张表、同五列，doctor 里 tail 出来才不会错位
+  printf '%s\t%s\t%s\t%s\t%s\n' \
+    "$(date '+%m-%d %H:%M')" "$tag" "$spent" \
+    "$([ -n "$(daemon_pids)" ] && echo daemon || echo cold)" \
+    "$([ $rc -eq 0 ] && echo ok || echo fail)" >>"$TIMES"
   LAST_LOG="$log"
   LAST_SPENT=$spent
   return $rc
