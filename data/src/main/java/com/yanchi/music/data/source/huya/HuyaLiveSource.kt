@@ -6,6 +6,7 @@ import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.data.source.LiveSource
+import com.yanchi.music.data.source.LiveState
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -211,10 +212,11 @@ class HuyaLiveSource : LiveSource {
     }
 
     /**
-     * 轻量查在播状态：`profileRoom` 的 `data.liveStatus` 实测只有 `ON`/`OFF`，
-     * 其它值当作查不到（null），别硬猜成未开播。
+     * 房间状态：`profileRoom` 的 `data.liveStatus` 实测只有 `ON`/`OFF`；
+     * 开播时间在 `data.liveData.startTime`（秒），人气在 `data.liveData.totalCount`。
+     * 其它状态值当作查不到（空串），别硬猜成未开播。
      */
-    override suspend fun isLive(roomId: String): Boolean? {
+    override suspend fun state(roomId: String): LiveState? {
         if (roomId.isBlank()) return null
         val url = "https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid=$roomId"
         val root = runCatching { getJson(url, "https://www.huya.com/$roomId") }.getOrElse { e ->
@@ -222,11 +224,25 @@ class HuyaLiveSource : LiveSource {
             return null
         }
         val data = root["data"] as? JsonObject ?: return null
-        return when (data["liveStatus"]?.jsonPrimitive?.contentOrNull) {
-            "ON" -> true
-            "OFF" -> false
-            else -> null
+        val st = parseProfileState(data)
+        return if (st.liveStatus.isBlank() && st.online <= 0L) null else st
+    }
+
+    /** `profileRoom` 的 `data`（或 `liveData`）→ [LiveState] */
+    internal fun parseProfileState(o: JsonObject): LiveState {
+        val status = when (o["liveStatus"]?.jsonPrimitive?.contentOrNull.orEmpty().uppercase()) {
+            "ON" -> LiveRoom.STATUS_ON
+            "OFF" -> LiveRoom.STATUS_OFF
+            else -> ""
         }
+        val live = o["liveData"] as? JsonObject
+        val startSec = live?.get("startTime")?.jsonPrimitive?.longOrNull
+            ?: o["startTime"]?.jsonPrimitive?.longOrNull ?: 0L
+        val started = if (status == LiveRoom.STATUS_ON && startSec > 0L) startSec * 1000L else 0L
+        val online = live?.get("totalCount")?.jsonPrimitive?.longOrNull
+            ?: o["totalCount"]?.jsonPrimitive?.longOrNull
+            ?: o["userCount"]?.jsonPrimitive?.longOrNull ?: 0L
+        return LiveState(liveStatus = status, startedAt = started, online = online)
     }
 
     /**

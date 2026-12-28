@@ -80,5 +80,43 @@ class LiveFollowsTest {
         assertEquals("https://c", r.cover)
         assertEquals("https://a", r.avatar)
         assertEquals("娱乐", r.area)
+        assertEquals("", r.liveStatus)
+        assertEquals(0L, r.startedAt)
+    }
+
+    @Test
+    fun `liveStatus 和 startedAt 往返_老 JSON 缺字段回默认值`() {
+        val list = listOf(
+            LiveFollow(
+                roomId = "1",
+                sourceId = "bilibili",
+                liveStatus = "ON",
+                startedAt = 1798459087000L,
+            ),
+        )
+        val back = decodeFollowList(encodeFollowList(list))
+        assertEquals("ON", back[0].liveStatus)
+        assertEquals(1798459087000L, back[0].startedAt)
+
+        val legacy = decodeFollowList(
+            """[{"roomId":"2","sourceId":"huya","anchor":"老数据"}]""",
+        )
+        assertEquals(1, legacy.size)
+        assertEquals("", legacy[0].liveStatus)
+        assertEquals(0L, legacy[0].startedAt)
+        assertEquals(null, legacy[0].live)
+    }
+
+    @Test
+    fun `toRoom 旧 live 布尔兜底出 ON OFF_有 liveStatus 时原样保留`() {
+        val on = LiveFollow(roomId = "1", live = true).toRoom()
+        val off = LiveFollow(roomId = "2", live = false).toRoom()
+        val unknown = LiveFollow(roomId = "3", live = null).toRoom()
+        val round = LiveFollow(roomId = "4", live = false, liveStatus = "ROUND", startedAt = 5L).toRoom()
+        assertEquals("ON", on.liveStatus)
+        assertEquals("OFF", off.liveStatus)
+        assertEquals("", unknown.liveStatus)
+        assertEquals("ROUND", round.liveStatus)
+        assertEquals(5L, round.startedAt)
     }
 }

@@ -45,6 +45,12 @@ object LiveFollowRules {
                 online = fresh.online.takeIf { it > 0L } ?: room.online,
                 watched = fresh.watched.takeIf { it > 0L } ?: room.watched,
                 area = fresh.area.ifBlank { room.area },
+                liveStatus = fresh.liveStatus.ifBlank { room.liveStatus },
+                startedAt = when {
+                    fresh.startedAt > 0L -> fresh.startedAt
+                    fresh.liveStatus.isNotBlank() && fresh.liveStatus != LiveRoom.STATUS_ON -> 0L
+                    else -> room.startedAt
+                },
             )
         }
         remote.forEach { room ->

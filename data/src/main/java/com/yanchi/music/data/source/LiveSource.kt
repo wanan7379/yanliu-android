@@ -56,9 +56,15 @@ interface LiveSource {
 
     /**
      * 轻量查一个房间此刻是否在播：true=在播，false=未开播/轮播，null=查不到。
-     * 只给前台开播轮询用，默认 null = 这个源不支持。
+     * 只给前台开播轮询用，默认从 [state] 推，源不支持就是 null。
      */
-    suspend fun isLive(roomId: String): Boolean? = null
+    suspend fun isLive(roomId: String): Boolean? = state(roomId)?.isLive
+
+    /**
+     * 一个房间此刻的状态：在播态 / 开播时间 / 人气。
+     * 默认 null = 这个源不支持（列表接口给不了 / 没实现）。
+     */
+    suspend fun state(roomId: String): LiveState? = null
 
     /**
      * 分区树（一级 + 它下面的二级，摊平成一个列表也行、按 [LiveArea.parentId] 认父子）。
@@ -150,3 +156,20 @@ data class LivePlay(
 
 /** 一个档位。`key` 原样传给 [LiveSource.play] */
 data class LiveQuality(val key: String, val label: String)
+
+/**
+ * 一个房间此刻的状态快照（在播 / 未开播 / 轮播 + 开播时间 + 人气）。
+ * `liveStatus` 口径与 [LiveRoom.liveStatus] 一致；空串 = 没查到状态。
+ */
+data class LiveState(
+    val liveStatus: String = "",
+    val startedAt: Long = 0L,
+    val online: Long = 0L,
+) {
+    val isLive: Boolean?
+        get() = when (liveStatus) {
+            LiveRoom.STATUS_ON -> true
+            LiveRoom.STATUS_OFF, LiveRoom.STATUS_ROUND -> false
+            else -> null
+        }
+}

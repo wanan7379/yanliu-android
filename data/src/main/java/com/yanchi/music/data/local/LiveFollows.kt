@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.data.live.LiveFollowRules
 import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.data.source.LiveState
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 
@@ -22,6 +23,10 @@ data class LiveFollow(
     val lastLiveAt: Long = 0L,
     /** 最近一次轮询到的状态：null = 还没问过，不能拿它当 OFF */
     val live: Boolean? = null,
+    /** 最近一次问到的在播态：`ON`/`OFF`/`ROUND`，空 = 还没问到 */
+    val liveStatus: String = "",
+    /** 本场真实开播时间（epoch ms）；0 = 不知道 / 未开播 */
+    val startedAt: Long = 0L,
 ) {
     val key: String get() = LiveFollowRules.key(sourceId, roomId)
 
@@ -34,6 +39,14 @@ data class LiveFollow(
         cover = cover,
         area = area,
         sourceId = sourceId,
+        liveStatus = liveStatus.ifBlank {
+            when (live) {
+                true -> LiveRoom.STATUS_ON
+                false -> LiveRoom.STATUS_OFF
+                null -> ""
+            }
+        },
+        startedAt = startedAt,
     )
 }
 
@@ -110,6 +123,8 @@ object LiveFollows {
             area = room.area.ifBlank { old?.area.orEmpty() },
             lastLiveAt = old?.lastLiveAt ?: 0L,
             live = old?.live,
+            liveStatus = room.liveStatus.ifBlank { old?.liveStatus.orEmpty() },
+            startedAt = room.startedAt.takeIf { it > 0L } ?: old?.startedAt ?: 0L,
         )
         if (idx >= 0) cur[idx] = rec else cur.add(0, rec)
         write(cur)
@@ -141,6 +156,8 @@ object LiveFollows {
                     cover = room.cover,
                     avatar = room.avatar,
                     area = room.area,
+                    liveStatus = room.liveStatus,
+                    startedAt = room.startedAt,
                 )
             } else {
                 old.copy(
@@ -150,6 +167,12 @@ object LiveFollows {
                     cover = room.cover.ifBlank { old.cover },
                     avatar = room.avatar.ifBlank { old.avatar },
                     area = room.area.ifBlank { old.area },
+                    liveStatus = room.liveStatus.ifBlank { old.liveStatus },
+                    startedAt = when {
+                        room.startedAt > 0L -> room.startedAt
+                        room.liveStatus.isNotBlank() && room.liveStatus != LiveRoom.STATUS_ON -> 0L
+                        else -> old.startedAt
+                    },
                 )
             }
         }
@@ -159,20 +182,42 @@ object LiveFollows {
 
     /**
      * 每轮轮询只把问到的状态写回；`started` 里的条目顺手记下开播时间。
+     * `states` 里带真实开播时间与 `ROUND` 等细分状态（可选，老调用不传就按布尔推 ON/OFF）。
      * 没问到的（null）保持原状，不误判成下播。
+     * @return 是否有条目发生变化（调用方据此决定要不要刷新界面）
      */
-    fun noteLive(flags: Map<String, Boolean>, started: Set<String>, now: Long) {
-        if (flags.isEmpty()) return
+    fun noteLive(
+        flags: Map<String, Boolean>,
+        started: Set<String>,
+        now: Long,
+        states: Map<String, LiveState> = emptyMap(),
+    ): Boolean {
+        if (flags.isEmpty()) return false
         val cur = all()
         var changed = false
         val next = cur.map { f ->
             val nowLive = flags[f.key] ?: return@map f
+            val st = states[f.key]
+            val status = st?.liveStatus?.takeIf { it.isNotBlank() } ?: when (nowLive) {
+                true -> LiveRoom.STATUS_ON
+                false -> LiveRoom.STATUS_OFF
+            }
             val last = if (nowLive && (f.key in started || f.lastLiveAt == 0L)) now else f.lastLiveAt
-            if (f.live == nowLive && f.lastLiveAt == last) return@map f
+            val startedAt = when {
+                nowLive && st != null && st.startedAt > 0L -> st.startedAt
+                nowLive -> f.startedAt
+                else -> 0L
+            }
+            if (f.live == nowLive && f.lastLiveAt == last &&
+                f.liveStatus == status && f.startedAt == startedAt
+            ) {
+                return@map f
+            }
             changed = true
-            f.copy(live = nowLive, lastLiveAt = last)
+            f.copy(live = nowLive, lastLiveAt = last, liveStatus = status, startedAt = startedAt)
         }
         if (changed) write(next)
+        return changed
     }
 
     private fun write(list: List<LiveFollow>) {

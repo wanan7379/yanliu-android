@@ -11,6 +11,7 @@ import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.data.source.LiveQuality
 import com.yanchi.music.data.source.LiveSource
+import com.yanchi.music.data.source.LiveState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -362,10 +363,11 @@ class BilibiliLiveSource : LiveSource {
     }
 
     /**
-     * 轻量查在播状态。`getRoomBaseInfo` 实测：单房 `data.by_room_ids` 按 canonical 房间号给
-     * `live_status`（1=直播中，0=未开播，2=轮播）。只给前台轮询用，不带登录态。
+     * 房间状态。`getRoomBaseInfo` 实测：单房 `data.by_room_ids` 按 canonical 房间号给
+     * `live_status`（1=直播中，0=未开播，2=轮播）、`live_time`（`yyyy-MM-dd HH:mm:ss` 北京时间，
+     * 未开播是 `0000-00-00 00:00:00`）和 `online`。`playurl_info` 不带人气，靠这条单独问。
      */
-    override suspend fun isLive(roomId: String): Boolean? {
+    override suspend fun state(roomId: String): LiveState? {
         if (roomId.isBlank()) return null
         val url = "https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo" +
             "?room_ids=$roomId&req_biz=web_room"
@@ -380,13 +382,58 @@ class BilibiliLiveSource : LiveSource {
         }
         val byRoom = root["data"]?.jsonObject?.get("by_room_ids")?.jsonObject ?: return null
         val first = byRoom.values.firstOrNull() as? JsonObject ?: return null
-        return mapLiveStatus(first["live_status"]?.jsonPrimitive?.intOrNull)
+        return parseRoomBase(first)
+    }
+
+    /** `live_status` 整数 → `ON`/`OFF`/`ROUND`，未知回空串 */
+    internal fun statusOf(status: Int?): String = when (status) {
+        1 -> LiveRoom.STATUS_ON
+        0 -> LiveRoom.STATUS_OFF
+        2 -> LiveRoom.STATUS_ROUND
+        else -> ""
+    }
+
+    /**
+     * `live_time` 字符串（北京时间 `yyyy-MM-dd HH:mm:ss`）→ epoch ms。
+     * 未开播的 `0000-00-00 00:00:00` 和非法串都回 0。
+     */
+    internal fun parseLiveTime(raw: String?): Long {
+        val s = raw?.trim().orEmpty()
+        if (s.length != 19 || s.startsWith("0000")) return 0L
+        return runCatching {
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA).apply {
+                timeZone = java.util.TimeZone.getTimeZone("Asia/Shanghai")
+                isLenient = false
+            }
+            fmt.parse(s)?.time ?: 0L
+        }.getOrDefault(0L)
+    }
+
+    /** `by_room_ids` 里一条 → [LiveState] */
+    internal fun parseRoomBase(o: JsonObject): LiveState {
+        val status = statusOf(o["live_status"]?.jsonPrimitive?.intOrNull)
+        val started = if (status == LiveRoom.STATUS_ON) {
+            parseLiveTime(o["live_time"]?.jsonPrimitive?.contentOrNull)
+        } else {
+            0L
+        }
+        return LiveState(
+            liveStatus = status,
+            startedAt = started,
+            online = o["online"]?.jsonPrimitive?.longOrNull ?: 0L,
+        )
     }
 
     /** 关注列表接口一条：`roomid/uid/uname/title/face/room_cover/area_name_v2` */
     internal fun parseFollowedRoom(o: JsonObject): LiveRoom? {
         val roomId = (o["roomid"] ?: o["room_id"])?.jsonPrimitive?.longOrNull ?: return null
         if (roomId <= 0L) return null
+        val status = statusOf(o["live_status"]?.jsonPrimitive?.intOrNull)
+        val started = if (status == LiveRoom.STATUS_ON) {
+            parseLiveTime(o["live_time"]?.let { (it as? JsonPrimitive)?.contentOrNull })
+        } else {
+            0L
+        }
         return LiveRoom(
             id = roomId.toString(),
             uid = o["uid"]?.jsonPrimitive?.longOrNull ?: 0L,
@@ -397,12 +444,14 @@ class BilibiliLiveSource : LiveSource {
             online = o["online"]?.jsonPrimitive?.longOrNull ?: 0L,
             area = (o["area_name_v2"] ?: o["area_name"] ?: o["areaName"]).str().stripTags(),
             sourceId = id,
+            liveStatus = status,
+            startedAt = started,
         )
     }
 
-    internal fun mapLiveStatus(status: Int?): Boolean? = when (status) {
-        1 -> true
-        0, 2 -> false
+    internal fun mapLiveStatus(status: Int?): Boolean? = when (statusOf(status)) {
+        LiveRoom.STATUS_ON -> true
+        LiveRoom.STATUS_OFF, LiveRoom.STATUS_ROUND -> false
         else -> null
     }
 
@@ -537,6 +586,8 @@ class BilibiliLiveSource : LiveSource {
         val systemCover = o["system_cover"].str().fixUrl()
         val watched = o["watched_show"]?.let { it as? JsonObject }
             ?.get("num")?.jsonPrimitive?.longOrNull ?: 0L
+        val status = statusOf(o["live_status"]?.jsonPrimitive?.intOrNull)
+        val started = if (status == LiveRoom.STATUS_ON) parseLiveTime(o["live_time"].str()) else 0L
         return LiveRoom(
             id = roomId.toString(),
             uid = o["uid"]?.jsonPrimitive?.longOrNull ?: 0L,
@@ -548,6 +599,8 @@ class BilibiliLiveSource : LiveSource {
             watched = watched,
             area = (o["areaName"] ?: o["cate_name"]).str().stripTags(),
             sourceId = id,
+            liveStatus = status,
+            startedAt = started,
         ).takeIf { it.title.isNotBlank() || it.cover.isNotBlank() }
     }
 

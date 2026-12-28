@@ -5,6 +5,7 @@ import com.yanchi.music.data.live.LiveFollowRules
 import com.yanchi.music.data.live.LiveHub
 import com.yanchi.music.data.local.LiveFollows
 import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.data.source.LiveState
 import com.yanchi.music.ui.Notice
 import com.yanchi.music.ui.NoticeKind
 import com.yanchi.music.ui.UiState
@@ -298,13 +299,25 @@ class LiveController(
         if (follows.isEmpty()) return
         val previous = LiveFollows.liveFlags()
         val current = LinkedHashMap<String, Boolean>()
+        val states = LinkedHashMap<String, LiveState>()
         for (room in follows) {
-            val live = runCatching { LiveHub.isLive(room) }.getOrNull() ?: continue
-            current[LiveFollowRules.key(room)] = live
+            val st = runCatching { LiveHub.state(room) }.getOrNull() ?: continue
+            val live = st.isLive ?: continue
+            val k = LiveFollowRules.key(room)
+            current[k] = live
+            states[k] = st
         }
         if (current.isEmpty()) return
         val started = LiveFollowRules.started(previous, current)
-        LiveFollows.noteLive(current, started, System.currentTimeMillis())
+        val changed = LiveFollows.noteLive(current, started, System.currentTimeMillis(), states)
+        if (changed) {
+            write {
+                it.copy(
+                    liveFollowed = LiveFollows.rooms(),
+                    liveFollowKeys = LiveFollows.keys(),
+                )
+            }
+        }
         if (started.isNotEmpty()) {
             alertStarted(follows.filter { LiveFollowRules.key(it) in started })
         }

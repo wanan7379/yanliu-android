@@ -33,4 +33,17 @@ data class LiveRoom(
      * 自己的 mapper，本来就都写着 `sourceId = id`，去掉默认值不产生任何改动。
      */
     val sourceId: String,
-)
+    /**
+     * 在播状态：`ON` = 直播中，`OFF` = 未开播，`ROUND` = 轮播；空串 = 这个源没给 / 还不知道。
+     * 列表接口只回在播房时留空，别把「没给」当成未开播。
+     */
+    val liveStatus: String = "",
+    /** 本场开播时间（epoch ms）；0 = 不知道 / 未开播 */
+    val startedAt: Long = 0L,
+) {
+    companion object {
+        const val STATUS_ON = "ON"
+        const val STATUS_OFF = "OFF"
+        const val STATUS_ROUND = "ROUND"
+    }
+}

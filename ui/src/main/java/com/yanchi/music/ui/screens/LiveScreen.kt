@@ -355,6 +355,22 @@ private fun LiveCard(room: LiveRoom, onClick: () -> Unit) {
                 color = Color(0xFFD6D6DA), fontSize = 10.sp,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 5.dp),
             )
+            val badge = when (room.liveStatus) {
+                LiveRoom.STATUS_OFF -> "未开播" to Color(0xFFD6D6DA)
+                LiveRoom.STATUS_ROUND -> "轮播" to Color(0xFFFFB48A)
+                else -> null
+            }
+            if (badge != null) {
+                Text(
+                    badge.first,
+                    color = badge.second, fontSize = 9.sp,
+                    modifier = Modifier.align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xCC000000))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+            }
             if (room.area.isNotBlank()) {
                 Text(
                     room.area,

@@ -6,6 +6,7 @@ import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.discover.SourceIssue
 import com.yanchi.music.data.source.LivePlay
+import com.yanchi.music.data.source.LiveState
 import com.yanchi.music.data.source.SourceRegistry
 import kotlinx.coroutines.flow.Flow
 
@@ -218,15 +219,18 @@ object LiveHub {
         }
     }
 
-    /** 轻量查一个房间是否在播。null = 查不到 / 源不支持（轮询方跳过，不误判下播） */
-    suspend fun isLive(room: LiveRoom): Boolean? {
+    /** 查一个房间此刻的状态（在播态 / 开播时间 / 人气）。null = 查不到 / 源不支持 */
+    suspend fun state(room: LiveRoom): LiveState? {
         if (room.id.isBlank()) return null
         val src = SourceRegistry.live(room.sourceId) ?: return null
-        return runCatching { src.isLive(room.id) }.getOrElse { e ->
-            YLog.w("live", "开播状态 ${room.sourceId}/${room.id} 抛错：${e.javaClass.simpleName} ${e.message}")
+        return runCatching { src.state(room.id) }.getOrElse { e ->
+            YLog.w("live", "房间状态 ${room.sourceId}/${room.id} 抛错：${e.javaClass.simpleName} ${e.message}")
             null
         }
     }
+
+    /** 轻量查一个房间是否在播。null = 查不到 / 源不支持（轮询方跳过，不误判下播） */
+    suspend fun isLive(room: LiveRoom): Boolean? = state(room)?.isLive
 
     /**
      * 取一个可播地址。**界面拿到的是一间房 + 它的 sourceId，不是某个具体的源类**。

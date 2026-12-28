@@ -1,6 +1,7 @@
 package com.yanchi.music.data.source.bilibili
 
 import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.model.LiveRoom
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -39,6 +40,36 @@ class BilibiliLiveSourceTest {
         assertEquals("英雄联盟", room.area)
         assertEquals(1000L, room.online)
         assertEquals("bilibili", room.sourceId)
+        assertEquals("", room.liveStatus)
+        assertEquals(0L, room.startedAt)
+    }
+
+    @Test
+    fun `关注列表带 live_status 映射状态_真实回包没有 online 和 live_time`() {
+        val src = BilibiliLiveSource()
+        val on = src.parseFollowedRoom(
+            obj(
+                """
+                {
+                  "roomid": 164725, "uid": 8455326, "uname": "主播", "title": "自习室",
+                  "face": "https://i0.hdslb.com/face.jpg",
+                  "room_cover": "https://i0.hdslb.com/cover.jpg",
+                  "area_name_v2": "自习室", "live_status": 1, "record_live_time": 0
+                }
+                """.trimIndent(),
+            ),
+        )!!
+        assertEquals(LiveRoom.STATUS_ON, on.liveStatus)
+        assertEquals(0L, on.online)
+        assertEquals(0L, on.startedAt)
+        assertEquals(
+            LiveRoom.STATUS_OFF,
+            src.parseFollowedRoom(obj("""{"roomid":2,"title":"t","live_status":0}"""))!!.liveStatus,
+        )
+        assertEquals(
+            LiveRoom.STATUS_ROUND,
+            src.parseFollowedRoom(obj("""{"roomid":3,"title":"t","live_status":2}"""))!!.liveStatus,
+        )
     }
 
     @Test
@@ -57,5 +88,52 @@ class BilibiliLiveSourceTest {
         assertEquals(false, src.mapLiveStatus(2))
         assertNull(src.mapLiveStatus(null))
         assertNull(src.mapLiveStatus(3))
+    }
+
+    @Test
+    fun `statusOf 映射 ON OFF ROUND 未知回空串`() {
+        val src = BilibiliLiveSource()
+        assertEquals(LiveRoom.STATUS_ON, src.statusOf(1))
+        assertEquals(LiveRoom.STATUS_OFF, src.statusOf(0))
+        assertEquals(LiveRoom.STATUS_ROUND, src.statusOf(2))
+        assertEquals("", src.statusOf(null))
+        assertEquals("", src.statusOf(3))
+    }
+
+    @Test
+    fun `parseLiveTime 按北京时间解析_全零与非法串回 0`() {
+        val src = BilibiliLiveSource()
+        assertEquals(1798459087000L, src.parseLiveTime("2026-12-28 19:58:07"))
+        assertEquals(0L, src.parseLiveTime("0000-00-00 00:00:00"))
+        assertEquals(0L, src.parseLiveTime(null))
+        assertEquals(0L, src.parseLiveTime(""))
+        assertEquals(0L, src.parseLiveTime("2026-12-28"))
+        assertEquals(0L, src.parseLiveTime("not a time"))
+    }
+
+    @Test
+    fun `parseRoomBase 取 live_status live_time online`() {
+        val src = BilibiliLiveSource()
+        val on = src.parseRoomBase(
+            obj("""{"live_status":1,"live_time":"2026-12-28 19:58:07","online":260070}"""),
+        )
+        assertEquals(LiveRoom.STATUS_ON, on.liveStatus)
+        assertEquals(1798459087000L, on.startedAt)
+        assertEquals(260070L, on.online)
+        assertEquals(true, on.isLive)
+
+        val off = src.parseRoomBase(obj("""{"live_status":0,"live_time":"0000-00-00 00:00:00","online":0}"""))
+        assertEquals(LiveRoom.STATUS_OFF, off.liveStatus)
+        assertEquals(0L, off.startedAt)
+        assertEquals(false, off.isLive)
+
+        val round = src.parseRoomBase(obj("""{"live_status":2,"live_time":"2026-12-28 19:58:07"}"""))
+        assertEquals(LiveRoom.STATUS_ROUND, round.liveStatus)
+        assertEquals(0L, round.startedAt)
+        assertEquals(false, round.isLive)
+
+        val unknown = src.parseRoomBase(obj("""{}"""))
+        assertEquals("", unknown.liveStatus)
+        assertNull(unknown.isLive)
     }
 }

@@ -114,8 +114,12 @@ fun LiveRoomScreen(
 
     var livePlay by remember(room.id) { mutableStateOf<LivePlay?>(null) }
     var qualityKey by remember(room.id) { mutableStateOf("") }
-    var loading by remember(room.id) { mutableStateOf(true) }
-    var note by remember(room.id) { mutableStateOf("正在取流…") }
+    var loading by remember(room.id) { mutableStateOf(room.liveStatus != LiveRoom.STATUS_OFF) }
+    var note by remember(room.id) {
+        mutableStateOf(if (room.liveStatus == LiveRoom.STATUS_OFF) "主播未开播，点右上角刷新再查一次" else "正在取流…")
+    }
+    var liveStatus by remember(room.id) { mutableStateOf(room.liveStatus) }
+    var online by remember(room.id) { mutableStateOf(room.online) }
     var reloadTick by remember(room.id) { mutableStateOf(0) }
     var fullscreen by remember { mutableStateOf(false) }
     // 播放器自己报的错（和「取不到地址」分开：一个是没地址，一个是地址播不动）
@@ -130,6 +134,23 @@ fun LiveRoomScreen(
 
     // 取流：进房一次、切档位一次、点重试一次
     LaunchedEffect(room.id, qualityKey, reloadTick) {
+        var status = liveStatus
+        if (reloadTick > 0 && status == LiveRoom.STATUS_OFF) {
+            // 手动重试时先重新问一次状态：主播可能已经在别处开播了，别永远卡在未开播提示
+            val st = runCatching { LiveHub.state(room) }.getOrNull()
+            if (st != null) {
+                status = st.liveStatus
+                liveStatus = st.liveStatus
+                if (st.online > 0L) online = st.online
+            }
+        }
+        if (status == LiveRoom.STATUS_OFF) {
+            livePlay = null
+            loading = false
+            playerErr = null
+            note = "主播未开播，点右上角刷新再查一次"
+            return@LaunchedEffect
+        }
         loading = true
         playerErr = null
         note = "正在取流…"
@@ -140,6 +161,18 @@ fun LiveRoomScreen(
             p == null -> "这个源没给到直链，用站方网页播"
             !p.playable -> "取到的地址 ${p.format} 播放器不支持，用站方网页播"
             else -> ""
+        }
+    }
+
+    // 人气是在进房那一刻的快照，播放地址里又不带（B 站 playurl_info 就没有）：
+    // 每 60 秒单独问一次房间状态，更新顶部人气与在播态。
+    LaunchedEffect(room.id) {
+        while (true) {
+            delay(60_000)
+            val st = runCatching { LiveHub.state(room) }.getOrNull() ?: continue
+            if (st.online > 0L) online = st.online
+            if (st.liveStatus.isNotBlank()) liveStatus = st.liveStatus
+            YLog.i("live", "房间状态刷新 ${room.sourceId}/${room.id} status=${st.liveStatus} online=${st.online}")
         }
     }
 
@@ -155,6 +188,9 @@ fun LiveRoomScreen(
     val native = livePlay?.playable == true
     // 语音房没有画面可放，全屏和画质都没有意义
     val hasPicture = native && voice != true
+    val shownRoom = remember(room, online, liveStatus) {
+        room.copy(online = online, liveStatus = liveStatus)
+    }
 
     // 竖屏退出时把方向还原：这个页面被系统回收时也要还原，否则整机卡在横屏
     DisposableEffect(Unit) {
@@ -176,7 +212,7 @@ fun LiveRoomScreen(
                 url = livePlay!!.url,
                 format = livePlay!!.format,
                 headers = livePlay!!.headers,
-                room = room,
+                room = shownRoom,
                 muted = muted,
                 onMuteChange = { muted = it },
                 onPlayerError = { msg ->
@@ -211,14 +247,14 @@ fun LiveRoomScreen(
             )
 
             // 兜底网页：只在确实没可播地址时才挂 WebView，别让它在后台白耗内存
-            else -> WebFallback(room = room)
+            else -> WebFallback(room = shownRoom)
         }
 
         // 直播弹幕：**只在「有原生画面 + 这个源真给了弹幕能力」时叠**。
         // 没有弹幕层的直播间就该是干净画面，所以这里不写「这个源没有弹幕」那种解释文案。
         // 中间层按 room 问，界面不认具体是哪一家站。
         if (native) {
-            LiveDanmakuLayer(room)
+            LiveDanmakuLayer(shownRoom)
         }
 
         // 加载中：压在画面上的一层，不挡住已出的画面
@@ -256,6 +292,14 @@ fun LiveRoomScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = 4.dp),
                     )
+                    if (online > 0L) {
+                        Text(
+                            "👁 ${compactCount(online)}",
+                            color = Color(0xFFD6D6DA), fontSize = 11.sp,
+                            maxLines = 1,
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                    }
                     Text(
                         if (followed) "已关注" else "关注",
                         color = if (followed) Color(0xFFD6D6DA) else Color(0xFF101012),

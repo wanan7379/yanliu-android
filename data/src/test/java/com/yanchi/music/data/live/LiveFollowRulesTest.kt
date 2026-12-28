@@ -78,4 +78,25 @@ class LiveFollowRulesTest {
         assertEquals(1, merged.size)
         assertEquals("A", merged.first().title)
     }
+
+    @Test
+    fun `合并刷新 liveStatus 与 startedAt_远端非在播清掉开播时间`() {
+        val local = listOf(
+            room("1").copy(liveStatus = "OFF", startedAt = 0L),
+            room("2").copy(liveStatus = "ON", startedAt = 111L),
+            room("3").copy(liveStatus = "ON", startedAt = 222L),
+        )
+        val remote = listOf(
+            room("1").copy(liveStatus = "ON", startedAt = 333L),
+            room("2").copy(liveStatus = "OFF", startedAt = 0L),
+            room("3").copy(liveStatus = "", startedAt = 0L),
+        )
+        val merged = LiveFollowRules.merge(local, remote)
+        assertEquals("ON", merged[0].liveStatus)
+        assertEquals(333L, merged[0].startedAt)
+        assertEquals("OFF", merged[1].liveStatus)
+        assertEquals(0L, merged[1].startedAt)
+        assertEquals("ON", merged[2].liveStatus)
+        assertEquals(222L, merged[2].startedAt)
+    }
 }

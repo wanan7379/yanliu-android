@@ -4,6 +4,7 @@ import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.source.LiveSource
+import com.yanchi.music.data.source.LiveState
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -113,10 +114,11 @@ class DouyuLiveSource : LiveSource {
     }
 
     /**
-     * 轻量查在播状态：`betard/<房间号>` 的 `room.show_status` 实测 1=在播、0=未开播、2=轮播。
-     * 其它值当作查不到（null）。
+     * 房间状态：`betard/<房间号>` 的 `room.show_status` 实测 1=在播、0=未开播、2=轮播，
+     * `show_time` 是开播时间（秒）。betard 没有可靠的人气字段（实测无 ol/online/hot），
+     * online 留 0，界面不会拿 0 覆盖已有数字。其它状态值当作查不到（null）。
      */
-    override suspend fun isLive(roomId: String): Boolean? {
+    override suspend fun state(roomId: String): LiveState? {
         if (roomId.isBlank()) return null
         val url = "https://www.douyu.com/betard/$roomId"
         val root = runCatching {
@@ -134,11 +136,21 @@ class DouyuLiveSource : LiveSource {
             return null
         }
         val room = root["room"] as? JsonObject ?: return null
-        return when (room["show_status"]?.jsonPrimitive?.intOrNull) {
-            1 -> true
-            0, 2 -> false
-            else -> null
+        val st = parseBetardState(room)
+        return if (st.liveStatus.isBlank() && st.online <= 0L) null else st
+    }
+
+    /** `betard` 的 `room` 对象 → [LiveState] */
+    internal fun parseBetardState(room: JsonObject): LiveState {
+        val status = when (room["show_status"]?.jsonPrimitive?.intOrNull) {
+            1 -> LiveRoom.STATUS_ON
+            0 -> LiveRoom.STATUS_OFF
+            2 -> LiveRoom.STATUS_ROUND
+            else -> ""
         }
+        val startSec = room["show_time"]?.jsonPrimitive?.longOrNull ?: 0L
+        val started = if (status == LiveRoom.STATUS_ON && startSec > 0L) startSec * 1000L else 0L
+        return LiveState(liveStatus = status, startedAt = started, online = 0L)
     }
 
     /** `data.rl` 一条：`rid` / `rn` / `nn` / `av` / `rs16` / `ol` / `c2name` */
