@@ -193,7 +193,13 @@ class VideoController(
             try {
                 val stream = resolveMvStream(mv)
                 if (stream == null) {
-                    markVideoStreamDead(mv)
+                    // 分因：源压根不存在（卡片记的 id 与注册 id 对不上）和源给了个 null
+                    // 是两回事。以前一律「直链播不动」，看着像网络问题，其实是查表失败（0.24.6 真机 40 次）。
+                    val known = videoOf(mv.sourceId)
+                    markVideoStreamDead(
+                        mv,
+                        if (known == null) "卡片记的源「${mv.sourceId}」现在没有对应源" else null,
+                    )
                     return@launch
                 }
                 val merged = run {
@@ -559,19 +565,42 @@ class VideoController(
         return true
     }
 
-    fun markVideoStreamDead(mv: MvItem) {
+    /**
+     * 卡片记的源 id 有没有对应的源。
+     *
+     * 这类错误以前只在用户点重试后才慢慢显形（0.24.5 抖音：卡片写 `douyin`、注册 id 是 `soda`，
+     * 每条都取不到直链，界面上却写着「网络/风控」）。现在一铺完首屏就对着注册表核一遍，
+     * 有对不上的当场报出来，不必等用户一条条点。
+     */
+    private fun warnUnknownSources(items: List<MvItem>, where: String) {
+        if (items.isEmpty()) return
+        val unknown = items.map { it.sourceId }.distinct().filter { videoOf(it) == null }
+        if (unknown.isEmpty()) return
+        YLog.w(
+            "discover",
+            "$where：有 ${items.count { it.sourceId in unknown }} 条卡片记的源 id 不在注册表 $unknown" +
+                " —— 这些条目一定取不到直链（卡片 id 与注册 id 脱钩）",
+        )
+    }
+
+    fun markVideoStreamDead(mv: MvItem, reason: String? = null) {
         videoStreamPending.remove(mv.id)
         videoStreamSince.remove(mv.id)
         videoStreamFailedAt[mv.id] = System.currentTimeMillis()
         val tries = videoRetryCount[mv.id] ?: 0
         // 一次没取到说「播不动」，点了重试还是不行就得换句话——
         // 原样再写一遍，用户看到的就是「点了没反应」。
-        val text = if (tries <= 0) "直链播不动" else "重试 $tries 次仍取不到直链"
+        // [reason] 是调用方已经查明的原因（例如卡片源 id 对不上）：这种就别再写成「网络/风控」，
+        // 不然用户按提示去查网络，永远查不到。
+        val text = reason ?: if (tries <= 0) "直链播不动" else "重试 $tries 次仍取不到直链"
+        // 界面会把 kind 拼成「（网络/风控）」后缀（NoticeKind.label()）。原因是查表/源侧时
+        // 不能挂 Network——用户会照着「风控」去换网、开关飞行模式，永远修不好。
+        val kind = if (reason != null) NoticeKind.Info else NoticeKind.Network
         YLog.w("video", "取流失败 ${mv.title}：$text（累计重试 $tries 次）")
         write {
             it.copy(
                 videoStreams = it.videoStreams - mv.id,
-                videoStreamErrors = it.videoStreamErrors + (mv.id to Notice(NoticeKind.Network, text)),
+                videoStreamErrors = it.videoStreamErrors + (mv.id to Notice(kind, text)),
             )
         }
         Bus.publish(
@@ -703,6 +732,7 @@ class VideoController(
                 }
             }
             YLog.i("discover", "视频流首屏 ${first.size} 条（${fast.size} 个快源）")
+            warnUnknownSources(first, "视频流首屏")
             Bus.publish(Topic.VIDEO_FEED, VideoFeedPayload(first.size, first.size, 0), from = "vm")
 
             for (v in slow) {
@@ -721,6 +751,7 @@ class VideoController(
                     )
                 }
                 YLog.i("discover", "视频流首屏合计 ${merged.size} 条（后补 ${v.id} ${part.size} 条）")
+                warnUnknownSources(part, "视频流后补 ${v.id}")
             }
             write { it.copy(discoverLoading = false, discoverRefreshing = false, discoverHasMore = true) }
 

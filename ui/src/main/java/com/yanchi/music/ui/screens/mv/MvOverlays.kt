@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -482,7 +483,18 @@ fun SheetScaffold(
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             // 可滚动面板给固定高度，内容才滚得起来（以前是 wrap，超出就被底栏吃掉）
-                            .then(if (scrollable || fullHeight) Modifier.fillMaxHeight(0.84f) else Modifier)
+                            .then(
+                                when {
+                                    scrollable -> Modifier.fillMaxHeight(0.84f)
+                                    // 评论面板以前也锁死 84%：评论只有几条时，中间一大片空底，
+                                    // 用户圈了两次「这块多余留白」（0.24.6 真机截图）。改成「最多 84%、
+                                    // 内容少就贴内容」——列表自己 weight(fill=false) 撑到内容高度为止。
+                                    fullHeight -> Modifier.heightIn(
+                                        max = (LocalConfiguration.current.screenHeightDp * 0.84f).dp,
+                                    )
+                                    else -> Modifier
+                                },
+                            )
                             .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                     }
                 )
@@ -628,7 +640,9 @@ fun CommentsPanel(
             }
         } else {
             LazyColumn(
-                Modifier.fillMaxWidth().weight(1f, fill = true),
+                // fill=false：列表按内容高度长，长到面板上限（84%）才开始滚动。
+                // 原来是 fill=true，列表只有几条也把面板拉到 84%，底下全是空。
+                Modifier.fillMaxWidth().weight(1f, fill = false),
                 state = listState,
             ) {
                 items(comments, key = { it.id }) { c ->

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>砚流 0.24.7 · 那 40 次重试与评论面板的空</title>
+<style>
+  :root{
+    --bg:#0E0F12; --card:#17191E; --card2:#1E2127; --line:#262A31;
+    --txt:#E8EAED; --dim:#9AA0A6; --dim2:#6F7278; --orange:#FF6A1A; --orange2:#FF8A3D;
+    --ok:#3DD68C; --warn:#FFC24B; --bad:#FF5C5C;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    line-height:1.65;padding:28px 18px 60px;max-width:900px;margin:0 auto}
+  h1{font-size:23px;letter-spacing:.4px;margin:0 0 4px}
+  h1 span{color:var(--orange)}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:22px}
+  h2{font-size:17px;margin:30px 0 10px;padding-left:10px;border-left:3px solid var(--orange)}
+  h3{font-size:14px;margin:18px 0 8px;color:var(--orange2)}
+  p,li{font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .kv div{background:var(--card2);border-radius:10px;padding:10px 12px}
+  .kv b{display:block;font-size:19px;color:var(--orange);font-weight:600}
+  .kv small{color:var(--dim);font-size:11px}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px;background:var(--card2)}
+  td code,p code,li code{background:#20242B;color:var(--orange2);border-radius:5px;padding:1px 5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+  ul,ol{padding-left:22px;margin:8px 0}
+  li{margin:5px 0}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  .quote{border-left:3px solid #3A3F47;padding:2px 0 2px 12px;color:var(--dim);font-size:13px;margin:10px 0}
+  .hr{height:1px;background:var(--line);margin:26px 0}
+  .big{background:linear-gradient(135deg,#1F1409,#17191E);border:1px solid #4A2A10}
+  .flow{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;color:var(--dim);
+    background:#131519;border:1px solid var(--line);border-radius:12px;padding:14px;overflow-x:auto;white-space:pre}
+</style>
+</head>
+<body>
+
+<h1>砚流 <span>0.24.7</span> · 那 40 次重试与评论面板的空</h1>
+<div class="sub">版本 0.24.7-12281415 · vc294 · 3,855,762 字节 · dex 6,018,048 · 2026-12-28</div>
+
+<div class="card big">
+  <p style="margin:0 0 10px"><b>先说最要紧的一句</b>：你发的这份日志和截图都是 <b>13:06</b> 的，而 0.24.6 的包我是 <b>13:44</b> 才出的——这 40 次是在旧版上点的，测不到新代码。</p>
+  <p style="margin:0">不过这份日志很有价值：它把「30 毫秒就失败」这个指纹露出来了，正好坐实了我上一轮的诊断。这版（0.24.7）做两件事——让它在<b>第一次就自己说出原因</b>（不用你点到 40 次），以及把评论面板那块死锁的 84% 高度拆掉。</p>
+</div>
+
+<h2>1. 为什么能断定你跑的是旧版</h2>
+
+<table>
+  <tr><th style="width:26%">时间</th><th>发生的事</th></tr>
+  <tr><td>12:59</td><td>你截了虎牙「播放失败 ERROR_CODE_IO_BAD_HTTP_STATUS」</td></tr>
+  <tr><td>13:02</td><td>你发第一份日志（959 行那批）</td></tr>
+  <tr><td>13:06</td><td>你发这第二份日志（40 次重试这批）</td></tr>
+  <tr><td class="warn">13:44</td><td><b>0.24.6 的包才构建出来</b>（buildlogs 里记的就是 13:44:43）</td></tr>
+</table>
+
+<p>更有力的证据在日志内容里：0.24.6 给「源查不到」加了一行日志 <code>[mv] 没有源认领这条…</code>。你这份 1209 行日志里，<b class="bad">这一行一次都没出现</b>，同时又<b>完全没有</b> <code>[douyin]</code> 的任何取流日志。装的是新包就不可能一行都没有。</p>
+
+<h2>2. 这份日志其实把真因写得很清楚（只是当时没有日志可看）</h2>
+
+<p>把第 40 次重试那一段按毫秒摆出来：</p>
+<div class="card">
+  <div class="quote">
+    13:06:41.193 I [video] 用户点重试，第 40 次取流：兴替｜美国的四百年 第四期…<br>
+    13:06:41.198 I [video] 取流跳过：这条正在取流中 …<br>
+    13:06:41.227 W [video] 取流失败 …：重试 40 次仍取不到直链（累计重试 40 次）
+  </div>
+  <p style="margin:8px 0 0"><b>34 毫秒</b>。而这条视频真要取一次流，日志里同一份文件的别处写着 <code>[douyin] feed 裸 POST 2122ms</code>——那是<b>两秒</b>。34 毫秒不可能跑完一次网络请求，只能是在本地查了个表、发现查不到，就返回了。</p>
+</div>
+
+<p>整份日志里 40 次全是一个模子：点一次 → 被「正在取流中」挡一次 → 再失败一次，每次间隔 200 毫秒上下，全程零中间日志。这不是「网络/风控」的样子（风控会有 403、会有超时、会有几秒的耗时），这是<b>查表失败</b>的样子。也就是上一轮查到的那个：卡片记 <code>"douyin"</code>、注册 id 是 <code>"soda"</code>。</p>
+
+<h2>3. 这版的改法：不等你点到 40 次，第一次就说人话</h2>
+
+<h3>3.1 铺完首屏就对着注册表核一遍</h3>
+<p>新加 <code>warnUnknownSources()</code>：视频流首屏（以及后补的慢源那批）一铺完，就把这批卡片的 <code>sourceId</code> 去重，逐个问注册表认不认。认不出来的当场记一条：</p>
+<div class="quote">
+[discover] 视频流首屏：有 9 条卡片记的源 id 不在注册表 [douyin] —— 这些条目一定取不到直链（卡片 id 与注册 id 脱钩）
+</div>
+<p>这样下一次真有这类错误，你打开运行日志第一屏就能看见，不必一条条点。</p>
+
+<h3>3.2 失败分因，不再一律挂「网络/风控」</h3>
+<table>
+  <tr><th style="width:32%">情况</th><th>以前</th><th>现在</th></tr>
+  <tr>
+    <td>注册表里没这个源</td>
+    <td class="bad">「直链播不动（网络/风控）」</td>
+    <td class="ok">「卡片记的源「douyin」现在没有对应源」（分类是<b>提示</b>，不是网络）</td>
+  </tr>
+  <tr>
+    <td>源存在但没给直链</td>
+    <td>「直链播不动（网络/风控）」</td>
+    <td>照旧，这时候才该怀疑网络/风控</td>
+  </tr>
+</table>
+<p>界面那条后缀「（网络/风控）」是 <code>NoticeKind.label()</code> 自动拼的。以前源查不到也挂 <code>Network</code>，等于让你照着「风控」去换网、开关飞行模式——永远修不好。现在这种挂 <code>Info</code>。</p>
+
+<h2>4. 你圈的那两处空白</h2>
+
+<h3>4.1 根因：面板高度被死锁在 84%</h3>
+<p>评论面板一直传 <code>fullHeight = true</code>，而 <code>SheetScaffold</code> 里对它的处理是 <code>fillMaxHeight(0.84f)</code>——不管内容多少，面板就是屏幕的 84%。评论只出来几条（或者干脆是「这个源没有弹幕/评论接口」），下面那一大片就全是空底。你圈的就是这块。</p>
+
+<h3>4.2 改法</h3>
+<table>
+  <tr><th style="width:34%">位置</th><th>改了什么</th></tr>
+  <tr><td><code>SheetScaffold</code> 高度</td><td><code>fillMaxHeight(0.84f)</code> → <code>heightIn(max = 屏高 × 84%)</code>：<b>最多</b> 84%，内容少就贴内容</td></tr>
+  <tr><td>评论列表</td><td><code>weight(1f, fill = true)</code> → <code>fill = false</code>：列表按内容长，长到上限才开始滚</td></tr>
+  <tr><td>设置面板（<code>scrollable</code>）</td><td>不动，仍锁 84%——那里面内容固定有很多行</td></tr>
+</table>
+<p>键盘弹起时那道缝（你 12:46 圈的第二处）：<code>imePadding()</code> + 键盘态把 <code>bottomSpace</code> 归零的处理 0.24.5 就做了，这版没再动。面板高度改成自适应后，内容少时整块面板会更矮，那块空自然也小。</p>
+
+<h2>5. 为什么抖音的 id 是 <code>soda</code></h2>
+
+<div class="card">
+  <p style="margin:0 0 8px">代码里关于这件事只有一句注释，我照抄：</p>
+  <div class="quote">开关的 key 一直是 <code>soda</code>（视频流那边读的就是 <code>SourceToggle.isEnabled("soda")</code>），以前没有这一行，用户在界面上关不掉它。</div>
+  <p style="margin:8px 0 0"><code>soda</code> 是<b>内容源开关存在 SharedPreferences 里的键名</b>，属于历史遗留的内部代号——代码里没有记它从哪来的，我不会替它编一个来历。<code>DouyinSource.ID</code> 复用的就是这个键，一处定义、三处引用（注册 id、开关 key、卡片 sourceId）。</p>
+</div>
+
+<p>为什么<b>不</b>把它改成 <code>"douyin"</code>：那个字符串是已经写在你手机上 <code>yanting_sources.xml</code> 里的键。改名等于所有老的开关状态读不到，抖音会被当成「默认开」重新来一遍；要保住就得写一段迁移代码，那就是为了兼容旧数据留包袱——你明确不要这个。所以保留 <code>soda</code>，但把「硬抄字面量」这件事从根上去掉：所有构造点都引用 <code>DouyinSource.ID</code>，以后改 id 只改一处。</p>
+
+<h2>6. 这版验到哪</h2>
+<div class="card">
+  <div class="kv">
+    <div><b>2m12s</b><small>编译 :ui，零 error</small></div>
+    <div><b>199 / 0</b><small>单测全过，skip 1</small></div>
+    <div><b>348s</b><small>出包，vc294</small></div>
+    <div><b>+1,008 B</b><small>dex 增量</small></div>
+  </div>
+</div>
+<p>改动面 2 个文件：<code>MvOverlays.kt</code>（面板高度自适应）、<code>VideoController.kt</code>（首屏核 id、失败分因）。核过包：dex 里能搜到 <code>卡片记的源</code>、<code>不在注册表</code>、<code>现在没有对应源</code> 三条新串。</p>
+<p class="warn" style="font-size:13px">如实交代：<b>面板自适应和抖音取流都没有真机/模拟器复测</b>（没你指令我不起模拟器）。面板高度这条我能确定原来的 84% 是死锁的，但改成自适应后的观感要你眼睛看；抖音那条要你装上这版、进视频流划到抖音条目才算验完。</p>
+
+<h2>7. 请你按这个顺序验一次</h2>
+<ol>
+  <li><b>装 0.24.7</b>（vc294），进「视频」tab。若还播不了，打开运行日志搜 <code>不在注册表</code> —— 有这条说明还有别的地方在写错 id，把那行发我。</li>
+  <li>点一次重试。若失败，文案应该<b>不再是</b>「网络/风控」，而是具体原因。</li>
+  <li>打开评论面板：评论只有几条时，面板应该贴着内容，下面不再有一大片空底。</li>
+  <li>横屏也看一次（右侧抽屉走的是另一套高度，我没动它）。</li>
+</ol>
+
+<div class="hr"></div>
+<p style="color:var(--dim2);font-size:12px">砚迟 · 2026-12-28 · 时间戳与字节数均来自你那份 13:06 日志与本机构建输出，没有估算。</p>
+
+</body>
+</html>
