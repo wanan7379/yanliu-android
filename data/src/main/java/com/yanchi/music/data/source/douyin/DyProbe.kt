@@ -22,15 +22,14 @@ import kotlin.coroutines.resume
  */
 internal object DyProbe {
 
-    suspend fun run(js: String, seconds: Int = 40, mobileUa: Boolean = false): String =
+    suspend fun run(js: String, seconds: Int = 40, ua: String? = null): String =
         withContext(Dispatchers.Main) {
             val box = HiddenShell.host()
             val ctx = box.context.applicationContext
             withTimeoutOrNull(seconds * 1000L + 20_000L) {
                 suspendCancellableCoroutine<String> { cont ->
-                    val web = HiddenShell.makeWeb(
-                        ctx, if (mobileUa) HiddenShell.UA_ANDROID else HiddenShell.UA_DESKTOP,
-                    )
+                    // 默认用内核真实 UA：伪造 UA 与真机指纹矛盾时，acrawler 只给首页壳
+                    val web = HiddenShell.makeWeb(ctx, ua)
                     var done = false
                     var pages = 0
                     var reply = "未注入"
@@ -145,7 +144,7 @@ internal object DyProbe {
                     val hit = loginKeys.filter { ckRaw.contains("$it=") }
                     ckInfo = "Cookie ${ckRaw.length} 字符·登录字段 ${hit.size}/${loginKeys.size}" +
                         if (hit.isEmpty()) "" else "（${hit.joinToString("/")}）"
-                    YLog.i("hook", "注入后 $ckInfo，UA=${if (mobileUa) "手机" else "桌面"}")
+                    YLog.i("hook", "注入后 $ckInfo，UA=${web.settings.userAgentString}")
                     HiddenShell.attach(box, web)
                     web.loadUrl("https://www.douyin.com/?recommend=1")
                     HiddenShell.main.postDelayed({

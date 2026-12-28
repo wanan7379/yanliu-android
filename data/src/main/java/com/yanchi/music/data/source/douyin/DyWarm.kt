@@ -54,7 +54,7 @@ internal object DyWarm {
                 YLog.w("douyin", "内核 ${WebViewInfo.short(ctx)} 太旧，不预热签名页")
                 return
             }
-            ensure(ctx, desktop = true)
+            ensure(ctx)
         } catch (t: Throwable) {
             YLog.w("douyin", "预热签名页失败：${t.message}")
         } finally {
@@ -62,23 +62,30 @@ internal object DyWarm {
         }
     }
 
-    /** 拿常驻页；UA 不符或已被销毁就重建。返回 null 表示建不出来。 */
-    suspend fun ensure(ctx: Context, desktop: Boolean): WebView? {
-        val want = if (desktop) HiddenShell.UA_DESKTOP else HiddenShell.UA_ANDROID
+    /**
+     * 拿常驻页；UA 不符或已被销毁就重建。返回 null 表示建不出来。
+     *
+     * @param ua 传 null（默认）= 用 WebView 内核真实 UA。**抖音必须这样**：伪造 UA 与真机
+     *   指纹（navigator.platform / screen）自相矛盾时，acrawler 会判定环境不一致，
+     *   页面只给首页壳 —— 不渲染详情、不挂评论区、不发 comment/list。
+     *   2026-12-28 宿主机同 URL、同 Cookie 的对照实测：UA 写 Windows 时评论按钮 0 个、
+     *   comment/list 请求 0 条；UA 与真实环境一致时评论按钮 12 个、请求正常发出。
+     */
+    suspend fun ensure(ctx: Context, ua: String? = null): WebView? {
         web?.let { w ->
-            if (ua == want && w.parent != null) return w
+            if (w.parent != null) return w
             drop()
         }
         val box = HiddenShell.host()
-        val w = HiddenShell.makeWeb(ctx, want)
+        val w = HiddenShell.makeWeb(ctx, ua)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         w.webViewClient = IdleClient
         HiddenShell.injectCookies("www.douyin.com")
         HiddenShell.attach(box, w)
         w.loadUrl(HOME)
         web = w
-        ua = want
-        YLog.i("douyin", "常驻签名页开始加载抖音首页（之后现签不再新建 WebView）")
+        this.ua = w.settings.userAgentString ?: ""
+        YLog.i("douyin", "常驻签名页开始加载抖音首页（UA ${this.ua.take(90)}）")
         return w
     }
 

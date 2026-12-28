@@ -182,8 +182,7 @@ class DouyinSource : MusicSource, VideoSource {
                     listOf("comment/list"),
                     waitMs = 12_000,
                     clickJs = DouyinSocial.clickCommentJs(),
-                    mobileUa = false,
-                )
+                        )
             }.getOrNull()
             if (got != null && DySignPool.ok(got.second)) {
                 DySignPool.put("comment/list", got.first, got.third)

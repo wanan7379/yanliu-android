@@ -324,7 +324,7 @@ object DouyinSocial {
             cache.remove(key)
             YLog.i("douyin", "签名 URL 过期或失效，重新截一条（$key）")
         }
-        val got = DouyinWeb.signed(pageUrl, matches, clickJs = clickJs, mobileUa = false) ?: return null
+        val got = DouyinWeb.signed(pageUrl, matches, clickJs = clickJs) ?: return null
         cache[key] = Signed(got.first, got.third, System.currentTimeMillis())
         return got
     }
@@ -370,7 +370,6 @@ object DouyinSocial {
             "https://www.douyin.com/video/$awemeId",
             listOf("comment/list"),
             clickJs = CLICK_COMMENT_JS,
-            mobileUa = false,
         )
         if (got != null) {
             commentSign = Signed(got.first, got.third, System.currentTimeMillis())

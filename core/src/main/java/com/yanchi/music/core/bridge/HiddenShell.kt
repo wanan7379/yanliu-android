@@ -57,14 +57,27 @@ object HiddenShell {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun makeWeb(ctx: Context, ua: String): WebView {
+    /**
+     * @param ua 传 null = **不覆盖 UA，用内核自己的真实 UA**。
+     *
+     * 抖音那条链必须用 null。2026-12-28 宿主机对照实测（同一个视频 URL、同一套登录态 Cookie）：
+     * ```
+     * UA 写 Windows、机器实际是 Linux  → 标题空、评论按钮 0 个、comment/list 请求 0 条
+     * UA 用真实的 Linux              → 标题是真实视频名、评论按钮 12 个、comment/list 发出 1 条
+     * ```
+     * 抖音的 acrawler 会比对「UA 声称的环境」与 navigator.platform / screen 等指纹是否自洽，
+     * 一旦不自洽就只给一个首页壳：不渲染详情、不挂评论区、不发 comment/list，
+     * 页面上还留着 captcha 字样。以前评论路径用的是 `UA_DESKTOP`（Windows Chrome 134）
+     * 配真机 WebView（Linux aarch64）—— 必然矛盾，于是永远读不到评论、发评论永远 403。
+     */
+    fun makeWeb(ctx: Context, ua: String?): WebView {
         val w = WebView(ctx)
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
         w.settings.databaseEnabled = true
         w.settings.cacheMode = WebSettings.LOAD_DEFAULT
         w.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-        w.settings.userAgentString = ua
+        if (ua != null) w.settings.userAgentString = ua
         w.setBackgroundColor(0x00000000)
         return w
     }

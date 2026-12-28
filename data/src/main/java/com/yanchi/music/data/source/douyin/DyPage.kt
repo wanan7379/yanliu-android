@@ -86,7 +86,9 @@ internal object DyPage {
     /**
      * @param matches URL 片段（如 `comment/list`），页面发出的请求命中任意一条就算
      * @param clickJs 页面加载完后补的一次 JS 点击（评论要人点一下才请求）
-     * @param mobileUa 手机端还是桌面端 UA（两个站点的 webmssdk 分支不同）
+     * @param ua 传 null = 用 WebView 内核的真实 UA（**抖音必须如此**：伪造的 UA 与
+     *   navigator.platform 自相矛盾时，acrawler 会判定环境不一致，页面只给一个首页壳，
+     *   既不渲染评论区也不发 comment/list —— 这是 2026-12-28 宿主机同 URL 对照实测的结论）
      * @return (签名 URL, 响应体, 方法)；拿不到返回 null
      */
     suspend fun signed(
@@ -94,7 +96,7 @@ internal object DyPage {
         matches: List<String>,
         waitMs: Long = 30_000,
         clickJs: String? = null,
-        mobileUa: Boolean = false,
+        ua: String? = null,
         /** 常驻页那轮把页面加载完成了几次（0 = 页面压根没加载完，才值得再开一次冷路径） */
         loadedOnce: (Boolean) -> Unit = {},
     ): Triple<String, String, String>? = withContext(Dispatchers.Main) {
@@ -116,7 +118,7 @@ internal object DyPage {
         val locked = kotlinx.coroutines.withTimeoutOrNull(8_000) { DyWarm.mutex.lock() }
         if (locked != null) {
             try {
-                val warm = runCatching { DyWarm.ensure(ctx, desktop = !mobileUa) }.getOrNull()
+                val warm = runCatching { DyWarm.ensure(ctx, ua) }.getOrNull()
                 if (warm != null) {
                     var pagesSeen = 0
                     val got = grab(
@@ -152,7 +154,7 @@ internal object DyPage {
         }
 
         // ② 冷路径：新建一个 WebView
-        val web = HiddenShell.makeWeb(ctx, if (mobileUa) HiddenShell.UA_ANDROID else HiddenShell.UA_DESKTOP)
+        val web = HiddenShell.makeWeb(ctx, ua)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         HiddenShell.attach(box, web)
         grab(web, pageUrl, matches, waitMs, clickJs, destroyOnFinish = true)

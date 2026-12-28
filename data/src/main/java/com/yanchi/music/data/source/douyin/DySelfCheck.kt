@@ -58,6 +58,12 @@ internal object DySelfCheck {
         val signLen: Int = 0,
         /** 页面里 `_$webrt_*`（JSVMP 解释器）的个数。为 0 说明字节码根本没跑起来 */
         val webrt: Int = 0,
+        /** navigator.platform；与 UA 声明的系统是否一致，是抖音放不放行的判据 */
+        val platform: String = "",
+        /** navigator.userAgent 原样（用来和 UA 设置比对） */
+        val uaNow: String = "",
+        val dpr: String = "",
+        val screen: String = "",
         val at: Long = System.currentTimeMillis(),
     ) {
         val ok: Boolean get() = verdict == DySignVerdict.Ready
@@ -66,7 +72,39 @@ internal object DySelfCheck {
             "keys=${keys.split(',').count { it.isNotBlank() }} " +
             "trySign=${if (signLen > 0) "${signLen}字" else if (signLen < 0) "失败" else "未试"} " +
             "jsvmp=$webrt " +
-            "sigCookie=${if (hasSigCookie) "有" else "无"} nonce=${if (hasNonceCookie) "有" else "无"}"
+            "sigCookie=${if (hasSigCookie) "有" else "无"} nonce=${if (hasNonceCookie) "有" else "无"} " +
+            "env=${envVerdict(uaNow, platform)} platform=${platform.take(18)} screen=$screen dpr=$dpr"
+    }
+
+    /**
+     * UA 声称的系统 vs `navigator.platform` 实际报的，是否自洽。
+     *
+     * 这是 2026-12-28 宿主机对照实测出来的判据：同一个视频 URL、同一套登录态 Cookie，
+     * UA 写 Windows（机器实际是 Linux）时评论按钮 0 个、`comment/list` 请求 0 条、标题空；
+     * UA 用真实的 Linux 时评论按钮 12 个、`comment/list` 正常发出、标题是真实视频名。
+     * 所以「签名 SDK 正常」不等于「页面会被放行」—— 环境不自洽时页面只给一个首页壳。
+     */
+    internal fun envVerdict(ua: String, platform: String): String {
+        if (ua.isBlank() || platform.isBlank()) return "未知"
+        val win = ua.contains("Windows NT", true)
+        val android = ua.contains("Android", true)
+        val ios = ua.contains("iPhone", true) || ua.contains("iPad", true)
+        val mac = ua.contains("Macintosh", true) || ua.contains("Mac OS X", true)
+        val platLinux = platform.contains("Linux", true)
+        val platWin = platform.contains("Win", true)
+        val platMac = platform.contains("Mac", true)
+        val platArm = platform.contains("arm", true) || platform.contains("aarch", true)
+        return when {
+            win && platWin -> "自洽"
+            win -> "矛盾(UA说Windows，platform是$platform)"
+            android && platLinux -> "自洽"
+            android && platWin -> "矛盾(UA说Android，platform是$platform)"
+            ios -> "疑似不一致(UA说iOS，platform是$platform)"
+            mac && platMac -> "自洽"
+            mac -> "矛盾(UA说Mac，platform是$platform)"
+            platLinux && platArm -> "自洽($platform)"
+            else -> "疑似不一致(platform=$platform)"
+        }
     }
 
     @Volatile
@@ -115,6 +153,12 @@ internal object DySelfCheck {
     }
   } catch (e) {}
   try { out.href = location.href || ''; } catch (e) {}
+  try {
+    out.plat = (navigator.platform || '');
+    out.ua = (navigator.userAgent || '');
+    out.dpr = String(window.devicePixelRatio || 0);
+    out.screen = (window.screen ? (screen.width + 'x' + screen.height) : '');
+  } catch (e) {}
   return out;
 })()"""
 
@@ -136,6 +180,10 @@ internal object DySelfCheck {
         val keys: String
         val xb: Int
         val webrt: Int
+        val platform: String
+        val uaNow: String
+        val dpr: String
+        val screen: String
         try {
             val o = com.yanchi.music.core.json.AppJson.parseToJsonElement(raw).jsonObject
             ac = o["ac"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -145,6 +193,10 @@ internal object DySelfCheck {
             keys = o["keys"]?.jsonPrimitive?.contentOrNull.orEmpty()
             xb = o["xb"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
             webrt = o["webrt"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+            platform = o["plat"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            uaNow = o["ua"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            dpr = o["dpr"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            screen = o["screen"]?.jsonPrimitive?.contentOrNull.orEmpty()
         } catch (e: Throwable) {
             YLog.w("douyin", "自检${tag}结果解析失败：${raw.take(120)}")
             return null
@@ -157,7 +209,10 @@ internal object DySelfCheck {
         val hasNonce = ck.contains("__ac_nonce=")
 
         val verdict = verdictOf(ac, sign, frontier, xb > 0, hasSig)
-        val r = Result(verdict, ac, sign, frontier, hasSig, hasNonce, href, keys, xb, webrt)
+        val r = Result(
+            verdict, ac, sign, frontier, hasSig, hasNonce, href, keys, xb, webrt,
+            platform, uaNow, dpr, screen,
+        )
         last = r
         val line = "自检${tag}：${r.brief()} @ ${href.take(60)}"
         if (r.ok) YLog.i("douyin", "$line → ${hint(r)}") else YLog.w("douyin", "$line → ${hint(r)}")

@@ -37,7 +37,8 @@ internal object DyPosts {
             val ctx = box.context.applicationContext
             withTimeoutOrNull(waitMs + 20_000) {
                 suspendCancellableCoroutine<Int> { cont ->
-                    val web = HiddenShell.makeWeb(ctx, HiddenShell.UA_DESKTOP)
+                    // 用内核真实 UA：作者主页也是抖音页面，UA 与真机指纹矛盾时同样只给首页壳（投稿 0 条）
+                    val web = HiddenShell.makeWeb(ctx, null)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
                     val seen = Collections.synchronizedList(ArrayList<String>())
                     val checked = Collections.synchronizedSet(HashSet<String>())
