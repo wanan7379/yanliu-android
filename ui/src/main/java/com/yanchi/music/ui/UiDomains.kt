@@ -216,12 +216,16 @@ data class LiveUi(
     val areas: List<com.yanchi.music.data.model.LiveArea> = emptyList(),
     val parent: String = "",
     val area: String = "",
+    val followed: List<com.yanchi.music.data.model.LiveRoom> = emptyList(),
+    val followKeys: Set<String> = emptySet(),
+    val followSelected: Boolean = false,
 )
 
 internal fun UiState.liveUi() = LiveUi(
     rooms = liveRooms, loading = liveLoading, refreshing = liveRefreshing,
     page = livePage, hasMore = liveHasMore, query = liveQuery, error = liveError,
     areas = liveAreas, parent = liveParent, area = liveArea,
+    followed = liveFollowed, followKeys = liveFollowKeys, followSelected = liveFollowSelected,
 )
 
 internal fun UiState.shellUi() = ShellUi(resolvingId = resolvingId, notice = notice)

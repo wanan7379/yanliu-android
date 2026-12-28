@@ -1,5 +1,8 @@
 package com.yanchi.music.data.source.bilibili
 
+import com.yanchi.music.core.auth.AuthHeaders
+import com.yanchi.music.core.crypto.WbiSign
+import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.LiveArea
@@ -10,13 +13,17 @@ import com.yanchi.music.data.source.LiveQuality
 import com.yanchi.music.data.source.LiveSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * B 站直播。只做两件事：推荐流一页、按词搜一页。
@@ -218,6 +225,188 @@ class BilibiliLiveSource : LiveSource {
     }
 
     /**
+     * 我关注的主播直播间。**2026-12-28 真打验过接口形状**：
+     * `xlive/web-ucenter/user/following?page=&page_size=10&ignoreRecord=1&hit_ab=true`
+     * 未登录回 `{"code":-101,"message":"账号未登录"}`；登录后 `data.list[]` 字段
+     * `roomid/uid/uname/title/face/room_cover/area_name_v2/live_status`，另有 `data.totalPage`。
+     * page_size 上限 10，这里按页翻到 totalPage（最多 10 页 / 100 个关注）。
+     *
+     * 没登录直接回空，不报错：本地关注表由上层兜着显示，站点列表只是补充。
+     */
+    override suspend fun followed(): List<LiveRoom> {
+        if (!AuthHeaders.contains("https://www.bilibili.com", "SESSDATA")) {
+            YLog.i(id, "关注列表跳过：B 站未登录")
+            return emptyList()
+        }
+        val cookie = AuthHeaders.cookie("https://www.bilibili.com", cookieOrNull().orEmpty())
+        val headers = mapOf(
+            "User-Agent" to ua,
+            "Referer" to "https://live.bilibili.com/",
+            "Origin" to "https://live.bilibili.com",
+            "Accept" to "application/json, text/plain, */*",
+            "Cookie" to cookie,
+        )
+        val out = ArrayList<LiveRoom>()
+        var page = 1
+        while (page <= 10) {
+            val url = "https://api.live.bilibili.com/xlive/web-ucenter/user/following" +
+                "?page=$page&page_size=10&ignoreRecord=1&hit_ab=true"
+            val root = runCatching {
+                val body = Http.call(url, headers, raw = true) { it.body?.string().orEmpty() }
+                AppJson.parseToJsonElement(body).jsonObject
+            }.getOrElse { e ->
+                YLog.w(id, "关注列表失败 page=$page ${e.javaClass.simpleName} ${e.message}")
+                break
+            }
+            val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+            if (code != 0) {
+                YLog.w(id, "关注列表 code=$code page=$page msg=${root["message"]?.jsonPrimitive?.contentOrNull}")
+                break
+            }
+            val data = root["data"] as? JsonObject ?: break
+            val arr = data["list"] as? JsonArray ?: break
+            out += arr.mapNotNull { parseFollowedRoom(it as? JsonObject ?: return@mapNotNull null) }
+            val totalPage = data["totalPage"]?.jsonPrimitive?.intOrNull ?: page
+            if (page >= totalPage || arr.isEmpty()) break
+            page++
+        }
+        val distinct = out.distinctBy { it.id }
+        YLog.i(id, "关注列表 -> ${distinct.size} 条（${page.coerceAtMost(10)} 页）")
+        return distinct
+    }
+
+    /**
+     * 站点侧关注 / 取关。`x/relation/modify` 的 `fid` 是**主播 uid**，不是房间号，
+     * 所以先走 `room_init?id=` 把房间号换成 uid；接口要 wbi 签名（`WbiSign`），
+     * `csrf` 取登录 Cookie 里的 `bili_jct`。act=1 关注、act=2 取关，`re_src=11`（直播页来源）。
+     */
+    override suspend fun setFollow(roomId: String, on: Boolean): Boolean {
+        if (roomId.isBlank()) return false
+        if (!AuthHeaders.contains("https://www.bilibili.com", "SESSDATA")) {
+            YLog.i(id, "关注同步跳过：B 站未登录 room=$roomId")
+            return false
+        }
+        val csrf = AuthHeaders.value("https://www.bilibili.com", "bili_jct")
+        if (csrf.isNullOrBlank()) {
+            YLog.w(id, "关注同步失败：登录 Cookie 里没有 bili_jct room=$roomId")
+            return false
+        }
+        val cookie = AuthHeaders.cookie("https://www.bilibili.com", cookieOrNull().orEmpty())
+        val headers = mapOf(
+            "User-Agent" to ua,
+            "Referer" to "https://live.bilibili.com/$roomId",
+            "Origin" to "https://live.bilibili.com",
+            "Accept" to "application/json, text/plain, */*",
+            "Cookie" to cookie,
+        )
+        val uid = runCatching {
+            val body = Http.call(
+                "https://api.live.bilibili.com/room/v1/Room/room_init?id=$roomId",
+                headers,
+                raw = true,
+            ) { it.body?.string().orEmpty() }
+            val root = AppJson.parseToJsonElement(body).jsonObject
+            val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+            if (code != 0) {
+                YLog.w(id, "关注同步取 uid 失败 room=$roomId code=$code")
+                null
+            } else {
+                root["data"]?.jsonObject?.get("uid")?.jsonPrimitive?.longOrNull
+            }
+        }.getOrElse { e ->
+            YLog.w(id, "关注同步取 uid 异常 room=$roomId ${e.javaClass.simpleName} ${e.message}")
+            null
+        }
+        if (uid == null || uid <= 0L) return false
+
+        val wbiKey = runCatching {
+            WbiSign.key(
+                mapOf(
+                    "User-Agent" to ua,
+                    "Referer" to "https://www.bilibili.com/",
+                    "Cookie" to cookie,
+                ),
+            )
+        }.getOrNull()
+        val params = linkedMapOf(
+            "fid" to uid.toString(),
+            "act" to if (on) "1" else "2",
+            "re_src" to "11",
+            "csrf" to csrf,
+        )
+        val signed = WbiSign.signQuery(params, wbiKey)
+        val form = signed.toRequestBody("application/x-www-form-urlencoded".toMediaType())
+        val result = runCatching {
+            val body = Http.call(
+                "https://api.bilibili.com/x/relation/modify?$signed",
+                headers,
+                body = form,
+                raw = true,
+            ) { it.body?.string().orEmpty() }
+            AppJson.parseToJsonElement(body).jsonObject
+        }.getOrElse { e ->
+            YLog.w(id, "关注同步失败 room=$roomId ${e.javaClass.simpleName} ${e.message}")
+            return false
+        }
+        val code = result["code"]?.jsonPrimitive?.intOrNull ?: -1
+        if (code == 0) {
+            YLog.i(id, "${if (on) "关注" else "取关"}成功 room=$roomId uid=$uid")
+            return true
+        }
+        YLog.w(
+            id,
+            "${if (on) "关注" else "取关"}失败 room=$roomId uid=$uid code=$code " +
+                "msg=${result["message"]?.jsonPrimitive?.contentOrNull}",
+        )
+        return false
+    }
+
+    /**
+     * 轻量查在播状态。`getRoomBaseInfo` 实测：单房 `data.by_room_ids` 按 canonical 房间号给
+     * `live_status`（1=直播中，0=未开播，2=轮播）。只给前台轮询用，不带登录态。
+     */
+    override suspend fun isLive(roomId: String): Boolean? {
+        if (roomId.isBlank()) return null
+        val url = "https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo" +
+            "?room_ids=$roomId&req_biz=web_room"
+        val root = runCatching { getJson(url, "https://live.bilibili.com/$roomId") }.getOrElse { e ->
+            YLog.w(id, "开播状态失败 room=$roomId ${e.javaClass.simpleName} ${e.message}")
+            return null
+        }
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        if (code != 0) {
+            YLog.w(id, "开播状态 code=$code room=$roomId")
+            return null
+        }
+        val byRoom = root["data"]?.jsonObject?.get("by_room_ids")?.jsonObject ?: return null
+        val first = byRoom.values.firstOrNull() as? JsonObject ?: return null
+        return mapLiveStatus(first["live_status"]?.jsonPrimitive?.intOrNull)
+    }
+
+    /** 关注列表接口一条：`roomid/uid/uname/title/face/room_cover/area_name_v2` */
+    internal fun parseFollowedRoom(o: JsonObject): LiveRoom? {
+        val roomId = (o["roomid"] ?: o["room_id"])?.jsonPrimitive?.longOrNull ?: return null
+        if (roomId <= 0L) return null
+        return LiveRoom(
+            id = roomId.toString(),
+            uid = o["uid"]?.jsonPrimitive?.longOrNull ?: 0L,
+            title = o["title"].str().stripTags(),
+            anchor = o["uname"].str().stripTags(),
+            avatar = o["face"].str().fixUrl(),
+            cover = (o["room_cover"] ?: o["cover"]).str().fixUrl(),
+            online = o["online"]?.jsonPrimitive?.longOrNull ?: 0L,
+            area = (o["area_name_v2"] ?: o["area_name"] ?: o["areaName"]).str().stripTags(),
+            sourceId = id,
+        )
+    }
+
+    internal fun mapLiveStatus(status: Int?): Boolean? = when (status) {
+        1 -> true
+        0, 2 -> false
+        else -> null
+    }
+
+    /**
      * 取流。**2026-12-28 用全参数真打验过，纠正 12-27 那条「url_info.base_url 全空、只有 FLV」的结论**：
      *
      * - 请求 `protocol=0,1&format=0,1,2&codec=0,1&qn=10000&platform=web&ptype=8&dolby=5` → `code=0/OK`，
@@ -362,8 +551,8 @@ class BilibiliLiveSource : LiveSource {
         ).takeIf { it.title.isNotBlank() || it.cover.isNotBlank() }
     }
 
-    private fun kotlinx.serialization.json.JsonElement?.str(): String =
-        this?.jsonPrimitive?.contentOrNull.orEmpty()
+    private fun JsonElement?.str(): String =
+        (this as? JsonPrimitive)?.contentOrNull.orEmpty()
 
     /** `//i0.hdslb.com/...` → `https://i0.hdslb.com/...` */
     private fun String.fixUrl(): String = when {

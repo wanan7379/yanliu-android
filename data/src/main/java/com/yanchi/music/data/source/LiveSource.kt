@@ -43,6 +43,24 @@ interface LiveSource {
     suspend fun search(keyword: String, page: Int = 0, size: Int = 30): List<LiveRoom> = emptyList()
 
     /**
+     * 我关注的主播直播间。默认空 = 这个源没有关注能力。
+     * 不抛：没登录 / 接口挂了都回空，本地关注表仍由上层兜着显示。
+     */
+    suspend fun followed(): List<LiveRoom> = emptyList()
+
+    /**
+     * 关注 / 取消关注一个直播间。默认 false = 这个源不支持站点侧关注。
+     * 只负责站点同步；本地关注表由上层先写，不靠返回值决定界面状态。
+     */
+    suspend fun setFollow(roomId: String, on: Boolean): Boolean = false
+
+    /**
+     * 轻量查一个房间此刻是否在播：true=在播，false=未开播/轮播，null=查不到。
+     * 只给前台开播轮询用，默认 null = 这个源不支持。
+     */
+    suspend fun isLive(roomId: String): Boolean? = null
+
+    /**
      * 分区树（一级 + 它下面的二级，摊平成一个列表也行、按 [LiveArea.parentId] 认父子）。
      * 没有分区概念的源留空：界面不会画那排 chip，只走推荐 + 搜索。
      */

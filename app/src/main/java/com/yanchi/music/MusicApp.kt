@@ -32,6 +32,7 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
         com.yanchi.music.data.local.VideoViewPrefs.init(this)
         com.yanchi.music.data.local.VideoPlayPrefs.init(this)
         SearchHistory.init(this)
+        com.yanchi.music.data.local.LiveFollows.init(this)
         // 全部源只在这里装配一次；加源只改 data/source/SourceList
         // 传 this 是为了装载 assets/sources 与 filesDir/sources 下的声明式配置
         com.yanchi.music.data.source.SourceList.registerAll(this)

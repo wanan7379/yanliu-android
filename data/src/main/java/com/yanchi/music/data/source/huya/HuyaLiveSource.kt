@@ -211,6 +211,25 @@ class HuyaLiveSource : LiveSource {
     }
 
     /**
+     * 轻量查在播状态：`profileRoom` 的 `data.liveStatus` 实测只有 `ON`/`OFF`，
+     * 其它值当作查不到（null），别硬猜成未开播。
+     */
+    override suspend fun isLive(roomId: String): Boolean? {
+        if (roomId.isBlank()) return null
+        val url = "https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid=$roomId"
+        val root = runCatching { getJson(url, "https://www.huya.com/$roomId") }.getOrElse { e ->
+            YLog.w(id, "开播状态失败 room=$roomId ${e.javaClass.simpleName} ${e.message}")
+            return null
+        }
+        val data = root["data"] as? JsonObject ?: return null
+        return when (data["liveStatus"]?.jsonPrimitive?.contentOrNull) {
+            "ON" -> true
+            "OFF" -> false
+            else -> null
+        }
+    }
+
+    /**
      * 取流。拿不到 hls 返回 null，界面回落站方网页；**不返回 flv**，
      * 因为 media3 不支持 FLV，返回了只会让界面以为能播然后黑屏。
      */

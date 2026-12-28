@@ -278,4 +278,10 @@ data class UiState(
     val liveParent: String = "",
     /** 选中的二级分区 id。空 = 这个一级下的全部 */
     val liveArea: String = "",
+    /** 「我关注的」本地表（不依赖站点也能显示） */
+    val liveFollowed: List<com.yanchi.music.data.model.LiveRoom> = emptyList(),
+    /** 已关注的 key（`sourceId:id`），直播间「关注/已关注」按它判断 */
+    val liveFollowKeys: Set<String> = emptySet(),
+    /** 直播页当前选中的是「关注」分组（不是推荐/分区/搜索） */
+    val liveFollowSelected: Boolean = false,
 )

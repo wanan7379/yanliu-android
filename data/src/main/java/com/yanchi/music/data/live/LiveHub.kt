@@ -193,6 +193,41 @@ object LiveHub {
         }
     }
 
+    /** 我关注的主播直播间：按源顺序各问一遍（站点侧），按 `sourceId:id` 去重。单源失败不影响其它源 */
+    suspend fun followed(): List<LiveRoom> {
+        val out = ArrayList<LiveRoom>()
+        val seen = HashSet<String>()
+        for (src in SourceRegistry.lives()) {
+            val part = runCatching { src.followed() }.getOrElse { e ->
+                YLog.w("live", "关注列表 源 ${src.id} 失败：${e.javaClass.simpleName} ${e.message}")
+                emptyList()
+            }
+            for (r in part) {
+                if (seen.add("${r.sourceId}:${r.id}")) out += r
+            }
+        }
+        return out
+    }
+
+    /** 站点侧关注 / 取关（best-effort，本地关注表由上层先落）。无源 / 不支持 / 异常都回 false */
+    suspend fun setFollow(room: LiveRoom, on: Boolean): Boolean {
+        val src = SourceRegistry.live(room.sourceId) ?: return false
+        return runCatching { src.setFollow(room.id, on) }.getOrElse { e ->
+            YLog.w("live", "关注同步 ${room.sourceId}/${room.id} 抛错：${e.javaClass.simpleName} ${e.message}")
+            false
+        }
+    }
+
+    /** 轻量查一个房间是否在播。null = 查不到 / 源不支持（轮询方跳过，不误判下播） */
+    suspend fun isLive(room: LiveRoom): Boolean? {
+        if (room.id.isBlank()) return null
+        val src = SourceRegistry.live(room.sourceId) ?: return null
+        return runCatching { src.isLive(room.id) }.getOrElse { e ->
+            YLog.w("live", "开播状态 ${room.sourceId}/${room.id} 抛错：${e.javaClass.simpleName} ${e.message}")
+            null
+        }
+    }
+
     /**
      * 取一个可播地址。**界面拿到的是一间房 + 它的 sourceId，不是某个具体的源类**。
      *

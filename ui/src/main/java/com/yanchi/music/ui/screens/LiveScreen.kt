@@ -91,11 +91,18 @@ fun LiveScreen(
     area: String = "",
     onSelectParent: (String) -> Unit = {},
     onSelectArea: (String) -> Unit = {},
+    /** 「我关注的」本地列表（不依赖站点也要能显示） */
+    followed: List<LiveRoom> = emptyList(),
+    /** 当前选中的是「关注」分组 */
+    followSelected: Boolean = false,
+    onSelectFollow: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var input by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
+    val showingFollow = followSelected && query.isBlank()
+    val shown = if (showingFollow) followed else rooms
     // 搜索态下返回键先关搜索，别直接退出 App（0.24.4 模拟器实测：按返回整个 App 退到桌面）
     BackHandler(enabled = searching) {
         searching = false
@@ -148,7 +155,7 @@ fun LiveScreen(
                 )
             }
             IconButton(onClick = onRefresh) {
-                Text("换一批", color = Color(0xFFFF8A3D), fontSize = 11.sp)
+                Text(if (showingFollow) "刷新" else "换一批", color = Color(0xFFFF8A3D), fontSize = 11.sp)
             }
         }
 
@@ -210,32 +217,36 @@ fun LiveScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("清空搜索回到推荐", color = Color(0xFFFF8A3D), fontSize = 11.sp,
-                    modifier = Modifier.clickable { input = ""; onClearSearch() })
+                Text(
+                    if (followSelected) "清空搜索回到关注" else "清空搜索回到推荐",
+                    color = Color(0xFFFF8A3D), fontSize = 11.sp,
+                    modifier = Modifier.clickable { input = ""; onClearSearch() },
+                )
             }
         }
 
-        // ---- 分区 chip：一级一排（推荐 = 全站），点开一级再出一排二级 ----
-        if (areas.isNotEmpty() && query.isBlank()) {
+        // ---- 分区 chip：一级一排（关注 / 推荐 = 全站），点开一级再出一排二级 ----
+        if (query.isBlank()) {
             val tops = remember(areas) { areas.filter { !it.isChild } }
             // 「推荐」态（parent 空）绝不能出第二排：父分区的 parentId 也是空/0，
             // 直接 filter 会把一级分区又列一遍（真机截图里推荐下面挂着「全部/网游/手游…」就是这个）。
             // 只有真点了某个一级分区，才出它的二级。
-            val subs = remember(areas, parent) {
-                if (parent.isEmpty()) emptyList() else areas.filter { it.parentId == parent }
+            val subs = remember(areas, parent, showingFollow) {
+                if (showingFollow || parent.isEmpty()) emptyList() else areas.filter { it.parentId == parent }
             }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             ) {
-                item { AreaChip("推荐", parent.isEmpty()) { onSelectParent("") } }
+                item { AreaChip("关注", showingFollow) { onSelectFollow() } }
+                item { AreaChip("推荐", parent.isEmpty() && !showingFollow) { onSelectParent("") } }
                 items(tops.size) { i ->
                     val a = tops[i]
-                    AreaChip(a.name, parent == a.id) { onSelectParent(a.id) }
+                    AreaChip(a.name, !showingFollow && parent == a.id) { onSelectParent(a.id) }
                 }
             }
-            if (subs.isNotEmpty()) {
+            if (!showingFollow && subs.isNotEmpty()) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -254,9 +265,9 @@ fun LiveScreen(
             }
             // 这一组分区只有部分源有时，说清是谁：不然「点完网游全是这两个站的，斗鱼怎么没有」
             // 看起来像漏接，其实是这个源压根没这条分类维度（虎牙有、斗鱼没有）
-            val owners = if (parent.isNotEmpty()) LiveHub.areaOwners(parent) else emptyList()
+            val owners = if (!showingFollow && parent.isNotEmpty()) LiveHub.areaOwners(parent) else emptyList()
             val liveAll = SourceRegistry.lives()
-            if (parent.isNotEmpty() && owners.isNotEmpty() && owners.size < liveAll.size) {
+            if (!showingFollow && parent.isNotEmpty() && owners.isNotEmpty() && owners.size < liveAll.size) {
                 val names = owners.map { SourceRegistry.label(it) }
                 val missing = liveAll.map { it.id }.filter { it !in owners }
                     .map { SourceRegistry.label(it) }
@@ -270,10 +281,20 @@ fun LiveScreen(
         }
 
         when {
-            rooms.isEmpty() && (loading || refreshing) -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            shown.isEmpty() && (loading || refreshing) -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Color(0xFFFF6A1A), modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
             }
-            rooms.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            shown.isEmpty() && showingFollow -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(error ?: "还没有关注的主播", color = Color(0xFF9AA0A6), fontSize = 13.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text("进直播间点右上角「关注」，开播时会在这里提示", color = Color(0xFF6F7278), fontSize = 11.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Text("刷新", color = Color(0xFFFF8A3D), fontSize = 13.sp,
+                        modifier = Modifier.clickable { onRefresh() })
+                }
+            }
+            shown.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(error ?: "现在没有直播间在播", color = Color(0xFF9AA0A6), fontSize = 13.sp)
                     Spacer(Modifier.height(10.dp))
@@ -289,10 +310,10 @@ fun LiveScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                items(rooms, key = { "${it.sourceId}:${it.id}" }) { room ->
+                items(shown, key = { "${it.sourceId}:${it.id}" }) { room ->
                     LiveCard(room = room, onClick = { onOpen(room) })
                 }
-                if (loading && rooms.isNotEmpty()) {
+                if (loading && shown.isNotEmpty()) {
                     item {
                         Box(Modifier.fillMaxWidth().height(60.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = Color(0xFFFF6A1A), modifier = Modifier.size(16.dp), strokeWidth = 2.dp)

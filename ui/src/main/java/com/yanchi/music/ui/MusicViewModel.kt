@@ -47,6 +47,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile
     private var snap: UiState = UiState(
         favorites = Favorites.all(),
+        // 「我关注的」本地表先读出来，不依赖站点也能显示
+        liveFollowed = com.yanchi.music.data.local.LiveFollows.rooms(),
+        liveFollowKeys = com.yanchi.music.data.local.LiveFollows.keys(),
         // MV tab 没有从任何内容点进来时的落脚站：问 MV 主力源槽，不在状态里写死某个站。
         // 槽位那边有三級回退（用户指定 → 同类第一个开着的 → 按优先级），空串也不会把 MV 页整空。
         mvPlatform = SourceRegistry.primary(SourceSlot.MV)?.id.orEmpty(),
@@ -240,6 +243,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun loadLiveAreas() = live.loadAreas()
     fun selectLiveParent(id: String) = live.selectParent(id)
     fun selectLiveArea(id: String) = live.selectArea(id)
+    fun selectLiveFollow() = live.selectFollow()
+    fun toggleLiveFollow(room: com.yanchi.music.data.model.LiveRoom) = live.toggleFollow(room)
+    fun setLiveForeground(on: Boolean) = live.setForeground(on)
 
     fun search() = searchCtl.search()
 

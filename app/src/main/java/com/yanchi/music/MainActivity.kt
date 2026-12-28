@@ -117,6 +117,25 @@ class MainActivity : ComponentActivity() {
                 val vm: MusicViewModel = viewModel()
                 vmRef = vm
                 val state by vm.state.collectAsStateWithLifecycle()
+                // 前台才轮询「关注的主播谁开播了」；后台停掉（不做系统通知/前台服务）
+                val life = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                androidx.compose.runtime.DisposableEffect(life) {
+                    val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+                        when (e) {
+                            androidx.lifecycle.Lifecycle.Event.ON_START -> vm.setLiveForeground(true)
+                            androidx.lifecycle.Lifecycle.Event.ON_STOP -> vm.setLiveForeground(false)
+                            else -> Unit
+                        }
+                    }
+                    life.lifecycle.addObserver(obs)
+                    if (life.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                        vm.setLiveForeground(true)
+                    }
+                    onDispose {
+                        life.lifecycle.removeObserver(obs)
+                        vm.setLiveForeground(false)
+                    }
+                }
                 LaunchedEffect(Unit) {
                     // B10 回归要在 ViewModel 就绪之后跑，冷启动时由这里触发一次
                     if (pendingRegress) {
@@ -177,6 +196,8 @@ class MainActivity : ComponentActivity() {
                     onLoadLiveAreas = { vm.loadLiveAreas() },
                     onSelectLiveParent = { id -> vm.selectLiveParent(id) },
                     onSelectLiveArea = { id -> vm.selectLiveArea(id) },
+                    onSelectLiveFollow = { vm.selectLiveFollow() },
+                    onToggleLiveFollow = { room -> vm.toggleLiveFollow(room) },
                     onLoadVideo = { vm.loadVideo(false) },
                     onLoadMoreVideo = { vm.loadMoreVideo() },
                     onLoadMoreSearchMv = { vm.loadMoreSearchMv() },

@@ -208,6 +208,8 @@ fun AppScaffold(
     onLoadLiveAreas: () -> Unit = {},
     onSelectLiveParent: (String) -> Unit = {},
     onSelectLiveArea: (String) -> Unit = {},
+    onSelectLiveFollow: () -> Unit = {},
+    onToggleLiveFollow: (com.yanchi.music.data.model.LiveRoom) -> Unit = {},
     /** 调试直达：启动直接播某条 B 站视频（`--es yanting_mv BV1xx…`），给弹幕/图片弹幕取证用 */
     initialMvBvid: String? = null,
     /** 配合 `yanting_mv` 的起播位置（`--es yanting_mv_start 270000`），默认 24s */
@@ -608,6 +610,9 @@ fun AppScaffold(
                         area = state.liveArea,
                         onSelectParent = { id: String -> onSelectLiveParent(id) },
                         onSelectArea = { id: String -> onSelectLiveArea(id) },
+                        followed = state.liveFollowed,
+                        followSelected = state.liveFollowSelected,
+                        onSelectFollow = onSelectLiveFollow,
                     )
 
                     tab == AppTab.Music -> MusicScreen(
@@ -718,7 +723,13 @@ fun AppScaffold(
             }
 
             is Overlay.LiveRoom -> OverlaySurface(zIndex = 2.6f) {
-                LiveRoomScreen(room = topOverlay.room, onClose = { pop() })
+                val followKey = "${topOverlay.room.sourceId}:${topOverlay.room.id}"
+                LiveRoomScreen(
+                    room = topOverlay.room,
+                    onClose = { pop() },
+                    followed = followKey in state.liveFollowKeys,
+                    onToggleFollow = { onToggleLiveFollow(topOverlay.room) },
+                )
             }
 
             is Overlay.AuthorSpace -> OverlaySurface(zIndex = 2f) {

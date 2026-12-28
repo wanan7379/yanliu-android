@@ -102,7 +102,13 @@ import com.yanchi.music.data.source.LivePlay
  * 混进主播放器会把「正在听的歌」顶掉。这里开独立实例，退出就 release。
  */
 @Composable
-fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
+fun LiveRoomScreen(
+    room: LiveRoom,
+    onClose: () -> Unit,
+    /** 本地关注表里是否已关注 */
+    followed: Boolean = false,
+    onToggleFollow: () -> Unit = {},
+) {
     val ctx = LocalContext.current
     val activity = ctx.findActivity()
 
@@ -249,6 +255,17 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
                         color = Color(0xFFD6D6DA), fontSize = 12.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = 4.dp),
+                    )
+                    Text(
+                        if (followed) "已关注" else "关注",
+                        color = if (followed) Color(0xFFD6D6DA) else Color(0xFF101012),
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (followed) Color(0x33FFFFFF) else Color(0xFFFF6A1A))
+                            .clickable { onToggleFollow() }
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
                     )
                     // 画质：只有源真给了档位才出这个按钮，别摆一个点了没反应的。
                     // 语音房只有一个档位，出胶囊等于骗人

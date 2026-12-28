@@ -1,9 +1,17 @@
 package com.yanchi.music.ui.live
 
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.live.LiveFollowRules
 import com.yanchi.music.data.live.LiveHub
+import com.yanchi.music.data.local.LiveFollows
+import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.ui.Notice
+import com.yanchi.music.ui.NoticeKind
 import com.yanchi.music.ui.UiState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -20,12 +28,19 @@ class LiveController(
 ) {
 
     private var inFlight = false
+    private var followInFlight = false
+    private var foreground = false
+    private var pollJob: Job? = null
 
     /** 首屏 / 换一批。refresh=true 回到第 0 页重新拿（推荐流是「换一批」语义） */
     fun load(refresh: Boolean = false) {
         if (inFlight) return
-        inFlight = true
         val st = read()
+        if (st.liveFollowSelected && st.liveQuery.isBlank()) {
+            refreshFollowed()
+            return
+        }
+        inFlight = true
         write {
             it.copy(
                 liveLoading = !refresh && it.liveRooms.isEmpty(),
@@ -77,6 +92,7 @@ class LiveController(
     fun loadMore() {
         if (inFlight) return
         val st = read()
+        if (st.liveFollowSelected && st.liveQuery.isBlank()) return
         if (st.liveLoading || st.liveRefreshing || !st.liveHasMore) return
         inFlight = true
         write { it.copy(liveLoading = true) }
@@ -153,11 +169,11 @@ class LiveController(
     /** 点一级分区 chip；空 = 回到全站推荐。点「全站」时才把二级清掉 */
     fun selectParent(parentId: String) {
         val cur = read()
-        if (cur.liveParent == parentId && cur.liveArea.isBlank()) return
+        if (cur.liveParent == parentId && cur.liveArea.isBlank() && !cur.liveFollowSelected) return
         write {
             it.copy(
                 liveParent = parentId, liveArea = "", liveRooms = emptyList(),
-                livePage = 0, liveQuery = "", liveError = null,
+                livePage = 0, liveQuery = "", liveError = null, liveFollowSelected = false,
             )
         }
         load(refresh = true)
@@ -166,8 +182,13 @@ class LiveController(
     /** 点二级分区 chip；空 = 这个一级下的全部 */
     fun selectArea(areaId: String) {
         val cur = read()
-        if (cur.liveArea == areaId) return
-        write { it.copy(liveArea = areaId, liveRooms = emptyList(), livePage = 0, liveError = null) }
+        if (cur.liveArea == areaId && !cur.liveFollowSelected) return
+        write {
+            it.copy(
+                liveArea = areaId, liveRooms = emptyList(), livePage = 0, liveError = null,
+                liveFollowSelected = false,
+            )
+        }
         load(refresh = true)
     }
 
@@ -176,5 +197,134 @@ class LiveController(
         LiveHub.reset("search|${read().liveQuery}")
         write { it.copy(liveQuery = "", liveRooms = emptyList(), livePage = 0, liveError = null) }
         load(refresh = true)
+    }
+
+    // ==== 关注主播 + 前台开播轮询 ====
+
+    /** 切到「关注」分组：本地表先画出来，再 best-effort 同步站点关注列表 */
+    fun selectFollow() {
+        refreshFollowed()
+    }
+
+    private fun refreshFollowed() {
+        if (followInFlight) return
+        followInFlight = true
+        val local = LiveFollows.rooms()
+        write {
+            it.copy(
+                liveFollowSelected = true,
+                liveQuery = "",
+                liveParent = "",
+                liveArea = "",
+                liveRooms = emptyList(),
+                livePage = 0,
+                liveHasMore = false,
+                liveError = null,
+                liveFollowed = local,
+                liveFollowKeys = LiveFollows.keys(),
+                liveLoading = local.isEmpty(),
+                liveRefreshing = local.isNotEmpty(),
+            )
+        }
+        scope.launch {
+            val remote = runCatching { LiveHub.followed() }.getOrElse { e ->
+                YLog.w("live", "关注列表同步失败：${e.javaClass.simpleName} ${e.message}")
+                null
+            }
+            val merged = if (remote == null) LiveFollows.rooms() else LiveFollows.syncRemote(remote)
+            write { cur ->
+                val stillFollow = cur.liveFollowSelected && cur.liveQuery.isBlank()
+                cur.copy(
+                    liveFollowed = merged,
+                    liveFollowKeys = LiveFollows.keys(),
+                    liveLoading = if (stillFollow) false else cur.liveLoading,
+                    liveRefreshing = if (stillFollow) false else cur.liveRefreshing,
+                )
+            }
+            YLog.i(
+                "live",
+                "关注列表 本地 ${local.size} 条，远端 ${remote?.size?.toString() ?: "失败"} 条 -> ${merged.size}",
+            )
+            followInFlight = false
+        }
+    }
+
+    /** 关注 / 取消关注：本地表立即生效并落盘，站点同步失败不回滚（best-effort） */
+    fun toggleFollow(room: LiveRoom) {
+        val key = LiveFollowRules.key(room)
+        val on = key !in LiveFollows.keys()
+        LiveFollows.set(room, on)
+        write {
+            it.copy(
+                liveFollowed = LiveFollows.rooms(),
+                liveFollowKeys = LiveFollows.keys(),
+            )
+        }
+        YLog.i("live", "${if (on) "关注" else "取消关注"} ${room.sourceId}/${room.id} ${room.anchor}（本地已落）")
+        scope.launch {
+            val ok = runCatching { LiveHub.setFollow(room, on) }.getOrElse { e ->
+                YLog.w("live", "关注同步抛错 ${room.sourceId}/${room.id}：${e.javaClass.simpleName} ${e.message}")
+                false
+            }
+            YLog.i(
+                "live",
+                "关注同步 ${room.sourceId}/${room.id} ${if (on) "关注" else "取关"} -> " +
+                    if (ok) "站点已同步" else "站点未同步（本地仍保留）",
+            )
+        }
+    }
+
+    /**
+     * App 是否在前台。只在前台每 2 分钟问一次「已关注的主播谁在播」，
+     * 从 OFF 明确变 ON 时弹一条应用内提示（不做系统通知）。
+     */
+    fun setForeground(on: Boolean) {
+        if (foreground == on) return
+        foreground = on
+        pollJob?.cancel()
+        pollJob = null
+        if (!on) return
+        pollJob = scope.launch {
+            while (isActive) {
+                pollFollowsOnce()
+                delay(POLL_INTERVAL_MS)
+            }
+        }
+        YLog.i("live", "前台开播轮询已启动（每 ${POLL_INTERVAL_MS / 1000}s 一次）")
+    }
+
+    private suspend fun pollFollowsOnce() {
+        val follows = LiveFollowRules.merge(LiveFollows.rooms(), read().liveFollowed)
+        if (follows.isEmpty()) return
+        val previous = LiveFollows.liveFlags()
+        val current = LinkedHashMap<String, Boolean>()
+        for (room in follows) {
+            val live = runCatching { LiveHub.isLive(room) }.getOrNull() ?: continue
+            current[LiveFollowRules.key(room)] = live
+        }
+        if (current.isEmpty()) return
+        val started = LiveFollowRules.started(previous, current)
+        LiveFollows.noteLive(current, started, System.currentTimeMillis())
+        if (started.isNotEmpty()) {
+            alertStarted(follows.filter { LiveFollowRules.key(it) in started })
+        }
+    }
+
+    private suspend fun alertStarted(hits: List<LiveRoom>) {
+        if (hits.isEmpty()) return
+        val name = hits.first().anchor.ifBlank { hits.first().title }.ifBlank { "关注的主播" }
+        val text = if (hits.size == 1) "$name 开播了" else "$name 等 ${hits.size} 位主播开播了"
+        val n = Notice(NoticeKind.Info, text)
+        // NoticeBar 按 notice 实例触发；同文案连续两次时先清空再写，保证第二次也能弹出来
+        if (read().notice == n) {
+            write { it.copy(notice = null) }
+            delay(80)
+        }
+        write { it.copy(notice = n) }
+        YLog.i("live", "开播提醒：$text")
+    }
+
+    private companion object {
+        const val POLL_INTERVAL_MS = 120_000L
     }
 }

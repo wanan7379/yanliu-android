@@ -112,6 +112,35 @@ class DouyuLiveSource : LiveSource {
         return rooms
     }
 
+    /**
+     * 轻量查在播状态：`betard/<房间号>` 的 `room.show_status` 实测 1=在播、0=未开播、2=轮播。
+     * 其它值当作查不到（null）。
+     */
+    override suspend fun isLive(roomId: String): Boolean? {
+        if (roomId.isBlank()) return null
+        val url = "https://www.douyu.com/betard/$roomId"
+        val root = runCatching {
+            val body = Http.call(
+                url,
+                mapOf(
+                    "User-Agent" to Http.UA,
+                    "Referer" to "https://www.douyu.com/$roomId",
+                    "Accept" to "application/json, text/plain, */*",
+                ),
+            ) { it.body?.string().orEmpty() }
+            com.yanchi.music.core.json.AppJson.parseToJsonElement(body).jsonObject
+        }.getOrElse { e ->
+            YLog.w(id, "开播状态失败 room=$roomId ${e.javaClass.simpleName} ${e.message}")
+            return null
+        }
+        val room = root["room"] as? JsonObject ?: return null
+        return when (room["show_status"]?.jsonPrimitive?.intOrNull) {
+            1 -> true
+            0, 2 -> false
+            else -> null
+        }
+    }
+
     /** `data.rl` 一条：`rid` / `rn` / `nn` / `av` / `rs16` / `ol` / `c2name` */
     private fun parseRoom(o: JsonObject): LiveRoom? {
         val rid = o["rid"]?.jsonPrimitive?.longOrNull ?: return null
