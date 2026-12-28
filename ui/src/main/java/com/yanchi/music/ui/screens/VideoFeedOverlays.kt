@@ -204,6 +204,9 @@ internal fun BoxScope.VideoFeedOverlays(
             onCollapseReplies = { socialActions.onCollapseReplies(it) },
             onOpenUser = { socialActions.onOpenUser(it) },
             canWrite = social.canWriteComments,
+            canPostImages = social.canPostImages,
+            // 这批评论属于哪条视频：切条时输入框里的草稿图跟着清掉
+            ownerKey = social.commentsFor,
             waitHint = if (social.commentsNeedPage) "正在开页面现算签名，通常 5–15 秒" else null,
             sending = social.commentSending,
             liked = social.commentLiked,
@@ -211,7 +214,7 @@ internal fun BoxScope.VideoFeedOverlays(
             onLike = { socialActions.onLikeComment(it) },
             onReply = { socialActions.onReplyComment(it) },
             onCancelReply = { socialActions.onCancelReply() },
-            onSubmit = { socialActions.onSubmitComment(it) },
+            onSubmitWithImages = { t, imgs -> socialActions.onSubmitComment(t, imgs) },
         )
     }
 }

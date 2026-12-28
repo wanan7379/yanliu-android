@@ -55,6 +55,25 @@ data class CommentPage(
 )
 
 /**
+ * 一条待发评论要带的图。
+ *
+ * 为什么由界面把字节读好再交下来：`Uri` 是 Android 的东西，`:data` 不该碰。
+ * 源拿到的就是「能直接塞进 multipart 的原始字节 + 像素尺寸」，
+ * 各站再从这份原始数据里取自己要的（B 站要宽高，别家可能要 file_id）。
+ *
+ * 用普通 class 不用 data class：`ByteArray` 的 equals 是引用比较，
+ * 生成出来的 data class 语义会骗人。
+ */
+class CommentImage(
+    val bytes: ByteArray,
+    val mime: String,
+    val width: Int,
+    val height: Int,
+) {
+    val size: Int get() = bytes.size
+}
+
+/**
  * 评论写操作（发评论 / 回复 / 点赞）的结果。
  *
  * 三种分开说，因为界面要做的事完全不同：

@@ -199,7 +199,7 @@ fun AppScaffold(
     onLikeComment: (com.yanchi.music.data.model.VideoComment) -> Unit = {},
     onReplyComment: (com.yanchi.music.data.model.VideoComment) -> Unit = {},
     onCancelReply: () -> Unit = {},
-    onSubmitComment: (String) -> Unit = {},
+    onSubmitComment: (String, List<com.yanchi.music.data.model.CommentImage>) -> Unit = { _, _ -> },
     /** 直播页：首屏 / 换一批 / 触底续页 / 搜直播间 / 清空搜索 */
     onLoadLive: (Boolean) -> Unit = {},
     onLoadMoreLive: () -> Unit = {},
@@ -498,6 +498,7 @@ fun AppScaffold(
                             autoRotate = state.mvAutoRotate,
                             platform = state.mvPlatform,
                             canWriteComments = state.commentsCanWrite,
+                            canPostImages = state.commentsCanPostImages,
                             commentsNeedPage = state.commentsNeedPage,
                             commentSending = state.mvCommentsSending,
                             commentLiked = state.mvCommentLiked,
@@ -513,7 +514,7 @@ fun AppScaffold(
                             onLikeComment = { onLikeComment(it) },
                             onReplyComment = { onReplyComment(it) },
                             onCancelReply = { onCancelReply() },
-                            onSubmitComment = { onSubmitComment(it) },
+                            onSubmitComment = { t, imgs -> onSubmitComment(t, imgs) },
                             onOpenUser = { c ->
                                 if (c.userSecUid.isNotBlank()) {
                                     overlays = overlays + Overlay.AuthorSpace(0L, c.user, c.userSecUid)
@@ -946,6 +947,7 @@ fun AppScaffold(
                         autoRotate = state.mvAutoRotate,
                         platform = state.mvPlatform,
                         canWriteComments = state.commentsCanWrite,
+                        canPostImages = state.commentsCanPostImages,
                         commentsNeedPage = state.commentsNeedPage,
                         commentSending = state.mvCommentsSending,
                         commentLiked = state.mvCommentLiked,
@@ -961,7 +963,7 @@ fun AppScaffold(
                         onLikeComment = { onLikeComment(it) },
                         onReplyComment = { onReplyComment(it) },
                         onCancelReply = { onCancelReply() },
-                        onSubmitComment = { onSubmitComment(it) },
+                        onSubmitComment = { t, imgs -> onSubmitComment(t, imgs) },
                         onOpenUser = { c ->
                             if (c.userSecUid.isNotBlank()) {
                                 overlays = overlays + Overlay.AuthorSpace(0L, c.user, c.userSecUid)

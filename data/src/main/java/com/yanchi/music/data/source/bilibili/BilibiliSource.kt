@@ -19,8 +19,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.UUID
 import com.yanchi.music.core.source.Fails
 import com.yanchi.music.core.source.FailKind
@@ -649,6 +652,16 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
 
     override val canWriteComments: Boolean = true
 
+    /**
+     * 发评论能带图。
+     *
+     * 上传接口 `x/upload/web/image` 是实测出来的：不带登录态回 200/-101（接口存在，门槛是登录态），
+     * 另外试的四个候选路径（`x/v2/reply/upload`、`x/reply/image/upload`、`x/comment/image/upload`、
+     * `x/dynamic/feed/dyn_img/upload`）全 404。所以这里不是猜路径。
+     */
+    override val canPostImages: Boolean = true
+
+
     /** 写请求的头：必须带完整登录 Cookie（读评论那条刻意不带，写这条必须带） */
     private fun writeHeaders() = mapOf(
         "User-Agent" to UA,
@@ -712,14 +725,31 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
         message: String,
         rootId: String?,
         parentId: String?,
+        images: List<com.yanchi.music.data.model.CommentImage>,
     ): com.yanchi.music.data.model.CommentWrite = io {
         val text = message.trim()
-        if (text.isEmpty()) return@io com.yanchi.music.data.model.CommentWrite.Fail("内容是空的")
+        if (text.isEmpty() && images.isEmpty()) {
+            return@io com.yanchi.music.data.model.CommentWrite.Fail("内容是空的")
+        }
         val csrf = csrf() ?: return@io com.yanchi.music.data.model.CommentWrite.NeedLogin(
             "没登录 B 站，去内容源里登录后再发"
         )
         if (aid <= 0L) return@io com.yanchi.music.data.model.CommentWrite.Fail("没拿到 aid，发不了")
-        val fields = ArrayList<Pair<String, String>>(8)
+
+        // 带图：先把每张图传到图床拿 url，任何一张失败就整条不发
+        // （半截发出去、图丢一半，比一条都发不出去更糟）
+        val pics = ArrayList<UploadedPic>(images.size)
+        images.forEachIndexed { i, img ->
+            when (val up = uploadCommentImage(csrf, img)) {
+                is Uploaded.Upload -> pics += UploadedPic(up.url, up.width, up.height)
+                is Uploaded.Bad -> {
+                    com.yanchi.music.core.log.YLog.w(id, "评论第 ${i + 1} 张图没传上去：${up.message}")
+                    return@io com.yanchi.music.data.model.CommentWrite.Fail(up.message)
+                }
+            }
+        }
+
+        val fields = ArrayList<Pair<String, String>>(10)
         fields += "oid" to aid.toString()
         fields += "type" to "1"
         fields += "message" to text
@@ -731,6 +761,8 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
             fields += "root" to root
             fields += "parent" to (parentId?.takeIf { it.isNotBlank() } ?: root)
         }
+        // pictures 是「字符串化的 JSON 数组」，和普通表单字段一样被 URL 编码
+        if (pics.isNotEmpty()) fields += "pictures" to picturesJson(pics)
         fields += "csrf" to csrf
         val body = fields.joinToString("&") { (k, v) ->
             "$k=" + java.net.URLEncoder.encode(v, "UTF-8")
@@ -743,14 +775,96 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
         val code = rootJson["code"]?.jsonPrimitive?.intOrNull ?: -1
         val msg = rootJson["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
         if (code != 0) {
-            com.yanchi.music.core.log.YLog.w(id, "发评论 code=$code $msg")
+            com.yanchi.music.core.log.YLog.w(id, "发评论 code=$code $msg（图 ${pics.size} 张）")
             return@io writeFail(code, msg)
         }
         val reply = rootJson["data"]?.jsonObject?.get("reply") as? JsonObject
         val made = reply?.let { commentOf(it) }
-        com.yanchi.music.core.log.YLog.i(id, "发评论成功 ${made?.id ?: "（接口没回新评论）"} ${text.length} 字")
+        com.yanchi.music.core.log.YLog.i(
+            id, "发评论成功 ${made?.id ?: "（接口没回新评论）"} ${text.length} 字 图 ${pics.size} 张"
+        )
         com.yanchi.music.data.model.CommentWrite.Ok(made)
     }
+
+    // ================= 评论带图：上传 =================
+
+    private class UploadedPic(val url: String, val width: Int, val height: Int)
+
+    private sealed interface Uploaded {
+        class Upload(val url: String, val width: Int, val height: Int) : Uploaded
+        class Bad(val message: String) : Uploaded
+    }
+
+    /**
+     * 传一张图到 B 站图床，拿回写进 `pictures` 的 url。
+     *
+     * 字段名用 web 端通用的 `file`；返回体的 url / 宽高按候选名取
+     * （`url`|`img_url`、`image_width`|`width`），一个都取不到就如实报错并打原始 JSON
+     * —— 结构对不上是站点的事，不是我猜一个值填进去。
+     */
+    private suspend fun uploadCommentImage(
+        csrf: String,
+        img: com.yanchi.music.data.model.CommentImage,
+    ): Uploaded {
+        val ext = when (img.mime.substringAfter('/', "jpeg")) {
+            "png" -> "png"
+            "webp" -> "webp"
+            "gif" -> "gif"
+            else -> "jpg"
+        }
+        val part = okhttp3.MultipartBody.Builder()
+            .setType(okhttp3.MultipartBody.FORM)
+            .addFormDataPart(
+                "file", "yt-comment.$ext",
+                img.bytes.toRequestBody(img.mime.toMediaTypeOrNull()),
+            )
+            .addFormDataPart("csrf", csrf)
+            .build()
+        val resp = runCatching {
+            fetch("https://api.bilibili.com/x/upload/web/image", writeHeaders(), body = part)
+        }.getOrElse {
+            return Uploaded.Bad("图片上传失败：${it.message ?: it::class.java.simpleName}")
+        }
+        val raw = resp.body
+        val root = runCatching { AppJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+            ?: return Uploaded.Bad("图片上传没回 JSON：${raw.take(120)}")
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        if (code != 0) {
+            val msg = root["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            com.yanchi.music.core.log.YLog.w(id, "图片上传 code=$code $msg")
+            return Uploaded.Bad(
+                when (code) {
+                    -101 -> "登录态过期了，重新登录 B 站再发"
+                    -400, -412 -> "图片被站方拒了（code=$code $msg），换一张试试"
+                    else -> "图片上传失败（code=$code $msg）"
+                }
+            )
+        }
+        val data = root["data"]?.jsonObject
+        val url = (data?.get("url") ?: data?.get("img_url"))?.jsonPrimitive?.contentOrNull
+            ?.let { if (it.startsWith("//")) "https:$it" else it }
+            ?.takeIf { it.isNotBlank() }
+        if (url == null) {
+            com.yanchi.music.core.log.YLog.w(id, "图片上传返回不认识：${raw.take(400)}")
+            return Uploaded.Bad("图片传上去了但返回里没有 url（结构变了，见运行日志）")
+        }
+        val w = (data?.get("image_width") ?: data?.get("width"))?.jsonPrimitive?.intOrNull ?: img.width
+        val h = (data?.get("image_height") ?: data?.get("height"))?.jsonPrimitive?.intOrNull ?: img.height
+        com.yanchi.music.core.log.YLog.i(id, "图片上传 ok ${w}x${h} ${img.size} 字节 -> ${url.take(80)}")
+        return Uploaded.Upload(url, w, h)
+    }
+
+    /** `pictures` 要的是字符串化的 JSON 数组，字段名对齐 B 站 web 端 */
+    private fun picturesJson(pics: List<UploadedPic>): String =
+        JsonArray(
+            pics.map { p ->
+                kotlinx.serialization.json.buildJsonObject {
+                    put("img_src", kotlinx.serialization.json.JsonPrimitive(p.url))
+                    put("img_width", kotlinx.serialization.json.JsonPrimitive(p.width))
+                    put("img_height", kotlinx.serialization.json.JsonPrimitive(p.height))
+                }
+            }
+        ).toString()
 
     /**
      * 解析一条评论对象。和列表那两处同一套字段，单独抽出来是给「发评论接口把新评论原样回给我」用

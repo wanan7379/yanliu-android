@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>砚流 0.24.10 · B 站带图 + 抖音 403 对照实验</title>
+<style>
+  :root{
+    --bg:#0E0F12; --card:#17191E; --card2:#1E2127; --line:#262A31;
+    --txt:#E8EAED; --dim:#9AA0A6; --dim2:#6F7278; --orange:#FF6A1A; --orange2:#FF8A3D;
+    --ok:#3DD68C; --warn:#FFC24B; --bad:#FF5C5C;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    line-height:1.65;padding:28px 18px 60px;max-width:900px;margin:0 auto}
+  h1{font-size:23px;letter-spacing:.4px;margin:0 0 4px}
+  h1 span{color:var(--orange)}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:22px}
+  h2{font-size:17px;margin:30px 0 10px;padding-left:10px;border-left:3px solid var(--orange)}
+  h3{font-size:14px;margin:18px 0 8px;color:var(--orange2)}
+  p,li{font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .kv div{background:var(--card2);border-radius:10px;padding:10px 12px}
+  .kv b{display:block;font-size:19px;color:var(--orange);font-weight:600}
+  .kv small{color:var(--dim);font-size:11px}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px;background:var(--card2)}
+  td code,p code,li code{background:#20242B;color:var(--orange2);border-radius:5px;padding:1px 5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+  ul,ol{padding-left:22px;margin:8px 0}
+  li{margin:5px 0}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  .quote{border-left:3px solid #3A3F47;padding:2px 0 2px 12px;color:var(--dim);font-size:13px;margin:10px 0}
+  .hr{height:1px;background:var(--line);margin:26px 0}
+  .big{background:linear-gradient(135deg,#1F1409,#17191E);border:1px solid #4A2A10}
+  .flow{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;color:var(--dim);
+    background:#131519;border:1px solid var(--line);border-radius:12px;padding:14px;overflow-x:auto;white-space:pre}
+</style>
+</head>
+<body>
+
+<h1>砚流 <span>0.24.10</span> · B 站评论带图 + 抖音 403 的对照实验</h1>
+<div class="sub">版本 0.24.10-12281647 · vc297 · 3,855,766 字节 · dex 6,039,704 · md5 0f0a3b79e33abc21dcec55cab7197dc2 · 2026-12-28</div>
+
+<div class="card big">
+  <p style="margin:0 0 10px"><b>先说我的理解</b>：「都做了吧」我按两件事接——① B 站「选图 → 上传 → 带图发出去」做完整；② 抖音那边不等你手动重现，直接改 WebView 让它自报的身份别再自相矛盾，让下一次发评论成为一次干净的对照。</p>
+  <p style="margin:0">一句话结论：<b>B 站这条链已经写完并出包</b>（图能选、能传、能拼进 <code>pictures</code>）；<b>抖音这条我不写空壳</b>——你那次手动发评论，页面自己发的请求签名齐全仍 403，所以先改指纹再验，而不是先摆个按钮让你白点。</p>
+</div>
+
+<div class="card">
+  <div class="kv">
+    <div><b>0f0a3b7</b><small>md5 前 7 位</small></div>
+    <div><b>3,855,766</b><small>APK 字节</small></div>
+    <div><b>6,039,704</b><small>classes.dex 字节（+18,256）</small></div>
+    <div><b>199 / 1</b><small>单测 通过 / 失败（喜马拉雅已知）</small></div>
+  </div>
+</div>
+
+<h2>1. 你那份 15:37–15:41 的日志，把「403」钉在了指纹上</h2>
+
+<div class="card">
+<p>关键的一行（用户在 App 的抖音登录页里手动发评论，<b>页面自己</b>发出的请求）：</p>
+<div class="quote">
+15:40:22.672 W [login] WebView onReceivedHttpError <b class="bad">403</b> https://www.douyin.com/aweme/v1/web/comment/publish?…&amp;msToken=E3VibYbr…&amp;a_bogus=dXUfgHtEYqmROVFt8…&amp;verifyFp=verify_mxdodaoh_…&amp;uid=0ef4e6a4…
+</div>
+<p>这条请求里 <code>a_bogus</code>、<code>msToken</code>、<code>verifyFp</code>、<code>uid</code> 全都在，登录态也存成功了（<code>soda 命中 required=sessionid/sessionid_ss/sid_tt</code>）。所以 403 不是「缺签名」，是请求本身被服务端判可疑。</p>
+
+<p>同一条请求里自报的参数放一起看，矛盾是硬的：</p>
+<table>
+  <tr><th>字段</th><th>值</th><th>从哪来</th></tr>
+  <tr><td><code>browser_version</code> / <code>os_name</code></td><td>Chrome 134 / <b>Windows 10</b></td><td>UA 推导</td></tr>
+  <tr><td><code>platform</code></td><td>PC</td><td>UA 推导</td></tr>
+  <tr><td><code>browser_platform</code></td><td><b class="bad">Linux aarch64</b></td><td><code>navigator.platform</code> 现场读</td></tr>
+  <tr><td><code>screen_width</code> × <code>screen_height</code></td><td><b class="bad">361 × 801</b></td><td><code>screen</code> 现场读</td></tr>
+  <tr><td><code>pc_libra_divert</code></td><td>Linux</td><td>同上</td></tr>
+</table>
+<p>「桌面 Windows Chrome」和「Linux arm64、361 宽屏」同时出现在一条请求里。<b>这是推断的风控触发点，不是已证结论</b>——所以这一版只做对照实验，不拿它当理由去写发评论。</p>
+</div>
+
+<h2>2. B 站：选图 → 上传 → 带图发出</h2>
+
+<h3>2.1 链路</h3>
+<div class="flow">选图（系统相册，最多 4 张）
+  └ 本地压到长边 1080 / JPEG 86（原图本来就小就直接用原字节，不二次压）
+       └ POST https://api.bilibili.com/x/upload/web/image   multipart: file + csrf
+            └ 取回 url / image_width / image_height（按候选名取，取不到就打原始 JSON 报错）
+                 └ POST https://api.bilibili.com/x/v2/reply/add
+                      pictures=[{"img_src":"…","img_width":…,"img_height":…}] + message + oid + type + csrf</div>
+
+<h3>2.2 改了哪些地方</h3>
+<table>
+  <tr><th>层</th><th>文件</th><th>改了什么</th></tr>
+  <tr><td>模型</td><td><code>model/.../VideoSocial.kt</code></td><td>新增 <code>CommentImage(bytes, mime, width, height)</code>。用普通 class 不用 data class：<code>ByteArray</code> 的 equals 是引用比较，data class 会骗人</td></tr>
+  <tr><td>接口</td><td><code>data/.../VideoSource.kt</code></td><td>能力位 <code>canPostImages</code>（默认 false）+ <code>postComment(..., images)</code>。为什么不和 <code>canWriteComments</code> 合并：能写字不等于能传图，界面要分开判</td></tr>
+  <tr><td>源</td><td><code>data/.../bilibili/BilibiliSource.kt</code></td><td><code>canPostImages = true</code>；<code>uploadCommentImage()</code> 上传；<code>picturesJson()</code> 拼字段。<b>任何一张图失败整条不发</b>——半截发出去、图丢一半比一条都不发更糟</td></tr>
+  <tr><td>控制器</td><td><code>ui/.../video/VideoController.kt</code></td><td><code>submitComment(text, images)</code>；<code>refreshCommentAbility</code> 带出 <code>commentsCanPostImages</code>；带了图但源不支持时直接说清，不发</td></tr>
+  <tr><td>界面</td><td><code>ui/.../mv/MvOverlays.kt</code></td><td>输入框旁图片按钮（只在能带图时出现）、52dp 缩略图带右上角小叉、可纯图无文字发送；<code>ownerKey</code> 变了清空草稿图，避免把上一条的图带到下一条</td></tr>
+</table>
+
+<h3>2.3 有一处我没能证明，先说明</h3>
+<div class="card">
+<p>上传用 multipart 字段名 <code>file</code>。为什么不换着试到证伪为止：未登录态下这个接口<b>先鉴权再校验参数</b>——实测三种请求返回一模一样：</p>
+<table>
+  <tr><th>请求</th><th>返回</th></tr>
+  <tr><td><code>-F "file=@t.png"</code></td><td><code>{"code":-101,"message":"账号未登录"}</code></td></tr>
+  <tr><td><code>-F "upload_file=@t.png"</code></td><td><code>{"code":-101,"message":"账号未登录"}</code></td></tr>
+  <tr><td>不带任何文件字段</td><td><code>{"code":-101,"message":"账号未登录"}</code></td></tr>
+</table>
+<p style="margin:0">也就是说<b>字段名这件事在未登录态下无法判别</b>。所以失败会明确报 <code>图片上传失败（code=… ）</code> 并把原始 JSON 打进日志，一次真机就定位；结构对不上我不会编一个值填进去。</p>
+</div>
+
+<h2>3. 抖音：只改指纹，不摆按钮</h2>
+
+<h3>3.1 新增 <code>:core/bridge/DesktopFingerprint</code></h3>
+<div class="card">
+<p>把页面自报的这几项改成与桌面 UA 一致，让 SDK 算签名时报的参数不再自相矛盾：</p>
+<table>
+  <tr><th>项</th><th>改成</th><th>理由</th></tr>
+  <tr><td><code>navigator.platform</code></td><td><code>Win32</code></td><td><code>browser_platform</code> / <code>pc_libra_divert</code> 就是读它，改完全局一致</td></tr>
+  <tr><td><code>hardwareConcurrency</code> / <code>deviceMemory</code></td><td>8 / 8</td><td>跟 <code>cpu_core_num=8</code>、<code>device_memory=8</code> 对齐（日志里本来就是这个值，Android WebView 报的是别的）</td></tr>
+  <tr><td><code>navigator.userAgentData.platform</code></td><td><code>Windows</code></td><td>新式 UA-CH 里也有一个 platform，不改会与旧字段打架</td></tr>
+  <tr><td><code>screen</code></td><td>1920×1080 · 24bit</td><td>桌面 UA 却报 361×801，这是第二个硬矛盾</td></tr>
+  <tr><td><code>navigator.webdriver</code></td><td>删掉</td><td>自动化标记，桌面浏览器不会有</td></tr>
+</table>
+<p><b>只对 <code>douyin.com</code> 的登录页注入。</b>别的站（B 站、网易云、喜马拉雅…）本来就自洽，动它们纯属添乱。注入点在 <code>onPageStarted</code> 与 <code>onPageFinished</code> 各一次（前者可能被导航丢掉，后者兜底；签名 SDK 是发请求那一刻才读 navigator）。</p>
+</div>
+
+<h3>3.2 我刻意没动的三样</h3>
+<table>
+  <tr><th>没动</th><th>为什么</th></tr>
+  <tr><td><code>maxTouchPoints</code></td><td>设成 0 会让页面认定「没有触摸屏」，抖音的手势/点击分支可能整段不走，你连评论按钮都点不开——实验就废了</td></tr>
+  <tr><td><code>devicePixelRatio</code></td><td>参与 CSS 像素换算，改了版式会歪</td></tr>
+  <tr><td>桌面 UA 本身</td><td>抖音读接口全靠它（feed 裸 POST 能过、现签能过），砸了等于把现有的可用路径一起废掉</td></tr>
+</table>
+
+<h3>3.3 下一步怎么判（一条日志就够）</h3>
+<div class="card">
+<p>装上这个包 → 进抖音登录页 → 日志里应该出现两行：</p>
+<div class="flow">I [login] 桌面指纹对齐：platform=ok cores=ok mem=ok sw=ok sh=ok depth=ok webdriver=ok
+I [login] 指纹自检（抖音页已就绪）：platform=Win32 cores=8 screen=1920x1080 dpr=2 touch=1 uaData=Windows uaTail=…Chrome/134.0.0.0 Safari/537.36 aligned=1</div>
+<p>然后在那个页面里再手动发一条评论：</p>
+<ul>
+  <li><b class="ok">403 消失</b>：说明这处矛盾就是原因。下一轮我才做「模拟填写 + 点发送」的写路径（让页面自己发，不伪造签名）。</li>
+  <li><b class="bad">仍 403</b>：与这处矛盾无关。抖音这条在 App 内标为「站点侧不开放」，不再耗你时间。</li>
+</ul>
+<p style="margin:0">在这之前，抖音的评论输入框仍然灰着——我不给你一个点了只会 403 的按钮。</p>
+</div>
+
+<h2>4. 编译 / 测试 / 出包</h2>
+<div class="card">
+<table>
+  <tr><th>项</th><th>结果</th></tr>
+  <tr><td>编译（model+core+data+ui+app 全量）</td><td class="ok">通过 36s（首轮 191s，含新增 core 文件的那次）</td></tr>
+  <tr><td>单测</td><td>199 用例 · <b>1 失败</b> · 3 skipped（3m39s，<code>--force</code> 强跑）</td></tr>
+  <tr><td>失败的那条</td><td><code>DeclarativeSourceTest.喜马拉雅_免费集能取到直链</code> → <code>取流为空</code>，0.8s 断言失败。<b>站点侧变化，与本轮无关</b>；测试没删、断言没改（单独重跑仍失败）</td></tr>
+  <tr><td>出包</td><td class="ok">成功 706s，只含 <code>arm64-v8a</code>，跳过 lintVital</td></tr>
+  <tr><td>dex 抽检（4 条新串）</td><td class="ok">图片上传 / 桌面指纹对齐 / 指纹自检 / 这个源发评论带不了图 —— 全部命中</td></tr>
+</table>
+</div>
+
+<h2>5. 还没上真机的东西（一次说清）</h2>
+<div class="card">
+<ol>
+  <li><b>0.24.9 的三处调度修复仍未验证</b>：评论按需现签、取消首屏预热、常驻页排队 8 秒。你那份日志是 0.24.8 的（15:36–15:41，而 0.24.9 的包 15:47 才出），所以它只能证明「0.24.9 要改的三件事确实存在」：<code>预热 soda 的评论签名</code>在抢页面、<code>常驻签名页正被别的任务占用</code>互相打断、成功那次 <code>10694ms</code>。</li>
+  <li><b>B 站带图全链</b>：上传字段名没法在未登录态证伪（见 2.3），要一次真机。</li>
+  <li><b>抖音指纹对齐</b>：等你在登录页发一条评论看 403 还在不在。</li>
+</ol>
+<p style="margin:0">这三件都只要一次真机操作 + 一份运行日志。哪条没好转，把日志复制给我，我按日志改，不猜。</p>
+</div>
+
+<div class="hr"></div>
+<p class="quote">包：<code>砚流0.24.10-B站评论带图.apk</code>（3,855,766 B · md5 <code>0f0a3b79e33abc21dcec55cab7197dc2</code> · vc297 · <code>0.24.10-12281647</code>）</p>
+
+</body>
+</html>

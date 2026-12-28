@@ -197,7 +197,10 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun likeComment(c: com.yanchi.music.data.model.VideoComment) = video.likeComment(c)
     fun setReplyTarget(c: com.yanchi.music.data.model.VideoComment) = video.setReplyTarget(c)
     fun clearReplyTarget() = video.clearReplyTarget()
-    fun submitComment(text: String) = video.submitComment(text)
+    fun submitComment(
+        text: String,
+        images: List<com.yanchi.music.data.model.CommentImage> = emptyList(),
+    ) = video.submitComment(text, images)
     fun failoverVideoStream(mv: MvItem): Boolean = video.failoverVideoStream(mv)
     fun pickMvNode(url: String) = video.pickMvNode(url)
     fun failoverMvPlayback(): Boolean = video.failoverMvPlayback()

@@ -169,7 +169,7 @@ class MainActivity : ComponentActivity() {
                     onLikeComment = { c -> vm.likeComment(c) },
                     onReplyComment = { c -> vm.setReplyTarget(c) },
                     onCancelReply = { vm.clearReplyTarget() },
-                    onSubmitComment = { text -> vm.submitComment(text) },
+                    onSubmitComment = { text, imgs -> vm.submitComment(text, imgs) },
                     onLoadLive = { refresh -> vm.loadLive(refresh) },
                     onLoadMoreLive = { vm.loadMoreLive() },
                     onSearchLive = { q -> vm.searchLive(q) },

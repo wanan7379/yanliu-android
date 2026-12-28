@@ -134,6 +134,14 @@ interface VideoSource {
     val canWriteComments: Boolean get() = false
 
     /**
+     * 发评论能不能带图。
+     *
+     * 和 [canWriteComments] 分开：有的源能写字但传不了图（接口没接上传链路）。
+     * 界面据此决定输入框旁边有没有那个图片按钮 —— 没有就别摆出来。
+     */
+    val canPostImages: Boolean get() = false
+
+    /**
      * 点赞 / 取消点赞一条评论（也可以是一条子回复）。
      * [like] = true 点赞，false 取消。没实现能力的源返回 [CommentWrite.Fail]。
      */
@@ -150,6 +158,8 @@ interface VideoSource {
      * [rootId] 为空 = 在视频下发一条新评论；非空 = 回复那条根评论。
      * [parentId] 给「回复某一条子回复」用（B 站的 root/parent 两段式），
      * 只回复楼时传 null —— 源自己把 parent 补成 root。
+     * [images] 只对 [canPostImages] 为 true 的源有意义：源自己先上传再带 id/url 发出去，
+     * 上传哪一步失败要如实回 [CommentWrite.Fail] 并写明是上传还是发送。
      */
     suspend fun postComment(
         videoId: String,
@@ -157,6 +167,7 @@ interface VideoSource {
         message: String,
         rootId: String? = null,
         parentId: String? = null,
+        images: List<com.yanchi.music.data.model.CommentImage> = emptyList(),
     ): CommentWrite = CommentWrite.Fail("这个源不支持发评论")
 
     companion object {

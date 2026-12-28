@@ -178,6 +178,8 @@ data class UiState(
     val mvCommentsAid: Long = 0L,
     /** 当前源允许写评论吗（发评 / 回复 / 点赞）。由源的 canWriteComments 决定，界面不按平台名判断 */
     val commentsCanWrite: Boolean = false,
+    /** 当前源发评论能不能带图（B 站能）：界面据此决定输入框旁有没有图片按钮 */
+    val commentsCanPostImages: Boolean = false,
     /** 当前源的评论要开页面现签（抖音）：面板 loading 时据它写一句「通常 5–15 秒」 */
     val commentsNeedPage: Boolean = false,
     /** 正在发评论（禁用发送按钮 + 转圈） */

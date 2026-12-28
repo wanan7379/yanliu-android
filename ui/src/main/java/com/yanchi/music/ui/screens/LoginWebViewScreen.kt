@@ -67,6 +67,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import android.content.Intent
 import android.net.Uri
 import com.yanchi.music.core.auth.CookieStore
+import com.yanchi.music.core.bridge.DesktopFingerprint
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.core.auth.LrtsProbe
 import com.yanchi.music.core.auth.UaPrefs
@@ -232,6 +233,9 @@ fun LoginWebViewScreen(
     var usingDesktop by remember(spec) {
         mutableStateOf(UaPrefs.isDesktop(spec.sourceId, spec.desktopUa))
     }
+    // 只有抖音需要指纹对齐：它用桌面 UA 跑桌面站，而 WebView 的 navigator.platform 是
+    // 「Linux aarch64」—— 两套身份叠在一条请求里。别的站不做这件事，别把它们的登录页也改了。
+    val isDouyinLogin = remember(spec) { spec.loginUrl.contains("douyin.com") }
     // WebView 连不上站点时的兜底：直接跳系统浏览器，或手动粘贴已有 Cookie
     var showPaste by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
@@ -698,7 +702,21 @@ fun LoginWebViewScreen(
                                 YLog.w("login", "WebView SSL 错误 primary=${error?.primaryError} url=${error?.url}")
                             }
 
+                            // 抖音：页面自报的 navigator.platform 是「Linux aarch64」、screen 是 361×801，
+                            // 而 UA 是 Windows Chrome —— 同一条请求里两套身份，发评论实测被 403。
+                            // 页面一开就把它对齐成桌面（只对抖音，别的站本来就是自洽的，别去动）。
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                super.onPageStarted(view, url, favicon)
+                                if (isDouyinLogin) DesktopFingerprint.inject(view, "login")
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
+                                // 抖音在页面解析完再补一次：onPageStarted 那次可能被导航丢掉，
+                                // 而签名 SDK 是发请求那一刻才读 navigator 的。
+                                if (isDouyinLogin) {
+                                    DesktopFingerprint.inject(view, "login")
+                                    DesktopFingerprint.probe(view, "login", "抖音页已就绪")
+                                }
                         // 主文档已经在 shouldInterceptRequest 里把 viewport meta 删掉了，
                         // 这里只对没走改写的站点兜一次，且绝不 reload——
                         // reload 会重新解析 HTML，meta 又回来，反而把视口变回 360。

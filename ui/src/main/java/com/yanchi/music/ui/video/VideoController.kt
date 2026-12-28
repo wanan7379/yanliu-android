@@ -439,6 +439,7 @@ class VideoController(
         write {
             it.copy(
                 commentsCanWrite = src?.canWriteComments == true,
+                commentsCanPostImages = src?.canPostImages == true,
                 commentsNeedPage = src?.commentsNeedPage == true,
             )
         }
@@ -518,9 +519,12 @@ class VideoController(
      * - 回复 → 插到该楼已展开的回复尾部；楼没展开就只把它的 replyCount +1（点开时自然拉到）
      * 失败不改列表，只把原因说清（未登录 / csrf 过期 / 风控各是各的话）。
      */
-    fun submitComment(text: String) {
+    fun submitComment(
+        text: String,
+        images: List<com.yanchi.music.data.model.CommentImage> = emptyList(),
+    ) {
         val body = text.trim()
-        if (body.isEmpty()) return
+        if (body.isEmpty() && images.isEmpty()) return
         val st = read()
         if (st.mvCommentsSending) return
         val src = videoOf(st.mvPlatform) ?: return
@@ -528,12 +532,16 @@ class VideoController(
             write { it.copy(notice = Notice(NoticeKind.Info, "这个源不支持发评论")) }
             return
         }
+        if (images.isNotEmpty() && !src.canPostImages) {
+            write { it.copy(notice = Notice(NoticeKind.Info, "这个源发评论带不了图")) }
+            return
+        }
         write { it.copy(mvCommentsSending = true) }
         scope.launch {
             val rootId = st.mvReplyRoot.takeIf { it.isNotBlank() }
             val parentId = st.mvReplyParent.takeIf { it.isNotBlank() }
             val r = runCatching {
-                src.postComment(st.mvCommentsFor, st.mvCommentsAid, body, rootId, parentId)
+                src.postComment(st.mvCommentsFor, st.mvCommentsAid, body, rootId, parentId, images)
             }.getOrElse { com.yanchi.music.data.model.CommentWrite.Fail("发评论出错：${it.message.orEmpty()}") }
             when (r) {
                 is com.yanchi.music.data.model.CommentWrite.Ok -> {

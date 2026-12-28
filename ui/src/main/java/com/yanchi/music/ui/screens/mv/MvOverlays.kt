@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.SentimentSatisfied
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -70,6 +71,17 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import java.io.ByteArrayOutputStream
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.focus.onFocusChanged
@@ -577,6 +589,10 @@ fun CommentsPanel(
     onOpenUser: (VideoComment) -> Unit = {},
     /** 这个源能不能写（发评/回复/点赞）。不能写就把输入框灰掉，别让人写完才失败 */
     canWrite: Boolean = false,
+    /** 发评论能不能带图（源的 canPostImages）：不能带就不摆那个图片按钮 */
+    canPostImages: Boolean = false,
+    /** 这批评论属于哪条视频：切条时把没发出去的草稿图清掉，别串到下一条 */
+    ownerKey: String = "",
     /** 正在发（发送按钮转圈、禁用） */
     sending: Boolean = false,
     /** 我赞过的评论 id：心是实心还是空心 */
@@ -588,6 +604,8 @@ fun CommentsPanel(
     onReply: (VideoComment) -> Unit = {},
     onCancelReply: () -> Unit = {},
     onSubmit: (String) -> Unit = {},
+    /** 带图发：文案 + 图一起交上去（不带的源界面不会走到这里） */
+    onSubmitWithImages: (String, List<com.yanchi.music.data.model.CommentImage>) -> Unit = { t, _ -> onSubmit(t) },
 ) {
     val listState = rememberLazyListState()
     // 滚到倒数第 3 条就静默要下一页；不用「加载更多」按钮，抖音那套手感。
@@ -849,15 +867,60 @@ fun CommentsPanel(
         // 发评论框：一直留在面板底部（面板是竖屏抽屉，不能让它跟着列表滚走）
         CommentComposer(
             canWrite = canWrite,
+            canPostImages = canPostImages,
             sending = sending,
             replyToName = replyToName,
             platform = platform,
             emoteRev = emoteRev,
+            ownerKey = ownerKey,
             onCancelReply = onCancelReply,
-            onSubmit = onSubmit,
+            onSubmit = onSubmitWithImages,
         )
     }
 }
+
+/** 一条评论最多带几张图：B 站 web 端上限 9，这里收 4，够用且不至于让上传耗时离谱 */
+private const val MAX_COMMENT_IMAGES = 4
+
+/** 界面里的一张贴图：`uri` 给缩略图用，`image` 是交给源的字节与尺寸 */
+private class PickedImage(val uri: Uri, val image: com.yanchi.music.data.model.CommentImage)
+
+/**
+ * 把相册里选中的一张图读成 [CommentImage]。
+ *
+ * 长边压到 1080、JPEG 86：B 站图床收原图，但一条评论四张原图会有十几 MB，
+ * 在手机流量上是灾难。原图本来就小（没缩放、重压反而更大）时直接用原字节，不做二次压缩。
+ */
+private fun readCommentImage(
+    ctx: android.content.Context,
+    uri: Uri,
+): com.yanchi.music.data.model.CommentImage? = runCatching {
+    val raw = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+    val ow = bounds.outWidth
+    val oh = bounds.outHeight
+    if (ow <= 0 || oh <= 0) return null
+    val scale = minOf(1f, 1080f / maxOf(ow, oh).toFloat())
+    val src = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return null
+    val scaled = if (scale >= 1f) src else Bitmap.createScaledBitmap(
+        src,
+        (ow * scale).toInt().coerceAtLeast(1),
+        (oh * scale).toInt().coerceAtLeast(1),
+        true,
+    )
+    val out = ByteArrayOutputStream()
+    scaled.compress(Bitmap.CompressFormat.JPEG, 86, out)
+    val jpeg = out.toByteArray()
+    val keepRaw = scale >= 1f && raw.size <= jpeg.size
+    val mime = if (keepRaw) (ctx.contentResolver.getType(uri) ?: "image/jpeg") else "image/jpeg"
+    com.yanchi.music.data.model.CommentImage(
+        bytes = if (keepRaw) raw else jpeg,
+        mime = mime,
+        width = scaled.width,
+        height = scaled.height,
+    )
+}.getOrNull()
 
 /** 键盘是不是在屏上（ime inset 底部大于 0）。用来做「面板与键盘互斥」和「键盘在时不留底栏空隙」 */
 @Composable
@@ -877,17 +940,49 @@ private fun imeOnScreen(): Boolean =
 @Composable
 private fun CommentComposer(
     canWrite: Boolean,
+    canPostImages: Boolean,
     sending: Boolean,
     replyToName: String,
     platform: String,
     emoteRev: Int,
+    ownerKey: String,
     onCancelReply: () -> Unit,
-    onSubmit: (String) -> Unit,
+    onSubmit: (String, List<com.yanchi.music.data.model.CommentImage>) -> Unit,
 ) {
     // 用 TextFieldValue 而不是 String：插表情必须知道光标在哪，插完还要把光标放到码后面，
     // 否则连点两个表情要么全插到末尾、要么覆盖前面的内容。
     var value by remember { mutableStateOf(TextFieldValue("")) }
     var picker by remember { mutableStateOf(false) }
+
+    // ---- 待发图片 ----
+    // 图在界面这一层选、读、压好，交给源的是「字节 + 尺寸」；`Uri` 不出这一层（data 层不碰 Android）。
+    // 缩略图直接用 Uri 画，省一次解码。
+    var pics by remember { mutableStateOf<List<PickedImage>>(emptyList()) }
+    var reading by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(MAX_COMMENT_IMAGES)
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            reading = true
+            val made = withContext(Dispatchers.IO) {
+                // 已选够就不再加：B 站一条评论最多 9 张，这里按 4 张收，超过的静默丢掉
+                val room = MAX_COMMENT_IMAGES - pics.size
+                uris.take(room).mapNotNull { u -> readCommentImage(ctx, u)?.let { PickedImage(u, it) } }
+            }
+            pics = (pics + made).take(MAX_COMMENT_IMAGES)
+            reading = false
+        }
+    }
+    // 切到另一条视频：草稿图和草稿文字一起清掉（否则会把上一条的图带到下一条评论里）
+    LaunchedEffect(ownerKey) {
+        if (ownerKey.isNotBlank()) {
+            if (pics.isNotEmpty()) pics = emptyList()
+            if (value.text.isNotEmpty()) value = TextFieldValue("")
+        }
+    }
     val kb = LocalSoftwareKeyboardController.current
     val replying = replyToName.isNotBlank()
     // 面板和键盘互斥：以前只靠 onFocusChanged 收面板，但「面板开着时点输入框」这条路上
@@ -925,6 +1020,42 @@ private fun CommentComposer(
                 Text("取消", color = Color(0xFF9AA0A6), fontSize = 11.sp, modifier = Modifier.clickable { onCancelReply() })
             }
         }
+        // 已选图片：一排缩略图，右上角小叉可删。放在输入行上方，不挤输入框
+        if (pics.isNotEmpty() || reading) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                pics.forEach { p ->
+                    Box(Modifier.padding(end = 6.dp)) {
+                        AsyncImage(
+                            model = p.uri,
+                            contentDescription = null,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)),
+                        )
+                        Box(
+                            Modifier.size(16.dp).clip(CircleShape)
+                                .background(Color(0xCC000000))
+                                .align(Alignment.TopEnd)
+                                .clickable(enabled = !sending) {
+                                    pics = pics.filter { it !== p }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Close, "移除", tint = Color.White, modifier = Modifier.size(11.dp))
+                        }
+                    }
+                }
+                if (reading) {
+                    CircularProgressIndicator(
+                        color = Palette.Amber,
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                }
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.text.BasicTextField(
                 value = value,
@@ -954,6 +1085,29 @@ private fun CommentComposer(
                 },
             )
             if (canWrite) {
+                // 选图（只有声明了 canPostImages 的源才有）：走系统相册，多选
+                if (canPostImages) {
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = !sending && !reading &&
+                                pics.size < MAX_COMMENT_IMAGES) {
+                                picker = false
+                                kb?.hide()
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Image,
+                            "图片",
+                            tint = if (pics.size < MAX_COMMENT_IMAGES) Color(0xFF9AA0A6) else Color(0xFF4A4A52),
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                }
                 Spacer(Modifier.width(6.dp))
                 Box(
                     Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
@@ -974,15 +1128,16 @@ private fun CommentComposer(
                 }
             }
             Spacer(Modifier.width(8.dp))
+            // 只有图没文字也能发（B 站允许纯图评论）
+            val canSend = canWrite && !sending && !reading && (value.text.isNotBlank() || pics.isNotEmpty())
             Box(
                 Modifier.height(38.dp).widthIn(min = 60.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (!canWrite || sending || value.text.isBlank()) Color(0xFF2A2A30) else Palette.Amber
-                    )
-                    .clickable(enabled = canWrite && !sending && value.text.isNotBlank()) {
-                        onSubmit(value.text)
+                    .background(if (canSend) Palette.Amber else Color(0xFF2A2A30))
+                    .clickable(enabled = canSend) {
+                        onSubmit(value.text, pics.map { it.image })
                         value = TextFieldValue("")
+                        pics = emptyList()
                         picker = false
                     },
                 contentAlignment = Alignment.Center,
@@ -992,7 +1147,7 @@ private fun CommentComposer(
                 } else {
                     Text(
                         "发送",
-                        color = if (!canWrite || value.text.isBlank()) Color(0xFF6F7278) else Color(0xFF101014),
+                        color = if (canSend) Color(0xFF101014) else Color(0xFF6F7278),
                         fontSize = 13.sp,
                     )
                 }
@@ -1302,6 +1457,8 @@ data class MvSocialUi(
     val canWriteComments: Boolean = false,
     /** 这个源的评论要开页面现签（抖音）：面板 loading 时写一句耗时预期 */
     val commentsNeedPage: Boolean = false,
+    /** 这个源发评论能不能带图（B 站能）：界面据此摆不摆图片按钮 */
+    val canPostImages: Boolean = false,
     val commentSending: Boolean = false,
     val commentLiked: Set<String> = emptySet(),
     val replyRoot: String = "",
@@ -1320,7 +1477,8 @@ data class MvSocialActions(
     val onLikeComment: (VideoComment) -> Unit = {},
     val onReplyComment: (VideoComment) -> Unit = {},
     val onCancelReply: () -> Unit = {},
-    val onSubmitComment: (String) -> Unit = {},
+    val onSubmitComment: (String, List<com.yanchi.music.data.model.CommentImage>) -> Unit =
+        { _, _ -> },
     val onToggleDanmaku: () -> Unit = {},
     val onDanmakuOpacity: (Float) -> Unit = {},
     val onDanmakuArea: (Float) -> Unit = {},
