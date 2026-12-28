@@ -35,6 +35,27 @@ object DySignPool {
         if (System.currentTimeMillis() - it.at < TTL_MS) it else null
     }
 
+    /**
+     * 池里任意一条还没过期的签名（不挑 key）。
+     *
+     * 给 `comment/list` 的「借签」兜底用：实测它的 a_bogus 不绑 aweme_id、不绑 cursor/count、
+     * 换别的接口的 a_bogus 照样 200 —— 也就是说页面上任何一条带 a_bogus 的请求都能签它。
+     * 所以当页面偏偏不弹 comment/list 时，不必干等，借一条别处的签名重拼 URL 就行。
+     */
+    fun anySign(): Pair<String, Sign>? {
+        val now = System.currentTimeMillis()
+        return signs.entries.asSequence()
+            .map { it.key to it.value }
+            .filter { now - it.second.at < TTL_MS }
+            .maxByOrNull { it.second.at }
+    }
+
+    /** 池里现在有哪些 key、各自多久前截的（只用于日志） */
+    fun keys(): String {
+        val now = System.currentTimeMillis()
+        return signs.entries.joinToString(" ") { "${it.key}(${(now - it.value.at) / 1000}s)" }.ifBlank { "空" }
+    }
+
     fun put(key: String, url: String, method: String) {
         signs[key] = Sign(url, method, System.currentTimeMillis())
     }

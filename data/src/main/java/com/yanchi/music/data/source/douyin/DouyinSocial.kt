@@ -356,9 +356,65 @@ object DouyinSocial {
             listOf("comment/list"),
             clickJs = CLICK_COMMENT_JS,
             mobileUa = false,
-        ) ?: return null
-        commentSign = Signed(got.first, got.third, System.currentTimeMillis())
-        return got
+        )
+        if (got != null) {
+            commentSign = Signed(got.first, got.third, System.currentTimeMillis())
+            return got
+        }
+
+        // 页面这轮偏偏没弹评论（真机日志里最常见：15 秒 0 请求，按钮点不开）。
+        // 但 comment/list 的 a_bogus 不绑 aweme_id、换别的接口的签名照样 200（2026-12-16 实测），
+        // 所以借池里任意一条签名，把 path 换成 comment/list、把 aweme_id/cursor/count 换掉，重发一次。
+        // 这不是「猜参数」：query 整段来自页面上真实发出过的请求，只换了 path 和这三个业务值。
+        borrowComment(awemeId, 0L, 5)?.let { (url, body) ->
+            YLog.i("douyin", "评论借签成功（页面没弹评论区，用池里别的签名重拼的）")
+            commentSign = Signed(url, "GET", System.currentTimeMillis())
+            DySignPool.put("comment/list", url, "GET")
+            return Triple(url, body, "GET")
+        }
+        YLog.w("douyin", "评论借签也没成（池里：${DySignPool.keys()}），这次评论就是读不到")
+        return null
+    }
+
+    /**
+     * 借一条池里的签名（任意接口）重拼成 `comment/list`。
+     *
+     * 只换 path 和 `aweme_id` / `cursor` / `count`，其余 query 原样带走 —— 那些参数
+     * （device_platform、aid、channel、version_code、webid、uifid、verifyFp…）本来就是
+     * 页面自己发请求时带的，不是我拼的。返回体必须 `status_code=0` 且够长才算数。
+     */
+    private suspend fun borrowComment(awemeId: String, cursor: Long, count: Int): Pair<String, String>? {
+        val (key, sign) = DySignPool.anySign() ?: return null
+        val base = runCatching { java.net.URI(sign.url) }.getOrNull() ?: return null
+        val query = base.rawQuery ?: return null
+        if (!query.contains("a_bogus=")) return null
+        val kept = query.split("&").filter { p ->
+            val k = p.substringBefore('=')
+            k.isNotEmpty() && k != "aweme_id" && k != "cursor" && k != "count" &&
+                k != "max_cursor" && k != "comment_id"
+        }
+        val rebuilt = buildString {
+            append("https://").append(base.host).append("/aweme/v1/web/comment/list/?")
+            append(kept.joinToString("&"))
+            append("&aweme_id=").append(awemeId)
+            append("&cursor=").append(cursor)
+            append("&count=").append(count)
+            append("&item_type=0")
+        }
+        YLog.i("douyin", "借签重拼：来源池 key=$key，path=${base.rawPath}")
+        val body = replay(rebuilt, "GET") ?: return null
+        if (body.length < 300) {
+            YLog.w("douyin", "借签复放 ${body.length} 字节（太短，不算）")
+            return null
+        }
+        val code = runCatching {
+            AppJson.parseToJsonElement(body).jsonObject["status_code"]?.jsonPrimitive?.intOrNull
+        }.getOrNull() ?: -1
+        if (code != 0) {
+            YLog.w("douyin", "借签复放 status_code=$code（这条签名对 comment/list 不认）")
+            return null
+        }
+        return rebuilt to body
     }
 
     /**
