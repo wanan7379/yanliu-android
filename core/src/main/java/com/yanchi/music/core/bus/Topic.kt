@@ -16,9 +16,6 @@ object Topic {
     /** 视频流分页到达 */
     const val VIDEO_FEED = "video/feed"
 
-    /** 直链就绪 / 判死 / 切节点 */
-    const val VIDEO_STREAM = "video/stream"
-
     /** 跨页面设置同步（清晰度偏好、弹幕开关这类配置） */
     const val UI_SETTING = "ui/setting"
 }

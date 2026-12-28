@@ -35,7 +35,6 @@ import com.yanchi.music.core.bus.PlayerCommand
 import com.yanchi.music.core.bus.PlayerSnapshot
 import com.yanchi.music.core.bus.Topic
 import com.yanchi.music.core.bus.VideoFeedPayload
-import com.yanchi.music.core.bus.VideoStreamPayload
 import com.yanchi.music.ui.theme.Palette
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -47,7 +46,6 @@ private val ALL_TOPICS = listOf(
     Topic.PLAYER_COMMAND,
     Topic.PLAYER_STATE,
     Topic.VIDEO_FEED,
-    Topic.VIDEO_STREAM,
     Topic.UI_SETTING,
 )
 
@@ -167,7 +165,6 @@ private fun topicColor(topic: String): Color = when (topic) {
     Topic.PLAYER_COMMAND -> Color(0xFF8AB4F8)
     Topic.PLAYER_STATE -> Color(0xFF9AA0A6)
     Topic.VIDEO_FEED -> Color(0xFF62C58A)
-    Topic.VIDEO_STREAM -> Palette.Amber
     else -> Color(0xFFB9BCC2)
 }
 
@@ -176,8 +173,6 @@ private fun digest(p: BusPayload): String = when (p) {
     is PlayerSnapshot ->
         "pos=${p.positionMs} dur=${p.durationMs} state=${p.playbackState} play=${p.isPlaying} buf=${p.bufferedMs}"
     is VideoFeedPayload -> "total=${p.total} +${p.added} page=${p.page}"
-    is VideoStreamPayload ->
-        "${p.state} ${p.videoId ?: "-"}${p.host?.let { " @$it" } ?: ""}${p.reason?.let { " · $it" } ?: ""}"
     is PlayerCommand.Seek -> "Seek ${p.ms}ms"
     is PlayerCommand.Speed -> "Speed ${p.x}x"
     PlayerCommand.Toggle -> "Toggle"

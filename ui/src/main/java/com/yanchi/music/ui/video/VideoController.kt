@@ -3,7 +3,6 @@ package com.yanchi.music.ui.video
 import com.yanchi.music.core.bus.Bus
 import com.yanchi.music.core.bus.Topic
 import com.yanchi.music.core.bus.VideoFeedPayload
-import com.yanchi.music.core.bus.VideoStreamPayload
 import com.yanchi.music.core.coroutines.io
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.model.MvItem
@@ -121,11 +120,6 @@ class VideoController(
             // 记住的画质档：源给了多档、且用户上次选过，就自动切过去，不用每次手点（B14）
             autoPickRememberedQuality(stream)
             YLog.i("mv", "MV 开播：${mv.title} (${stream.label})")
-            Bus.publish(
-                Topic.VIDEO_STREAM,
-                VideoStreamPayload(mv.id, "ready", hostLabel(stream.videoUrl), stream.label, ""),
-                from = "vm",
-            )
         }
     }
 
@@ -682,11 +676,6 @@ class VideoController(
                 videoStreamErrors = it.videoStreamErrors + (mv.id to Notice(kind, text)),
             )
         }
-        Bus.publish(
-            Topic.VIDEO_STREAM,
-            VideoStreamPayload(mv.id, "dead", "", "", "直链播不动"),
-            from = "vm",
-        )
     }
 
     fun retryVideoStream(mv: MvItem) {

@@ -28,15 +28,6 @@ data class VideoFeedPayload(
     val page: Int = 0,
 ) : BusPayload
 
-/** 直链状态：ready / dead / switch。host 只留域名，别把签名整条丢进总线。 */
-data class VideoStreamPayload(
-    val videoId: String?,
-    val state: String,
-    val host: String? = null,
-    val label: String? = null,
-    val reason: String? = null,
-) : BusPayload
-
 /** 播放中枢发出去的状态快照。 */
 data class PlayerSnapshot(
     val positionMs: Long = 0L,

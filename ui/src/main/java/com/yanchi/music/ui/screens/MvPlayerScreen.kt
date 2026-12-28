@@ -81,9 +81,6 @@ import androidx.media3.ui.PlayerView
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.VideoScale
-import com.yanchi.music.core.bus.Bus
-import com.yanchi.music.core.bus.Topic
-import com.yanchi.music.core.bus.VideoStreamPayload
 import com.yanchi.music.player.PlaybackHeaders
 import com.yanchi.music.player.PlaybackHub
 import com.yanchi.music.player.VideoEngine
@@ -362,13 +359,6 @@ fun MvPlayerScreen(
                         else -> state.toString()
                     } + " loading=${exo.isLoading} buffered=${exo.bufferedPosition}"
                 )
-                if (state == androidx.media3.common.Player.STATE_READY) {
-                    Bus.publish(
-                        Topic.VIDEO_STREAM,
-                        VideoStreamPayload(mv.id, "ready", label = quality),
-                        from = "mv",
-                    )
-                }
             }
 
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
@@ -381,11 +371,6 @@ fun MvPlayerScreen(
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 YLog.w("mv", "解码/取流失败 ${error.errorCodeName}: ${error.message}")
-                Bus.publish(
-                    Topic.VIDEO_STREAM,
-                    VideoStreamPayload(mv.id, "dead", reason = error.errorCodeName),
-                    from = "mv",
-                )
                 // 先换节点试一次；换不了才把错误摆到界面上
                 if (onFailoverPlayback()) return
                 playbackError = error.errorCodeName

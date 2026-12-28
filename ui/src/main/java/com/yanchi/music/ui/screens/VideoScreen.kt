@@ -92,9 +92,6 @@ import coil3.compose.AsyncImage
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.model.MvItem
 import com.yanchi.music.data.model.MvStream
-import com.yanchi.music.core.bus.Bus
-import com.yanchi.music.core.bus.Topic
-import com.yanchi.music.core.bus.VideoStreamPayload
 import com.yanchi.music.player.PlaybackHeaders
 import com.yanchi.music.player.PlaybackHub
 import com.yanchi.music.player.VideoEngine
@@ -524,11 +521,6 @@ private fun VideoPagerList(
                 "video",
                 "探针判死（$reason，等了 ${waited}ms）: ${current?.id} state=${PlaybackHub.playbackState()} buffered=${PlaybackHub.buffered()} vHost=$vHost aHost=$aHost label=${cs.label}"
             )
-            Bus.publish(
-                Topic.VIDEO_STREAM,
-                VideoStreamPayload(current?.id, "dead", host = vHost, label = cs.label, reason = reason),
-                from = "video",
-            )
             val c = currentNow.value
             if (c == null) {
                 brokenTick++
@@ -648,11 +640,6 @@ private fun VideoPagerList(
             YLog.i(
                 "video",
                 "视频流开播 ${current?.id} (${currentStream.label}) host=$host audio=${if (currentStream.audioUrl.isNullOrBlank()) "无" else "有"} url=${currentStream.videoUrl.take(150)}",
-            )
-            Bus.publish(
-                Topic.VIDEO_STREAM,
-                VideoStreamPayload(current?.id, "ready", host = host, label = currentStream.label),
-                from = "video",
             )
             lastStreamId = current?.id
         }
