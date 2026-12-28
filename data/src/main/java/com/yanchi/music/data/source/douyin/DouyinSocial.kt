@@ -44,12 +44,34 @@ object DouyinSocial {
      * 评论页不会自己弹评论：得点一下那个评论图标（宿主机实测页面有时 12~20s 才自己发，
      * 有时一直不发）。这里挂一个自循环点击，覆盖二十来秒，点不到也不算失败 ——
      * 只要页面自己发了同样能截到。
+     *
+     * 0.24.11 前这里只写「`data-e2e` 三个候选 + click()」，日志永远只有一句 `arming`：
+     * 按钮到底找没找到、点的是哪个、点完评论区有没有出来，一概没有 —— 真机超时了也只能
+     * 看见「页面没发出 comment/list」，等于没证据。现在每轮把「候选数 / 面板在不在」
+     * 记进 `window.__ytClickLog`，超时时由 DyPage 的页面特征一起打出来。
+     *
+     * 候选也从 3 个固定选择器扩成「语义兜底」：`aria-label`/`title`/文本里含「评论」的
+     * 可见元素也算。抖音改版换 class 时，data-e2e 会变，但「评论」这两个字不会变。
      */
     private const val CLICK_COMMENT_JS =
-        "(function(){var n=0;var t=setInterval(function(){n++;var b=document.querySelector('[data-e2e=\"feed-comment-icon\"]')" +
-            "||document.querySelector('[data-e2e=\"comment-icon\"]')" +
-            "||document.querySelector('[data-e2e=\"video-comment-icon\"]');" +
-            "if(b&&n<9){try{b.click()}catch(e){}}if(n>12)clearInterval(t);},1500);return 'arming'})()"
+        "(function(){if(window.__ytCommentClick)return 'arming';window.__ytCommentClick=1;" +
+            "window.__ytClickLog=[];" +
+            "function pick(){var out=[];" +
+            "['[data-e2e=\"feed-comment-icon\"]','[data-e2e=\"comment-icon\"]','[data-e2e=\"video-comment-icon\"]','[data-e2e*=\"comment\"]']" +
+            ".forEach(function(s){try{document.querySelectorAll(s).forEach(function(e){out.push(e)})}catch(e){}});" +
+            "try{document.querySelectorAll('[aria-label],[title],div,span,button').forEach(function(e){" +
+            "var a=(e.getAttribute&&(e.getAttribute('aria-label')||e.getAttribute('title')))||'';" +
+            "var t=(e.innerText||'').trim();" +
+            "if((a.indexOf('评论')>=0||t==='评论'||/^评论[\\s\\u00b7]*\\d*$/.test(t))&&e.offsetParent!==null)out.push(e);" +
+            "})}catch(e){}return out}" +
+            "var n=0;var t=setInterval(function(){n++;" +
+            "try{var u=[];pick().forEach(function(e){if(u.indexOf(e)<0)u.push(e)});" +
+            "var p=document.querySelector('[data-e2e=\"comment-list\"]')||document.querySelector('[class*=\"comment-list\"]');" +
+            "if(n<=6){u.slice(0,3).forEach(function(e){try{e.click();" +
+            "e.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))}catch(err){}})}" +
+            "window.__ytClickLog.push(n+':cand='+u.length+(p?',panel=1':',panel=0'));" +
+            "}catch(e){window.__ytClickLog.push(n+':ERR'+e)}" +
+            "if(n>12)clearInterval(t);},1500);return 'arming'})()"
 
     /** 预热（`DouyinSource.warm`）也用它：脚本只写一份，两处共用 */
     fun clickCommentJs(): String = CLICK_COMMENT_JS

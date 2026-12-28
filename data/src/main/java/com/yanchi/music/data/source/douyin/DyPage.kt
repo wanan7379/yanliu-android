@@ -53,6 +53,37 @@ internal object DyPage {
     private const val POLL_MS = 250L
 
     /**
+     * 催请求的滚动：滚窗口，同时滚页内「最高的那个可滚动容器」。
+     * 抖音的投稿列表是虚拟滚动，滚动容器不一定是 window —— 只滚 window 时
+     * 页面看起来动了、列表却没往上加载，请求一条都不发。
+     */
+    private const val NUDGE_JS = """(function(){
+      try{
+        var best=null,bh=0,els=document.querySelectorAll('div');
+        for(var i=0;i<els.length;i++){var e=els[i];
+          if(e.scrollHeight>e.clientHeight+80&&e.clientHeight>200&&e.scrollHeight>bh){bh=e.scrollHeight;best=e;}}
+        window.scrollTo(0,document.body.scrollHeight);
+        if(best){best.scrollTop=best.scrollHeight;}
+        return (best?best.scrollTop:-1)+'/'+document.body.scrollHeight+'/'+bh;
+      }catch(e){return 'ERR:'+e}
+    })()"""
+
+    /** 超时前把页面特征打出来，下次一眼定性：SSR 内嵌 / 验证墙 / 页面正常但接口不触发 */
+    private const val PAGE_DUMP_JS = """(function(){
+      try{
+        var h=document.documentElement.outerHTML;
+        return [h.length,
+          h.indexOf('aweme_list')>=0?1:0,
+          h.indexOf('_ROUTER_DATA')>=0?1:0,
+          h.indexOf('RENDER_DATA')>=0?1:0,
+          h.indexOf('captcha')>=0?1:0,
+          (document.title||'').slice(0,30),
+          ((window.__ytClickLog||[]).slice(-6).join(',')||'-')
+        ].join('|');
+      }catch(e){return 'ERR:'+e}
+    })()"""
+
+    /**
      * @param matches URL 片段（如 `comment/list`），页面发出的请求命中任意一条就算
      * @param clickJs 页面加载完后补的一次 JS 点击（评论要人点一下才请求）
      * @param mobileUa 手机端还是桌面端 UA（两个站点的 webmssdk 分支不同）
@@ -143,6 +174,44 @@ internal object DyPage {
                 if (destroyOnFinish) HiddenShell.cleanup(web)
             }
 
+            // 催请求滚动：页面完成（或复用页就绪）后每 1.2s 滚一次，最多 8 次 ≈ 10 秒。
+            // 一个 Runnable 只跑一条，done 后自然停。
+            var nudges = 0
+            var nudging = false
+            fun startNudge(view: WebView) {
+                if (nudging || done) return
+                nudging = true
+                HiddenShell.main.post(object : Runnable {
+                    override fun run() {
+                        if (done || nudges >= 8) return
+                        nudges++
+                        view.evaluateJavascript(NUDGE_JS) { r ->
+                            YLog.i("douyin", "催请求第 $nudges 次滚到底 -> ${(r ?: "null").take(24)}")
+                        }
+                        HiddenShell.main.postDelayed(this, 1_200)
+                    }
+                })
+            }
+
+            /**
+             * 超时的时候，把「页面到底是什么样」记下来再收工。
+             * 之前超时只写一句「页面没发出请求」，看不出是页面内嵌了数据、还是被验证墙拦住
+             * 停在别的页面上 —— 这两种下一轮该做的事完全不同，必须现场留证据。
+             */
+            fun dumpPage(view: WebView, then: () -> Unit) {
+                var settled = false
+                fun once() {
+                    if (settled) return
+                    settled = true
+                    then()
+                }
+                HiddenShell.main.postDelayed(Runnable { once() }, 1_500)
+                view.evaluateJavascript(PAGE_DUMP_JS) { r ->
+                    YLog.i("douyin", "页面特征：${(r ?: "null").take(120)}")
+                    once()
+                }
+            }
+
             HiddenShell.injectCookies("www.douyin.com")
 
             // 页面自己发出的请求，URL 里已经带齐 a_bogus/msToken/verifyFp
@@ -183,7 +252,14 @@ internal object DyPage {
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    YLog.i("douyin", "页面完成 $url（第 $pages 次）")
+                    YLog.i("douyin", "页面完成 $url（第 $pages 次）标题=${view.title?.take(40)}")
+                    // 靠「滚到底」才发请求的页面（作者主页的投稿、搜索的下一页）没有可点的地方，
+                    // 0.24.8 之前只在「复用页」分支滚过一次，冷路径 loadUrl 之后一动不动 ——
+                    // 真机现场就是「15 秒一条 aweme/post 都没有，界面一直转圈」。
+                    // 这里改成：页面完成后统一起一个催请求的滚动定时器，冷热路径都覆盖。
+                    // 只在 clickJs 为空时滚：评论面板是 toggle，页面主体一滚面板可能被关掉，
+                    // 那种场景靠 clickJs 循环点按钮，不能混着滚。
+                    if (clickJs == null) startNudge(view)
                     // 自检签名 SDK：这一页已经加载完，签名要么已算好要么永远不会算了，
                     // 此刻的结果就是「这次现签为什么行/不行」的现场证据。
                     // 缓 1.5s 再查：首页末尾那段引导脚本要等 JSVMP 字节码慢热完才把 frontierSign 挂上，
@@ -214,9 +290,11 @@ internal object DyPage {
             val reusedPage = pageUrl.isNotBlank() && web.url == pageUrl
             if (reusedPage) {
                 YLog.i("douyin", "常驻页已经在这个页面，先滚一下催请求")
-                web.evaluateJavascript(
-                    "window.scrollTo(0,document.body.scrollHeight);document.body.scrollHeight",
-                ) { h -> YLog.i("douyin", "滚到底(复用页) -> ${(h ?: "null").take(20)}") }
+                web.evaluateJavascript(NUDGE_JS) { h ->
+                    YLog.i("douyin", "滚到底(复用页) -> ${(h ?: "null").take(24)}")
+                }
+                // 复用页不会触发 onPageFinished，滚动定时器得在这里自己起
+                if (clickJs == null) startNudge(web)
                 if (clickJs != null) {
                     web.evaluateJavascript(clickJs) { r ->
                         YLog.i("douyin", "补点击(复用页) -> ${(r ?: "null").take(60)}")
@@ -239,8 +317,12 @@ internal object DyPage {
                 override fun run() {
                     if (done) return
                     if (ticks++ > (waitMs / POLL_MS)) {
-                        YLog.w("douyin", "超时：页面没发出 ${matches.joinToString("/")} 请求")
-                        finish(null)
+                        YLog.w(
+                            "douyin",
+                            "超时：等满 ${waitMs}ms 没截到 ${matches.joinToString("/")}" +
+                                "（催请求滚动 $nudges 次，页面完成 $pages 次）",
+                        )
+                        dumpPage(web) { finish(null) }
                         return
                     }
                     val pending = synchronized(grabbed) { grabbed.toList() }.filter { it !in tried }
@@ -281,7 +363,10 @@ internal object DyPage {
                             // 别硬等满 waitMs（以前默认 70s，白等一轮）
                             if (fails >= 3) {
                                 YLog.w("douyin", "连续 $fails 条复放都没数据，提前结束（不等满 ${waitMs}ms）")
-                                finish(null)
+                                // 这里也 dump：有请求但一条都复放不出，和「一条请求都没有」
+                                // 是两码事（前者多半是风控/登录态，后者多半是页面没触发），
+                                // 下一轮该改哪里完全不同，必须把页面现场一起留下。
+                                dumpPage(web) { finish(null) }
                             } else {
                                 YLog.w("douyin", "这条复放没数据（${body?.length ?: -1} 字节），第 $fails 次，换下一条")
                             }
