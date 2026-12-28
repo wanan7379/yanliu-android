@@ -3,10 +3,12 @@ package com.yanchi.music.data.source.bilibili
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.LiveArea
+import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.data.source.LiveQuality
 import com.yanchi.music.data.source.LiveSource
+import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -41,6 +43,13 @@ class BilibiliLiveSource : LiveSource {
 
     /** 兜底网页：`live.bilibili.com/{房间号}`。地址形态是站点自己的事，不给界面去拼 */
     override fun webUrl(roomId: String): String = "https://live.bilibili.com/$roomId"
+
+    /**
+     * 直播弹幕。**B 站是第一个接上的源**（念澄 2026-12-28：「解决好之后看看各个源怎么接入弹幕」）。
+     * 协议细节与实测记录见 [BilibiliDanmaku]。别的源没有这个能力，接口默认 null，界面就不画弹幕层。
+     */
+    override fun danmakuFlow(roomId: String): Flow<LiveDanmaku>? =
+        if (roomId.isBlank()) null else BilibiliDanmaku.flow(roomId)
 
     private val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"

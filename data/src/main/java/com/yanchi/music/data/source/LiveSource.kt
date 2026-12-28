@@ -1,7 +1,9 @@
 package com.yanchi.music.data.source
 
 import com.yanchi.music.data.model.LiveArea
+import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
+import kotlinx.coroutines.flow.Flow
 
 /**
  * 直播能力的契约。**和 [MusicSource] / [VideoSource] 平行**，但故意不继承任何一个：
@@ -72,6 +74,21 @@ interface LiveSource {
      * 默认空 = 这个源没有可回落的网页，界面直说「这个源没有网页地址」，不自己拼一个可能 404 的。
      */
     fun webUrl(roomId: String): String = ""
+
+    /**
+     * 这个房间的直播弹幕。**默认 null = 这个源还没有弹幕能力**，界面就不画弹幕层。
+     *
+     * 为什么返回 `Flow` 而不是 `suspend fun`：直播弹幕是长连接持续推的，
+     * 不是「问一次给一页」。`Flow` 天然可以 `cancel` —— 退出直播间时 collect 一停，
+     * 下面的 WebSocket 就该跟着关（实现里用 `awaitClose` 保证）。
+     *
+     * 为什么不在界面里判「B 站才拉弹幕」：那又是界面认站。哪个源有弹幕由源自己说。
+     *
+     * 失败约定：**不抛**。连接断了就 `retryWhen` 自己重连（实现里带退避），
+     * 真接不上就让流安静结束，界面停在已有几条上，不闪红字 ——
+     * 弹幕是锦上添花，不能因为它坏了让整个直播间看起来是坏的。
+     */
+    fun danmakuFlow(roomId: String): Flow<LiveDanmaku>? = null
 }
 
 /**

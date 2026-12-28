@@ -9,6 +9,9 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -76,6 +79,7 @@ import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.live.LiveHub
 import com.yanchi.music.data.live.LiveModes
+import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.source.LivePlay
 
@@ -187,6 +191,7 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
                         playerErr = msg
                     }
                 },
+                onReady = { playerErr = null },
                 onVoiceOnly = { v ->
                     if (voice != v) {
                         voice = v
@@ -201,6 +206,13 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
 
             // 兜底网页：只在确实没可播地址时才挂 WebView，别让它在后台白耗内存
             else -> WebFallback(room = room)
+        }
+
+        // 直播弹幕：**只在「有原生画面 + 这个源真给了弹幕能力」时叠**。
+        // 没有弹幕层的直播间就该是干净画面，所以这里不写「这个源没有弹幕」那种解释文案。
+        // 中间层按 room 问，界面不认具体是哪一家站。
+        if (native) {
+            LiveDanmakuLayer(room)
         }
 
         // 加载中：压在画面上的一层，不挡住已出的画面
@@ -296,6 +308,62 @@ fun LiveRoomScreen(room: LiveRoom, onClose: () -> Unit) {
 }
 
 /**
+ * 直播弹幕层：左下角从下往上滚。
+ *
+ * 形态选择（不做成「顶上飘过的独立轨道」）：直播弹幕没有时间轴，一条一条按真实到达顺序来，
+ * 做成 B 站移动端那种「底部往上顶」的留言区，读起来最省事 —— 也符合念澄说的
+ * 「房间 → 弹幕列表 → 界面上从下往上滚」。
+ *
+ * 只留最近 8 条：再多就把画面盖死了。新的一条进来，最上面那条挤出去，看起来就是往上滚。
+ */
+@Composable
+private fun LiveDanmakuLayer(room: LiveRoom) {
+    val feed = remember(room.sourceId, room.id) { LiveHub.danmaku(room) } ?: return
+    val lines = remember(room.sourceId, room.id) { mutableStateListOf<LiveDanmaku>() }
+    LaunchedEffect(feed) {
+        lines.clear()
+        feed.collect { d ->
+            lines.add(d)
+            while (lines.size > 8) lines.removeAt(0)
+        }
+    }
+    if (lines.isEmpty()) return
+    Box(
+        Modifier.fillMaxSize()
+            .padding(start = 12.dp, end = 64.dp, bottom = 16.dp),
+        contentAlignment = Alignment.BottomStart,
+    ) {
+        Column(
+            modifier = Modifier.animateContentSize(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            lines.forEach { d ->
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0x66000000))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (d.user.isNotBlank()) {
+                        Text(
+                            d.user, color = Color(0xFFFFB48A), fontSize = 12.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 80.dp),
+                        )
+                        Text("：", color = Color(0xFFD6D6DA), fontSize = 12.sp)
+                    }
+                    Text(
+                        d.text, color = Color.White, fontSize = 13.sp, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * 原生播放。`url` 变了只换流、不重建播放器实例。
  *
  * 同时负责**判「这是不是只有声音」**：拿 `currentTracks` 里有没有视频轨 + `videoSize.width`，
@@ -310,10 +378,17 @@ private fun NativePlayer(
     muted: Boolean,
     onMuteChange: (Boolean) -> Unit,
     onPlayerError: (String) -> Unit,
+    /** 播起来了（STATE_READY）要把红字清掉。**必须和 [onPlayerError] 分开**：
+     *  以前这里是 `cbErr.value("")`，共用同一个回调，于是每次播放成功都等于上报一次空错误，
+     *  外层就会「第 N 次自动重取流」→ 再探测一次虎牙 CDN。播成功→重取→播成功→重取无限打转，
+     *  几轮就把 IP 拉到 403 风控、线路全不通、只能走网页兜底黑屏。
+     *  真机 20:54 日志里那条「第 1 次自动重取流：（原地址…）」冒号后为空，就是这个空串。 */
+    onReady: () -> Unit,
     onVoiceOnly: (Boolean) -> Unit,
 ) {
     val ctx = LocalContext.current
     val cbErr = rememberUpdatedState(onPlayerError)
+    val cbReady = rememberUpdatedState(onReady)
     val cbVoice = rememberUpdatedState(onVoiceOnly)
     // 断流后先原地重建一次，不行再重新取流
     var localRetry by remember(url) { mutableStateOf(0) }
@@ -396,7 +471,7 @@ private fun NativePlayer(
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
-                    cbErr.value("")
+                    cbReady.value()
                     judge()
                 }
             }

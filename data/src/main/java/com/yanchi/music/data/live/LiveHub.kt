@@ -2,10 +2,12 @@ package com.yanchi.music.data.live
 
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.model.LiveArea
+import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.discover.SourceIssue
 import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.data.source.SourceRegistry
+import kotlinx.coroutines.flow.Flow
 
 /**
  * 直播的中间层。**直播页只跟它说话，不认 `BilibiliLiveSource` 这个具体类**
@@ -208,8 +210,7 @@ object LiveHub {
         return runCatching { src.webUrl(room.id) }.getOrDefault("").ifBlank { "" }
     }
 
-    suspend fun play(sourceId: String, roomId: String, quality: String = ""): LivePlay? {
-        if (roomId.isBlank()) return null
+    suspend fun play(sourceId: String, roomId: String, quality: String = ""): LivePlay? {        if (roomId.isBlank()) return null
         val src = SourceRegistry.live(sourceId)
         if (src == null) {
             YLog.w("live", "取流找不到源 $sourceId（room=$roomId）")
@@ -222,6 +223,26 @@ object LiveHub {
             if (it == null) YLog.i("live", "取流 $sourceId/$roomId 没有可播地址，界面走网页兜底")
             else YLog.i("live", "取流 $sourceId/$roomId -> ${it.format} ${it.line}（可播 ${it.playable}）")
         }
+    }
+
+    /**
+     * 这个房间的直播弹幕。**界面只问这里**，不问 `BilibiliLiveSource`。
+     *
+     * null = 这个源还没有弹幕能力 —— 界面就不画弹幕层，也不写「这个源没有弹幕」这种解释
+     * （没有弹幕层的直播间本来就该是干净的画面）。
+     *
+     * 和 [play] 一样按 `sourceId` 找源，但不做任何兜底：弹幕没有「换一个源试试」这回事，
+     * 房间是哪个站的，弹幕就只能是哪个站的。
+     */
+    fun danmaku(room: LiveRoom): Flow<LiveDanmaku>? {
+        if (room.id.isBlank()) return null
+        val src = SourceRegistry.live(room.sourceId) ?: return null
+        val f = runCatching { src.danmakuFlow(room.id) }.getOrElse { e ->
+            YLog.w("live", "弹幕 ${room.sourceId}/${room.id} 取流抛错：${e.javaClass.simpleName} ${e.message}")
+            null
+        }
+        if (f != null) YLog.i("live", "弹幕 ${room.sourceId}/${room.id} 有实时能力，界面开弹幕层")
+        return f
     }
 
     /**

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>砚流 0.24.13 · 评论借签：页面不弹评论区也能读</title>
+<style>
+  :root{
+    --bg:#0E0F12; --card:#17191E; --card2:#1E2127; --line:#262A31;
+    --txt:#E8EAED; --dim:#9AA0A6; --dim2:#6F7278; --orange:#FF6A1A; --orange2:#FF8A3D;
+    --ok:#3DD68C; --warn:#FFC24B; --bad:#FF5C5C;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    line-height:1.65;padding:28px 18px 60px;max-width:900px;margin:0 auto}
+  h1{font-size:23px;letter-spacing:.4px;margin:0 0 4px}
+  h1 span{color:var(--orange)}
+  .sub{color:var(--dim);font-size:13px;margin-bottom:22px}
+  h2{font-size:17px;margin:30px 0 10px;padding-left:10px;border-left:3px solid var(--orange)}
+  h3{font-size:14px;margin:18px 0 8px;color:var(--orange2)}
+  p,li{font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .kv div{background:var(--card2);border-radius:10px;padding:10px 12px}
+  .kv b{display:block;font-size:19px;color:var(--orange);font-weight:600}
+  .kv small{color:var(--dim);font-size:11px}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px;background:var(--card2)}
+  td code,p code,li code{background:#20242B;color:var(--orange2);border-radius:5px;padding:1px 5px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+  ul,ol{padding-left:22px;margin:8px 0}
+  li{margin:5px 0}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  .quote{border-left:3px solid #3A3F47;padding:2px 0 2px 12px;color:var(--dim);font-size:13px;margin:10px 0}
+  .hr{height:1px;background:var(--line);margin:26px 0}
+  .big{background:linear-gradient(135deg,#1F1409,#17191E);border:1px solid #4A2A10}
+  .flow{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;color:var(--dim);
+    background:#131519;border:1px solid var(--line);border-radius:12px;padding:14px;overflow-x:auto;white-space:pre}
+</style>
+</head>
+
+
+<body>
+<div class="wrap">
+
+  <div class="sec big">
+    <div class="k">砚流 0.24.18 · vc305 · 0.24.18-12282153 · 2026-12-28 22:06</div>
+    <h1>直播黑屏真因 + B 站弹幕接入</h1>
+    <p class="sub">黑屏不是 Cookie 的问题 —— 是我把「播放成功」和「播放出错」接到了同一个回调上。顺手把 B 站直播弹幕接上了。</p>
+    <div class="tags">
+      <span class="tag">arm64 发布包 · 3,888,534 B</span><span class="tag">md5 728a9ff7…2f98</span><span class="tag">单测 199 / 失败 1（已知喜马拉雅）</span>
+    </div>
+  </div>
+
+  <div class="sec">
+    <h2>一、我上一次的解释是错的</h2>
+    <p>0.24.15 我说「探测带 Cookie、播放器不带，所以 403」。0.24.15 已经把 Cookie 补上了，可 20:54 的日志（跑的正是带 Cookie 的 0.24.16）里，同一条链照旧断：</p>
+    <div class="flow">20:54:07.930 原生播放装载 hls …imgplus.m3u8            ← 装载
+20:54:08.694 播放出错，第 1 次自动重取流：（原地址 hls-HS …）   ← 冒号后是空的
+20:54:08.892 取流 room=321123 线路 HS(45) 通过                  ← 又探测一次
+20:54:08.910 原生播放装载 hls …imgplus.m3u8                     ← 又装载同一地址
+20:54:09.129 播放出错，第 2 次自动重取流：（原地址 hls-HS …）</div>
+    <p>两处对不上：</p>
+    <ul>
+      <li>冒号后永远为空 —— 这条日志的 <code>$msg</code> 是空串。</li>
+      <li><code>原生播放出错 ERROR_CODE_…(码) cause链</code> 一条都没有。我把 0.24.16 的 apk 解出来查过 dex，
+          <code>原生播放出错</code>、<code>同一地址原地重建</code> 这些字符串**都在包里**。代码在、日志不在，说明
+          <b>onPlayerError 从来没被调用过</b>。</li>
+    </ul>
+    <p>那就只剩一个可能：那条「播放出错」根本不是播放器报的。看代码就明白了 ——</p>
+    <div class="flow">// LiveRoomScreen.kt 里同一个回调被用在两个完全相反的场合
+override fun onPlayerError(...) { … cbErr.value("播放失败 …") }   // 真出错
+override fun onPlaybackStateChanged(state) {
+    if (state == Player.STATE_READY) cbErr.value("")              // 播成功了，清红字 ← 用的是同一个 cbErr
+}</div>
+    <p>外面那个 lambda 拿到空串，照样进「出错 → 重取流 → 探测一次 CDN」的分支。于是：</p>
+    <p><b>播起来 → 报一次「空错误」→ 重取流 → 换地址重新装载 → 又播起来 → 又重取 …… 无限循环。</b>
+       每轮都向虎牙打一次探测，几轮就把出口 IP 打到 403 风控；等三族全冷却，取流就「没有可播地址」，界面掉进网页兜底，黑屏。</p>
+    <p>念澄说的「直接读了两次流、播放有画面和声音之后」正是这个 —— 你看到的那两次流，就是两次 READY 触发的重取。
+       「偶尔能播」是因为撞上风控还没到、那一轮地址新鲜的时机。</p>
+  </div>
+
+  <div class="sec">
+    <h2>二、改法</h2>
+    <ul>
+      <li><code>NativePlayer</code> 多一个 <code>onReady</code> 参数（<code>cbReady</code>），READY 时只调它清红字，
+          <b>不再借 <code>onPlayerError</code> 传空串</b>。两个方向彻底分开。</li>
+      <li>全工程扫过一遍 `cbErr.value("")` 这类「用空值冒充事件」的写法，只有这一处。</li>
+    </ul>
+    <p>副作用是好的：正常播放期间不再有额外探测请求，虎牙那边的风控压力直接消失。真正断流（地址过期 403）时，
+       仍然走「原地重建一次 → 还不行才重取流」，这条逻辑没动。</p>
+  </div>
+
+  <div class="sec">
+    <h2>三、B 站直播弹幕：链路是实测出来的，不是抄的</h2>
+    <p>2026-12-28 在宿主机用真请求走了一遍，每一步都拿到了真实回包：</p>
+    <table>
+      <tr><th>步骤</th><th>结果</th></tr>
+      <tr><td><code>getDanmuInfo?id=&amp;type=0</code> 裸打</td><td><code>code:-352</code>（风控）</td></tr>
+      <tr><td>同一接口 + wbi 签名（nav 的 img/sub key）</td><td><code>code:0</code>，给 <code>token</code> + <code>host_list</code>（bd-bj / bd-gz 两组）</td></tr>
+      <tr><td>连 <code>wss://{host}/sub</code> 不带 key</td><td>直接断：<code>Connection to remote host was lost</code></td></tr>
+      <tr><td>连上后发认证包（op=7, <code>key=token</code>, <code>protover=2</code>）</td><td><code>op=8 {"code":0}</code>，随后收到 <code>op=5</code> 数据包</td></tr>
+      <tr><td>解包</td><td>请求 <code>protover=2</code> 时服务端回 <b>zlib</b>（<code>java.util.zip.Inflater</code> 就够，不用引 brotli）</td></tr>
+      <tr><td>真实弹幕样例</td><td><code>info[1]="Aurora111出手真阔气，人气票收到啦"</code> / <code>info[2][1]="和词共振"</code> / <code>info[0][4]=1798465042558</code></td></tr>
+    </table>
+    <p>代码落点（都按现有口径走，不在界面里认站）：</p>
+    <ul>
+      <li><code>LiveSource.danmakuFlow(roomId): Flow&lt;LiveDanmaku&gt;?</code> —— <b>默认 null</b>，等于「这个源没有弹幕能力」。
+          用 Flow 不用 suspend：直播弹幕是长连接推的，退出直播间时 collect 一停，<code>awaitClose</code> 就把 WebSocket 关掉。</li>
+      <li><code>LiveHub.danmaku(room)</code> —— 界面只问中间层，按 <code>sourceId</code> 找源；不做「换源兜底」（房间是哪个站的，弹幕只能是哪个站的）。</li>
+      <li><code>BilibiliDanmaku</code> —— wbi 签名拿 token → OkHttp WebSocket → 25 秒心跳（服务端 30 秒不心跳就掐）→ zlib 拆包 → 只取 <code>DANMU_MSG</code>；掉线退避重连 3 次，之后安静结束。</li>
+      <li><code>LiveDanmakuLayer</code> —— 左下角从下往上顶，最多留 8 条，用户名橙色、正文白色，半透明黑底。只在原生画面出来后才叠。</li>
+    </ul>
+  </div>
+
+  <div class="sec">
+    <h2>四、这一版没做的</h2>
+    <ul>
+      <li><b>不进房首屏的历史弹幕</b>：<code>gethistory</code> 未登录态是 <code>code:0</code> 但列表为空，我这台机器没有登录态，<b>字段长什么样没法验证</b>，所以不往解析里写没验证过的东西。进房后要等几秒才有第一条。</li>
+      <li><b>礼物 / 上舰 / 进房提示</b>：包结构里能看到（<code>SEND_GIFT</code> / <code>INTERACT_WORD</code>），但本轮只做弹幕。</li>
+      <li><b>斗鱼 / 虎牙 / 抖音弹幕</b>：能力位已经留好（其余源默认 null），一家一家接。</li>
+      <li><b>网页兜底那个黑屏</b>：没动，它和原生播放是两条链。</li>
+    </ul>
+  </div>
+
+  <div class="sec">
+    <h2>五、装上后请重点看</h2>
+    <ol>
+      <li><b>连看三四个虎牙房间还黑不黑</b>。这一版正常播放时不该再有任何重取流和探测；日志里如果还出现
+          「第 N 次自动重取流」，那后面一定跟着一行 <code>原生播放出错 码 cause链</code>，把那行发我就能定位。</li>
+      <li><b>B 站直播间有没有弹幕从下往上滚</b>。没有的话看日志 <code>[danmaku]</code> 那几行：
+          <code>getDanmuInfo code=-352</code> = 签名没过；<code>没拿到通道地址</code> = token 没给；
+          <code>断开：…</code> = 连上了但被掐。</li>
+      <li><b>抖音视频是否恢复播放</b>（0.24.17 修的那条），顺带确认音乐、直播都正常。</li>
+    </ol>
+  </div>
+
+</div>
+</body>
+</html>
