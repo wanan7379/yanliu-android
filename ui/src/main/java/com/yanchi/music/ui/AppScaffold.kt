@@ -610,6 +610,7 @@ fun AppScaffold(
                         parent = state.liveParent,
                         area = state.liveArea,
                         sort = state.liveSort,
+                        answered = state.liveAnswered,
                         onSelectParent = { id: String -> onSelectLiveParent(id) },
                         onSelectArea = { id: String -> onSelectLiveArea(id) },
                         onSelectSort = { s: String -> onSelectLiveSort(s) },

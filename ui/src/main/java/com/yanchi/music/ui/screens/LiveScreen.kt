@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.live.LiveHub
 import com.yanchi.music.data.source.LiveSort
@@ -92,6 +93,8 @@ fun LiveScreen(
     area: String = "",
     /** 分区排序（LiveSort.HOT / LiveSort.LATEST） */
     sort: String = LiveSort.HOT,
+    /** 本页真给了数据的源（Feed.answered），「本页来源」概览按它排 */
+    answered: List<String> = emptyList(),
     onSelectParent: (String) -> Unit = {},
     onSelectArea: (String) -> Unit = {},
     onSelectSort: (String) -> Unit = {},
@@ -104,9 +107,16 @@ fun LiveScreen(
 ) {
     var input by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
+    var overviewOpen by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val showingFollow = followSelected && query.isBlank()
     val shown = if (showingFollow) followed else rooms
+    val sourceLine = remember(shown, answered) {
+        val counts = LiveHub.sourceCounts(shown, answered)
+        if (counts.isEmpty()) "" else "本页：" + counts.joinToString(" / ") {
+            "${SourceRegistry.label(it.first).removeSuffix("直播")} ${it.second}"
+        }
+    }
     // 搜索态下返回键先关搜索，别直接退出 App（0.24.4 模拟器实测：按返回整个 App 退到桌面）
     BackHandler(enabled = searching) {
         searching = false
@@ -161,6 +171,23 @@ fun LiveScreen(
             IconButton(onClick = onRefresh) {
                 Text(if (showingFollow) "刷新" else "换一批", color = Color(0xFFFF8A3D), fontSize = 11.sp)
             }
+        }
+
+        // 本页来源概览：顶部点开/收起，按当前列表实时统计（「本页：B站 18 / 虎牙 8 / 斗鱼 4」）
+        if (sourceLine.isNotEmpty()) {
+            Text(
+                if (overviewOpen) "$sourceLine ▴" else "本页来源 ▾",
+                color = if (overviewOpen) Color(0xFF9AA0A6) else Color(0xFF6F7278),
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+                    .clickable {
+                        overviewOpen = !overviewOpen
+                        YLog.i("live", "来源概览 -> ${if (overviewOpen) "展开 $sourceLine" else "收起"}")
+                    }
+                    .padding(horizontal = 16.dp, vertical = 3.dp),
+            )
         }
 
         if (searching) {

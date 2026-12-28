@@ -257,6 +257,8 @@ data class UiState(
 
     /** 当前这一屏直播间（推荐流或搜索结果，靠 [liveQuery] 区分） */
     val liveRooms: List<com.yanchi.music.data.model.LiveRoom> = emptyList(),
+    /** 本页真给了数据的源（LiveHub.Feed.answered），来源概览按它排 */
+    val liveAnswered: List<String> = emptyList(),
     val liveLoading: Boolean = false,
     /** 换一批 / 翻页中（跟首屏 loading 分开，别把整屏刷掉） */
     val liveRefreshing: Boolean = false,

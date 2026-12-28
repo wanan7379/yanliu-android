@@ -66,6 +66,22 @@ object LiveHub {
     fun areaOwners(group: String): List<String> =
         areaPlan[group]?.map { it.first }?.distinct().orEmpty()
 
+    /**
+     * 当前列表里每个源各有多少间房，按 [answered]（本页真给了数据的源）的顺序排，
+     * 列表里出现但 [answered] 没记的源补在后面。给直播页「本页来源」概览用。
+     */
+    fun sourceCounts(rooms: List<LiveRoom>, answered: List<String> = emptyList()): List<Pair<String, Int>> {
+        val counts = LinkedHashMap<String, Int>()
+        for (r in rooms) counts[r.sourceId] = (counts[r.sourceId] ?: 0) + 1
+        val out = ArrayList<Pair<String, Int>>(counts.size)
+        for (id in answered) {
+            val n = counts.remove(id) ?: continue
+            out += id to n
+        }
+        for ((id, n) in counts) out += id to n
+        return out
+    }
+
     fun reset(scope: String? = null) {
         if (scope == null) exhausted.clear() else exhausted.remove(scope)
     }

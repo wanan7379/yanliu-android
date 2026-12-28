@@ -208,6 +208,7 @@ internal fun UiState.discoverUi() = DiscoverUi(
  */
 data class LiveUi(
     val rooms: List<com.yanchi.music.data.model.LiveRoom> = emptyList(),
+    val answered: List<String> = emptyList(),
     val loading: Boolean = false,
     val refreshing: Boolean = false,
     val page: Int = 0,
@@ -224,7 +225,7 @@ data class LiveUi(
 )
 
 internal fun UiState.liveUi() = LiveUi(
-    rooms = liveRooms, loading = liveLoading, refreshing = liveRefreshing,
+    rooms = liveRooms, answered = liveAnswered, loading = liveLoading, refreshing = liveRefreshing,
     page = livePage, hasMore = liveHasMore, query = liveQuery, error = liveError,
     areas = liveAreas, parent = liveParent, area = liveArea, sort = liveSort,
     followed = liveFollowed, followKeys = liveFollowKeys, followSelected = liveFollowSelected,

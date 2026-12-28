@@ -67,6 +67,7 @@ class LiveController(
             write {
                 it.copy(
                     liveRooms = feed?.rooms ?: it.liveRooms,
+                    liveAnswered = feed?.answered ?: it.liveAnswered,
                     livePage = page,
                     liveHasMore = feed?.hasMore ?: false,
                     liveLoading = false,
@@ -116,6 +117,7 @@ class LiveController(
             write {
                 it.copy(
                     liveRooms = it.liveRooms + fresh,
+                    liveAnswered = (it.liveAnswered + feed?.answered.orEmpty()).distinct(),
                     livePage = page,
                     liveHasMore = (feed?.hasMore ?: false) && fresh.isNotEmpty(),
                     liveLoading = false,
@@ -136,7 +138,12 @@ class LiveController(
         }
         // 直播搜索历史跟音乐搜索同一份存储、不同 scope（搜直播间 ≠ 搜歌名）
         com.yanchi.music.data.local.SearchHistory.add(kw, com.yanchi.music.data.local.SearchHistory.LIVE)
-        write { it.copy(liveQuery = kw, liveRooms = emptyList(), livePage = 0, liveError = null) }
+        write {
+            it.copy(
+                liveQuery = kw, liveRooms = emptyList(), liveAnswered = emptyList(),
+                livePage = 0, liveError = null,
+            )
+        }
         load(refresh = true)
     }
 
@@ -176,7 +183,8 @@ class LiveController(
         write {
             it.copy(
                 liveParent = parentId, liveArea = "", liveRooms = emptyList(),
-                livePage = 0, liveQuery = "", liveError = null, liveFollowSelected = false,
+                liveAnswered = emptyList(), livePage = 0, liveQuery = "", liveError = null,
+                liveFollowSelected = false,
             )
         }
         load(refresh = true)
@@ -188,8 +196,8 @@ class LiveController(
         if (cur.liveArea == areaId && !cur.liveFollowSelected) return
         write {
             it.copy(
-                liveArea = areaId, liveRooms = emptyList(), livePage = 0, liveError = null,
-                liveFollowSelected = false,
+                liveArea = areaId, liveRooms = emptyList(), liveAnswered = emptyList(),
+                livePage = 0, liveError = null, liveFollowSelected = false,
             )
         }
         load(refresh = true)
@@ -203,6 +211,7 @@ class LiveController(
             it.copy(
                 liveSort = sort,
                 liveRooms = emptyList(),
+                liveAnswered = emptyList(),
                 livePage = 0,
                 liveError = null,
             )
@@ -214,7 +223,12 @@ class LiveController(
     fun clearSearch() {
         if (read().liveQuery.isBlank()) return
         LiveHub.reset("search|${read().liveQuery}")
-        write { it.copy(liveQuery = "", liveRooms = emptyList(), livePage = 0, liveError = null) }
+        write {
+            it.copy(
+                liveQuery = "", liveRooms = emptyList(), liveAnswered = emptyList(),
+                livePage = 0, liveError = null,
+            )
+        }
         load(refresh = true)
     }
 
@@ -236,6 +250,7 @@ class LiveController(
                 liveParent = "",
                 liveArea = "",
                 liveRooms = emptyList(),
+                liveAnswered = emptyList(),
                 livePage = 0,
                 liveHasMore = false,
                 liveError = null,
