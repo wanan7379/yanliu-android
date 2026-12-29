@@ -1,94 +1,35 @@
 package com.yanchi.music.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.zIndex
 import com.yanchi.music.data.source.historyName
 import com.yanchi.music.core.auth.LoginGate
 import com.yanchi.music.core.auth.LoginSpec
-import com.yanchi.music.data.local.Favorites
 import com.yanchi.music.data.local.PlayHistory
-import com.yanchi.music.data.model.Song
 import kotlinx.coroutines.launch
 import com.yanchi.music.ui.components.AppTab
-import com.yanchi.music.ui.components.BottomNav
-import com.yanchi.music.ui.components.MiniPlayer
-import com.yanchi.music.ui.screens.CacheScreen
-import com.yanchi.music.ui.screens.DiscoverScreen
-import com.yanchi.music.ui.screens.DouyinVerifyScreen
-import com.yanchi.music.ui.screens.HistoryScreen
-import com.yanchi.music.ui.screens.LiveScreen
-import com.yanchi.music.ui.screens.LiveRoomScreen
-import com.yanchi.music.ui.screens.LocalScreen
-import com.yanchi.music.ui.screens.LogScreen
-import com.yanchi.music.ui.screens.AuthorSpaceScreen
-import com.yanchi.music.ui.screens.LoginWebViewScreen
-import com.yanchi.music.ui.screens.MineScreen
-import com.yanchi.music.ui.screens.MvPlayerScreen
-import com.yanchi.music.ui.screens.MusicScreen
-import com.yanchi.music.ui.screens.player.PlayerScreen
-import com.yanchi.music.ui.screens.PlaylistScreen
-import com.yanchi.music.ui.screens.QueueSheet
-import com.yanchi.music.ui.screens.AlbumDetailScreen
-import com.yanchi.music.ui.screens.ArtistScreen
-import com.yanchi.music.ui.screens.search.SearchScreen
-import com.yanchi.music.ui.screens.SettingsScreen
-import com.yanchi.music.ui.screens.SourcesScreen
 import com.yanchi.music.ui.screens.VideoScreen
 
 /**
- * 覆盖层页面。页面之间的关系只有一条：越靠后进入的越在上面。
- * 以前这里是六个互不相干的布尔值（sourcesOpen / logsOpen / cacheOpen / localOpen ...），
- * 谁压谁全靠 if 先后顺序，登录页套在音源页上还要写 `sourcesOpen && loginSpec == null` 这种补丁。
- * 收成一个栈之后，叠层顺序、返回键该退哪一层，都只由栈决定。
- */
-sealed interface Overlay {
-    data object Settings : Overlay
-    data object Sources : Overlay
-    data object Logs : Overlay
-    data object Cache : Overlay
-    data object Local : Overlay
-    data class Playlist(val kind: String) : Overlay
-    data class Login(val spec: LoginSpec) : Overlay
-    data object DouyinVerify : Overlay
-    /** 作者主页：B 站给 mid，抖音给 sec_uid（`douyin.com/user/{sec_uid}`） */
-    data class AuthorSpace(val mid: Long, val name: String, val secUid: String = "") : Overlay
-    /** 直播间（全屏，走在覆盖层栈里，返回就是退出） */
-    data class LiveRoom(val room: com.yanchi.music.data.model.LiveRoom) : Overlay
-}
-
-/**
- * 整体页面框架：发现 / 音乐 / 我的 三个 tab + 搜索页 + 全屏播放页 + 覆盖层栈。
+ * 整体页面框架：发现 / 音乐 / 我的 三个 shell.tab + 搜索页 + 全屏播放页 + 覆盖层栈。
  * 页面层级按汽水移动版来：底部导航常驻，播放条压在导航之上，播放页整屏覆盖。
  */
 @Composable
@@ -107,19 +48,16 @@ fun AppScaffold(
     inPip: Boolean = false,
 ) {
     val context = LocalContext.current
-    // 启动落在「音乐」页（用户要求）：进来就能看播放台和热歌榜，发现页退回第二入口
-    var tab by rememberSaveable { mutableStateOf(launch.tab) }
-    // 搜索页是「替换内容区」而不是覆盖层：它没有底部导航，但要保留迷你播放条
-    var searchOpen by rememberSaveable { mutableStateOf(launch.searchOpen) }
-    var overlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
+    // 骨架状态：哪一栏、搜索页、覆盖层栈、几个共享计数（见 AppShell）
+    val shell = rememberSaveable(saver = AppShell.Saver) { AppShell(launch.tab, launch.searchOpen) }
 
     /**
      * 视频流「该不该出声」由整个页面的可见性裁决，而不是靠 `VideoScreen` 的 dispose 单点：
-     * 切 tab 时它确实会 dispose，但旧逻辑用 `isPlaying()` 判断，播放器卡在缓冲时是 false，
+     * 切 shell.tab 时它确实会 dispose，但旧逻辑用 `isPlaying()` 判断，播放器卡在缓冲时是 false，
      * 于是漏停、页面走了声音还留着（念澄 2026-12-15 真机日志：切到「我的」前 1 秒 isPlaying=true，
      * 切走后没有任何暂停记录）。实例归属（owner）由 VideoEngine 管，这里只管可见性。
      */
-    val feedVisible = tab == AppTab.Video && !searchOpen &&
+    val feedVisible = shell.tab == AppTab.Video && !shell.searchOpen &&
         state.artistDetail == null && state.playingMv == null
     LaunchedEffect(feedVisible) {
         if (feedVisible) {
@@ -138,7 +76,7 @@ fun AppScaffold(
     fun openLogin(spec: LoginSpec) {
         loginScope.launch {
             val resolved = LoginGate.resolve(context, spec)
-            overlays = overlays + Overlay.Login(resolved)
+            shell.overlays = shell.overlays + Overlay.Login(resolved)
         }
     }
 
@@ -164,12 +102,12 @@ fun AppScaffold(
         val mid = launch.space
         if (mid != null && mid > 0L && mid != openedDirectSpace) {
             openedDirectSpace = mid
-            overlays = overlays + Overlay.AuthorSpace(mid, "")
+            shell.overlays = shell.overlays + Overlay.AuthorSpace(mid, "")
         }
     }
     LaunchedEffect(launch.douyinSpace) {
         val sec = launch.douyinSpace?.trim().orEmpty()
-        if (sec.isNotEmpty()) overlays = overlays + Overlay.AuthorSpace(0L, "", sec)
+        if (sec.isNotEmpty()) shell.overlays = shell.overlays + Overlay.AuthorSpace(0L, "", sec)
     }
     // 调试直达某条视频：同一个 bvid 只触发一次
     var openedDirectMv by remember { mutableStateOf<String?>(null) }
@@ -180,24 +118,8 @@ fun AppScaffold(
             actions.onOpenMvByBvid(bv, launch.mvStartMs)
         }
     }
-    var sourcesVersion by remember { mutableIntStateOf(0) }
-    var playlistVersion by remember { mutableIntStateOf(0) }
-    var queueOpen by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(PlayHistory.list(context)) }
     var mvHistory by remember { mutableStateOf(com.yanchi.music.data.local.MvHistory.list(context)) }
-    // 点历史里的视频、而且有进度时先问一句：从上次接着看还是从头
-    var resumeCandidate by remember { mutableStateOf<Pair<com.yanchi.music.data.model.MvItem, Long>?>(null) }
-
-    fun push(overlay: Overlay) {
-        overlays = overlays + overlay
-    }
-
-    fun pop() {
-        val top = overlays.lastOrNull() ?: return
-        overlays = overlays.dropLast(1)
-        // 从登录页退出来，音源页要重读一次 cookie/开关状态
-        if (top is Overlay.Login) sourcesVersion++
-    }
 
     /**
      * 提示里带的页面跳转：由界面层翻译成真正的导航。
@@ -209,13 +131,13 @@ fun AppScaffold(
             com.yanchi.music.ui.NoticeRoute.Player -> actions.onExpand()
             is com.yanchi.music.ui.NoticeRoute.Tab -> {
                 // 切栏就把搜索页和覆盖层收掉：用户点「查看」是要看那一栏，不是要看上一层的页面
-                searchOpen = false
-                overlays = emptyList()
-                tab = route.tab
+                shell.searchOpen = false
+                shell.overlays = emptyList()
+                shell.tab = route.tab
             }
             is com.yanchi.music.ui.NoticeRoute.Page -> {
-                searchOpen = false
-                push(route.overlay)
+                shell.searchOpen = false
+                shell.push(route.overlay)
             }
         }
     }
@@ -247,21 +169,21 @@ fun AppScaffold(
 
     // 切到「音乐」页且播放台是空的：自动铺一份热歌榜开播，不用用户先去搜一首。
     // hotStatus 的判断在 ViewModel 里，这里只管「进页就试一次」。
-    LaunchedEffect(tab, state.current?.id) {
-        if (tab == AppTab.Music && state.current == null) actions.onEnsureHotQueue()
+    LaunchedEffect(shell.tab, state.current?.id) {
+        if (shell.tab == AppTab.Music && state.current == null) actions.onEnsureHotQueue()
         // 第一次进直播页铺一屏推荐；已有内容就不动（切 tab 回来不打断正在看的那屏）
-        if (tab == AppTab.Live && state.liveRooms.isEmpty() && !state.liveLoading) actions.onLoadLive(false)
+        if (shell.tab == AppTab.Live && state.liveRooms.isEmpty() && !state.liveLoading) actions.onLoadLive(false)
         // 分区树是进页才拉（一次就够，源没变树不会变）
-        if (tab == AppTab.Live && state.liveAreas.isEmpty()) actions.onLoadLiveAreas()
+        if (shell.tab == AppTab.Live && state.liveAreas.isEmpty()) actions.onLoadLiveAreas()
     }
 
     // 返回键只认两件事：覆盖层有没有东西，搜索页开没开。播放页与队列自己截住返回。
-    BackHandler(enabled = overlays.isNotEmpty() || searchOpen || state.albumDetail != null || state.albumLoading || state.artistDetail != null || state.artistLoading) {
+    BackHandler(enabled = shell.overlays.isNotEmpty() || shell.searchOpen || state.albumDetail != null || state.albumLoading || state.artistDetail != null || state.artistLoading) {
         when {
-            overlays.isNotEmpty() -> pop()
+            shell.overlays.isNotEmpty() -> shell.pop()
             state.albumDetail != null || state.albumLoading -> actions.onCloseAlbum
             state.artistDetail != null || state.artistLoading -> actions.onCloseArtist()
-            else -> searchOpen = false
+            else -> shell.searchOpen = false
         }
     }
 
@@ -285,485 +207,29 @@ fun AppScaffold(
             kotlinx.coroutines.delay(1_800)
             com.yanchi.music.data.source.Preheat.start()
         }
-        Column(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    // 专辑页压在搜索页之上：点专辑卡后整屏进来，返回就退回搜索页
-                    state.albumLoading || state.albumDetail != null -> AlbumDetailScreen(
-                        state = state,
-                        onPlay = { song ->
-                            val d = state.albumDetail
-                            if (d != null) actions.onPlayFrom(d.songs, song, d.name, d.coverUrl) else actions.onPlay(song)
-                        },
-                        onPlayAll = {
-                            state.albumDetail?.let { actions.onPlayAll(it.songs, it.name, it.coverUrl) }
-                        },
-                        onShuffleAll = {
-                            state.albumDetail?.let { actions.onShuffleAll(it.songs, it.name, it.coverUrl) }
-                        },
-                        onToggleFavorite = { actions.onToggleFavorite(it) },
-                        onBack = actions.onCloseAlbum,
-                    )
+        AppContent(
+            state = state,
+            actions = actions,
+            shell = shell,
+            history = history,
+            onMvHistory = { mvHistory = it },
+            darkTheme = darkTheme,
+            livePrimaryId = livePrimaryId,
+            videoStartPage = videoStartPage,
+        )
 
-                    // 音乐人页：和专辑页同级，压在搜索页之上
-                    state.artistLoading || state.artistDetail != null -> ArtistScreen(
-                        detail = state.artistDetail,
-                        loading = state.artistLoading,
-                        currentKey = state.current?.let { it.sourceId + "|" + it.id },
-                        favorites = state.favorites,
-                        onPlay = { song ->
-                            val d = state.artistDetail
-                            if (d != null) actions.onPlayFrom(d.songs, song, d.name, d.coverUrl) else actions.onPlay(song)
-                        },
-                        onPlayAll = {
-                            state.artistDetail?.let { actions.onPlayAll(it.songs, it.name, it.coverUrl) }
-                        },
-                        onShuffleAll = {
-                            state.artistDetail?.let { actions.onShuffleAll(it.songs, it.name, it.coverUrl) }
-                        },
-                        onToggleFavorite = { song -> actions.onToggleFavorite(song) },
-                        onPlayNext = actions.onPlayNext,
-                        onOpenAlbum = actions.onOpenAlbum,
-                        onBack = actions.onCloseArtist,
-                    )
-
-                    searchOpen -> SearchScreen(
-                        state = state,
-                        onQueryChange = actions.onQueryChange,
-                        onSearch = actions.onSearch,
-                        onPlay = actions.onPlay,
-                        onBack = { searchOpen = false },
-                        onPlayNext = actions.onPlayNext,
-                        onToggleFavorite = { actions.onToggleFavorite(it) },
-                        onLoadMore = actions.onLoadMore,
-                        onLoadMoreMv = actions.onLoadMoreSearchMv,
-                        onSelectMode = actions.onSelectMode,
-                        onOpenArtist = actions.onOpenArtist,
-                        onOpenAlbum = actions.onOpenAlbum,
-
-                        onOpenMv = { mv ->
-                            com.yanchi.music.data.local.MvHistory.add(context, mv)
-                            mvHistory = com.yanchi.music.data.local.MvHistory.list(context)
-                            actions.onOpenMv(mv)
-                        },
-                    )
-
-                    tab == AppTab.Video -> VideoScreen(
-                        onOpenAuthor = { mv ->
-                            // B 站用 mid，抖音按 sec_uid 开（它的主页接口只认 sec_uid，mid 恒为 0）
-                            if (mv.authorMid > 0L) {
-                                overlays = overlays + Overlay.AuthorSpace(
-                                    mv.authorMid,
-                                    mv.author,
-                                    mv.authorSecUid,
-                                )
-                            } else if (mv.authorSecUid.isNotBlank()) {
-                                overlays = overlays + Overlay.AuthorSpace(0L, mv.author, mv.authorSecUid)
-                            }
-                        },
-                        video = state.discoverVideo,
-                        loading = state.discoverLoading,
-                        error = state.discoverError,
-                        onOpen = { mv ->
-                            com.yanchi.music.data.local.MvHistory.add(context, mv)
-                            mvHistory = com.yanchi.music.data.local.MvHistory.list(context)
-                            actions.onOpenMv(mv)
-                        },
-                        onOpenAt = { mv, ms ->
-                            com.yanchi.music.data.local.MvHistory.add(context, mv)
-                            mvHistory = com.yanchi.music.data.local.MvHistory.list(context)
-                            actions.onOpenMvAt(mv, ms)
-                        },
-                        startPosOf = actions.onVideoStartPos,
-                        onSavePos = actions.onSaveVideoPos,
-                        startPage = videoStartPage,
-                        onSavePage = actions.onSaveVideoPage,
-                        onLoad = actions.onLoadVideo,
-                        onLoadMore = actions.onLoadMoreVideo,
-                        streams = state.videoStreams,
-                        onNeedStream = actions.onNeedVideoStream,
-                        onNeedSocial = actions.onNeedVideoSocial,
-                        social = state.mvSocialUi(),
-                        socialActions = mvSocialActions(actions) { c ->
-                            if (c.userSecUid.isNotBlank()) {
-                                overlays = overlays + Overlay.AuthorSpace(0L, c.user, c.userSecUid)
-                            } else if (c.userMid > 0L) {
-                                overlays = overlays + Overlay.AuthorSpace(c.userMid, c.user)
-                            }
-                        },
-                        streamsError = state.videoStreamErrors,
-                        onRetryStream = actions.onRetryVideoStream,
-                        onStreamBroken = actions.onVideoStreamBroken,
-                        onFailoverStream = actions.onFailoverVideoStream,
-                        // 被全屏播放页或其它覆盖层盖住、或者已经切到别的 tab，这一页都不算「当前页面」。
-                        // 少了最后一个条件就是「切到我的/音乐 tab 视频还在后台继续播」的病根。
-                        active = state.playingMv == null && overlays.isEmpty() && tab == AppTab.Video,
-                        playerOpen = state.playingMv != null,
-                    )
-
-                    tab == AppTab.Discover -> DiscoverScreen(
-                        history = history,
-                        onOpenSearch = {
-                            actions.onResetSearch()
-                            searchOpen = true
-                        },
-                        onPickWord = { word ->
-                            actions.onResetSearch()
-                            actions.onQueryChange(word)
-                            actions.onSearch()
-                            searchOpen = true
-                        },
-                        onPlay = actions.onPlay,
-                        tab = state.discoverTab,
-                        mv = state.discoverMv,
-                        mvCat = state.discoverMvCat,
-                        mvCats = com.yanchi.music.data.source.VideoSource.MV_CATS,
-                        bookCat = state.discoverBookCat,
-                        bookCats = com.yanchi.music.data.discover.ShelfHub.bookCategories(),
-                        bookModules = state.discoverBookModules,
-                        hosts = state.discoverHosts,
-                        radios = state.discoverRadios,
-                        radioRegions = state.discoverRadioRegions,
-                        radioRegion = state.discoverRadioRegion,
-                        tabLoading = state.discoverLoading || state.discoverRefreshing,
-                        tabHasMore = state.discoverHasMore,
-                        tabError = state.discoverError,
-                        onTab = actions.onDiscoverTab,
-                        onMvCat = actions.onDiscoverMvCat,
-                        onBookCat = actions.onDiscoverBookCat,
-                        onRadioRegion = actions.onDiscoverRadioRegion,
-                        onLoadMore = actions.onDiscoverMore,
-                        onOpenMv = { mv ->
-                            com.yanchi.music.data.local.MvHistory.add(context, mv)
-                            mvHistory = com.yanchi.music.data.local.MvHistory.list(context)
-                            actions.onOpenMv(mv)
-                        },
-                        onOpenAlbum = { hit ->
-                            // 电台卡片是「直播频率」还是「节目专辑」，由产出它的源自己申报
-                            // （以前这里写 `hit.sourceId == "qingting"`，换个站就 404）；
-                            // 荔枝主播用的是 host，点进去要的是主播详情页
-                            if (com.yanchi.music.data.discover.ShelfHub.isLiveRadio(hit)) {
-                                actions.onPlayLiveRadio(hit.sourceId, hit.id, hit.name, hit.coverUrl)
-                            } else {
-                                actions.onMarkQueueKind(hit.kind)
-                                actions.onOpenAlbum(hit.id, hit.sourceId)
-                            }
-                        },
-                    )
-
-                    tab == AppTab.Live -> LiveScreen(
-                        rooms = state.liveRooms,
-                        loading = state.liveLoading,
-                        refreshing = state.liveRefreshing,
-                        query = state.liveQuery,
-                        error = state.liveError,
-                        hasMore = state.liveHasMore,
-                        onRefresh = { actions.onLoadLive(true) },
-                        onLoadMore = { actions.onLoadMoreLive() },
-                        onSearch = { q: String -> actions.onSearchLive(q) },
-                        onClearSearch = { actions.onClearLiveSearch() },
-                        onOpen = { room: com.yanchi.music.data.model.LiveRoom -> overlays = overlays + Overlay.LiveRoom(room) },
-                        areas = state.liveAreas,
-                        parent = state.liveParent,
-                        area = state.liveArea,
-                        sort = state.liveSort,
-                        answered = state.liveAnswered,
-                        onSelectParent = { id: String -> actions.onSelectLiveParent(id) },
-                        onSelectArea = { id: String -> actions.onSelectLiveArea(id) },
-                        onSelectSort = { s: String -> actions.onSelectLiveSort(s) },
-                        followed = state.liveFollowed,
-                        followSelected = state.liveFollowSelected,
-                        onSelectFollow = actions.onSelectLiveFollow,
-                        primaryId = livePrimaryId,
-                        onSwitchPrimary = actions.onSwitchLivePrimary,
-                        onEnsurePrimary = actions.onEnsureLivePrimary,
-                    )
-
-                    tab == AppTab.Music -> MusicScreen(
-                        current = state.current,
-                        queue = state.queue,
-                        queueIndex = state.queueIndex,
-                        quality = state.currentQuality,
-                        selectedQuality = state.quality,
-                        onSelectQuality = actions.onSelectQuality,
-                        isPlaying = state.isPlaying,
-                        positionMs = state.positionMs,
-                        durationMs = state.durationMs,
-                        onToggle = actions.onToggle,
-                        onExpand = {
-                            com.yanchi.music.core.log.YLog.i("ui", "MusicScreen 封面 -> 展开播放页")
-                            actions.onExpand()
-                        },
-                        onPlayIndex = actions.onPlayInQueue,
-                        repeatMode = state.repeatMode,
-                        onCycleRepeatMode = actions.onCycleRepeatMode,
-                        queueCover = state.queueCover,
-                        queueTitle = state.queueTitle,
-                        onNext = actions.onNext,
-                        onPrev = actions.onPrev,
-                        hotState = state.hotState,
-                        lyrics = state.lyrics,
-                        onLoadHot = actions.onLoadHot,
-                        onPlayMode = actions.onPlayMode,
-                        onOpenSources = { push(Overlay.Sources) },
-                    )
-
-                    else -> MineScreen(
-                        history = history,
-                        onPlay = actions.onPlay,
-                        onOpenFavorites = {
-                            com.yanchi.music.core.log.YLog.i("ui", "点击我喜欢的音乐")
-                            push(Overlay.Playlist("favorites"))
-                        },
-                        onOpenRecent = {
-                            com.yanchi.music.core.log.YLog.i("ui", "点击最近播放")
-                            push(Overlay.Playlist("recent"))
-                        },
-                        onOpenPlaylist = { id ->
-                            com.yanchi.music.core.log.YLog.i("ui", "打开本机歌单 $id")
-                            push(Overlay.Playlist("pl:$id"))
-                        },
-                        onOpenDiscover = { tab = AppTab.Discover },
-                        onOpenSettings = {
-                            com.yanchi.music.core.log.YLog.i("ui", "点击设置")
-                            push(Overlay.Settings)
-                        },
-                        darkTheme = darkTheme,
-                    )
-                }
-            }
-
-            val current = state.current
-            // 音乐 tab 在播时整页已经是播放器（封面/进度/播放列表都在），底下再压一条
-            // 迷你条就是同一个歌重复两遍；搜索态仍要留，那是另一套内容区
-            val showMiniPlayer = current != null &&
-                !(tab == AppTab.Music && !searchOpen) &&
-                !(tab == AppTab.Discover && !searchOpen) &&
-                !(tab == AppTab.Mine && !searchOpen) &&
-                !(tab == AppTab.Video && !searchOpen) &&
-                !(tab == AppTab.Live && !searchOpen)
-            // 搜索页也留一条迷你播放条：以前搜索态下没有进播放页的路，点了歌只能听不能看
-            if (showMiniPlayer) {
-                MiniPlayer(
-                    song = current,
-                    isPlaying = state.isPlaying,
-                    positionMs = state.positionMs,
-                    durationMs = state.durationMs,
-                    onToggle = actions.onToggle,
-                    onExpand = {
-                        com.yanchi.music.core.log.YLog.i("ui", "MiniPlayer 展开播放页")
-                        actions.onExpand()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            if (!searchOpen) {
-                BottomNav(
-                    current = tab,
-                    onSelect = { selected ->
-                        // 模拟器上长期分不清「点了没反应」和「事件被系统丢了」：留一行日志，点了就有痕
-                        com.yanchi.music.core.log.YLog.i("ui", "点 tab -> ${selected.label}")
-                        tab = selected
-                        // 点「音乐」时如果正在播放，直接进全屏播放页，和汽水一致
-                        if (selected == AppTab.Music && state.current != null) actions.onExpand()
-                    },
-                )
-            }
-        }
-
-        // 覆盖层按栈顶渲染；同一时刻只画最上面那一层，底下的不参与命中测试
-        val topOverlay = overlays.lastOrNull()
-        when (topOverlay) {
-            is Overlay.Login -> OverlaySurface(zIndex = 2.5f) {
-                LoginWebViewScreen(
-                    spec = topOverlay.spec,
-                    onBack = { pop() },
-                    onCaptured = { pop() },
-                )
-            }
-
-            is Overlay.LiveRoom -> OverlaySurface(zIndex = 2.6f) {
-                val followKey = "${topOverlay.room.sourceId}:${topOverlay.room.id}"
-                LiveRoomScreen(
-                    room = topOverlay.room,
-                    onClose = { pop() },
-                    followed = followKey in state.liveFollowKeys,
-                    onToggleFollow = { actions.onToggleLiveFollow(topOverlay.room) },
-                    inPip = inPip,
-                )
-            }
-
-            is Overlay.AuthorSpace -> OverlaySurface(zIndex = 2f) {
-                AuthorSpaceScreen(
-                    mid = topOverlay.mid,
-                    name = topOverlay.name,
-                    douyinSecUid = topOverlay.secUid.ifBlank { null },
-                    onBack = { pop() },
-                    onOpenMv = { mv -> actions.onOpenMv(mv) },
-                )
-            }
-
-            is Overlay.Sources -> OverlaySurface(zIndex = 2f) {
-                SourcesScreen(
-                    version = sourcesVersion,
-                    onBack = { pop() },
-                    onOpenLogin = { openLogin(it) },
-                )
-            }
-
-            is Overlay.Settings -> OverlaySurface(
-                zIndex = 2f,
-                background = MaterialTheme.colorScheme.background,
-            ) {
-                SettingsScreen(
-                    darkTheme = darkTheme,
-                    onToggleTheme = actions.onToggleTheme,
-                    onBack = { pop() },
-                    onOpenSources = { push(Overlay.Sources) },
-                    onOpenLocal = {
-                        actions.onRefreshLocal()
-                        push(Overlay.Local)
-                    },
-                    onOpenCache = { push(Overlay.Cache) },
-                    onOpenLogs = {
-                        com.yanchi.music.core.log.YLog.i("ui", "点击运行日志")
-                        push(Overlay.Logs)
-                    },
-                    onOpenDouyinVerify = { push(Overlay.DouyinVerify) },
-                    onClearHistory = {
-                        PlayHistory.clear(context)
-                        history = emptyList()
-                    },
-                    videoBgAudio = state.mvBgAudio,
-                    videoAutoNext = state.mvAutoNext,
-                    videoPauseAtEnd = state.mvPauseAtEnd,
-                    videoAutoRotate = state.mvAutoRotate,
-                    videoTimerMin = state.mvTimerMin,
-                    onVideoBgAudio = { actions.onToggleBgAudio() },
-                    onVideoEndAction = { n, r, p -> actions.onEndAction(n, r, p) },
-                    onVideoAutoRotate = { actions.onAutoRotate(it) },
-                    onVideoTimer = { actions.onVideoTimer(it) },
-                )
-            }
-
-            is Overlay.Playlist -> if (topOverlay.kind == "recent") {
-                OverlaySurface(zIndex = 2f, background = MaterialTheme.colorScheme.background) {
-                    HistoryScreen(
-                        entries = PlayHistory.entries(context),
-                        mvs = mvHistory,
-                        currentKey = state.current?.let { it.sourceId + "|" + it.id },
-                        isFavorite = { (it.sourceId + "|" + it.id) in state.favorites },
-                        onPlay = { song -> overlays = emptyList(); actions.onPlay(song) },
-                        onPlayFrom = { songs, song ->
-                            overlays = emptyList()
-                            actions.onPlayFrom(songs, song, "历史", null)
-                        },
-                        onOpenMv = { mv, ms ->
-                            overlays = emptyList()
-                            com.yanchi.music.data.local.MvHistory.add(context, mv)
-                            mvHistory = com.yanchi.music.data.local.MvHistory.list(context)
-                            // 看过一段才值得问；没进度的直接从 0 放，别拿弹窗烦人
-                            if (ms > 5_000) resumeCandidate = mv to ms else actions.onOpenMvAt(mv, 0L)
-                        },
-                        startPosOf = { mv -> actions.onVideoStartPos(mv.id) },
-                        onClear = {
-                            PlayHistory.clear(context)
-                            com.yanchi.music.data.local.MvHistory.clear(context)
-                            history = emptyList()
-                            mvHistory = emptyList()
-                        },
-                        onBack = { pop() },
-                    )
-                }
-            } else {
-                val kind = topOverlay.kind
-                val plId = kind.removePrefix("pl:").takeIf { kind.startsWith("pl:") }
-                val userList = remember(kind, playlistVersion) {
-                    plId?.let { com.yanchi.music.data.local.PlaylistStore.get(context, it) }.let { pl ->
-                        pl
-                    }
-                }
-                val list = remember(kind, playlistVersion) {
-                    when {
-                        kind == "favorites" -> Favorites.songs()
-                        plId != null -> userList?.songs.orEmpty()
-                        else -> history
-                    }
-                }
-                OverlaySurface(
-                    zIndex = 2f,
-                    background = MaterialTheme.colorScheme.background,
-                ) {
-                    val plTitle = when {
-                        kind == "favorites" -> "我喜欢的音乐"
-                        plId != null -> userList?.name ?: "歌单"
-                        else -> "最近播放"
-                    }
-                    val plCover = list.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
-                    PlaylistScreen(
-                        title = plTitle,
-                        songs = list,
-                        currentKey = state.current?.let { it.sourceId + "|" + it.id },
-                        isFavorite = { (it.sourceId + "|" + it.id) in state.favorites },
-                        onPlay = { song ->
-                            overlays = emptyList()
-                            actions.onPlay(song)
-                        },
-                        onPlayFrom = { songs, song ->
-                            overlays = emptyList()
-                            actions.onPlayFrom(songs, song, plTitle, plCover)
-                        },
-                        onPlayAll = { songs ->
-                            overlays = emptyList()
-                            actions.onPlayAll(songs, plTitle, plCover)
-                        },
-                        onShuffleAll = { songs ->
-                            overlays = emptyList()
-                            actions.onShuffleAll(songs, plTitle, plCover)
-                        },
-                        onToggleFavorite = { actions.onToggleFavorite(it); playlistVersion++ },
-                        onBack = { pop() },
-                    )
-                }
-            }
-
-            is Overlay.Local -> OverlaySurface(
-                zIndex = 2f,
-                background = MaterialTheme.colorScheme.background,
-            ) {
-                LocalScreen(
-                    songs = state.localSongs,
-                    loading = state.localLoading,
-                    permission = state.localPermission,
-                    currentId = state.current?.id,
-                    onPlayAt = actions.onPlayLocalAt,
-                    onRefresh = actions.onRefreshLocal,
-                    onRequestPermission = actions.onRequestLocalPermission,
-                    onBack = { pop() },
-                )
-            }
-
-            is Overlay.DouyinVerify -> OverlaySurface(zIndex = 2.2f) {
-                DouyinVerifyScreen(onClose = { pop() })
-            }
-
-            is Overlay.Logs -> OverlaySurface(
-                zIndex = 2f,
-                background = MaterialTheme.colorScheme.background,
-            ) {
-                LogScreen(onBack = { pop() })
-            }
-
-            is Overlay.Cache -> OverlaySurface(
-                zIndex = 2f,
-                background = MaterialTheme.colorScheme.background,
-            ) {
-                CacheScreen(onBack = { pop() })
-            }
-
-            null -> Unit
-        }
+        AppOverlays(
+            state = state,
+            actions = actions,
+            shell = shell,
+            history = history,
+            mvHistory = mvHistory,
+            onHistory = { history = it },
+            onMvHistory = { mvHistory = it },
+            onOpenLogin = { openLogin(it) },
+            darkTheme = darkTheme,
+            inPip = inPip,
+        )
 
         // 全局提示：浮在状态栏下面的小卡片，任何页面都在最上层（含 MV 全屏、直播间、登录页）。
         // 以前它挂在内容 Column 里、压在迷你播放条上方，视频流/直播间没有迷你条就错位。
@@ -773,169 +239,13 @@ fun AppScaffold(
             onRoute = { route -> openNoticeRoute(route) },
         )
 
-        // MV 视频页：不进覆盖层栈，它属于播放动作而不是页面导航 —— 关掉就回原来的列表
-        state.playingMv?.let { mv ->
-            BackHandler { actions.onCloseMv() }
-            Box(Modifier.fillMaxSize().zIndex(4f)) {
-                MvPlayerScreen(
-                    inPip = inPip,
-                    mv = mv,
-                    url = if (state.mvUrl.isNullOrBlank()) null else state.mvUrl,
-                    audioUrl = state.mvAudioUrl,
-                    headers = state.mvHeaders,
-                    quality = state.mvQuality,
-                    variants = state.mvVariants,
-                    loading = state.mvLoading,
-                    onClose = actions.onCloseMv,
-                    onPickQuality = actions.onPickQuality,
-                    onQualityFailed = actions.onQualityFailed,
-                    backgroundPlay = state.mvBgAudio,
-                    onRetryPlay = { actions.onRetryMv(mv) },
-                    onFailoverPlayback = actions.onFailoverMvPlayback,
-                    nodes = state.mvNodes,
-                    onPickNode = actions.onPickMvNode,
-                    startMs = state.mvStartMs,
-                    pages = state.mvPages,
-                    pageIndex = state.mvPage,
-                    onPickPage = { p -> actions.onOpenMvPage(mv, p.cid, p.page) },
-                    // 退出播放页把看到哪儿交回视频流/历史，下次点它才有位置可接
-                    onProgress = { ms -> actions.onSaveVideoPos(mv.id, ms) },
-                    onNeedSocial = { actions.onNeedVideoSocial(mv) },
-                        social = state.mvSocialUi(),
-                        socialActions = mvSocialActions(actions, autoNext = { actions.onAutoNextMv(mv) }) { c ->
-                            if (c.userSecUid.isNotBlank()) {
-                                overlays = overlays + Overlay.AuthorSpace(0L, c.user, c.userSecUid)
-                            } else if (c.userMid > 0L) {
-                                overlays = overlays + Overlay.AuthorSpace(c.userMid, c.user)
-                            }
-                        },
-                )
-            }
-        }
-
-        // 「接着看？」：历史里点视频才弹，选哪个都明确写出来，避免又变成「一打开就跳 100 秒」
-        resumeCandidate?.let { (mv, ms) ->
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { resumeCandidate = null },
-                title = { Text("接着上次看？") },
-                text = {
-                    Text(
-                        "《${mv.title}》上次看到 ${com.yanchi.music.ui.format.formatPlayTime(ms)}，继续还是从头？",
-                        fontSize = 14.sp,
-                    )
-                },
-                confirmButton = {
-                    androidx.compose.material3.TextButton(
-                        onClick = {
-                            resumeCandidate = null
-                            com.yanchi.music.core.log.YLog.i("video", "历史续播：从 ${ms}ms 接着看 ${mv.id}")
-                            actions.onOpenMvAt(mv, ms)
-                        },
-                    ) { Text("从上次继续") }
-                },
-                dismissButton = {
-                    androidx.compose.material3.TextButton(
-                        onClick = {
-                            resumeCandidate = null
-                            com.yanchi.music.core.log.YLog.i("video", "历史续播：从头看 ${mv.id}")
-                            actions.onOpenMvAt(mv, 0L)
-                        },
-                    ) { Text("从头播放") }
-                },
-            )
-        }
-
-        if (queueOpen) {
-            BackHandler { queueOpen = false }
-            OverlaySurface(zIndex = 3.5f) {
-                QueueSheet(
-                    queue = state.queue,
-                    index = state.queueIndex,
-                    isPlaying = state.isPlaying,
-                    onPlayIndex = { i ->
-                        queueOpen = false
-                        actions.onPlayInQueue(i)
-                    },
-                    onClose = { queueOpen = false },
-                    dark = state.playerExpanded,
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = state.playerExpanded && state.current != null,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-            modifier = Modifier.fillMaxSize().zIndex(3f),
-        ) {
-            val song = state.current
-            if (song != null) {
-                BackHandler { actions.onCollapse() }
-                PlayerScreen(
-                    song = song,
-                    index = state.queueIndex,
-                    total = state.queue.size,
-                    quality = state.currentQuality,
-                    selectedQuality = state.quality,
-                    isPlaying = state.isPlaying,
-                    positionMs = state.positionMs,
-                    durationMs = state.durationMs,
-                    onToggle = actions.onToggle,
-                    onNext = actions.onNext,
-                    onPrev = actions.onPrev,
-                    onSeek = actions.onSeek,
-                    onCollapse = actions.onCollapse,
-                    lyrics = state.lyrics,
-                    lyricsLoading = state.lyricsLoading,
-                    isFavorite = (song.sourceId + "|" + song.id) in state.favorites,
-                    onToggleFavorite = { actions.onToggleFavorite(song) },
-                    onRotate = actions.onRotate,
-                    onOpenQueue = { queueOpen = true },
-                    onSelectQuality = actions.onSelectQuality,
-                    repeatMode = state.repeatMode,
-                    onCycleRepeatMode = actions.onCycleRepeatMode,
-                    queueCover = state.queueCover,
-                    queueTitle = state.queueTitle,
-                    hint = state.notice?.text,
-                )
-            }
-        }
+        AppPlayerLayers(state = state, actions = actions, shell = shell, inPip = inPip)
     }
 }
 
-/**
- * 覆盖层外壳：铺满、压住下层、把空白处的点击吃掉（否则点边角会透到下面的页面）。
- */
-@Composable
-private fun OverlaySurface(
-    zIndex: Float,
-    background: androidx.compose.ui.graphics.Color? = null,
-    content: @Composable () -> Unit,
-) {
-    // 弹层统一进场：淡入 + 轻微上滑。以前是一下子整页盖上来，视觉上很"跳"
-    val shown = androidx.compose.runtime.remember {
-        androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true }
-    }
-    androidx.compose.animation.AnimatedVisibility(
-        visibleState = shown,
-        enter = androidx.compose.animation.fadeIn(
-            androidx.compose.animation.core.tween(180)
-        ) + androidx.compose.animation.slideInVertically(
-            animationSpec = androidx.compose.animation.core.tween(220),
-            initialOffsetY = { it / 14 },
-        ),
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures { } }
-            .then(if (background != null) Modifier.background(background) else Modifier)
-            .zIndex(zIndex),
-    ) {
-        content()
-    }
-}
 
 /** 视频流页与 MV 播放页要的是同一份「视频社交状态」，以前两处各手写 35 行 */
-private fun UiState.mvSocialUi(): com.yanchi.music.ui.screens.mv.MvSocialUi =
+internal fun UiState.mvSocialUi(): com.yanchi.music.ui.screens.mv.MvSocialUi =
     com.yanchi.music.ui.screens.mv.MvSocialUi(
         danmaku = mvDanmaku,
         danmakuFor = mvDanmakuFor,
@@ -978,7 +288,7 @@ private fun UiState.mvSocialUi(): com.yanchi.music.ui.screens.mv.MvSocialUi =
  * 两处只有「自动连播」相关两项不同：播放页有下一条可连（[autoNext]），视频流页没有，
  * 传 null 就保持默认的空实现。
  */
-private fun mvSocialActions(
+internal fun mvSocialActions(
     a: AppActions,
     autoNext: (() -> Unit)? = null,
     onOpenUser: (com.yanchi.music.data.model.VideoComment) -> Unit,
