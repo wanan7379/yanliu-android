@@ -37,7 +37,13 @@ jobs:
         with:
           gradle-version: '9.9.3'
 
+      # 内存：Gradle 官方默认 daemon 堆只有 -Xmx512m，而 :ui 的 Kotlin codegen 要几百 MB 到 1 GB，
+      # 0.24.20 那次 runner 上报的就是 `OutOfMemoryError: GC overhead limit exceeded`（:ui:compileReleaseKotlin）。
+      # 本机那套 2816m/448m 是 4 GB 无 swap 机器上省出来的值，runner 有 16 GB，不该跟着省。
+      # 只调 runner，不动项目 gradle.properties；Kotlin daemon 默认继承 org.gradle.jvmargs 的 -Xmx。
       - name: 编译红线（compileReleaseKotlin）
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m
         run: |
           gradle :app:compileReleaseKotlin --no-daemon \
             -x lint -x lintVitalRelease -x lintReportRelease
