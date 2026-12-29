@@ -78,7 +78,6 @@ import com.yanchi.music.core.source.SourceToggle
 import com.yanchi.music.data.source.MusicSource
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.source.SourceRegistry
-import com.yanchi.music.data.source.decl.SourcePack
 
 /*
  * 内容源页的几段独立区块：登录分组 / 分类主力源 / 主力源单选弹窗。

@@ -30,8 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yanchi.music.core.auth.AuthPort
 import com.yanchi.music.core.log.YLog
-import com.yanchi.music.data.source.SourceRegistry
-import com.yanchi.music.data.source.decl.SourcePack
+import com.yanchi.music.data.source.SourceConfigs
 
 /*
  * 内容源页的两个「贴/选一份东西进来」的弹层：导入登录态、导入源配置。
@@ -123,7 +122,7 @@ internal fun ImportLoginDialog(
 /**
  * 导入源配置：一份 JSON = 一个源，装完立刻可用，不用 adb push、不用重启。
  *
- * 同一个 id 再导入就是覆盖；签名写错会在导入时被自检挡下来（[SourcePack.importText] 里），
+ * 同一个 id 再导入就是覆盖；签名写错会在导入时被自检挡下来（[SourceConfigs.importText] 里），
  * 不会装进去一个坏源。已导入的那些列在下面，点一下移除——移除出厂的会回退出厂配置。
  */
 @Composable
@@ -133,15 +132,14 @@ internal fun ImportSourceDialog(
 ) {
     val ctx = LocalContext.current
     var text by remember { mutableStateOf("") }
-    var imported by remember { mutableStateOf(SourcePack.importedIds(ctx)) }
+    var imported by remember { mutableStateOf(SourceConfigs.importedIds(ctx)) }
 
     fun doImport(raw: String, source: String) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
-        SourcePack.importText(ctx, trimmed)
+        SourceConfigs.importText(ctx, trimmed)
             .onSuccess { imp ->
-                SourceRegistry.registerDeclared(imp.cfg)
-                imported = SourcePack.importedIds(ctx)
+                imported = SourceConfigs.importedIds(ctx)
                 onRegistryChanged()
                 Toast.makeText(
                     ctx,
@@ -210,16 +208,12 @@ internal fun ImportSourceDialog(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
-                                    SourcePack.removeImported(ctx, id)
-                                    val builtin = SourcePack.builtin(ctx, id)
-                                    if (builtin != null) {
-                                        SourceRegistry.registerDeclared(builtin)
-                                    }
-                                    imported = SourcePack.importedIds(ctx)
+                                    val restored = SourceConfigs.removeImport(ctx, id)
+                                    imported = SourceConfigs.importedIds(ctx)
                                     onRegistryChanged()
                                     Toast.makeText(
                                         ctx,
-                                        if (builtin != null) "已移除 $id，回到出厂配置"
+                                        if (restored) "已移除 $id，回到出厂配置"
                                         else "已移除 $id（这个源要重启后才彻底消失）",
                                         Toast.LENGTH_LONG,
                                     ).show()
