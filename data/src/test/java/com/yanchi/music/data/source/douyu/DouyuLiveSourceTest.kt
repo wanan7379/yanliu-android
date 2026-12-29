@@ -2,6 +2,7 @@ package com.yanchi.music.data.source.douyu
 
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.data.source.LiveSort
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -37,8 +38,26 @@ class DouyuLiveSourceTest {
         assertEquals(0L, src.parseBetardState(obj("""{"show_status":1,"show_time":0}""")).startedAt)
     }
 
+    /**
+     * 12-28 那条断言是「没探到排序就不声明」，当时只试了 web 那几条路；
+     * 12-30 实测移动端 `api/room/list` 的 `sort=hot` 真的按热度降序，所以改为必须声明。
+     */
     @Test
-    fun `分区排序没探到_不声明假排序`() {
-        assertTrue(DouyuLiveSource().areaSorts.isEmpty())
+    fun `分区排序 sort=hot 实测有效_要声明人气排序`() {
+        val sorts = DouyuLiveSource().areaSorts
+        assertTrue(sorts.isNotEmpty())
+        assertTrue(sorts.contains(LiveSort.HOT))
+    }
+
+    @Test
+    fun `人气字符串换算_万与亿与纯数字与脏值`() {
+        val src = DouyuLiveSource()
+        assertEquals(4264000L, src.hotValue("426.4万"))
+        assertEquals(120000000L, src.hotValue("1.2亿"))
+        assertEquals(888L, src.hotValue("888"))
+        assertEquals(0L, src.hotValue(null))
+        assertEquals(0L, src.hotValue(""))
+        assertEquals(0L, src.hotValue("--"))
+        assertEquals(0L, src.hotValue("万"))
     }
 }
