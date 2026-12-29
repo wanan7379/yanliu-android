@@ -1,0 +1,119 @@
+package com.yanchi.music.core.auth
+
+import android.webkit.CookieManager
+
+/**
+ * 把 [CookieStore] 里的登录态推给一个临时 WebView（直播网页兜底、登录页回填都用它）。
+ *
+ * **为什么不能只按精确 host 写一遍**：斗鱼的登录 Cookie 落在 `passport.douyu.com`，
+ * 而直播间页在 `www.douyu.com`、播放器与接口在其它子域。按精确 host 逐条
+ * `cm.setCookie("https://www.douyu.com/", …)` 时，等于**只把和 host 完全同名的那份**带过去，
+ * 子域拿不到，网页里就是未登录态（发不了弹幕、只能看低清）。
+ * 所以这里按「可注册域」（`douyu.com`）把整站 Cookie 收齐，并给非同名 host 的条目补
+ * `Domain=.可注册域`，一次写进去，子域自动继承。
+ *
+ * 纯逻辑（[baseDomain] / [sameSite] / [plan]）不碰 Android，单测直接跑；
+ * [push] 只做 `setCookie` 循环，不判断站点。
+ */
+object WebCookieBridge {
+
+    /** 一条待写入：写到哪个 url、写什么 */
+    data class Push(val url: String, val cookie: String) {
+        /** 日志用，别把 Cookie 值打出去——只打名字 */
+        val name: String get() = cookie.substringBefore('=').trim()
+        val domain: String get() = url.substringAfter("://").trimEnd('/')
+    }
+
+    /**
+     * 可注册域（Cookie 的作用域上限）。只按「两段」切会把 `douyu.com.cn`、`bilibili.co.uk`
+     * 这类切成 `com.cn` 而不匹配，因此常见二级后缀取三段。
+     */
+    fun baseDomain(host: String): String {
+        val h = host.trim().lowercase().trimEnd('.')
+        if (h.isBlank()) return ""
+        // IPv4 / IPv6 / localhost：没有「域」的概念，原样返回
+        if (h.contains(':') || h == "localhost" || h.all { it.isDigit() || it == '.' }) return h
+        val parts = h.split('.').filter { it.isNotBlank() }
+        if (parts.size <= 2) return parts.joinToString(".")
+        val tail2 = parts.takeLast(2).joinToString(".")
+        val twoLevel = tail2 in SECOND_LEVEL
+        return parts.takeLast(if (twoLevel) 3 else 2).joinToString(".")
+    }
+
+    /**
+     * 同一站点（同一可注册域）的所有 Cookie 记录。host 自己那条排最前，
+     * 保证同名 Cookie 由「更贴近的域」覆盖——和浏览器的作用域优先级一致。
+     */
+    fun sameSite(entries: Map<String, String>, host: String): List<Pair<String, String>> {
+        val h = host.trim().lowercase()
+        val base = baseDomain(h)
+        val out = ArrayList<Pair<String, String>>(entries.size)
+        entries[h]?.let { out += h to it }
+        for ((k, v) in entries) {
+            val key = k.trim().lowercase()
+            if (key == h || v.isBlank()) continue
+            if (key == base || baseDomain(key) == base) out += key to v
+        }
+        return out
+    }
+
+    /**
+     * 生成写入计划。
+     *
+     * - 记录 host 与目标 host **完全相同**：按精确 host 写，不加 `Domain`
+     *   （加了反而会让某些站方校验的 host-only Cookie 失效）。
+     * - 记录 host 是**同站子域**（如 `passport.douyu.com` → 目标 `www.douyu.com`）：
+     *   带上 `Domain=.可注册域` 写到可注册域上，这样目标 host 与其它子域都收得到。
+     * - 可注册域本身就等于记录 host（登录就发生在主域）：两条都写——精确那条 + 主域那条。
+     */
+    fun plan(entries: Map<String, String>, url: String): List<Push> {
+        val host = hostOf(url).lowercase()
+        if (host.isBlank()) return emptyList()
+        val base = baseDomain(host)
+        val out = LinkedHashMap<String, Push>()   // url+名字 去重，后者覆盖前者
+        for ((recHost, raw) in sameSite(entries, host)) {
+            for (kv in split(raw)) {
+                val exact = recHost == host
+                val u = if (exact) "https://$host/" else "https://$base/"
+                val body = if (exact || base.isBlank()) kv else "$kv; Domain=.$base"
+                out["$u|${kv.substringBefore('=').trim()}"] = Push(u, body)
+            }
+        }
+        return out.values.toList()
+    }
+
+    /** Android 侧唯一做的事：照计划 `setCookie` + `flush`，返回写入条数 */
+    fun push(cm: CookieManager, entries: Map<String, String>, url: String): List<Push> {
+        val planned = plan(entries, url)
+        if (planned.isEmpty()) return planned
+        cm.setAcceptCookie(true)
+        for (p in planned) runCatching { cm.setCookie(p.url, p.cookie) }
+        runCatching { cm.flush() }
+        return planned
+    }
+
+    /** `name=value; name2=value2` 切成单条；属性段（Path/Domain/Expires…）不往 CookieStore 里写 */
+    internal fun split(raw: String): List<String> =
+        raw.split(';')
+            .map { it.trim() }
+            .filter { kv ->
+                val name = kv.substringBefore('=').trim()
+                name.isNotBlank() && kv.contains('=') &&
+                    name.lowercase() !in ATTR
+            }
+
+    /** url 的 host；不给协议时也认（`www.douyu.com/123`） */
+    internal fun hostOf(url: String): String =
+        url.trim().substringAfter("://", url.trim())
+            .substringBefore('/').substringBefore('?').substringBefore('#')
+            .substringBefore(':').trim().lowercase()
+
+    private val ATTR = setOf("path", "domain", "expires", "max-age", "secure", "httponly", "samesite")
+
+    /** 常见的「二级公有后缀」：只有这些出现在末尾两段时才算三级可注册域 */
+    private val SECOND_LEVEL = setOf(
+        "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn",
+        "com.hk", "com.tw", "com.sg", "com.au", "com.br", "com.mx",
+        "co.uk", "org.uk", "co.jp", "co.kr", "co.in", "co.nz",
+    )
+}

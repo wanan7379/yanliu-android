@@ -94,6 +94,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.yanchi.music.core.auth.CookieStore
+import com.yanchi.music.core.auth.WebCookieBridge
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.live.LiveHub
 import com.yanchi.music.data.live.LiveModes
@@ -1112,13 +1113,20 @@ private fun WebFallback(room: LiveRoom) {
                         val cm = CookieManager.getInstance()
                         cm.setAcceptCookie(true)
                         cm.setAcceptThirdPartyCookies(this, true)
-                        // 有登录态就带过去：不带只能看低画质，斗鱼连弹幕都发不了
-                        val host = android.net.Uri.parse(url).host ?: ""
-                        CookieStore.cookieFor(host)?.split(';')?.forEach { part ->
-                            val kv = part.trim()
-                            if (kv.contains('=')) cm.setCookie("https://$host/", kv)
+                        // 有登录态就带过去：不带只能看低画质，斗鱼连弹幕都发不了。
+                        // **按「可注册域」整站推**，不按精确 host：斗鱼的登录 Cookie 落在
+                        // `passport.douyu.com`，直播间页在 `www.douyu.com`，只按精确 host 写
+                        // 等于一条都没带过去（这就是 L12「网页兜底 Cookie 域传递」）。
+                        val pushed = WebCookieBridge.push(cm, CookieStore.allEntries(), url)
+                        if (pushed.isEmpty()) {
+                            YLog.i("live", "直播间网页无登录态可带 ${android.net.Uri.parse(url).host}")
+                        } else {
+                            YLog.i(
+                                "live",
+                                "直播间网页带登录态 ${pushed.size} 条：" +
+                                    pushed.map { it.name }.distinct().joinToString(","),
+                            )
                         }
-                        cm.flush()
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView, u: String?, favicon: Bitmap?) {
                                 YLog.i("live", "直播间网页打开 $u")
