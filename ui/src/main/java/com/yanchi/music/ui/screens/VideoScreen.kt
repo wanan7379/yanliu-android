@@ -41,7 +41,6 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
@@ -156,8 +155,6 @@ fun VideoScreen(
     socialActions: MvSocialActions = MvSocialActions(),
     /** 点左上角头像进 UP 主主页（现在只有 B 站能给 mid；抖音接入后同位置复用） */
     onOpenAuthor: (MvItem) -> Unit = {},
-    /** 系统画中画小窗里：翻页器、弹幕、进度条、右侧按钮、标题整层不画，只留播放器画面 */
-    inPip: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     // 首次进来（列表还空）才拉一次；已经有列表就复用，不然正在看的那条会被刷掉、退回第一条重播
@@ -215,7 +212,6 @@ fun VideoScreen(
                 social = social,
                 socialActions = socialActions,
                 onOpenAuthor = onOpenAuthor,
-                inPip = inPip,
             )
         }
 
@@ -249,7 +245,6 @@ private fun VideoPagerList(
     social: MvSocialUi,
     socialActions: MvSocialActions,
     onOpenAuthor: (MvItem) -> Unit,
-    inPip: Boolean = false,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -270,17 +265,8 @@ private fun VideoPagerList(
     var lastStreamId by remember { mutableStateOf<String?>(null) }
     // 长按 2 倍速时一直挂着的提示，松手就消失
     var speedHint by remember { mutableStateOf(false) }
-    // 画中画：当前这条真有直链、而且没被全屏页接管时才报「可以缩小窗」，比例拿不到就按 16:9
-    DisposableEffect(currentStream?.videoUrl, playerOpen, active) {
-        com.yanchi.music.ui.pip.PipEntry.setReady(
-            com.yanchi.music.ui.pip.PipEntry.Kind.Video,
-            currentStream != null && !playerOpen && active,
-        )
-        onDispose { }
-    }
-    DisposableEffect(Unit) {
-        onDispose { com.yanchi.music.ui.pip.PipEntry.setReady(com.yanchi.music.ui.pip.PipEntry.Kind.Video, false) }
-    }
+    // 2026-12-30 念澄：视频流页不进画中画了。这里不再向 PipEntry 报「可以缩小窗」，
+    // 于是按 Home 只走普通后台播放，不会跳一个竖屏小窗出来。
     // 横向拖动看进度：拖动时显示的落点（毫秒），松手才真 seek
     var scrubMs by remember { mutableStateOf<Long?>(null) }
     var scrubFrom by remember { mutableLongStateOf(0L) }
@@ -681,7 +667,7 @@ private fun VideoPagerList(
                 // 否则两边抢 surface，回视频流是一帧黑（0.16.2 之前两实例时没这问题，是合实例带出来的）
                 view.setPlayer(if (playerOpen) null else player)
                 // 小窗里没有我们自己的覆盖层，靠 media3 自带控件暂停/播放；回到页面立刻收回
-                view.useController = inPip
+                view.useController = false
                 view.visibility = if (currentStream != null) View.VISIBLE else View.INVISIBLE
             },
         )
@@ -692,7 +678,7 @@ private fun VideoPagerList(
             YLog.i("comments", if (social.commentsOpen) "面板打开：翻页与画面手势让位" else "面板关闭：翻页与画面手势恢复")
         }
 
-        if (!inPip) VerticalPager(
+        VerticalPager(
             state = pagerState,
             userScrollEnabled = !social.commentsOpen,
             modifier = Modifier.fillMaxSize(),
@@ -1014,35 +1000,6 @@ private fun VideoPagerList(
                         )
                     }
                 }
-                // 手动小窗：和下面的全屏钮同一条竖线，小一号、半透明，不和「全屏」抢
-                if (isCurrent && hasStream) {
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 21.dp, bottom = bottomPad + 116.dp)
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x66000000))
-                            .clickable {
-                                val ms = PlaybackHub.position().coerceAtLeast(0L)
-                                onSavePos(item.id, ms)
-                                activity?.let { a ->
-                                    com.yanchi.music.ui.pip.PipEntry.enter(
-                                        a,
-                                        com.yanchi.music.ui.pip.PipEntry.Kind.Video,
-                                    )
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PictureInPictureAlt,
-                            contentDescription = "进入画中画小窗",
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                }
                 Box(
                     Modifier
                         .align(Alignment.BottomEnd)
@@ -1069,7 +1026,7 @@ private fun VideoPagerList(
 
         // 弹幕：只画当前这条的；评论面板盖在最上面。
         // 位置由 DanmakuOverlay 自己按帧读，不再跟着 300ms 的进度条时钟一跳一跳。
-        if (!inPip) com.yanchi.music.ui.screens.mv.DanmakuOverlay(
+        com.yanchi.music.ui.screens.mv.DanmakuOverlay(
             cues = if (social.danmakuOn) social.danmaku else emptyList(),
             positionProvider = { PlaybackHub.position() },
             playingProvider = { PlaybackHub.isPlaying() },
@@ -1084,7 +1041,7 @@ private fun VideoPagerList(
             modifier = Modifier.fillMaxSize().padding(top = 90.dp, bottom = 160.dp),
         )
 
-        if (!inPip) VideoFeedOverlays(
+        VideoFeedOverlays(
             social = social,
             socialActions = socialActions,
             bottomPad = bottomPad,

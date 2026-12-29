@@ -360,8 +360,8 @@ fun SettingsScreen(
                     },
                 )
                 VideoSwitchRow(
-                    title = "视频自动小窗",
-                    desc = "按 Home 时视频流 / 全屏播放进系统小窗继续放；播放页也能手动进",
+                    title = "全屏播放自动小窗",
+                    desc = "按 Home 时全屏播放页进系统小窗继续放；视频流那一栏不进小窗，只做后台播放",
                     checked = pipVideo,
                     onChange = {
                         pipVideo = it

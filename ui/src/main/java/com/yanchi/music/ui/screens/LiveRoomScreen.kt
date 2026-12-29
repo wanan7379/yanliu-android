@@ -792,16 +792,22 @@ private fun NativePlayer(
         }
     }
 
-    // 直播不该在后台出声。App 退到后台、锁屏、被别的页面盖住（ON_STOP）一律先 pause：
-    // 这句话是 0.24.1 加的 —— 念澄说「退出直播间偶尔一直在后台播放」，其中一部分就是这个：
-    // 只靠 compose 卸载来停，进程切后台时卸载不一定会发生，ExoPlayer 会自己一直往下播。
+    // 2026-12-30 念澄定的口径（改了这一段的语义）：
+    //  - 设置里「直播自动小窗」开着 → 按 Home 变成系统小窗，画面继续；
+    //  - 关着 → 不进小窗，但直播**留在后台继续放**（要的是听声音，不是掐掉）。
+    // 所以这里不再在 ON_STOP 无条件 pause。0.24.1 加那句是为了修「退出直播间偶尔一直在后台播放」，
+    // 而那件事的正确边界是「离开这一页就停」，由下面 `onDispose → exo.release()` 负责；
+    // 把「App 进了后台」也当成「离开」，用户明确要后台播放时就会被静音。
     val life = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(life, exo) {
         val obs = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_STOP) {
-                val wasPlaying = exo.playWhenReady
-                exo.pause()
-                if (wasPlaying) YLog.i("live", "退到后台，直播已暂停（回到前台点画面继续）")
+                YLog.i(
+                    "live",
+                    "退到后台：画中画开关=" +
+                        (if (com.yanchi.music.data.local.PipPrefs.liveAuto()) "开" else "关") +
+                        "，继续播（离开房间才停）",
+                )
             }
         }
         life.lifecycle.addObserver(obs)
@@ -908,7 +914,9 @@ private fun NativePlayer(
                 // 卸载时解绑：PlayerView 持有 surface 与 renderer，不放的话 release 之后
                 // 它还会拖着一个空 surface 等下一帧
                 onRelease = { v -> v.player = null },
-                update = { v -> v.setPlayer(exo) },
+                // 小窗里给 media3 自带控件（暂停/继续），大屏里仍用我们自己的播放键：
+                // 小窗只有一块巴掌大的画面，自己画按钮既小又抢地方。
+                update = { v -> v.setPlayer(exo); v.useController = inPip },
             )
             if (pausedState.value && !inPip) {
                 Box(

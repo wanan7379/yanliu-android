@@ -7,11 +7,15 @@ import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.local.PipPrefs
 
 /**
- * 系统画中画（PiP）的总入口。直播和视频共用这一份，谁有画面谁就 [setReady]。
+ * 系统画中画（PiP）的总入口。直播和全屏播放页共用这一份，谁有画面谁就 [setReady]。
+ *
+ * **视频流页（`VideoScreen` 那一栏）明确不进小窗**（2026-12-30 念澄定的）：那一页整页都是
+ * 上下滑的卡片和控件，缩进小窗既看不清也没法操作，按 Home 就只走普通后台播放。
+ * 所以 `Kind.Video` 现在只有 MV / 全屏播放页会报。
  *
  * 三件事：
  *  1. **有没有画面**：直播间只有原生画面才算（网页兜底 / 语音房进了小窗是黑的）；
- *     视频流页当前这条有直链才算；全屏播放页 player 建好了才算。
+ *     全屏播放页 player 建好了才算。
  *  2. **自动进**：`MainActivity.onUserLeaveHint()`（按 Home / 切应用）→ [enterAuto]，
  *     按设置页的开关决定，直播与视频各一条（[PipPrefs]）。
  *  3. **手动进**：播放页上的小窗按钮 → [enter]。
