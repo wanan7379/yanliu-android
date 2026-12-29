@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -116,6 +117,7 @@ fun SettingsScreen(
     val vQLabel = remember { com.yanchi.music.data.local.VideoPlayPrefs.qualityLabel() }
     var confirmClear by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    var showHook by remember { mutableStateOf(false) }
     val sourceCount = remember { SourceRegistry.online().size }
 
     // 网络节奏：进页面读一次当前值，滑动即写盘并立即推给两个闸
@@ -491,8 +493,11 @@ fun SettingsScreen(
                     .clip(RoundedCornerShape(18.dp))
                     .background(MaterialTheme.colorScheme.surface),
             ) {
-                // 抖音验证窗 / 现签脚本这两个入口先收起：feed 已经能自己拉，
-                // 留着只会让人以为还要手动滑一次
+                // 抖音验证窗仍收起（feed 能自己拉，留着只会让人以为还要手动滑一次），
+                // 但 Hook 调试要露出来：直播的 webcast 接口要 a_bogus 现签，
+                // 宿主机拿不到样本，只能在真机上跑一次取证
+                SettingRow(Icons.Rounded.Terminal, "抖音 Hook 调试") { showHook = true }
+                SettingDivider()
                 SettingRow(Icons.Rounded.Article, "运行日志", onOpenLogs)
                 SettingDivider()
                 SettingRow(Icons.Rounded.DeleteSweep, "清空播放历史") { confirmClear = true }
@@ -516,6 +521,10 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.42f),
             )
         }
+    }
+
+    if (showHook) {
+        HookDebugDialog(onDismiss = { showHook = false })
     }
 
     if (showAbout) {

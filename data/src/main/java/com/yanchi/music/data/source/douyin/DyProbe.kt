@@ -22,7 +22,16 @@ import kotlin.coroutines.resume
  */
 internal object DyProbe {
 
-    suspend fun run(js: String, seconds: Int = 40, ua: String? = null): String =
+    suspend fun run(
+        js: String,
+        seconds: Int = 40,
+        ua: String? = null,
+        /**
+         * 从哪个页面起跑。默认是推荐流首页；要做直播接口取证就得起在 `live.douyin.com` ——
+         * `webcast` 接口的 CORS 只认直播域，从 www 页面上跨域必然被挡。
+         */
+        pageUrl: String = "https://www.douyin.com/?recommend=1",
+    ): String =
         withContext(Dispatchers.Main) {
             val box = HiddenShell.host()
             val ctx = box.context.applicationContext
@@ -138,15 +147,16 @@ internal object DyProbe {
                         }
                     }
                     cont.invokeOnCancellation { HiddenShell.cleanup(web) }
-                    HiddenShell.injectCookies("www.douyin.com")
-                    val ckRaw = HiddenShell.cookieOf("www.douyin.com")
+                    val host = runCatching { java.net.URI(pageUrl).host }.getOrNull() ?: "www.douyin.com"
+                    HiddenShell.injectCookies(host)
+                    val ckRaw = HiddenShell.cookieOf(host)
                     val loginKeys = listOf("sessionid", "sid_guard", "uid_tt", "passport_csrf_token")
                     val hit = loginKeys.filter { ckRaw.contains("$it=") }
                     ckInfo = "Cookie ${ckRaw.length} 字符·登录字段 ${hit.size}/${loginKeys.size}" +
                         if (hit.isEmpty()) "" else "（${hit.joinToString("/")}）"
                     YLog.i("hook", "注入后 $ckInfo，UA=${web.settings.userAgentString}")
                     HiddenShell.attach(box, web)
-                    web.loadUrl("https://www.douyin.com/?recommend=1")
+                    web.loadUrl(pageUrl)
                     HiddenShell.main.postDelayed({
                         if (!done) snap("注入 $reply｜超时 ${seconds}s")
                     }, seconds * 1000L + 5000L)

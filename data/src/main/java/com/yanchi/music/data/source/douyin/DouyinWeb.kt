@@ -48,8 +48,12 @@ object DouyinWeb {
         DyPosts.collect(secUid, want, waitMs)
 
     /** 手动跑一份现签脚本（设置页诊断用） */
-    suspend fun probe(js: String, seconds: Int = 40, ua: String? = null): String =
-        DyProbe.run(js, seconds, ua)
+    suspend fun probe(
+        js: String,
+        seconds: Int = 40,
+        ua: String? = null,
+        pageUrl: String = "https://www.douyin.com/?recommend=1",
+    ): String = DyProbe.run(js, seconds, ua, pageUrl)
 
     /** 30 分钟内可用的签名（[key] 是 URL 片段，如 `comment/list`、`post:<secUid>:<cursor>`） */
     fun pooled(key: String): DySignPool.Sign? = DySignPool.get(key)
