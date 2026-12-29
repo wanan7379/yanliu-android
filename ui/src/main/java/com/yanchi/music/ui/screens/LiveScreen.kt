@@ -27,7 +27,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,6 +68,7 @@ import com.yanchi.music.data.live.LiveHub
 import com.yanchi.music.data.source.LiveSort
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.data.model.LiveSecond
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
@@ -464,14 +467,26 @@ private fun LiveCard(room: LiveRoom, onClick: () -> Unit) {
                 Modifier.fillMaxWidth().height(26.dp).align(Alignment.BottomCenter)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))),
             )
-            CardStat(
-                Icons.Rounded.Visibility, compact(room.online), Color.White,
-                Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 5.dp),
-            )
-            CardStat(
-                Icons.Rounded.Groups, compact(room.watched), Color(0xFFD6D6DA),
-                Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 5.dp),
-            )
+            // 两个格都是「站方真给了才画」：以前没数据就画一个 —，一排卡看过去像坏了。
+            // 留白至少还能看出「这家没有这个数」。
+            if (room.online > 0L) {
+                CardStat(
+                    Icons.Rounded.Visibility, compact(room.online), Color.White,
+                    Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 5.dp),
+                )
+            }
+            val secondIcon = when (room.secondKind) {
+                LiveSecond.WATCHED -> Icons.Rounded.Groups
+                LiveSecond.ACTIVITY -> Icons.Rounded.LocalFireDepartment
+                LiveSecond.LIKE -> Icons.Rounded.Favorite
+                LiveSecond.NONE -> null
+            }
+            if (secondIcon != null && room.second > 0L) {
+                CardStat(
+                    secondIcon, compact(room.second), Color(0xFFD6D6DA),
+                    Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 5.dp),
+                )
+            }
             val badge = when (room.liveStatus) {
                 LiveRoom.STATUS_OFF -> "未开播" to Color(0xFFD6D6DA)
                 LiveRoom.STATUS_ROUND -> "轮播" to Color(0xFFFFB48A)

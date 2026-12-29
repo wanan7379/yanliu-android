@@ -22,6 +22,14 @@ data class LiveRoom(
     val online: Long = 0L,
     /** 「看过」的人数（B 站 `watched_show.num`），拿不到就是 0 */
     val watched: Long = 0L,
+    /**
+     * 卡片上第二个数字。**各站口径不同，所以连含义一起带**（[secondKind]）——
+     * 界面按 kind 换图标，不按 `sourceId` 分支，也不许把虎牙的热度塞进 `watched` 冒充「看过」。
+     * 0 = 这家没这个数，界面整格不画（以前画 `—`，一排 `—` 看着像坏了）。
+     */
+    val second: Long = 0L,
+    /** [second] 的含义；[LiveSecond.NONE] = 没有第二个数字 */
+    val secondKind: LiveSecond = LiveSecond.NONE,
     /** 分区名（B 站 `areaName` / 搜索里的 `cate_name`），用来做筛选 chip */
     val area: String = "",
     /**
@@ -47,3 +55,14 @@ data class LiveRoom(
         const val STATUS_ROUND = "ROUND"
     }
 }
+
+/**
+ * 卡片第二个数字的口径。各站给的东西不一样，宁可分开说明也不合并成一个「人气」：
+ *
+ * - [WATCHED] B 站 `watched_show.num`：累计看过的人数（列表页就有）
+ * - [ACTIVITY] 虎牙 `activityCount`：活动热度，和 `totalCount` 是两个不同口径（同一房间实测 407万 / 293万）
+ * - [LIKE] 抖音 `like_count`：本场点赞（**未在真机验过，填之前先看 `enter` 返回里到底有没有**）
+ *
+ * 站方没这个数就留 [NONE]，界面不画那一格。
+ */
+enum class LiveSecond { NONE, WATCHED, ACTIVITY, LIKE }

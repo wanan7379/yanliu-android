@@ -8,6 +8,7 @@ import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.data.model.LiveSecond
 import com.yanchi.music.data.source.DanmakuSendResult
 import com.yanchi.music.data.source.LiveEmoticon
 import com.yanchi.music.data.source.LivePlay
@@ -682,6 +683,9 @@ class BilibiliLiveSource : LiveSource {
             cover = cover.ifBlank { systemCover },
             online = o["online"]?.jsonPrimitive?.longOrNull ?: 0L,
             watched = watched,
+            // 卡片第二格：B 站真给了「看过」，就画它；没给就整格不画，别画 —
+            second = watched,
+            secondKind = if (watched > 0L) LiveSecond.WATCHED else LiveSecond.NONE,
             area = (o["areaName"] ?: o["cate_name"]).str().stripTags(),
             sourceId = id,
             liveStatus = status,
