@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -98,6 +99,7 @@ import com.yanchi.music.data.live.LiveHub
 import com.yanchi.music.data.live.LiveModes
 import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.ui.text.EmoteText
 import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.ui.live.LivePip
 
@@ -310,16 +312,27 @@ fun LiveRoomScreen(
         // 中间层按 room 问，界面不认具体是哪一家站。小窗里不叠弹幕，只留画面。
         // `canSend`：源说能发（B 站）才画底部输入条；画了就一定发得出去，不做点了没反应的摆设。
         val canSend = hasPicture && !inPip && LiveHub.danmakuSendable(shownRoom)
+        // 平台表情：按房间拉一次（中间层自己带 10 分钟缓存）。没登录 / 源不支持 / 网络不通都是空表，
+        // 这时界面退回 Unicode 码表，输入条和弹幕列表都还能用。
+        var emotes by remember(shownRoom.sourceId, shownRoom.id) {
+            mutableStateOf<List<com.yanchi.music.data.source.LiveEmoticon>>(emptyList())
+        }
+        LaunchedEffect(shownRoom.sourceId, shownRoom.id) {
+            emotes = LiveHub.emoticons(shownRoom)
+        }
+        val emoteMap = remember(emotes) { emotes.associateBy { it.code } }
         if (native && !inPip && danmakuOn) {
             LiveDanmakuLayer(
                 feed = danmakuFeed, echo = echo,
                 bottomInset = if (canSend) 84.dp else 16.dp,
+                emotes = emoteMap,
             )
         }
         if (canSend) {
             LiveBottomScrim {
                 DanmakuComposer(
                     room = shownRoom,
+                    emotes = emotes,
                     onSent = { text ->
                         // 本地先回显一条（user 空 = 只画文本）：等 WS 把这条广播回来时，
                         // 弹幕层会用真实昵称那条替换掉它，见 LiveDanmakuLayer 里的 echo 去重
@@ -334,7 +347,7 @@ fun LiveRoomScreen(
                             lastAction = System.currentTimeMillis()
                         }
                     },
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -461,6 +474,7 @@ private fun LiveDanmakuLayer(
     feed: kotlinx.coroutines.flow.Flow<LiveDanmaku>?,
     echo: SnapshotStateList<LiveDanmaku>,
     bottomInset: androidx.compose.ui.unit.Dp = 16.dp,
+    emotes: Map<String, com.yanchi.music.data.source.LiveEmoticon> = emptyMap(),
 ) {
     if (feed == null) return
     val lines = remember(feed) { mutableStateListOf<LiveDanmaku>() }
@@ -503,10 +517,9 @@ private fun LiveDanmakuLayer(
                         )
                         Text("：", color = Color(0xFFD6D6DA), fontSize = 12.sp)
                     }
-                    Text(
-                        d.text, color = Color.White, fontSize = 13.sp, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    // 别人的弹幕里 `[大笑]` 这种是**平台表情占位**，不是文字：
+                    // 拉到表情表就换成图，没拉到才照原样显示方括号。
+                    DanmakuRichText(text = d.text, emotes = emotes)
                 }
             }
         }
@@ -514,18 +527,46 @@ private fun LiveDanmakuLayer(
 }
 
 /**
+ * 弹幕正文：把 `[大笑]`／`[dog]` 这类平台表情码换成真图，其余照原样。
+ *
+ * 直接复用评论那套 [EmoteText]：这套 Compose（ui-text 1.8.2）的 `AnnotatedString.Builder`
+ * 已没有 `appendInlineContent`（`EmoteText` 文件头有 javap 结论），行内图只能按「文字段/表情段」
+ * 切开排。这里只把「码 → 图 URL」的表交给它，别的判断都在它里面。
+ */
+@Composable
+private fun DanmakuRichText(
+    text: String,
+    emotes: Map<String, com.yanchi.music.data.source.LiveEmoticon>,
+) {
+    val urls = remember(emotes) {
+        emotes.mapValues { it.value.url }
+    }
+    EmoteText(
+        text = text,
+        emotes = urls,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        color = Color.White,
+        modifier = Modifier.widthIn(max = 260.dp),
+    )
+}
+
+/**
  * 直播弹幕输入条。**只在源说 `danmakuSendable` 时才挂**（现在只有 B 站）。
  *
  * 几条取舍：
- * - 表情只放 Unicode 码表，**不复用评论那套网络表情面板**：B 站直播没有弹幕表情包接口
- *   （`business=danmaku` 一律 `-400`，旧归档 B38 已确认），挂个网络面板等于挂个全 400 的按钮。
- * - 字数按 `codePointCount` 卡 20（B 站口径），不是 `length` —— emoji 是代理对，
- *   用 `length` 会让「20 个字」变成 10 个 emoji。
+ * - 表情**分两档**：拉到平台表情（B 站 `GetEmoticons`，按房间）就铺图片表情，整条只发一个时
+ *   走 `dm_type=1` + `emoticon_unique`；拉不到（没登录 / 网络不通 / 非 B 站）退回 Unicode 码表，
+ *   不至于因为一个附加能力把输入条整个弄坏。
+ * - 字数上限**由源给**（[LiveHub.danmakuMaxLen]，B 站 100），按 `codePointCount` 卡，
+ *   不是 `length` —— emoji 是代理对，用 `length` 会让「100 个字」变成 50 个 emoji。
  * - 发送中禁用按钮；失败把源翻好的那句人话直接显示在输入条上方，不做「发送失败」这种糊涂话。
  */
 @Composable
 private fun DanmakuComposer(
     room: LiveRoom,
+    /** 平台表情（已按房间拉好）。空表 = 只用 Unicode 码表 */
+    emotes: List<com.yanchi.music.data.source.LiveEmoticon> = emptyList(),
     onSent: (String) -> Unit,
     modifier: Modifier = Modifier,
     /** 输入中要告诉页面：别在这时候把控件收掉 */
@@ -538,6 +579,7 @@ private fun DanmakuComposer(
     var err by remember(room.id) { mutableStateOf<String?>(null) }
     var emojiOpen by remember(room.id) { mutableStateOf(false) }
     val used = tv.text.codePointCount(0, tv.text.length)
+    val maxLen = remember(room.id) { LiveHub.danmakuMaxLen(room) }.takeIf { it > 0 } ?: 100
 
     fun send() {
         if (sending) return
@@ -600,7 +642,7 @@ private fun DanmakuComposer(
                     value = tv,
                     onValueChange = { v ->
                         // 超长直接不接收这一次输入，别让用户先打上去再被截断
-                        if (v.text.codePointCount(0, v.text.length) <= 20) tv = v
+                        if (v.text.codePointCount(0, v.text.length) <= maxLen) tv = v
                     },
                     textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
                     cursorBrush = SolidColor(Color(0xFFFF6A1A)),
@@ -612,7 +654,7 @@ private fun DanmakuComposer(
                 )
             }
             Text(
-                "$used/20",
+                "$used/$maxLen",
                 color = Color(0xFF8A8A92), fontSize = 10.sp,
                 modifier = Modifier.padding(horizontal = 6.dp),
             )
@@ -625,27 +667,46 @@ private fun DanmakuComposer(
             }
         }
         if (emojiOpen) {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                for (e in DANMAKU_EMOJI) {
-                    Text(
-                        e, fontSize = 18.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable {
-                                // 超长时 insertEmote 会给 null（这里 limit 放到最大，字数在下面自己卡）
-                                val r = insertEmote(
-                                    tv.text, tv.selection.start, tv.selection.end, e, Int.MAX_VALUE,
+            fun pick(code: String) {
+                val r = insertEmote(tv.text, tv.selection.start, tv.selection.end, code, maxLen) ?: return
+                val (t, pos) = r
+                if (t.codePointCount(0, t.length) <= maxLen) tv = TextFieldValue(t, TextRange(pos))
+            }
+            if (emotes.isNotEmpty()) {
+                // 平台表情：按行铺，一排 8 个。图加载失败（CDN 挂）就留个空框，不当文字插进去
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    emotes.chunked(8).take(3).forEach { line ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            line.forEach { e ->
+                                AsyncImage(
+                                    model = e.url,
+                                    contentDescription = e.code,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { pick(e.code) },
                                 )
-                                if (r != null) {
-                                    val (t, pos) = r
-                                    if (t.codePointCount(0, t.length) <= 20) tv = TextFieldValue(t, TextRange(pos))
-                                }
                             }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    for (e in DANMAKU_EMOJI) {
+                        Text(
+                            e, fontSize = 18.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { pick(e) }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    }
                 }
             }
         }

@@ -9,6 +9,7 @@ import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.source.DanmakuSendResult
+import com.yanchi.music.data.source.LiveEmoticon
 import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.data.source.LiveQuality
 import com.yanchi.music.data.source.LiveSort
@@ -69,6 +70,11 @@ class BilibiliLiveSource : LiveSource {
      * 界面才画输入条。能不能真发出去由登录态决定，看 [sendDanmaku] 的返回。
      */
     override val danmakuSendable: Boolean get() = true
+
+    override val danmakuMaxLen: Int get() = BilibiliDanmaku.MAX_LEN
+
+    override suspend fun emoticons(roomId: String): List<LiveEmoticon> =
+        if (roomId.isBlank()) emptyList() else BilibiliDanmaku.emoticons(roomId)
 
     override suspend fun sendDanmaku(roomId: String, text: String): DanmakuSendResult =
         if (roomId.isBlank()) DanmakuSendResult.Failed("房间号为空") else BilibiliDanmaku.send(roomId, text)

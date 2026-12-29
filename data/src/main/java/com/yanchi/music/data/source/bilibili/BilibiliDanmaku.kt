@@ -7,6 +7,7 @@ import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.source.DanmakuSendResult
+import com.yanchi.music.data.source.LiveEmoticon
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -59,14 +60,25 @@ import java.util.zip.Inflater
  */
 internal object BilibiliDanmaku {
 
-    /** 弹幕文本上限：文档经验值 20，最终以服务端 `1003212` 为准（真机再核） */
-    const val MAX_LEN = 20
+    /**
+     * 弹幕文本上限 100 字（码位）：B 站网页输入框就是 `0/100`，普通账号也按这个发得出去。
+     * 原先写 20 是我按「文档经验值」猜的，实际把用户能打的字砍掉了五分之四。
+     */
+    const val MAX_LEN = 100
 
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 
     /** 心跳间隔：B 站 30 秒不心跳就断，这里比它短一点 */
     private const val HEARTBEAT_MS = 25_000L
+
+    /** 历史弹幕缓存：60 秒内重复开流不再重拉，免得界面每 3 秒被同一批老弹幕刷一遍 */
+    private val historyCache =
+        java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<LiveDanmaku>>>()
+    private const val HISTORY_TTL_MS = 60_000L
+
+    /** 开流序号：日志里能分清「WS 重连」和「整条流被重新收集」 */
+    private val flowSeq = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
 
     /** 一个房间的接入口。两个字段都是服务端当次下发的，不能缓存 */
     private class Endpoint(val host: String, val token: String)
@@ -78,6 +90,8 @@ internal object BilibiliDanmaku {
      * 塞在里面就会每重连一次把历史重发一遍（同一批老弹幕反复刷屏）。放在外面只发一次。
      */
     fun flow(roomId: String): Flow<LiveDanmaku> = flow {
+        val n = flowSeq.getOrPut(roomId) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
+        YLog.i("danmaku", "B站弹幕 room=$roomId 第 $n 次开流")
         emitAll(historyFlow(roomId))
         emitAll(wsFlow(roomId))
     }
@@ -93,35 +107,69 @@ internal object BilibiliDanmaku {
             close()
             return@callbackFlow
         }
+        // 身份：有 DedeUserID 就按登录身份走（uid 与 Cookie 一致），没有就纯游客
+        val uid = AuthHeaders.value("https://www.bilibili.com", "DedeUserID")?.toLongOrNull() ?: 0L
+        val buvid = AuthHeaders.value("https://www.bilibili.com", "buvid3").orEmpty()
+        val buvidJson = if (buvid.isBlank()) "" else ""","buvid":"$buvid""""
+        // 游客态只给 buvid，**绝不能不匹配地把 SESSDATA 一起带上**：那就是上面那个「认证完被掐」。
+        // 登录态给整条 Cookie（含 SESSDATA），uid 也取自同一条 Cookie，身份自洽。
+        val cookie = if (uid > 0L) {
+            AuthHeaders.cookie("https://www.bilibili.com")
+        } else {
+            AuthHeaders.cookie("https://www.bilibili.com")
+                .split(";")
+                .map { it.trim() }
+                .filter { it.startsWith("buvid") }
+                .joinToString("; ")
+        }
         val req = Request.Builder()
             .url("wss://${ep.host}/sub")
             .header("User-Agent", UA)
             .header("Origin", "https://live.bilibili.com")
             .header("Referer", "https://live.bilibili.com/$roomId")
+            .apply { if (cookie.isNotBlank()) header("Cookie", cookie) }
             .build()
 
         var opened = false
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 opened = true
-                // op=7 认证。uid 填 0 = 游客身份收流（实测够用，不需要登录态）
-                val auth = """{"uid":0,"roomid":$roomId,"protover":2,"platform":"web","type":2,"key":"${ep.token}"}"""
+                // op=7 认证。**uid 必须和握手 Cookie 里的身份一致**：
+                // 之前固定写 uid=0，而握手又被 Http 那层自动注入了带 SESSDATA 的整条登录 Cookie，
+                // 服务端看到「游客 uid + 已登录 Cookie」这种自相矛盾的身份，认证完立刻掐线。
+                // 2026-12-29 11:59 的真机日志就是这个形状：连上 -> 已发认证 -> 1 秒内 EOFException。
+                val auth = """{"uid":$uid,"roomid":$roomId,"protover":2,"platform":"web","type":2,"key":"${ep.token}"$buvidJson}"""
                 webSocket.send(ByteString.of(*packet(7, auth.toByteArray())))
-                YLog.i("danmaku", "B站弹幕 room=$roomId 连上 ${ep.host}，已发认证")
+                YLog.i("danmaku", "B站弹幕 room=$roomId 连上 ${ep.host}，已发认证（uid=$uid buvid=${if (buvid.isBlank()) "无" else "有"}）")
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                runCatching { parse(bytes.toByteArray()) }
+                val frame = bytes.toByteArray()
+                ackOf(frame)?.let { ack ->
+                    // op=8 是认证结果。**必须打出来**：code!=0 就是被拒的原因，
+                    // 之前这一段被静默丢掉，只剩一句「断开：EOFException」，查不出是谁掐的。
+                    if (ack.contains("\"code\":0") || ack.contains("\"code\": 0")) {
+                        YLog.i("danmaku", "B站弹幕 room=$roomId 认证通过 $ack")
+                    } else {
+                        YLog.w("danmaku", "B站弹幕 room=$roomId 认证被拒 $ack")
+                    }
+                }
+                runCatching { parse(frame) }
                     .onSuccess { list -> list.forEach { trySend(it) } }
                     .onFailure { YLog.w("danmaku", "B站弹幕解包失败 ${it.javaClass.simpleName} ${it.message}") }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                YLog.w("danmaku", "B站弹幕 room=$roomId 断开：${t.javaClass.simpleName} ${t.message}")
+                YLog.w(
+                    "danmaku",
+                    "B站弹幕 room=$roomId 断开：${t.javaClass.simpleName} ${t.message ?: ""}" +
+                        if (response != null) "（HTTP ${response.code}）" else "",
+                )
                 close()
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                YLog.w("danmaku", "B站弹幕 room=$roomId 服务端关闭 code=$code reason=$reason")
                 close()
             }
         }
@@ -143,9 +191,10 @@ internal object BilibiliDanmaku {
         // 掉线自愈：前 3 次退避重连，之后放弃。弹幕是锦上添花，不能因为它一直重连把手机拖热
         if (attempt < 3) {
             YLog.i("danmaku", "B站弹幕重连第 ${attempt + 1} 次（${cause.javaClass.simpleName}）")
-            delay(2_000L * (attempt + 1))
+            delay(1_500L * (attempt + 1))
             true
         } else {
+            YLog.w("danmaku", "B站弹幕重连放弃（连续 3 次失败）——这个房间先没有实时弹幕，历史仍在")
             false
         }
     }
@@ -164,6 +213,11 @@ internal object BilibiliDanmaku {
      */
     internal suspend fun history(roomId: String): List<LiveDanmaku> {
         if (roomId.isBlank()) return emptyList()
+        val hit = historyCache[roomId]
+        if (hit != null && System.currentTimeMillis() - hit.first < HISTORY_TTL_MS) {
+            YLog.i("danmaku", "B站历史弹幕 room=$roomId -> 复用缓存 ${hit.second.size} 条")
+            return hit.second
+        }
         if (!AuthHeaders.contains("https://www.bilibili.com", "SESSDATA")) {
             YLog.i("danmaku", "B站历史弹幕 room=$roomId：没登录，跳过（未登录只会回空数组）")
             return emptyList()
@@ -192,7 +246,10 @@ internal object BilibiliDanmaku {
             )
             return emptyList()
         }
-        return parseHistory(root).also { YLog.i("danmaku", "B站历史弹幕 room=$roomId -> ${it.size} 条") }
+        return parseHistory(root).also {
+            historyCache[roomId] = System.currentTimeMillis() to it
+            YLog.i("danmaku", "B站历史弹幕 room=$roomId -> ${it.size} 条")
+        }
     }
 
     /**
@@ -220,6 +277,87 @@ internal object BilibiliDanmaku {
         return out.sortedWith(compareBy { if (it.at <= 0L) Long.MAX_VALUE else it.at })
     }
 
+    // ---------- 平台表情 ----------
+
+    /**
+     * 拉这个房间能发的平台表情。
+     *
+     * 实测（2026-12-29，宿主机带真实登录态）：`GetEmoticons?platform=pc&room_id=X` 回 `code=0`，
+     * `data.data[]` 四个包：`emoji`(type 3, 82 个，码形如 `[dog]`／`[大笑]`)、`通用表情`(type 1)、
+     * `房间专属表情`(type 2)、`装扮表情`(type 5)。每个表情带 `emoji` 码、`url`、`emoticon_unique`。
+     *
+     * **只取 type 3**：其余三类的「码」是纯文本（`啊`／`你已急哭`／`酷仔`），要真发得靠
+     * `emoticon_unique` 定向发送，宿主机没验过也就没做；而 type 3 的码是方括号占位，
+     * 正好就是别人的弹幕里出现的 `[大笑]`，渲染和发送都能闭环。
+     *
+     * `platform=web` 回 `500` 空表，必须 `pc`。
+     */
+    internal suspend fun emoticons(roomId: String): List<LiveEmoticon> {
+        if (roomId.isBlank()) return emptyList()
+        val hit = emoteCache[roomId]
+        if (hit != null && System.currentTimeMillis() - hit.first < EMOTE_TTL_MS) return hit.second
+        val headers = mapOf(
+            "User-Agent" to UA,
+            "Referer" to "https://live.bilibili.com/$roomId",
+            "Origin" to "https://live.bilibili.com",
+            "Cookie" to AuthHeaders.cookie("https://www.bilibili.com"),
+        )
+        val raw = runCatching {
+            Http.call(
+                "https://api.live.bilibili.com/xlive/web-ucenter/v2/emoticon/GetEmoticons" +
+                    "?platform=pc&room_id=$roomId",
+                headers,
+            ) { it.body?.string().orEmpty() }
+        }.getOrElse { e ->
+            YLog.w("danmaku", "B站表情 room=$roomId 请求失败 ${e.javaClass.simpleName} ${e.message}")
+            return emptyList()
+        }
+        val root = runCatching { AppJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+        if (root == null) {
+            YLog.w("danmaku", "B站表情 room=$roomId 回包不是 JSON（${raw.length} 字节）")
+            return emptyList()
+        }
+        val code = root["code"]?.jsonPrimitive?.intOrNull
+        if (code != 0) {
+            YLog.w("danmaku", "B站表情 room=$roomId code=$code ${root.str("message").orEmpty()}")
+            return emptyList()
+        }
+        val out = parseEmoticons(root)
+        emoteCache[roomId] = System.currentTimeMillis() to out
+        YLog.i("danmaku", "B站表情 room=$roomId -> ${out.size} 个")
+        return out
+    }
+
+    /**
+     * `GetEmoticons` 回包 → 表情表。**纯函数**，用真样本钉住：
+     * 只收 `pkg_type==3`（方括号码）、只收 `http→https` 后仍是 https 的、`unique` 必须非空。
+     * 其余三类（通用/房间/装扮）的「码」是纯文本，宿主机没验过定向发送，一律不进表。
+     */
+    internal fun parseEmoticons(root: JsonObject): List<LiveEmoticon> {
+        val out = ArrayList<LiveEmoticon>(96)
+        for (pkg in ((root["data"] as? JsonObject)?.get("data") as? JsonArray).orEmpty()) {
+            val o = pkg as? JsonObject ?: continue
+            if (o["pkg_type"]?.jsonPrimitive?.intOrNull != 3) continue
+            for (el in (o["emoticons"] as? JsonArray).orEmpty()) {
+                val e = el as? JsonObject ?: continue
+                val emoji = e.str("emoji").orEmpty().trim()
+                val unique = e.str("emoticon_unique").orEmpty().trim()
+                val url = e.str("url").orEmpty().trim().replaceFirst("http://", "https://")
+                if (emoji.startsWith("[") && emoji.endsWith("]") &&
+                    url.startsWith("https://") && unique.isNotBlank()
+                ) {
+                    out += LiveEmoticon(code = emoji, url = url, unique = unique)
+                }
+            }
+        }
+        return out
+    }
+
+    /** 表情码 → 服务端唯一键。发送表情要用它，列表只认码 */
+    private val emoteCache =
+        java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<LiveEmoticon>>>()
+    private const val EMOTE_TTL_MS = 10 * 60_000L
+
     // ---------- 发送弹幕 ----------
 
     /**
@@ -241,6 +379,9 @@ internal object BilibiliDanmaku {
         val csrf = AuthHeaders.value("https://www.bilibili.com", "bili_jct")
         if (csrf.isNullOrBlank()) return DanmakuSendResult.Failed("登录态里缺 bili_jct，请重新登录一次")
 
+        // 整条只发一个表情（`[dog]` 这种）就走图片表情：`dm_type=1` + `emoticon_unique`。
+        // 混着文字的照旧按纯文本发 —— B 站一条弹幕只能带一个表情图，掺字会被服务端拒。
+        val emote = emoticons(roomId).firstOrNull { it.code == msg }
         val form = FormBody.Builder()
             .add("roomid", roomId)
             .add("msg", msg)
@@ -252,6 +393,12 @@ internal object BilibiliDanmaku {
             .add("mode", "1")
             .add("bubble", "0")
             .add("room_type", "0")
+            .apply {
+                if (emote != null) {
+                    add("dm_type", "1")
+                    add("emoticon_unique", emote.unique)
+                }
+            }
             .build()
         val headers = mapOf(
             "User-Agent" to UA,
@@ -275,7 +422,11 @@ internal object BilibiliDanmaku {
         }
         val code = obj["code"]?.jsonPrimitive?.intOrNull
         val result = mapSendCode(code, obj["message"]?.jsonPrimitive?.contentOrNull)
-        YLog.i("danmaku", "B站发弹幕 room=$roomId code=$code -> $result")
+        YLog.i(
+            "danmaku",
+            "B站发弹幕 room=$roomId code=$code -> $result" +
+                if (emote != null) "（图片表情 ${emote.unique}）" else "（纯文本）",
+        )
         return result
     }
 
@@ -359,6 +510,19 @@ internal object BilibiliDanmaku {
 
     private fun getShort(b: ByteArray, at: Int): Int =
         ((b[at].toInt() and 0xFF) shl 8) or (b[at + 1].toInt() and 0xFF)
+
+    /** 取认证结果（op=8）：只有这一种包需要看正文，其余（心跳回包 op=3）不看 */
+    private fun ackOf(frame: ByteArray): String? {
+        var p = 0
+        while (p + 16 <= frame.size) {
+            val len = getInt(frame, p)
+            if (len < 16 || p + len > frame.size) return null
+            val op = getInt(frame, p + 8)
+            if (op == 8) return frame.copyOfRange(p + 16, p + len).toString(Charsets.UTF_8).take(160)
+            p += len
+        }
+        return null
+    }
 
     /** 拆一整帧：可能一个 TCP 包里塞了好几个包，要循环拆 */
     private fun parse(frame: ByteArray): List<LiveDanmaku> {

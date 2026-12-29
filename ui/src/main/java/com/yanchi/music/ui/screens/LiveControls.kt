@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -270,11 +271,18 @@ internal fun LiveQualityDialog(
     }
 }
 
-/** 底栏容器：只在能发弹幕时用，给一条压暗的底，输入框才看得清 */
+/**
+ * 底栏容器：只在能发弹幕时用，给一条压暗的底，输入框才看得清。
+ *
+ * 写成 `BoxScope` 扩展不是为了好看：原来它只 `fillMaxWidth()`、**没说要贴哪一边**，
+ * 而根容器是 `Box`（默认 TopStart），于是输入框跑到了屏幕最上面、还压在状态栏上 ——
+ * 2026-12-29 真机截图就是这个错位。贴底这件事由这里自己保证，别指望调用方记得加 align。
+ */
 @Composable
-internal fun LiveBottomScrim(content: @Composable () -> Unit) {
+internal fun BoxScope.LiveBottomScrim(content: @Composable () -> Unit) {
     Box(
         Modifier
+            .align(Alignment.BottomCenter)
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
@@ -282,6 +290,8 @@ internal fun LiveBottomScrim(content: @Composable () -> Unit) {
                 ),
             )
             .navigationBarsPadding(),
+        // 内容也从底部排起：键盘弹起时输入框贴着键盘上沿，而不是被顶到画面顶上
+        contentAlignment = Alignment.BottomCenter,
     ) { content() }
 }
 

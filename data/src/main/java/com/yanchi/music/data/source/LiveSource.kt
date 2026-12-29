@@ -148,6 +148,22 @@ interface LiveSource {
     val danmakuSendable: Boolean get() = false
 
     /**
+     * 发弹幕的字数上限（按**码位**算，一个 emoji 算一个）。
+     *
+     * 这个值必须跟站方一致：B 站网页输入框就是 100 字，写 20 只会让用户少打 80 个字，
+     * 而站方并不会因此更安全；写超了反而是源侧被 `1003212` 退回。
+     */
+    val danmakuMaxLen: Int get() = 100
+
+    /**
+     * 这个房间能用的**平台表情**（图片表情）。空 = 只有文字。
+     *
+     * 为什么要按房间问：B 站的表情包分「官方」「房间专属」「装扮」三类，房间不同内容不同，
+     * 且发送时要带 `emoticon_unique`——名字一样但 unique 不一样，发出去是另一张图。
+     */
+    suspend fun emoticons(roomId: String): List<LiveEmoticon> = emptyList()
+
+    /**
      * 发一条弹幕。默认 [DanmakuSendResult.Unsupported]，界面据此不显示输入条。
      *
      * 失败约定：**不抛**，把站点返回的 code 翻成人话放在 [DanmakuSendResult.Failed.message]，
@@ -157,6 +173,14 @@ interface LiveSource {
     suspend fun sendDanmaku(roomId: String, text: String): DanmakuSendResult =
         DanmakuSendResult.Unsupported
 }
+
+/**
+ * 一条平台表情。
+ *
+ * [code] 是弹幕文本里的占位码（B 站形如 `[dog]`／`[大笑]`），**列表里就是拿它替换成图**；
+ * [unique] 是发送时必须带的服务端唯一键；[url] 已统一成 https（CDN 只给 http 的会被拦）。
+ */
+data class LiveEmoticon(val code: String, val url: String, val unique: String)
 
 /** 发弹幕的结果。只有三种：成功、失败（带人话原因）、这个源不支持发 */
 sealed interface DanmakuSendResult {

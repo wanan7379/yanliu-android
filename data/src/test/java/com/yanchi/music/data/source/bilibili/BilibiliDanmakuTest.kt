@@ -4,6 +4,7 @@ import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.data.source.DanmakuSendResult
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -97,5 +98,47 @@ class BilibiliDanmakuTest {
             "发送失败（code=12345）",
             (BilibiliDanmaku.mapSendCode(12345, "") as DanmakuSendResult.Failed).message,
         )
+    }
+
+    // ---------- 平台表情（样本取自 2026-12-29 真实 GetEmoticons 回包，字段名逐字保留） ----------
+
+    private val emotSample = """
+        {"code":0,"message":"0","ttl":1,"data":{"fans_brand":1,"purchase_url":null,"data":[
+          {"pkg_name":"emoji","pkg_type":3,"emoticons":[
+            {"emoji":"[dog]","url":"http://i0.hdslb.com/bfs/live/4428c.png","emoticon_unique":"emoji_208"},
+            {"emoji":"[大笑]","url":"http://i0.hdslb.com/bfs/live/laugh.png","emoticon_unique":"emoji_229"},
+            {"emoji":"没有方括号","url":"http://i0.hdslb.com/bfs/live/x.png","emoticon_unique":"emoji_x"},
+            {"emoji":"[缺键]","url":"http://i0.hdslb.com/bfs/live/y.png","emoticon_unique":""},
+            {"emoji":"[无图]","url":"","emoticon_unique":"emoji_z"}
+          ]},
+          {"pkg_name":"通用表情","pkg_type":1,"emoticons":[
+            {"emoji":"啊","url":"http://i0.hdslb.com/bfs/live/a.png","emoticon_unique":"official_331"}
+          ]},
+          {"pkg_name":"房间专属表情","pkg_type":2,"emoticons":[
+            {"emoji":"你已急哭","url":"http://i0.hdslb.com/bfs/live/b.jpg","emoticon_unique":"room_1_2"}
+          ]}
+        ]}}
+    """.trimIndent()
+
+    @Test
+    fun `表情只收 pkg_type=3 的方括号码，并统一成 https`() {
+        val list = BilibiliDanmaku.parseEmoticons(obj(emotSample))
+        assertEquals(listOf("[dog]", "[大笑]"), list.map { it.code })
+        assertEquals("emoji_208", list[0].unique)
+        assertEquals("https://i0.hdslb.com/bfs/live/4428c.png", list[0].url)
+    }
+
+    @Test
+    fun `表情缺 unique 或没有图就不进表`() {
+        val codes = BilibiliDanmaku.parseEmoticons(obj(emotSample)).map { it.code }
+        assertFalse(codes.contains("[缺键]"))
+        assertFalse(codes.contains("[无图]"))
+        assertFalse(codes.contains("没有方括号"))
+    }
+
+    @Test
+    fun `表情回包是空 data 时返回空表而不是抛`() {
+        assertEquals(emptyList<Any>(), BilibiliDanmaku.parseEmoticons(obj("""{"code":500,"data":{"data":[]}}""")))
+        assertEquals(emptyList<Any>(), BilibiliDanmaku.parseEmoticons(obj("""{"code":0}""")))
     }
 }

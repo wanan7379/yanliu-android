@@ -6,6 +6,7 @@ import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.discover.SourceIssue
 import com.yanchi.music.data.source.DanmakuSendResult
+import com.yanchi.music.data.source.LiveEmoticon
 import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.data.source.LiveSort
 import com.yanchi.music.data.source.LiveState
@@ -335,6 +336,23 @@ object LiveHub {
         if (room.id.isBlank()) return false
         val src = SourceRegistry.live(room.sourceId) ?: return false
         return runCatching { src.danmakuSendable }.getOrDefault(false)
+    }
+
+    /** 这个房间能用的平台表情；源不支持/没登录/网络失败都收敛成空表，界面退回 Unicode 码表 */
+    suspend fun emoticons(room: LiveRoom): List<LiveEmoticon> {
+        if (room.id.isBlank()) return emptyList()
+        val src = SourceRegistry.live(room.sourceId) ?: return emptyList()
+        return runCatching { src.emoticons(room.id) }.getOrElse { e ->
+            YLog.w("live", "表情 ${room.sourceId}/${room.id} 取失败：${e.javaClass.simpleName} ${e.message}")
+            emptyList()
+        }
+    }
+
+    /** 发弹幕字数上限，界面照着卡，不自己编一个数 */
+    fun danmakuMaxLen(room: LiveRoom): Int {
+        if (room.id.isBlank()) return 0
+        val src = SourceRegistry.live(room.sourceId) ?: return 0
+        return runCatching { src.danmakuMaxLen }.getOrDefault(0)
     }
 
     /**
