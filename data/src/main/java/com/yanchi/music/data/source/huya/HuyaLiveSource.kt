@@ -41,7 +41,11 @@ import kotlinx.serialization.json.longOrNull
  *    - 没有「整个一级分类混排」的接口：只有 gameId 维度。所以一级 chip 下选「全部」时虎牙这一段返回空，
  *      如实交给中间层（B 站那段照出），不编一个假的混排。
  *
- * 4. 搜索：`m=Search&do=searchAnchor` 回 HTML 首页（接口下线），仍留空实现。
+ * 4. 搜索（**2026-12-29 重新探出来，此前「接口下线」的结论作废**）：
+ *    `search.cdn.huya.com/?m=Search&do=getSearchContent&plt=m&uid=0&app=11&v=1&typ=-5&q=<kw>&rows=100&start=0`
+ *    裸 GET + Referer `https://m.huya.com/` 就回 JSON。当时拿 `www.huya.com/cache.php?m=Search&do=searchResult`
+ *    试，回的是 23 KB 的 HTML 壳（页面骨架），于是记成「没有搜索接口」——**错在域名**：
+ *    `www.huya.com/cache.php` 是列表/取流用的，搜索走 `search.cdn.huya.com`。
  */
 class HuyaLiveSource : LiveSource {
 
@@ -71,6 +75,7 @@ class HuyaLiveSource : LiveSource {
 
     private val pageMemo = HashMap<Int, Pair<Long, List<LiveRoom>>>()
     private val gameMemo = HashMap<String, Pair<Long, List<LiveRoom>>>()
+    private val searchMemo = HashMap<String, Pair<Long, List<LiveRoom>>>()
 
     private suspend fun getJson(url: String, referer: String): JsonObject {
         val body = Http.call(
@@ -178,6 +183,74 @@ class HuyaLiveSource : LiveSource {
         gameMemo[key] = now to rooms
         YLog.i(id, "分区接口 game=$gameId page=$apiPage -> ${rooms.size} 条（totalPage ${data["totalPage"]?.jsonPrimitive?.intOrNull}）")
         return rooms
+    }
+
+    /**
+     * 搜索直播间。分组口径：`response.<type>.docs`，`3` = 直播间、`1` = 专区/游戏、`122` = 视频；
+     * 这里只收 `3`。可播性已验：拿第一条 `room_id=883174` 走 [play]（`profileRoom`）直接出 m3u8。
+     *
+     * `start` 实测无效（`start=30` 仍从第一条开始回），所以一次要 100 条、本地按 `page*size` 切片，
+     * 和推荐流同一套路；切到尽头返回空，让中间层把这个源记为到底。
+     */
+    override suspend fun search(keyword: String, page: Int, size: Int): List<LiveRoom> {
+        val kw = keyword.trim()
+        if (kw.isEmpty() || size <= 0) return emptyList()
+        val all = loadSearch(kw)
+        if (all.isEmpty()) return emptyList()
+        val from = (page.coerceAtLeast(0) * size).coerceAtMost(all.size)
+        val to = (from + size).coerceAtMost(all.size)
+        if (from >= to) return emptyList()
+        val slice = all.subList(from, to)
+        YLog.i(id, "搜索「$kw」本地切片 p=${page + 1} $from..$to -> ${slice.size} 条（池 ${all.size}）")
+        return slice
+    }
+
+    /** 搜索一次取整池，按关键词记 2 分钟：翻页不重复打接口 */
+    private suspend fun loadSearch(kw: String): List<LiveRoom> {
+        val key = "s:$kw"
+        val now = System.currentTimeMillis()
+        searchMemo[key]?.let { (at, rooms) -> if (now - at < MEMO_MS) return rooms }
+        val q = java.net.URLEncoder.encode(kw, "UTF-8")
+        val url = "https://search.cdn.huya.com/?m=Search&do=getSearchContent" +
+            "&plt=m&uid=0&app=11&v=1&typ=-5&q=$q&rows=100&start=0"
+        val root = runCatching { getJson(url, "https://m.huya.com/") }.getOrElse { e ->
+            YLog.w(id, "搜索失败「$kw」 ${e.javaClass.simpleName} ${e.message}")
+            return emptyList()
+        }
+        val docs = ((root["response"] as? JsonObject)?.get("3") as? JsonObject)
+            ?.get("docs") as? JsonArray ?: run {
+            YLog.w(id, "搜索「$kw」没有 response.3.docs（接口形状变了）")
+            return emptyList()
+        }
+        val rooms = docs.mapNotNull { parseSearchRoom(it as? JsonObject ?: return@mapNotNull null) }
+        searchMemo[key] = now to rooms
+        YLog.i(id, "搜索「$kw」接口 ${docs.size} 条 -> 收下 ${rooms.size} 个直播间")
+        return rooms
+    }
+
+    /** 搜索条目 → [LiveRoom]。`game_roomName` 实测空，标题回落 `game_introduction`，再回落「<分区> 直播」 */
+    internal fun parseSearchRoom(o: JsonObject): LiveRoom? {
+        val roomId = o["room_id"]?.jsonPrimitive?.longOrNull ?: return null
+        if (roomId <= 0L) return null
+        val area = o["gameName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val anchor = o["game_nick"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val title = o["game_roomName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            .ifBlank { o["game_introduction"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+            .ifBlank { if (area.isBlank()) "虎牙直播" else "$area 直播" }
+        return LiveRoom(
+            id = roomId.toString(),
+            uid = o["uid"]?.jsonPrimitive?.longOrNull ?: 0L,
+            title = title,
+            anchor = anchor,
+            // 搜索结果只给 180×135 的小头像当封面，没有 `screenshot`：照样用，别去补一次房间详情
+            cover = o["game_imgUrl"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            avatar = o["game_imgUrl"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            online = o["game_total_count"]?.jsonPrimitive?.longOrNull ?: 0L,
+            area = area,
+            sourceId = id,
+            // 搜索接口只回在播房
+            liveStatus = LiveRoom.STATUS_ON,
+        )
     }
 
     override suspend fun recommend(page: Int, size: Int): List<LiveRoom> {
