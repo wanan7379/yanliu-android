@@ -350,7 +350,7 @@ fun AuthorSpaceScreen(
                         }
                     }
                 }
-                items(videos, key = { it.id }) { mv ->
+                items(videos.distinctBy { it.sourceId + ":" + it.id }, key = { it.sourceId + ":" + it.id }) { mv ->
                     VideoRow(mv) { onOpenMv(mv) }
                 }
                 if (loadingMore) {

@@ -169,7 +169,7 @@ internal fun androidx.compose.foundation.layout.ColumnScope.ArtistList(
         contentPadding = PaddingValues(bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(items, key = { it.id }) { a ->
+        items(items, key = { it.sourceId + ":" + it.id }) { a ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -240,7 +240,7 @@ internal fun androidx.compose.foundation.layout.ColumnScope.AlbumList(
         contentPadding = PaddingValues(bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(items, key = { it.id }) { al ->
+        items(items, key = { it.sourceId + ":" + it.id }) { al ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

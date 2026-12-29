@@ -78,7 +78,7 @@ internal fun ArtistStrip(items: List<ArtistHit>, onPick: (ArtistHit) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(start = 6.dp, end = 6.dp),
         ) {
-            items(items, key = { it.id }) { a ->
+            items(items, key = { it.sourceId + ":" + it.id }) { a ->
                 Column(
                     Modifier.width(82.dp).clip(RoundedCornerShape(14.dp))
                         .clickable { onPick(a) }.padding(bottom = 4.dp),

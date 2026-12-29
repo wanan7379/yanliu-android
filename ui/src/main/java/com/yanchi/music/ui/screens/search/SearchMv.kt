@@ -67,6 +67,11 @@ import com.yanchi.music.ui.format.formatMvDuration
 /** 综合页的 MV 横卡：封面 16:9 + 时长角标 + 播放量 */
 @Composable
 internal fun MvStrip(items: List<MvItem>, onOpen: (MvItem) -> Unit) {
+    // key 必须**一屏内唯一**：以前只拿 `MvItem.id`，而「同一条视频进了两页 / 两个来源」时
+    // id 会重复，LazyRow 直接抛 `Key "…" was already used` 把 App 干掉
+    // （2026-12-29 真机日志：Key "7721796910541849371" was already used）。
+    // 现在先按 `sourceId:id` 去重，key 也用同一串：跨站同 id（两站都是数字 id）也不会撞。
+    val rows = items.distinctBy { it.sourceId + ":" + it.id }
     Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
         Text(
             text = "MV",
@@ -79,7 +84,7 @@ internal fun MvStrip(items: List<MvItem>, onOpen: (MvItem) -> Unit) {
             contentPadding = PaddingValues(start = 6.dp, end = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(items, key = { it.id }) { mv -> MvCard(mv, 208.dp) { onOpen(mv) } }
+            items(rows, key = { it.sourceId + ":" + it.id }) { mv -> MvCard(mv, 208.dp) { onOpen(mv) } }
         }
     }
 }
@@ -97,11 +102,14 @@ internal fun androidx.compose.foundation.layout.ColumnScope.MvList(
     onLoadMore: () -> Unit = {},
     onOpen: (MvItem) -> Unit,
 ) {
+    // 同上：翻页时下一页和上一页可能重叠（抖音 feed 是「换一批」语义，没有页码），
+    // 同一个 aweme_id 出现两次就让 LazyColumn 抛重复 key。渲染前按源+id 去重。
+    val rows = items.distinctBy { it.sourceId + ":" + it.id }
     val listState = rememberLazyListState()
     LaunchedEffect(listState, items.size, hasMore, loadingMore) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
             .collect { last ->
-                if (hasMore && !loadingMore && items.isNotEmpty() && last >= items.size - 3) onLoadMore()
+                if (hasMore && !loadingMore && items.isNotEmpty() && last >= rows.size - 3) onLoadMore()
             }
     }
     LazyColumn(
@@ -112,14 +120,14 @@ internal fun androidx.compose.foundation.layout.ColumnScope.MvList(
     ) {
         item(key = "__mv_head") {
             Text(
-                text = "共 ${items.size} 条 · 来自 $sourceLabel" +
+                text = "共 ${rows.size} 条 · 来自 $sourceLabel" +
                     if (loadingMore) " · 正在加载下一页…" else "",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 6.dp, bottom = 2.dp),
             )
         }
-        items(items, key = { it.id }) { mv -> MvCard(mv, null) { onOpen(mv) } }
+        items(rows, key = { it.sourceId + ":" + it.id }) { mv -> MvCard(mv, null) { onOpen(mv) } }
     }
 }
 
