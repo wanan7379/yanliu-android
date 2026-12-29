@@ -349,7 +349,9 @@ fun DiscoverScreen(
                                 }
                                 item(key = "rd:chips") {
                                     ChipRow(
-                                        options = listOf("热门" to "hot") + radioRegions,
+                                        // 「热门」原来是写死的 `"hot"`，而 `/radiopage/list/hot` 实测回 Not Found，
+                                        // 点它永远是空屏。真地区表第一项就是「网络台」，由源给，不再自造一个假分类
+                                        options = radioRegions,
                                         selected = radioRegion,
                                         onPick = onRadioRegion,
                                     )
