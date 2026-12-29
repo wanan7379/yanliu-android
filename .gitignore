@@ -28,3 +28,7 @@ buildlogs/
 .mdl/
 __pycache__/
 *.pyc
+
+# 测试报告 HTML 只随交付给，不进库
+docs/*.html
+.kotlin/
