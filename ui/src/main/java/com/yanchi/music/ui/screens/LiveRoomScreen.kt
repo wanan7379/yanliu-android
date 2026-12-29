@@ -145,6 +145,14 @@ fun LiveRoomScreen(
     val activity = ctx.findActivity()
 
     var livePlay by remember(room.id) { mutableStateOf<LivePlay?>(null) }
+    /**
+     * 要不要挂兜底网页。**必须和 `livePlay == null` 分开**：
+     * 那个判断把「还在取流」和「取流结束但没地址」混成了一件，于是轮播房
+     * （B 站没有 playurl_info、`LiveHub.play` 回 null）取流结束后既不播也不挂网页，
+     * 整片黑 —— 2026-12-30 02:18 日志：`取流 bilibili/10448205 没有可播地址，界面走网页兜底`，
+     * 后面一条「直播间网页打开」都没有。
+     */
+    var webFallback by remember(room.id) { mutableStateOf(false) }
     var qualityKey by remember(room.id) { mutableStateOf("") }
     var loading by remember(room.id) { mutableStateOf(room.liveStatus != LiveRoom.STATUS_OFF) }
     var note by remember(room.id) {
@@ -186,16 +194,20 @@ fun LiveRoomScreen(
         }
         if (status == LiveRoom.STATUS_OFF) {
             livePlay = null
+            webFallback = false
             loading = false
             playerErr = null
             note = "主播未开播，点右上角刷新再查一次"
             return@LaunchedEffect
         }
         loading = true
+        webFallback = false
         playerErr = null
         note = "正在取流…"
         val p = runCatching { LiveHub.play(room.sourceId, room.id, qualityKey) }.getOrNull()
         livePlay = p
+        // 取流结束了才决定要不要兜底：没地址、或者地址播放器不支持，都交给站方网页
+        webFallback = p == null || !p.playable
         loading = false
         note = when {
             // 轮播房（主播下播后循环放录播）站方本来就不给实时流：别写成「这个源没给到直链」，
@@ -273,9 +285,7 @@ fun LiveRoomScreen(
             // 才变 true，于是每次进房都会先起一个站方网页、0.1~1 秒后被原生画面替换。
             // 那个 WebView 里的播放器已经在自动播了（mediaPlaybackRequiresUserGesture=false），
             // 而它又从来没被 destroy —— 退出直播间偶尔还在后台出声，就是这么来的。
-            livePlay == null -> Unit
-
-            livePlay!!.playable -> NativePlayer(
+            livePlay?.playable == true -> NativePlayer(
                 url = livePlay!!.url,
                 format = livePlay!!.format,
                 headers = livePlay!!.headers,
@@ -318,8 +328,13 @@ fun LiveRoomScreen(
                 },
             )
 
-            // 兜底网页：只在确实没可播地址时才挂 WebView，别让它在后台白耗内存
-            else -> WebFallback(room = shownRoom)
+            // 兜底网页：只在「取流已经结束、确实没有可播地址」时才挂。
+            // 上一版这里是 `livePlay == null -> Unit`，把「还在取流」和「取流失败回 null」
+            // 混成一件 —— 轮播房就是这么黑掉的。
+            webFallback -> WebFallback(room = shownRoom)
+
+            // 还在取流 / 主播未开播：什么都不挂，别让 WebView 在后台白耗内存
+            else -> Unit
         }
 
         // 直播弹幕：**只在「有原生画面 + 这个源真给了弹幕能力」时叠**。
