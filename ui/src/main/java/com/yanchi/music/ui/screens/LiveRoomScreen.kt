@@ -65,6 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -152,6 +153,12 @@ fun LiveRoomScreen(
     var muted by remember(room.id) { mutableStateOf(false) }
     // 自己刚发出去、还没等到 WS 广播回来的弹幕：本地先回显，真假两条到了就替换（见弹幕层）
     val echo = remember(room.id) { mutableStateListOf<LiveDanmaku>() }
+    // 控件三层（顶栏 / 右侧 rail / 底栏）统一受这两个开关管：轻点画面显隐，4 秒不动自己收
+    var controlsVisible by remember(room.id) { mutableStateOf(true) }
+    var lastAction by remember(room.id) { mutableStateOf(System.currentTimeMillis()) }
+    var composing by remember(room.id) { mutableStateOf(false) }
+    var danmakuOn by remember(room.id) { mutableStateOf(true) }
+    var qualitySheet by remember(room.id) { mutableStateOf(false) }
 
     // 取流：进房一次、切档位一次、点重试一次
     LaunchedEffect(room.id, qualityKey, reloadTick) {
@@ -209,9 +216,18 @@ fun LiveRoomScreen(
     val native = livePlay?.playable == true
     // 语音房没有画面可放，全屏和画质都没有意义
     val hasPicture = native && voice != true
+    // 自动收控件：正在输入时不收，否则键盘还开着控件先没了
+    LaunchedEffect(controlsVisible, lastAction, composing) {
+        if (controlsVisible && !composing) {
+            delay(4_000)
+            controlsVisible = false
+        }
+    }
     val shownRoom = remember(room, online, liveStatus) {
         room.copy(online = online, liveStatus = liveStatus)
     }
+    // 弹幕流只问一次：LiveHub.danmaku() 每次都会打一行日志，放进组合会被反复调用
+    val danmakuFeed = remember(shownRoom.sourceId, shownRoom.id) { LiveHub.danmaku(shownRoom) }
 
     // 有原生画面才允许按 Home 进画中画；网页兜底 / 语音房不进（PiP 抓不到 WebView 画面）
     DisposableEffect(hasPicture) {
@@ -269,6 +285,10 @@ fun LiveRoomScreen(
                     }
                 },
                 onReady = { playerErr = null },
+                onTap = {
+                    controlsVisible = !controlsVisible
+                    lastAction = System.currentTimeMillis()
+                },
                 onVoiceOnly = { v ->
                     if (voice != v) {
                         voice = v
@@ -289,21 +309,34 @@ fun LiveRoomScreen(
         // 没有弹幕层的直播间就该是干净画面，所以这里不写「这个源没有弹幕」那种解释文案。
         // 中间层按 room 问，界面不认具体是哪一家站。小窗里不叠弹幕，只留画面。
         // `canSend`：源说能发（B 站）才画底部输入条；画了就一定发得出去，不做点了没反应的摆设。
-        val canSend = hasPicture && !inPip && !fullscreen && LiveHub.danmakuSendable(shownRoom)
-        if (native && !inPip) {
-            LiveDanmakuLayer(shownRoom, echo, bottomInset = if (canSend) 84.dp else 16.dp)
+        val canSend = hasPicture && !inPip && LiveHub.danmakuSendable(shownRoom)
+        if (native && !inPip && danmakuOn) {
+            LiveDanmakuLayer(
+                feed = danmakuFeed, echo = echo,
+                bottomInset = if (canSend) 84.dp else 16.dp,
+            )
         }
         if (canSend) {
-            DanmakuComposer(
-                room = shownRoom,
-                onSent = { text ->
-                    // 本地先回显一条（user 空 = 只画文本）：等 WS 把这条广播回来时，
-                    // 弹幕层会用真实昵称那条替换掉它，见 LiveDanmakuLayer 里的 echo 去重
-                    echo.add(LiveDanmaku(text = text))
-                    while (echo.size > 3) echo.removeAt(0)
-                },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+            LiveBottomScrim {
+                DanmakuComposer(
+                    room = shownRoom,
+                    onSent = { text ->
+                        // 本地先回显一条（user 空 = 只画文本）：等 WS 把这条广播回来时，
+                        // 弹幕层会用真实昵称那条替换掉它，见 LiveDanmakuLayer 里的 echo 去重
+                        echo.add(LiveDanmaku(text = text))
+                        while (echo.size > 3) echo.removeAt(0)
+                        lastAction = System.currentTimeMillis()
+                    },
+                    onFocusChange = { f ->
+                        composing = f
+                        if (f) {
+                            controlsVisible = true
+                            lastAction = System.currentTimeMillis()
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
         }
 
         // 加载中：压在画面上的一层，不挡住已出的画面（小窗里也不画）
@@ -317,102 +350,99 @@ fun LiveRoomScreen(
             }
         }
 
-        if (!inPip && !fullscreen) {
-            Column(
-                Modifier.fillMaxWidth().background(Color(0xCC101012)).statusBarsPadding(),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onClose, modifier = Modifier.size(38.dp)) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack, "返回",
-                            tint = Color.White, modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    Text(
-                        text = buildString {
-                            if (room.anchor.isNotBlank()) append("${room.anchor} · ")
-                            append(room.title)
-                            if (livePlay?.quality?.isNotBlank() == true) append("  ${livePlay!!.quality}")
-                        },
-                        color = Color(0xFFD6D6DA), fontSize = 12.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(end = 4.dp),
-                    )
-                    if (online > 0L) {
-                        Text(
-                            "👁 ${compactCount(online)}",
-                            color = Color(0xFFD6D6DA), fontSize = 11.sp,
-                            maxLines = 1,
-                            modifier = Modifier.padding(end = 6.dp),
-                        )
-                    }
-                    Text(
-                        if (followed) "已关注" else "关注",
-                        color = if (followed) Color(0xFFD6D6DA) else Color(0xFF101012),
-                        fontSize = 11.sp,
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (followed) Color(0x33FFFFFF) else Color(0xFFFF6A1A))
-                            .clickable { onToggleFollow() }
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                    )
-                    // 画质：只有源真给了档位才出这个按钮，别摆一个点了没反应的。
-                    // 语音房只有一个档位，出胶囊等于骗人
-                    if (hasPicture && (livePlay?.qualities?.size ?: 0) > 1) {
-                        QualityChips(
-                            play = livePlay!!,
-                            current = qualityKey,
-                            onPick = { k -> if (k != qualityKey) qualityKey = k },
-                        )
-                    }
-                    if (hasPicture) {
-                        IconButton(
-                            onClick = {
-                                fullscreen = !fullscreen
-                                activity?.requestedOrientation = if (fullscreen) {
-                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                } else {
-                                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                                }
+        // 中场卡片：未开播 / 断流。直播会下播、会断，这不是错误弹窗，是常态，所以给「再查一次」
+        val offAir = liveStatus == LiveRoom.STATUS_OFF && livePlay?.playable != true
+        val broken = !offAir && playerErr != null && livePlay?.playable != true
+        if (!inPip && !loading) {
+            if (offAir || broken) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (offAir) {
+                        LiveOffAirCard(
+                            room = shownRoom,
+                            onRefresh = {
+                                autoRelink = 0
+                                reloadTick += 1
+                                lastAction = System.currentTimeMillis()
                             },
-                            modifier = Modifier.size(38.dp),
-                        ) {
-                            Icon(
-                                if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                "全屏", tint = Color.White, modifier = Modifier.size(21.dp),
-                            )
+                        )
+                    } else {
+                        LiveRetryCard(
+                            message = playerErr.orEmpty(),
+                            onRetry = {
+                                autoRelink = 0
+                                playerErr = null
+                                reloadTick += 1
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 控件三层：顶栏（身份与状态）/ 右侧 rail（一次点一下的动作）/ 底栏（说点什么）。
+        // 轻点画面显隐，4 秒不动自己收；全屏态用同一套，不再只剩一个退出角标。
+        if (!inPip) {
+            if (controlsVisible || composing || !hasPicture) {
+                LiveTopBar(
+                    room = shownRoom,
+                    followed = followed,
+                    online = online,
+                    hint = if (offAir || broken) "" else (playerErr ?: note),
+                    onClose = {
+                        // 全屏态下「返回」先退全屏：直播平台都是这个语义，
+                        // 一不小心把房间退了要重新找回来，代价太大
+                        if (fullscreen) {
+                            fullscreen = false
+                            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        } else {
+                            onClose()
                         }
-                    }
-                    IconButton(
-                        onClick = { autoRelink = 0; reloadTick += 1 },
-                        modifier = Modifier.size(38.dp),
-                    ) {
-                        Icon(Icons.Rounded.Refresh, "重试", tint = Color.White, modifier = Modifier.size(20.dp))
-                    }
-                }
-                val hint = playerErr ?: note
-                if (hint.isNotBlank()) {
-                    Text(
-                        hint, color = Color(0xFFFF9A5A), fontSize = 11.sp,
-                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
-                    )
-                }
+                        lastAction = System.currentTimeMillis()
+                    },
+                    onToggleFollow = onToggleFollow,
+                    onRefresh = {
+                        autoRelink = 0
+                        reloadTick += 1
+                        lastAction = System.currentTimeMillis()
+                    },
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+                LiveActionRail(
+                    danmakuAvailable = native && danmakuFeed != null,
+                    danmakuOn = danmakuOn,
+                    qualityCount = if (hasPicture) livePlay?.qualities?.size ?: 0 else 0,
+                    fullscreen = fullscreen,
+                    hasPicture = hasPicture,
+                    onToggleDanmaku = {
+                        danmakuOn = !danmakuOn
+                        lastAction = System.currentTimeMillis()
+                    },
+                    onQuality = {
+                        qualitySheet = true
+                        lastAction = System.currentTimeMillis()
+                    },
+                    onToggleFullscreen = {
+                        fullscreen = !fullscreen
+                        activity?.requestedOrientation = if (fullscreen) {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        }
+                        lastAction = System.currentTimeMillis()
+                    },
+                    modifier = Modifier.align(Alignment.CenterEnd).statusBarsPadding(),
+                )
             }
-        } else if (!inPip) {
-            // 全屏态：只留一个退出角标，其余交给画面
-            IconButton(
-                onClick = {
-                    fullscreen = false
-                    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                },
-                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().size(40.dp),
-            ) {
-                Icon(Icons.Rounded.FullscreenExit, "退出全屏", tint = Color.White)
-            }
+        }
+
+        val play = livePlay
+        if (qualitySheet && play != null) {
+            LiveQualityDialog(
+                play = play,
+                current = qualityKey,
+                onPick = { k -> if (k != qualityKey) qualityKey = k },
+                onDismiss = { qualitySheet = false },
+            )
         }
     }
 }
@@ -428,12 +458,12 @@ fun LiveRoomScreen(
  */
 @Composable
 private fun LiveDanmakuLayer(
-    room: LiveRoom,
+    feed: kotlinx.coroutines.flow.Flow<LiveDanmaku>?,
     echo: SnapshotStateList<LiveDanmaku>,
     bottomInset: androidx.compose.ui.unit.Dp = 16.dp,
 ) {
-    val feed = remember(room.sourceId, room.id) { LiveHub.danmaku(room) } ?: return
-    val lines = remember(room.sourceId, room.id) { mutableStateListOf<LiveDanmaku>() }
+    if (feed == null) return
+    val lines = remember(feed) { mutableStateListOf<LiveDanmaku>() }
     LaunchedEffect(feed) {
         lines.clear()
         feed.collect { d ->
@@ -498,6 +528,8 @@ private fun DanmakuComposer(
     room: LiveRoom,
     onSent: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** 输入中要告诉页面：别在这时候把控件收掉 */
+    onFocusChange: (Boolean) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -575,7 +607,8 @@ private fun DanmakuComposer(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { send() }),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth()
+                        .onFocusChanged { onFocusChange(it.isFocused) },
                 )
             }
             Text(
@@ -647,11 +680,14 @@ private fun NativePlayer(
      *  真机 20:54 日志里那条「第 1 次自动重取流：（原地址…）」冒号后为空，就是这个空串。 */
     onReady: () -> Unit,
     onVoiceOnly: (Boolean) -> Unit,
+    /** 轻点画面：交给页面显隐控件。暂停不再靠点画面，见中间那颗播放键 */
+    onTap: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val cbErr = rememberUpdatedState(onPlayerError)
     val cbReady = rememberUpdatedState(onReady)
     val cbVoice = rememberUpdatedState(onVoiceOnly)
+    val cbTap = rememberUpdatedState(onTap)
     // 断流后先原地重建一次，不行再重新取流
     var localRetry by remember(url) { mutableStateOf(0) }
     // 用 MutableState 而不是 `by` 委托：listener 里要写它，捕获委托变量会拿到快照值
@@ -782,10 +818,9 @@ private fun NativePlayer(
                         useController = false
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setPlayer(exo)
-                        setOnClickListener {
-                            exo.playWhenReady = !exo.playWhenReady
-                            YLog.i("live", "画面点按 -> ${if (exo.playWhenReady) "继续" else "暂停"}")
-                        }
+                        // 轻点画面 = 显隐控件（抖音/B 站直播间的通用语义），暂停交给中间那颗播放键：
+                        // 原来点一下画面就暂停，用户想收控件却把直播停了，还得再点一次。
+                        setOnClickListener { cbTap.value() }
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -800,7 +835,11 @@ private fun NativePlayer(
             if (pausedState.value && !inPip) {
                 Box(
                     Modifier.align(Alignment.Center).size(64.dp)
-                        .background(Color(0x66000000), CircleShape),
+                        .background(Color(0x66000000), CircleShape)
+                        .clickable {
+                            exo.playWhenReady = true
+                            YLog.i("live", "点播放键 -> 继续")
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -910,33 +949,11 @@ private fun VoiceStage(room: LiveRoom, muted: Boolean, onMute: (Boolean) -> Unit
 }
 
 /** 人气压缩：直播页卡片用的是同一套口径，别在两处写成两个样子 */
-private fun compactCount(n: Long): String = when {
+internal fun compactCount(n: Long): String = when {
     n >= 100_000_000L -> "${(n / 10_000_000L) / 10.0}亿"
     n >= 10_000L -> "${(n / 1_000L) / 10.0}万"
     n <= 0L -> "—"
     else -> n.toString()
-}
-
-/** 档位胶囊：直播档位一般 2~4 个，横排就够，不弹窗 */
-@Composable
-private fun QualityChips(play: LivePlay, current: String, onPick: (String) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        play.qualities.take(4).forEach { q ->
-            val on = q.key == current || (current.isBlank() && q.label == play.quality)
-            Text(
-                q.label,
-                color = if (on) Color(0xFF101012) else Color(0xFFD6D6DA),
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .background(
-                        if (on) Color(0xFFFF6A1A) else Color(0x33FFFFFF),
-                        RoundedCornerShape(999.dp),
-                    )
-                    .clickable { onPick(q.key) }
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            )
-        }
-    }
 }
 
 /**
