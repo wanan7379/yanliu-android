@@ -81,6 +81,8 @@ import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.data.source.decl.SourcePack
 import com.yanchi.music.ui.screens.sources.LoginGroup
+import com.yanchi.music.ui.screens.sources.ImportLoginDialog
+import com.yanchi.music.ui.screens.sources.ImportSourceDialog
 import com.yanchi.music.ui.screens.sources.PrimarySlots
 import com.yanchi.music.ui.screens.sources.loggedIn
 import com.yanchi.music.ui.screens.sources.authStateOf
@@ -160,15 +162,12 @@ fun SourcesScreen(
     var probeResult by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     // 登录态导入导出：换设备、重装、或者让别人帮着测，不用重新扫码一遍
     var showImport by remember { mutableStateOf(false) }
-    var importText by remember { mutableStateOf("") }
     // 登录态一有变化（登出 / 导入 / 抓取保存）就要让 remember 缓存失效，
     // 否则列表还显示导入前的状态（导入完仍全是「未登录」）
     var logoutTick by remember { mutableStateOf(0) }
     // 源配置导入：一份 JSON 就是一个源，装完立刻可用，不用 adb push、不用重启
     var srcTick by remember { mutableStateOf(0) }
-    var srcImported by remember { mutableStateOf(SourcePack.importedIds(ctx)) }
     var showSrcPanel by remember { mutableStateOf(false) }
-    var srcPanelText by remember { mutableStateOf("") }
 
     // 登录态体检结果：sourceId -> 服务端怎么回答的。空 = 还没问过。
     // 为什么要有这一层：用户视角只有两种状态「能用 / 不能用」，而「本地有 Cookie」既不代表能用、
@@ -194,41 +193,6 @@ fun SourcesScreen(
             if (r != null) authStates[spec.sourceId] = r
         }
         authChecking = false
-    }
-
-    fun doImportSource(text: String, source: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        SourcePack.importText(ctx, trimmed)
-            .onSuccess { imp ->
-                SourceRegistry.registerDeclared(imp.cfg)
-                srcImported = SourcePack.importedIds(ctx)
-                srcTick++
-                Toast.makeText(
-                    ctx,
-                    "已${if (imp.replaced) "覆盖" else "新增"}「${imp.displayName}」（${imp.id}），马上能用",
-                    Toast.LENGTH_LONG,
-                ).show()
-                YLog.i("sources", "导入源配置 $source → ${imp.id}")
-            }
-            .onFailure {
-                Toast.makeText(ctx, "导入失败：${it.message}", Toast.LENGTH_LONG).show()
-            }
-    }
-
-    // 选一份 json 文件直接装：手机上从聊天/网盘里挑，比 adb push 现实
-    val srcFileLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
-                ?: error("打不开这个文件")
-        }.onSuccess {
-            doImportSource(it, uri.lastPathSegment ?: "file")
-        }.onFailure {
-            Toast.makeText(ctx, "读文件失败：${it.message}", Toast.LENGTH_LONG).show()
-        }
     }
 
     fun doExport(uri: android.net.Uri?) {
@@ -261,26 +225,6 @@ fun SourcesScreen(
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri -> doExport(uri) }
-
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            val text = runCatching {
-                ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()
-            if (text.isNullOrBlank()) {
-                Toast.makeText(ctx, "文件读不到内容", Toast.LENGTH_SHORT).show()
-            } else {
-                val r = AuthPort.importText(text)
-                Toast.makeText(ctx, r.message, Toast.LENGTH_LONG).show()
-                if (r.ok) {
-                    showImport = false
-                    logoutTick++
-                }
-            }
-        }
-    }
 
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -351,7 +295,6 @@ fun SourcesScreen(
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable {
-                        importText = ""
                         showImport = true
                     }
                     .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -365,7 +308,6 @@ fun SourcesScreen(
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable {
-                        srcPanelText = ""
                         showSrcPanel = true
                     }
                     .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -742,119 +684,17 @@ fun SourcesScreen(
     }
 
     if (showSrcPanel) {
-        AlertDialog(
-            onDismissRequest = { showSrcPanel = false },
-            title = { Text("导入源配置") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "一份 JSON = 一个源，格式见《砚听-声明式源》。同一个 id 再导入就是覆盖；" +
-                            "签名写错会在导入时就被自检挡下来，不会装进去一个坏源。",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = srcPanelText,
-                        onValueChange = { srcPanelText = it },
-                        label = { Text("源配置 JSON") },
-                        modifier = Modifier.fillMaxWidth().height(150.dp),
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }
-                                ?.getItemAt(0)?.coerceToText(ctx)?.toString()
-                            if (!clip.isNullOrBlank()) srcPanelText = clip
-                            else Toast.makeText(ctx, "剪贴板是空的", Toast.LENGTH_SHORT).show()
-                        }) { Text("读剪贴板", fontSize = 12.sp) }
-                        TextButton(onClick = { srcFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
-                            Text("从文件选", fontSize = 12.sp)
-                        }
-                    }
-                    if (srcImported.isNotEmpty()) {
-                        Text("已导入（点一下移除）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        srcImported.forEach { id ->
-                            Text(
-                                "· $id",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        SourcePack.removeImported(ctx, id)
-                                        val builtin = SourcePack.builtin(ctx, id)
-                                        if (builtin != null) {
-                                            SourceRegistry.registerDeclared(builtin)
-                                        }
-                                        srcImported = SourcePack.importedIds(ctx)
-                                        srcTick++
-                                        Toast.makeText(
-                                            ctx,
-                                            if (builtin != null) "已移除 $id，回到出厂配置"
-                                            else "已移除 $id（这个源要重启后才彻底消失）",
-                                            Toast.LENGTH_LONG,
-                                        ).show()
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    doImportSource(srcPanelText, "paste")
-                }) { Text("导入") }
-            },
-            dismissButton = { TextButton(onClick = { showSrcPanel = false }) { Text("关闭") } },
+        ImportSourceDialog(
+            onDismiss = { showSrcPanel = false },
+            onRegistryChanged = { srcTick++ },
         )
     }
     if (showImport) {
-        AlertDialog(
-            onDismissRequest = { showImport = false },
-            title = { Text("导入登录态") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "贴进「导出登录态」得到的 JSON，或老格式的「# 域名 + Cookie 原文」。" +
-                            "只写 Cookie 与 token，不碰密码。",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = importText,
-                        onValueChange = { importText = it },
-                        label = { Text("登录态内容") },
-                        modifier = Modifier.fillMaxWidth().height(160.dp),
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            val clip = cm?.primaryClip?.takeIf { it.itemCount > 0 }
-                                ?.getItemAt(0)?.coerceToText(ctx)?.toString()
-                            if (!clip.isNullOrBlank()) importText = clip
-                            else Toast.makeText(ctx, "剪贴板是空的", Toast.LENGTH_SHORT).show()
-                        }) { Text("读剪贴板", fontSize = 12.sp) }
-                        TextButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
-                            Text("从文件选", fontSize = 12.sp)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val r = AuthPort.importText(importText)
-                    Toast.makeText(ctx, r.message, Toast.LENGTH_LONG).show()
-                    if (r.ok) {
-                        showImport = false
-                        logoutTick++
-                    }
-                }) { Text("导入") }
-            },
-            dismissButton = { TextButton(onClick = { showImport = false }) { Text("取消") } },
+        ImportLoginDialog(
+            onDismiss = { showImport = false },
+            onImported = { logoutTick++ },
         )
     }
+
     }
 }
