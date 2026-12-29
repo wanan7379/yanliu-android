@@ -45,11 +45,9 @@ jobs:
           # → 退出码 1。所以显式列包，只装编译真正要的三样，顺带省 1 分钟。
           packages: 'platform-tools platforms;android-37.2 build-tools;37.0.0'
 
-      # 仓库里没有 gradle wrapper（本地一直用系统装的 gradle），
-      # 这里把版本钉死成本机一致的 9.9.3，免得 runner 自带的 gradle 版本低于 AGP 9.5.3 的下限。
+      # 仓库自带 wrapper（gradle/wrapper/gradle-wrapper.properties 钉死 9.9.3），
+      # 这里只借这个 action 做依赖缓存；Gradle 版本以 wrapper 为准，不再单独指定。
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.9.3'
 
       # 内存：Gradle 官方默认 daemon 堆只有 -Xmx512m，而 :ui 的 Kotlin codegen 要几百 MB 到 1 GB，
       # 0.24.20 那次 runner 上报的就是 `OutOfMemoryError: GC overhead limit exceeded`（:ui:compileReleaseKotlin）。
@@ -59,7 +57,7 @@ jobs:
         env:
           GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m
         run: |
-          gradle :app:compileReleaseKotlin --no-daemon \
+          ./gradlew :app:compileReleaseKotlin --no-daemon \
             -x lint -x lintVitalRelease -x lintReportRelease
 
       - name: 各源接口字段断言（宿主机层）

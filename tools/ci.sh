@@ -14,15 +14,16 @@
 #   3. regress_assert.py 就在 regress.sh 里，红了退出码非零
 #
 # 环境变量（都有默认值，能跑就不用设）：
-#   JAVA_HOME / ANDROID_HOME / GRADLE —— 工具链位置
-#   ANDROID_SDK_ROOT  —— 只在 --with-device 时有意义
+#   JAVA_HOME —— 不设就用 PATH 上的 java（需 17）
+#   ANDROID_HOME / ANDROID_SDK_ROOT —— 不设就读 local.properties 的 sdk.dir
+#   GRADLE —— 不设就用仓库自带的 ./gradlew
 
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-JAVA_HOME=${JAVA_HOME:-/home/user/toolchain/jdk-17.0.21.1+2}
-ANDROID_HOME=${ANDROID_HOME:-/home/user/toolchain/android-sdk}
-GRADLE=${GRADLE:-/home/user/toolchain/gradle-9.9.3/bin/gradle}
+JAVA_HOME=${JAVA_HOME:-}
+ANDROID_HOME=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+GRADLE=${GRADLE:-./gradlew}
 WITH_DEVICE=0
 [ "${1:-}" = "--with-device" ] && WITH_DEVICE=1
 

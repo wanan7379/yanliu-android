@@ -25,10 +25,12 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-export JAVA_HOME="${JAVA_HOME:-/home/user/toolchain/jdk17}"
-export ANDROID_HOME="${ANDROID_HOME:-/home/user/toolchain/android-sdk}"
-GRADLE="${GRADLE:-/home/user/toolchain/gradle-9.9.3/bin/gradle}"
-AAPT2="$ANDROID_HOME/build-tools/34.0.0/aapt2"
+# 工具链不写死本机路径：JAVA_HOME 由环境提供（JDK 17），
+# Android SDK 走 ANDROID_HOME / ANDROID_SDK_ROOT 或 local.properties 的 sdk.dir，
+# Gradle 用仓库自带的 wrapper。
+export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+GRADLE="${GRADLE:-$ROOT/gradlew}"
+AAPT2="${AAPT2:-${ANDROID_HOME:+$ANDROID_HOME/build-tools/37.0.0/aapt2}}"
 LOG_DIR="$ROOT/buildlogs"
 
 TASK=":app:assembleRelease"

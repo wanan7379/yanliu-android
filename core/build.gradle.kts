@@ -1,6 +1,6 @@
 plugins {
-    id("com.android.library")
-    id("org.jetbrains.kotlin.plugin.serialization")
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 /** 基础设施层：日志 / JSON / HTTP / 前端的 WebView 桥 / 偏好 / 源开关。不依赖 data 与 ui。 */
@@ -30,10 +30,10 @@ kotlin {
 
 dependencies {
     implementation(project(":model"))
-    implementation("com.squareup.okhttp3:okhttp:5.5.1")
-    implementation("org.jsoup:jsoup:1.21.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation(libs.okhttp)
+    implementation(libs.jsoup)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.kotlinx.coroutines.android)
 
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
 }

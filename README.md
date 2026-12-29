@@ -33,13 +33,13 @@
 
 ## 二、怎么出包
 
-工具链（本机路径，换机器改 `tools/` 里的默认值）：
+工具链（用环境变量指定，不再写死本机路径）：
 
 ```
-JDK 17        /home/user/toolchain/jdk17
-Gradle 9.9.3  /home/user/toolchain/gradle-9.9.3     （仓库不带 wrapper）
-Android SDK   /home/user/toolchain/android-sdk
-AGP 9.5.3 · Kotlin / Compose / Serialization 插件 2.5.0
+JDK 17          JAVA_HOME 指向它（AGP 9.5.3 的下限）
+Gradle 9.9.3    仓库自带 wrapper（gradlew / gradle/wrapper/*）
+Android SDK     ANDROID_HOME 或 local.properties 的 sdk.dir
+AGP 9.5.3 · Kotlin / Compose / Serialization 插件 2.5.0（版本统一在 gradle/libs.versions.toml）
 ```
 
 一条命令（推荐）：
@@ -56,8 +56,7 @@ AGP 9.5.3 · Kotlin / Compose / Serialization 插件 2.5.0
 手动等价命令：
 
 ```bash
-JAVA_HOME=/home/user/toolchain/jdk17 ANDROID_HOME=/home/user/toolchain/android-sdk \
-  /home/user/toolchain/gradle-9.9.3/bin/gradle :app:assembleRelease --no-daemon \
+ANDROID_HOME=<你的 Android SDK> ./gradlew :app:assembleRelease --no-daemon \
   -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease
 ```
 

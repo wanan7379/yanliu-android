@@ -1,10 +1,11 @@
 #!/bin/bash
 # 用法: shot.sh <名字>  —— 发 EXTRA_SHOT 让 App 用 decorView.draw 出图，等稳定后拉回
 set -e
-ADB=/home/user/toolchain/android-sdk/platform-tools/adb
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ADB=${ADB:-adb}
 PKG=com.yanchi.music
 NAME="$1"
-DEST=/home/user/Doubao/chats/38451429259256834/reports/yanting-0.13.13/shots
+DEST=${DEST:-$ROOT/buildlogs/shots}
 mkdir -p "$DEST"
 
 REMOTE_DIR=/sdcard/Android/data/$PKG/files/shots
