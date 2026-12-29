@@ -137,7 +137,12 @@ ARGS=("$TASK" --console=plain "-Pkotlin.compiler.execution.strategy=in-process")
 #    的真因不是 R8 慢，是 daemon 堆 2816 MB 把 4 GB 机器的余量挤没了：R8 阶段
 #    Memory manager 和 C2 抢不动，进程掉进 D 状态空转。堆压到 2200 MB 之后
 #    同一条命令 6m47s 一次通过（0.18.52），RSS 峰值 2.7 GB，available 还剩 540 MB。
-ARGS+=("-Dorg.gradle.jvmargs=-Xmx2200m -XX:MaxMetaspaceSize=640m")
+# 2026-12-29 补：这台 2 核机器上 G1 的并发 GC 线程会跟 R8 的 Memory manager 抢 CPU，
+# 实测卡到 32 分钟、CPU 只有 28%（时间全在 GC 里转）。换 ParallelGC 并把 GC 线程钉在 2：
+# R8 是吞吐型负载，Parallel 在这类小机器上一直更稳。workers 收到 1 —— R8 本来就单 worker，
+# 多开只会让几个任务同时抢那点内存。
+ARGS+=("-Dorg.gradle.jvmargs=-Xmx2200m -XX:MaxMetaspaceSize=640m -XX:+UseParallelGC -XX:ParallelGCThreads=2")
+ARGS+=("-Dorg.gradle.workers.max=1")
 if [ "$WITH_LINT" -eq 0 ]; then
   # 只有 release 变体有 lintVital；debug 包不受影响。
   # 三个任务都得排掉：只排 Analyze 的话，lintVitalReportRelease 会自己再分析一遍，
