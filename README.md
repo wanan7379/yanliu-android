@@ -1,66 +1,112 @@
-# 砚听 YanTing
+# 砚听 YanTing · 砚流
 
-> ⚠ **这份 README 停留在早期（只写了三个源的时候），已不作为当前口径。**
-> 现在的工程结构与构建方式看 `MIGRATION-Qoder.md`，
-> 迭代过程与全部决策看 `docs/砚听-改进清单.md`（E1–E42）。
+> Android 多源音视频客户端。Kotlin + Compose + Media3，一个 App 里看音乐、视频、MV、有声书、电台、直播六类内容；所有内容源统一走中间层，界面不认识具体站点。
+>
+> - 显示名 **砚流**，包名 `com.yanchi.music`（项目名仍叫砚听）
+> - 当前版本 **0.24.20（vc307）**，只出 release 包，不构 debug
+> - **这份 README 只回答**：仓库是什么、怎么出包、去哪看细节。迭代过程与全部决策在 `docs/`
 
+---
 
-一个只做「搜索 → 实时解析直链 → 播放」的安卓音乐播放器。Kotlin + Compose + Media3。
+## 一、现在是什么样
 
-## 当前状态
+| 项 | 实际 |
+|---|---|
+| 内容类型 | 音乐 / 视频 / MV / 有声书 / 电台 / 直播 |
+| 点播源 | **30 个** ＝ 4 个手写（网易云、B 站、抖音、懒人听书）+ **26 份声明式配置**（`app/src/main/assets/sources/*.json`，其中 1 个脚本源） |
+| 直播源 | 3 个：B 站、虎牙、斗鱼（都走原生播放，斗鱼个别房间回落站方网页） |
+| 本地能力 | 本地文件播放、播放队列、后台播放、系统播放卡片（MediaSession + 前台服务）、直播画中画 |
+| 中间层 | `ContentHub`（分页 / 合并 / 失败收敛）、`LiveHub`（直播三源混排）、`AuthorHub`（作者主页实体层）、`SourceSlot`（分类主力源） |
+| 代码量 | 262 个 Kotlin 文件 / 52,515 行（主 232 / 48,401，测试 30 / 4,114） |
+| 架构 | 六模块单向依赖：`:model` → `:core` → `:data` → `:player` → `:ui` → `:app` |
+| ABI | **只编 `arm64-v8a`**（`ndk { abiFilters }` 写死），x86 模拟器装不上 |
+| SDK | `minSdk 26` / `targetSdk 37` / `compileSdk 37.2` / build-tools 37.0.0 |
 
-- 已接入三个源：**网易云**（官方 eapi）、**酷我**（波点 App 接口，匿名可拿 flac）、**咪咕**（官方接口，匿名 128k/320k）
-- 搜索三源并发合并，同名同歌手去重，结果标注来源
-- 播放先走曲目本来的源，拿不到再用「歌名 + 歌手」去其它源找同款，不静默播错歌
-- 直链带时效签名，播放前实时解析，不缓存 URL
-- 系统播放卡片已接：MediaSession + 前台服务（mediaPlayback），通知栏 / 锁屏 / 蓝牙都能控制，点击回 App
-- 后台播放持有唤醒锁（`WAKE_MODE_NETWORK`），避免息屏断流
+### 几条硬规矩（改代码前先看）
 
-## 版本号规则
+1. **界面不许认具体源**。页面只消费统一模型，取数一律走中间层；新增源只实现数据入口，不碰 UI。
+2. **不靠猜**。第三方接口的能力（排序、分区、取流、写操作）以真打结果为准；验不出来就明确写「不做」，不留占位。
+3. **不留兼容壳**。能删的字段、双实现、过渡壳直接删，不写 `@Deprecated` 双写。
+4. **站点特异的签名 / 加密走注册表**（`Codecs` + `Codec`，源自己注册），框架里不留 `when (名字)` 白名单。
 
-- 小功能：`x.x.x` 自增（如 0.3.1）
-- 新功能：`x.x.0` 自增（如 0.4.0）
-- 大版本：`x.0.0`（如 1.0.0）
-- 版本名末尾拼接构建时间：`yyyyMMddHHmm`
+---
 
-只出 release 包，不再构建 debug。
+## 二、怎么出包
 
-## 签名
-
-- 证书：`keystore/yanting-release.jks`（RSA 4096，自签，有效期 10000 天）
-- 密码与别名：`keystore.properties`（不入 git）
-- 发布包包名 `com.yanchi.music`，与旧 debug 包 `com.yanchi.music.debug` 并存互不影响
-
-## 结构
+工具链（本机路径，换机器改 `tools/` 里的默认值）：
 
 ```
-core/network      OkHttp 基座、统一 UA
-core/crypto       eapi 参数加密（AES-128-ECB + MD5，与上游逐字节对齐）
-data/model        Song / Quality / StreamInfo
-data/source       MusicSource 接口 + 注册表
-data/source/netease  网易云实现
-player            Media3 MediaSessionService + 控制器封装
-ui/theme          深/浅两套主题，单一强调色 #F5C84C
-ui/components     搜索框、歌曲行、迷你播放条
-ui/screens        首页、全屏播放页
-ui/MusicViewModel 状态与用例
+JDK 17        /home/user/toolchain/jdk17
+Gradle 9.9.3  /home/user/toolchain/gradle-9.9.3     （仓库不带 wrapper）
+Android SDK   /home/user/toolchain/android-sdk
+AGP 9.5.3 · Kotlin / Compose / Serialization 插件 2.5.0
 ```
 
-新增一个平台 = 在 `data/source/<name>/` 下实现 `MusicSource` 并注册，UI 与播放器不动。
-
-## 构建
+一条命令（推荐）：
 
 ```bash
-export JAVA_HOME=~/toolchain/jdk-17.0.21.1+2
-export ANDROID_HOME=~/toolchain/android-sdk
-~/toolchain/gradle-9.9.3/bin/gradle assembleDebug
+./tools/fast.sh apk      # 出发布包：清锁 → 跳 lint → 只编 arm64 → 校验产物
+./tools/fast.sh test     # :data / :core 单测（改动不涉及这两个模块时默认跳过，要跑加 --force）
+./tools/fast.sh check    # 只编译不打包
+./tools/fast.sh doctor   # 体检 Gradle 锁 / 内存 / 工具链，--fix 清作废锁
 ```
 
-工具链基线：AGP 9.5.3（AGP 9 起 Kotlin 支持内置，不再挂 `kotlin-android` 插件）、Gradle 9.9.3、compileSdk 37.2、build-tools 37.0.0。
+产物：`app/build/outputs/apk/release/app-release.apk`。
 
-产物：`app/build/outputs/apk/debug/app-debug.apk`
+手动等价命令：
 
-## 来源与许可
+```bash
+JAVA_HOME=/home/user/toolchain/jdk17 ANDROID_HOME=/home/user/toolchain/android-sdk \
+  /home/user/toolchain/gradle-9.9.3/bin/gradle :app:assembleRelease --no-daemon \
+  -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease
+```
 
-接口与参数取自 [musicdl](https://github.com/CharlesPikachu/musicdl)（PolyForm-Noncommercial-1.0.0）。
-本项目为非商业个人使用，不得上架应用商店或用于商业分发。
+注意三点：
+
+- 4GB 内存的机器**先 `adb emu kill`** 再编译，否则会卡在 "Daemon will be stopped"；长任务用 `setsid nohup ./tools/fast.sh apk > buildlogs/apk.out 2>&1 &`，再 tail 日志。
+- 单测基线：**245 项 / 1 失败 / 3 跳过**。唯一固定失败是 `DeclarativeSourceTest.喜马拉雅_免费集能取到直链`（站点侧取流为空），不是回归。
+- `buildlogs/` 与 `*.apk` 都在 `.gitignore` 里，不进版本库。
+
+---
+
+## 三、版本号与签名
+
+- 版本号规则：小功能 `x.x.x` 末位自增；新功能 `x.x.0` 次位自增；大版本 `x.0.0`。版本名后拼构建时间（`MMddHHmm`）。两处都在 `app/build.gradle.kts`：`appVersionName` 与 `versionCode`。
+- 签名：`keystore/yanting-release.jks`（RSA 4096，自签，有效期 10000 天），口令在 `keystore.properties`（**不入 git**）。V2 签名，证书 `CN=YanTing`。
+- `applicationId` 从早期版本至今没改过，覆盖安装数据不丢。
+
+---
+
+## 四、目录结构
+
+```
+model/    纯数据模型（Song / StreamInfo / LiveRoom / 统一内容模型）
+core/     日志、JSON、HTTP 工厂、WebView 桥与身份池、偏好、源开关、HostGate 限流
+data/     各源实现（手写 + decl 声明式引擎）、中间层（ContentHub / LiveHub / AuthorHub）、本地库
+player/   Media3 播放器、播放中枢 PlaybackHub、前台服务、视频引擎
+ui/       Compose 界面（音乐 / 视频 / MV / 直播 / 发现 / 搜索 / 我的）
+app/      壳：Activity、Manifest、assets/sources/*.json
+```
+
+新增一个源只需两步：在 `data/source/<名字>/` 写一个实现 `MusicSource` 的类；在 `SourceList.builders` 加一行。**页面、ViewModel、内容源列表都不用动**。
+
+---
+
+## 五、文档去哪看
+
+| 文件 | 讲什么 |
+|---|---|
+| `docs/砚听-改进清单.md` | **唯一入口**：现状、口径、还没做的（直播 `L` 号、声明式源剩余）、出包与验证口径 |
+| `docs/砚听-历史实录-归档.md` | 冻结的历史：B0–B50 逐条落地过程、0.14–0.24 逐版实录、模拟器与 WebView 实测 |
+| `docs/砚听-声明式源.md` | 声明式源机制怎么用（配置字段、执行器、sign / decode / flow） |
+| `docs/砚听-硬编码审计.md` | 硬编码清单与审计结论 |
+| `docs/砚听-解析器回归底座.md` | 回归底座与断言脚本 |
+| `MIGRATION-Qoder.md` | 工程结构与构建方式的迁移说明 |
+
+---
+
+## 六、来源与许可
+
+- 接口与参数取自 [musicdl](https://github.com/CharlesPikachu/musicdl)（PolyForm-Noncommercial-1.0.0）。
+- 本项目为**非商业个人使用**，不得上架应用商店或用于商业分发。
+- 各内容源版权归对应站点与权利人所有；本项目只做客户端解析与播放，不托管任何内容。
