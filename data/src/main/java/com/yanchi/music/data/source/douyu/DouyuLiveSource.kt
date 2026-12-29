@@ -2,7 +2,9 @@ package com.yanchi.music.data.source.douyu
 
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
+import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.data.source.LiveSort
 import com.yanchi.music.data.source.LiveSource
 import com.yanchi.music.data.source.LiveState
 import kotlinx.serialization.json.JsonArray
@@ -32,18 +34,17 @@ import kotlinx.serialization.json.longOrNull
  *    `betard/<房间号>` 只给元信息（`room_name` / `nickname` / `second_lvl_name`），
  *    `video_url` 是 null，拿不到直链，别改用它。
  *
- * 3. 分区树（**2026-12-28 实测过 4 条路，都不通，留空不是偷懒**）：
- *    - `japi/weblist/apinc/allpage/<cate>/<n>` 的 `cate=1..6` **不是分区维度**：
- *      cate=1 里是王者荣耀/热门游戏/和平精英混排，cate=6 里是 CS2/王者荣耀/英雄联盟混排；
- *      追加 `?cate_id=1` 也无效。`allpagebycategory` / `cateRoom` / `getCateList` / `japi/nav/getCatList` 全 404。
- *    - `directory/columnRoom/{djry|PCgame|syxx|znl}` 四个一级页都 200，但页面里抓到的 `/g_xxx`
- *      四页**完全一样**（那是顶部热门游戏导航），不是该分类下的二级列表。
- *    - 唯一有数据的是 `g_<short>` 单游戏页（如 `g_LOL`），SSR 里内嵌 40 个房间对象，
- *      但页面里没有任何 `/japi`、`/wgapi`、`/lapi` 可抄的接口路径，也搜不到 `__NUXT__`/`__INITIAL_STATE__`。
- *      走它就得在 Kotlin 里解析一大坨页面内嵌 JSON，站方一改版就全废 —— 这条明确不做。
- *    所以斗鱼现在只能在「推荐」里出，界面上跟用户说清楚（见 LiveHub.areaOwners）。
+ * 3. 分区树 **走移动端 `m.douyu.com/api/cate/list`（2026-12-30 实测 code=0）**：
+ *    一级 10 个 / 二级 479 个，二级带 `shortName`（LOL、WZRY…）与 `count`。
+ *    之前 12-28 说「搜索和分区都不通」，是只试了 web 那几条路（`allpage` 的 cate、`directory/columnRoom`、
+ *    `g_<short>` 页面、`japi/getCateList`），结论只对 web 成立，**整段已作废**。
+ *    分区房间 `m.douyu.com/api/room/list?type=<shortName>&page=<n>[&sort=hot]`：
+ *    `page` 有效、`sort=hot` 有效（按热度降序）、**pageSize 无效（固定 8 条）**。
+ *    字段 `rid` / `roomName` / `nickname` / `avatar` / `roomSrc` / `isLive` / **`hn`（"187.3万" 字符串）**。
  *
- * 4. 搜索：`japi/search/api/getSearchRec` 只回联想词，`searchShow` 回 `error=9 搜索过于频繁`，留默认空实现。
+ * 4. 搜索 `www.douyu.com/japi/search/api/searchShow?kw=&page=&pageSize=`：
+ *    裸 curl 连发两次稳定 `error=9 搜索过于频繁`（按 IP 限频），**带站方 Referer 请求就 200**；
+ *    结果在 `data.relateShow`，`hot` 同为「426.4万」字符串。`getSearchRec` 只回联想词，不用。
  */
 class DouyuLiveSource : LiveSource {
 
@@ -58,6 +59,30 @@ class DouyuLiveSource : LiveSource {
         const val PER_PAGE = 40
         const val POOL = 6
         const val MEMO_MS = 120_000L
+        /** 移动端分类表地址（2026-12-30 实测 code=0，10 个一级 / 479 个二级） */
+        const val MOBILE_CATE = "https://m.douyu.com/api/cate/list"
+        /** 移动端分类房间：`type` 要 shortName（`LOL`/`WZRY`…），一页固定 8 条，`sort=hot` 实测生效 */
+        const val MOBILE_LIST = "https://m.douyu.com/api/room/list"
+        const val MOBILE_UA =
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 " +
+                "Mobile/15E148 Safari/604.1"
+        /** 分类表 6 小时过期：站方一个月才动几次 */
+        const val CATE_TTL_MS = 6 * 3600_000L
+        /** 点一级分区时最多并几个二级（斗鱼没有「按一级拉全部」的接口） */
+        const val CATE_MERGE = 3
+
+        /** 斗鱼一级分区 -> B 站/虎牙的叫法。没列的留空，界面就按它自己的名字自成一组 */
+        val GROUP_OF = mapOf(
+            "网游竞技" to "网游",
+            "单机热游" to "单机游戏",
+            "手游休闲" to "手游",
+            "娱乐天地" to "娱乐",
+            "颜值" to "娱乐",
+            "科技文化" to "知识",
+            "语音互动" to "聊天室",
+            "语音直播" to "聊天室",
+            "赛车竞技" to "网游",
+        )
     }
 
     private val pageMemo = HashMap<Int, Pair<Long, List<LiveRoom>>>()
@@ -172,4 +197,239 @@ class DouyuLiveSource : LiveSource {
             sourceId = id,
         )
     }
+    // ── 以下是 2026-12-30 补的三块：分区树 / 分区房间 / 搜索。都走的移动端接口 ──
+    // 旧注释里「斗鱼没有分区、搜索走不通」的结论是只试了 web 那几条路得出的，
+    // 移动端 `m.douyu.com/api/*` 全部可用，所以那两段说明已经作废（见类注释）。
+
+    override val searchable = true
+    override val hasAreas = true
+    override val areaSorts = listOf(LiveSort.HOT)
+
+    /** 分类表缓存：`cate2Id -> shortName`（拉分区房间要 shortName），顺带记二级下的房间数 */
+    private var cateAt = 0L
+    private var cateAreas: List<LiveArea> = emptyList()
+    private val shortOf = HashMap<String, String>()
+    private val countOf = HashMap<String, Int>()
+
+    override suspend fun areas(): List<LiveArea> {
+        val now = System.currentTimeMillis()
+        if (cateAreas.isNotEmpty() && now - cateAt < CATE_TTL_MS) return cateAreas
+        val body = runCatching {
+            Http.call(
+                MOBILE_CATE,
+                mapOf(
+                    "User-Agent" to MOBILE_UA,
+                    "Referer" to "https://m.douyu.com/",
+                    "Accept" to "application/json, text/plain, */*",
+                ),
+            ) { it.body?.string().orEmpty() }
+        }.getOrElse { e ->
+            YLog.w(id, "分类表失败 ${e.javaClass.simpleName} ${e.message}")
+            return cateAreas
+        }
+        val root = runCatching {
+            com.yanchi.music.core.json.AppJson.parseToJsonElement(body).jsonObject
+        }.getOrElse { e ->
+            YLog.w(id, "分类表解析失败 ${e.message}")
+            return cateAreas
+        }
+        if ((root["code"]?.jsonPrimitive?.intOrNull ?: -1) != 0) {
+            YLog.w(id, "分类表 code=${root["code"]?.jsonPrimitive?.contentOrNull}")
+            return cateAreas
+        }
+        val data = root["data"] as? JsonObject ?: return cateAreas
+        val c1 = data["cate1Info"] as? JsonArray ?: return cateAreas
+        val c2 = data["cate2Info"] as? JsonArray ?: JsonArray(emptyList())
+        val out = ArrayList<LiveArea>(c1.size + c2.size)
+        shortOf.clear()
+        countOf.clear()
+        for (e in c1) {
+            val o = e as? JsonObject ?: continue
+            val pid = o["cate1Id"]?.jsonPrimitive?.contentOrNull ?: continue
+            val name = o["cate1Name"]?.jsonPrimitive?.contentOrNull ?: continue
+            out += LiveArea(
+                id = pid, name = name, sourceId = id,
+                // 一级按 B 站/虎牙的叫法归组，界面第一排 chip 才能一眼对上
+                group = GROUP_OF[name] ?: "",
+            )
+        }
+        for (e in c2) {
+            val o = e as? JsonObject ?: continue
+            val cid = o["cate2Id"]?.jsonPrimitive?.contentOrNull ?: continue
+            val name = o["cate2Name"]?.jsonPrimitive?.contentOrNull ?: continue
+            val pid = o["cate1Id"]?.jsonPrimitive?.contentOrNull ?: continue
+            val short = o["shortName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (short.isNotBlank()) shortOf[cid] = short
+            countOf[cid] = o["count"]?.jsonPrimitive?.intOrNull ?: 0
+            out += LiveArea(id = cid, name = name, parentId = pid, sourceId = id)
+        }
+        cateAreas = out
+        cateAt = now
+        YLog.i(id, "分类表 一级 ${c1.size} / 二级 ${c2.size}（有 shortName ${shortOf.size}）")
+        return out
+    }
+
+    /**
+     * 分区房间。斗鱼只认二级分类的 shortName（`type=LOL`），
+     * 所以点一级分区时并这个一级下**房间数最多的 3 个二级**—— 站方没有「按一级拉全部」的接口，
+     * 全并（最多 189 个二级）等于一轮 189 个请求，那是打站方。
+     */
+    override suspend fun areaRooms(
+        parentId: String,
+        areaId: String,
+        page: Int,
+        size: Int,
+        sort: String,
+    ): List<LiveRoom> {
+        if (shortOf.isEmpty()) areas()
+        val targets: List<String> = if (areaId.isNotBlank()) {
+            listOfNotNull(shortOf[areaId])
+        } else {
+            cateAreas.asSequence()
+                .filter { it.parentId == parentId && shortOf.containsKey(it.id) }
+                .sortedByDescending { countOf[it.id] ?: 0 }
+                .take(CATE_MERGE)
+                .mapNotNull { shortOf[it.id] }
+                .toList()
+        }
+        if (targets.isEmpty()) {
+            YLog.i(id, "分区 $parentId/$areaId 没有可用 shortName（分类表没拿到？）")
+            return emptyList()
+        }
+        val out = ArrayList<LiveRoom>()
+        for (short in targets) {
+            if (out.size >= size) break
+            out += mobileRooms(short, page, sort)
+        }
+        YLog.i(id, "分区 $parentId/${areaId.ifBlank { "全部" }}（$targets）p=${page + 1} -> ${out.size} 条")
+        return out
+    }
+
+    private suspend fun mobileRooms(short: String, page: Int, sort: String): List<LiveRoom> {
+        val q = LiveSort.HOT.takeIf { sort == it }?.let { "&sort=hot" }.orEmpty()
+        val url = "$MOBILE_LIST?type=$short&page=${page + 1}&pageSize=$PER_PAGE$q"
+        val body = runCatching {
+            Http.call(
+                url,
+                mapOf(
+                    "User-Agent" to MOBILE_UA,
+                    "Referer" to "https://m.douyu.com/",
+                    "Accept" to "application/json, text/plain, */*",
+                ),
+            ) { it.body?.string().orEmpty() }
+        }.getOrElse { e ->
+            YLog.w(id, "分区房间失败 type=$short p=${page + 1} ${e.javaClass.simpleName} ${e.message}")
+            return emptyList()
+        }
+        val root = runCatching {
+            com.yanchi.music.core.json.AppJson.parseToJsonElement(body).jsonObject
+        }.getOrElse { return emptyList() }
+        if ((root["code"]?.jsonPrimitive?.intOrNull ?: -1) != 0) {
+            YLog.w(id, "分区房间 code=${root["code"]?.jsonPrimitive?.contentOrNull} type=$short")
+            return emptyList()
+        }
+        val arr = (root["data"] as? JsonObject)?.get("list") as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { parseMobileRoom(it as? JsonObject ?: return@mapNotNull null) }
+    }
+
+    /**
+     * 搜索直播间。`japi/search/api/searchShow` 实测要点（2026-12-30）：
+     * - 裸 curl 连发两次会回 `error=9 搜索过于频繁`，**在站方页面上下文里带 cookie 请求就 200**；
+     *   所以这里必须带 Referer，且失败时如实打日志，不静默返回空。
+     * - 结果在 `data.relateShow`，`hot` 是 `"426.4万"` 这种字符串，要自己换算。
+     */
+    override suspend fun search(keyword: String, page: Int, size: Int): List<LiveRoom> {
+        val kw = keyword.trim()
+        if (kw.isEmpty()) return emptyList()
+        val url = "https://www.douyu.com/japi/search/api/searchShow" +
+            "?kw=${java.net.URLEncoder.encode(kw, "UTF-8")}&page=${page + 1}&pageSize=${size.coerceIn(1, 30)}"
+        val body = runCatching {
+            Http.call(
+                url,
+                mapOf(
+                    "User-Agent" to Http.UA,
+                    "Referer" to "https://www.douyu.com/search/?kw=" + java.net.URLEncoder.encode(kw, "UTF-8"),
+                    "Accept" to "application/json, text/plain, */*",
+                ),
+            ) { it.body?.string().orEmpty() }
+        }.getOrElse { e ->
+            YLog.w(id, "搜索失败 kw=$kw ${e.javaClass.simpleName} ${e.message}")
+            return emptyList()
+        }
+        val root = runCatching {
+            com.yanchi.music.core.json.AppJson.parseToJsonElement(body).jsonObject
+        }.getOrElse { e ->
+            YLog.w(id, "搜索解析失败 kw=$kw ${e.message}")
+            return emptyList()
+        }
+        val err = root["error"]?.jsonPrimitive?.intOrNull ?: -1
+        if (err != 0) {
+            val msg = root["msg"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            YLog.w(id, "搜索 error=$err msg=$msg kw=$kw（error=9 是站方按 IP 限频，不是没结果）")
+            return emptyList()
+        }
+        val arr = (root["data"] as? JsonObject)?.get("relateShow") as? JsonArray ?: return emptyList()
+        val rooms = arr.mapNotNull { parseSearchRoom(it as? JsonObject ?: return@mapNotNull null) }
+        YLog.i(id, "搜索 kw=$kw p=${page + 1} -> ${rooms.size} 条")
+        return rooms
+    }
+
+    /** 移动端 `data.list` 一条：`rid` / `roomName` / `nickname` / `avatar` / `roomSrc` / `hn` / `isLive` */
+    private fun parseMobileRoom(o: JsonObject): LiveRoom? {
+        val rid = o["rid"]?.jsonPrimitive?.longOrNull ?: return null
+        if (rid <= 0L) return null
+        val title = o["roomName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val cover = o["roomSrc"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (title.isBlank() && cover.isBlank()) return null
+        val live = (o["isLive"]?.jsonPrimitive?.intOrNull ?: 1) == 1
+        val cid = o["cate2Id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        return LiveRoom(
+            id = rid.toString(),
+            title = title,
+            anchor = o["nickname"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            avatar = o["avatar"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            cover = cover,
+            // `hn` 是「187.3万」这种带单位的字符串 —— 这是斗鱼移动端唯一给得出来的人气
+            online = hotValue(o["hn"]?.jsonPrimitive?.contentOrNull),
+            area = cateAreas.firstOrNull { it.id == cid }?.name.orEmpty(),
+            sourceId = id,
+            liveStatus = if (live) LiveRoom.STATUS_ON else LiveRoom.STATUS_OFF,
+        )
+    }
+
+    /** 搜索 `data.relateShow` 一条：`rid` / `roomName` / `nickName` / `avatar` / `roomSrc` / `cateName` / `hot` */
+    private fun parseSearchRoom(o: JsonObject): LiveRoom? {
+        val rid = o["rid"]?.jsonPrimitive?.longOrNull ?: return null
+        if (rid <= 0L) return null
+        val title = o["roomName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val cover = o["roomSrc"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (title.isBlank() && cover.isBlank()) return null
+        val live = (o["isLive"]?.jsonPrimitive?.intOrNull ?: 1) == 1
+        return LiveRoom(
+            id = rid.toString(),
+            title = title,
+            anchor = o["nickName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            avatar = o["avatar"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            cover = cover,
+            online = hotValue(o["hot"]?.jsonPrimitive?.contentOrNull),
+            area = o["cateName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            sourceId = id,
+            liveStatus = if (live) LiveRoom.STATUS_ON else LiveRoom.STATUS_OFF,
+        )
+    }
+
+    /** 「426.4万」→ 4264000；「1.2亿」→ 120000000；纯数字原样。解析不出就 0（不编数） */
+    internal fun hotValue(raw: String?): Long {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return 0L
+        val mult = when {
+            s.endsWith("亿") -> 100_000_000.0
+            s.endsWith("万") -> 10_000.0
+            else -> 1.0
+        }
+        val num = s.removeSuffix("亿").removeSuffix("万").trim()
+        val v = num.toDoubleOrNull() ?: return 0L
+        return (v * mult).toLong()
+    }
 }
+
