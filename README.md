@@ -17,8 +17,8 @@
 | 直播源 | 3 个：B 站、虎牙、斗鱼（都走原生播放，斗鱼个别房间回落站方网页） |
 | 本地能力 | 本地文件播放、播放队列、后台播放、系统播放卡片（MediaSession + 前台服务）、直播画中画 |
 | 中间层 | `ContentHub`（分页 / 合并 / 失败收敛）、`LiveHub`（直播三源混排）、`AuthorHub`（作者主页实体层）、`SourceSlot`（分类主力源） |
-| 代码量 | 262 个 Kotlin 文件 / 52,515 行（主 232 / 48,401，测试 30 / 4,114） |
-| 架构 | 六模块单向依赖：`:model` → `:core` → `:data` → `:player` → `:ui` → `:app` |
+| 代码量 | 299 个 Kotlin 文件 / 57,302 行（主 260 / 52,151，测试 39 / 5,151；2026-12-30 复量，含结构重构那一轮拆出的文件） |
+| 架构 | 六模块单向依赖：`:model` → `:core` → `:data` → `:player` → `:ui` → `:app`，方向由 `python3 tools/dep_guard.py` 静态守 |
 | ABI | **只编 `arm64-v8a`**（`ndk { abiFilters }` 写死），x86 模拟器装不上 |
 | SDK | `minSdk 26` / `targetSdk 37` / `compileSdk 37.2` / build-tools 37.0.0 |
 
@@ -28,6 +28,7 @@
 2. **不靠猜**。第三方接口的能力（排序、分区、取流、写操作）以真打结果为准；验不出来就明确写「不做」，不留占位。
 3. **不留兼容壳**。能删的字段、双实现、过渡壳直接删，不写 `@Deprecated` 双写。
 4. **站点特异的签名 / 加密走注册表**（`Codecs` + `Codec`，源自己注册），框架里不留 `when (名字)` 白名单。
+5. **分层不许反向**。`:model` 不引任何层，`:data` 不引 `:ui`，界面不直接引声明式引擎内部实现——这三条由脚本查，不靠自觉。
 
 ---
 
@@ -49,6 +50,9 @@ AGP 9.5.3 · Kotlin / Compose / Serialization 插件 2.5.0（版本统一在 gra
 ./tools/fast.sh test     # :data / :core 单测（改动不涉及这两个模块时默认跳过，要跑加 --force）
 ./tools/fast.sh check    # 只编译不打包
 ./tools/fast.sh doctor   # 体检 Gradle 锁 / 内存 / 工具链，--fix 清作废锁
+
+python3 tools/dep_guard.py          # 依赖方向守护：几秒，纯静态，不需要 SDK
+./gradlew :ui:testDebugUnitTest     # 界面层纯 JVM 用例（假源跑控制器，不联网）
 ```
 
 产物：`app/build/outputs/apk/release/app-release.apk`。
@@ -63,7 +67,7 @@ ANDROID_HOME=<你的 Android SDK> ./gradlew :app:assembleRelease --no-daemon \
 注意三点：
 
 - 4GB 内存的机器**先 `adb emu kill`** 再编译，否则会卡在 "Daemon will be stopped"；长任务用 `setsid nohup ./tools/fast.sh apk > buildlogs/apk.out 2>&1 &`，再 tail 日志。
-- 单测基线：**245 项 / 1 失败 / 3 跳过**。唯一固定失败是 `DeclarativeSourceTest.喜马拉雅_免费集能取到直链`（站点侧取流为空），不是回归。
+- 单测基线：`:data` 266 条 + `:ui` 7 条。**打真站点的那批**（`DeclarativeSourceTest`，26 条）在没有外网的环境会红，属环境而非回归；`tools/ci.sh` 第一步先跑依赖方向守护。
 - `buildlogs/` 与 `*.apk` 都在 `.gitignore` 里，不进版本库。
 
 ---
