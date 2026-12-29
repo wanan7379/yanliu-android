@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.data.live.LiveFollowRules
 import com.yanchi.music.data.model.LiveRoom
-import com.yanchi.music.data.source.LiveState
+import com.yanchi.music.data.model.LiveState
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 

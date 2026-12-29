@@ -10,7 +10,7 @@ import com.yanchi.music.data.model.Quality
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.discover.Recommend
 import com.yanchi.music.core.lyrics.LyricLine
-import com.yanchi.music.data.source.LiveSort
+import com.yanchi.music.data.model.LiveSort
 import com.yanchi.music.data.source.MediaKind
 import com.yanchi.music.ui.Notice
 

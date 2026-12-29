@@ -1,7 +1,7 @@
 package com.yanchi.music.data.source.bilibili
 
 import com.yanchi.music.core.json.AppJson
-import com.yanchi.music.data.source.DanmakuSendResult
+import com.yanchi.music.data.model.DanmakuSendResult
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

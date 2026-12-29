@@ -34,7 +34,7 @@ import com.yanchi.music.data.live.LiveHub
 import com.yanchi.music.data.live.LiveModes
 import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
-import com.yanchi.music.data.source.LivePlay
+import com.yanchi.music.data.model.LivePlay
 
 /**
  * 直播间。
@@ -268,7 +268,7 @@ fun LiveRoomScreen(
         // 平台表情：按房间拉一次（中间层自己带 10 分钟缓存）。没登录 / 源不支持 / 网络不通都是空表，
         // 这时界面退回 Unicode 码表，输入条和弹幕列表都还能用。
         var emotes by remember(shownRoom.sourceId, shownRoom.id) {
-            mutableStateOf<List<com.yanchi.music.data.source.LiveEmoticon>>(emptyList())
+            mutableStateOf<List<com.yanchi.music.data.model.LiveEmoticon>>(emptyList())
         }
         LaunchedEffect(shownRoom.sourceId, shownRoom.id) {
             emotes = LiveHub.emoticons(shownRoom)

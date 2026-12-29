@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import com.yanchi.music.data.model.LiveRoom
-import com.yanchi.music.data.source.LivePlay
+import com.yanchi.music.data.model.LivePlay
 import com.yanchi.music.ui.theme.Palette
 
 /**

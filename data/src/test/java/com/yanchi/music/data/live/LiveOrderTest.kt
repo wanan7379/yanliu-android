@@ -1,7 +1,7 @@
 package com.yanchi.music.data.live
 
 import com.yanchi.music.data.model.LiveRoom
-import com.yanchi.music.data.source.LiveSort
+import com.yanchi.music.data.model.LiveSort
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

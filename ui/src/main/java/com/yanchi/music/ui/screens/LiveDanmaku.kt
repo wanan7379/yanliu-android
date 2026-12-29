@@ -20,7 +20,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.material.icons.rounded.Send
-import com.yanchi.music.data.source.DanmakuSendResult
+import com.yanchi.music.data.model.DanmakuSendResult
 import com.yanchi.music.data.social.insertEmote
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -78,7 +78,7 @@ internal fun LiveDanmakuLayer(
     feed: kotlinx.coroutines.flow.Flow<LiveDanmaku>?,
     echo: SnapshotStateList<LiveDanmaku>,
     bottomInset: androidx.compose.ui.unit.Dp = 16.dp,
-    emotes: Map<String, com.yanchi.music.data.source.LiveEmoticon> = emptyMap(),
+    emotes: Map<String, com.yanchi.music.data.model.LiveEmoticon> = emptyMap(),
 ) {
     if (feed == null) return
     val lines = remember(feed) { mutableStateListOf<LiveDanmaku>() }
@@ -140,7 +140,7 @@ internal fun LiveDanmakuLayer(
 @Composable
 private fun DanmakuRichText(
     text: String,
-    emotes: Map<String, com.yanchi.music.data.source.LiveEmoticon>,
+    emotes: Map<String, com.yanchi.music.data.model.LiveEmoticon>,
 ) {
     val urls = remember(emotes) {
         emotes.mapValues { it.value.url }
@@ -170,7 +170,7 @@ private fun DanmakuRichText(
 internal fun DanmakuComposer(
     room: LiveRoom,
     /** 平台表情（已按房间拉好）。空表 = 只用 Unicode 码表 */
-    emotes: List<com.yanchi.music.data.source.LiveEmoticon> = emptyList(),
+    emotes: List<com.yanchi.music.data.model.LiveEmoticon> = emptyList(),
     onSent: (String) -> Unit,
     modifier: Modifier = Modifier,
     /** 输入中要告诉页面：别在这时候把控件收掉 */

@@ -7,7 +7,7 @@ import com.yanchi.music.data.live.LiveFollowRules
 import com.yanchi.music.data.live.LiveHub
 import com.yanchi.music.data.local.LiveFollows
 import com.yanchi.music.data.model.LiveRoom
-import com.yanchi.music.data.source.LiveState
+import com.yanchi.music.data.model.LiveState
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.Notice
 import com.yanchi.music.ui.NoticeKind

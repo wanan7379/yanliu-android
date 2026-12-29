@@ -1,6 +1,7 @@
 package com.yanchi.music.data.source
 
 import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.data.model.LiveState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

@@ -65,7 +65,7 @@ import com.yanchi.music.core.source.PrimarySource
 import com.yanchi.music.core.source.SourceSlot
 import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.live.LiveHub
-import com.yanchi.music.data.source.LiveSort
+import com.yanchi.music.data.model.LiveSort
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.model.LiveSecond
