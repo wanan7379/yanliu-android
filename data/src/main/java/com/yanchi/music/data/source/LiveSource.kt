@@ -80,6 +80,20 @@ interface LiveSource {
     suspend fun state(roomId: String): LiveState? = null
 
     /**
+     * 批量问开播状态（前台轮询用）。默认空 = 这个源不支持批量，中间层会退化成逐个问。
+     *
+     * 两个约定，都是踩过的：
+     * 1. **查不到的房间不要塞进返回值**。塞 `false` 等于告诉上层「他下播了」，
+     *    房间被删、被限流、id 写错都会变成一次误报的下播状态，基线一乱下次开播就提醒不出来。
+     * 2. key 用**请求里那个 id**（不是站方内部 id），上层按 `sourceId:id` 直接拼。
+     *
+     * B 站实测（2026-12-30）：`getRoomBaseInfo` 只认重复 query 参数
+     * （`room_ids=1&room_ids=2…`），逗号分隔返回 `code=-400`；50 个一次 267ms。
+     * 也就是说 100 个关注房间从「100 次 × 240ms 限速 ≈ 24s」压成「2 次 ≈ 0.5s」。
+     */
+    suspend fun states(roomIds: List<String>): Map<String, LiveState> = emptyMap()
+
+    /**
      * 分区树（一级 + 它下面的二级，摊平成一个列表也行、按 [LiveArea.parentId] 认父子）。
      * 没有分区概念的源留空：界面不会画那排 chip，只走推荐 + 搜索。
      */

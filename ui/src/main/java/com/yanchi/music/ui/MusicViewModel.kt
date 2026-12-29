@@ -250,6 +250,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun selectLiveArea(id: String) = live.selectArea(id)
     fun selectLiveSort(sort: String) = live.selectSort(sort)
     fun selectLiveFollow() = live.selectFollow()
+    fun switchLivePrimary(id: String) = live.switchPrimary(id)
+    /** 进直播页时核对分区树是不是当前主力源拉的（内容源页改过就要重拉） */
+    fun ensureLivePrimary(id: String) = live.ensurePrimary(id)
+    fun livePrimaryId(): String = com.yanchi.music.core.source.PrimarySource.of(
+        com.yanchi.music.core.source.SourceSlot.LIVE,
+    )
     fun toggleLiveFollow(room: com.yanchi.music.data.model.LiveRoom) = live.toggleFollow(room)
     fun setLiveForeground(on: Boolean) = live.setForeground(on)
 

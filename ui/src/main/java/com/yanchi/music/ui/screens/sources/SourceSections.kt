@@ -406,7 +406,12 @@ internal fun SlotPickerDialog(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "搜索排第一、热歌开头放它的榜。点一下就会生效。",
+                    if (slot == SourceSlot.LIVE) {
+                        // 直播没有「热歌榜」，这句照抄音乐那套会让人以为换的是推荐池
+                        "推荐流和分区先问这一家；换一家会重拉它的分区树。点一下就会生效。"
+                    } else {
+                        "搜索排第一、热歌开头放它的榜。点一下就会生效。"
+                    },
                     fontSize = 11.sp,
                     color = dim,
                     modifier = Modifier.padding(horizontal = 22.dp),

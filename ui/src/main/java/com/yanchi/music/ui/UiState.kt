@@ -278,6 +278,14 @@ data class UiState(
      * 进程内永不过期，等于「新分区要重启 App 才看得到」。见 `LiveController.loadAreas` 的 6 小时 TTL。
      */
     val liveAreasAt: Long = 0L,
+    /**
+     * 现在这棵分区树是**按哪个直播源**拉的（源 id）。
+     *
+     * 分区 id 是站方自己的一套编号，B 站的「网游」和虎牙的「网游」id 对不上 ——
+     * 主力源一换还拿旧树去问，得到的就是空列表。所以要把「树来自谁」记下来，
+     * 换源后能立刻判定「这棵树作废了」，不用等 6 小时 TTL。空 = 还没拉过。
+     */
+    val livePrimaryUsed: String = "",
     /** 选中的一级分区 id。空 = 全站推荐/搜索 */
     val liveParent: String = "",
     /** 选中的二级分区 id。空 = 这个一级下的全部 */

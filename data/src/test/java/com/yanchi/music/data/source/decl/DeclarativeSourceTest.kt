@@ -494,6 +494,13 @@ class DeclarativeSourceTest {
                 hit++
             }
         }
+        // 酷狗按 IP 限频：宿主机 curl 同一个 hash 会直接回
+        // {"errcode":1002,"error":"您操作太频繁了，请稍后再试"}（2026-12-30 00:58 实测）。
+        // 这时「一首都没取到」是站点在限我们，不是解析坏了 —— 判成失败会把真 bug 的信号淹掉。
+        // 所以先探一次：真限流就 assume 跳过；不是限流（接口正常但解析错）仍然红。
+        if (hit == 0 && kuwoThrottled()) {
+            org.junit.Assume.assumeTrue("酷狗对本机 IP 限流（errcode 1002），本轮跳过取流断言", false)
+        }
         assertTrue("4 首里至少 1 首要能取到", hit >= 1)
 
         // 歌词：两步走，结果得是 LRC
@@ -510,6 +517,22 @@ class DeclarativeSourceTest {
             assertTrue("歌词里应该有 [0 时间轴", lrc.contains("[0"))
         }
     }
+
+    /**
+     * 酷狗此刻是不是在按 IP 限我们：直接打一次取流接口，看 errcode=1002。
+     * 只回 true/false，不抛（探测本身失败就当没限流，让断言照常判）。
+     */
+    private fun kuwoThrottled(): Boolean = runCatching {
+        val c = java.net.URL(
+            "https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=48C685F679FFC7CF08B8A8341CA9DB44",
+        ).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 8_000
+        c.readTimeout = 8_000
+        c.setRequestProperty("Referer", "https://m.kugou.com/")
+        val body = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+        c.disconnect()
+        body.contains("\"1002\"") || body.contains("太频繁")
+    }.getOrDefault(false)
 
     /**
      * 乐多多：整串匹配的 WordPress 搜索 + `/req/mp3/{id}/` 302 直链。

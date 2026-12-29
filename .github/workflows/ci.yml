@@ -7,8 +7,22 @@ name: 砚听 CI
 on:
   push:
     branches: [main, master]
+    # 2026-12-30：纯文档 / 清单 / 构建日志 / 版本号这类提交没必要占一次 runner。
+    # 代码改动照旧跑（这条红线救过好几次编译错），只是把「只动 docs」的提交挡掉；
+    # 单次想跳过也可以在 commit message 里写 [skip ci]（GitHub 原生认）。
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'buildlogs/**'
+      - '.gitignore'
   pull_request:
   workflow_dispatch:
+
+# 同一个分支连着推两次时，把上一次还没跑完的直接取消：
+# 既省额度，也免得两次结果在手机上轮着弹通知。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-regress:

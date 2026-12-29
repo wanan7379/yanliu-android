@@ -98,7 +98,7 @@ internal fun MvBottomBar(
             .padding(start = 14.dp, end = 14.dp, top = 30.dp, bottom = 6.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 4.dp),
+            Modifier.fillMaxWidth().padding(bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ActionChip(
@@ -129,6 +129,7 @@ internal fun MvBottomBar(
                 },
             )
         }
+        Spacer(Modifier.height(8.dp))
         PlayerSeekBar(
             // 横向拖动时进度条跟着手指走（以前只有中间那个时间气泡在动）
             positionMs = scrubMs ?: positionMs,

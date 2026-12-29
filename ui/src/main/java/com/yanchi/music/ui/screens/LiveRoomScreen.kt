@@ -12,7 +12,12 @@ import androidx.compose.foundation.background
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,13 +42,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -96,6 +105,7 @@ import coil3.compose.AsyncImage
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.auth.WebCookieBridge
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.ui.theme.Palette
 import com.yanchi.music.data.live.LiveHub
 import com.yanchi.music.data.live.LiveModes
 import com.yanchi.music.data.model.LiveDanmaku
@@ -627,7 +637,10 @@ private fun DanmakuComposer(
     Column(
         modifier
             .fillMaxWidth()
-            .imePadding()
+            // 键盘 + 系统手势条取「两者中较高的那个」。
+            // 以前只有 imePadding()：不弹键盘时它给 0，输入条整个贴在手势条上，
+            // 竖屏直播间里最下面那行字正好在小白条位置（真机截图 3/5/7 都是这样）
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xCC101012))
@@ -637,13 +650,17 @@ private fun DanmakuComposer(
             Text(err!!, color = Color(0xFFFF9A5A), fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "🙂",
-                fontSize = 18.sp,
+            // 表情入口以前是一个「🙂」字符：字号一大就像正文里的表情符号，看不出是按钮；
+            // 现在用图标 + 打开时点亮，跟旁边输入框是一套控件的样子
+            Icon(
+                Icons.Rounded.EmojiEmotions,
+                contentDescription = if (emojiOpen) "收起表情" else "弹幕表情",
+                tint = if (emojiOpen) Palette.Amber else Color(0xFFD6D6DA),
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { emojiOpen = !emojiOpen }
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .size(22.dp),
             )
             Box(
                 Modifier
@@ -690,39 +707,67 @@ private fun DanmakuComposer(
                 if (t.codePointCount(0, t.length) <= maxLen) tv = TextFieldValue(t, TextRange(pos))
             }
             if (emotes.isNotEmpty()) {
-                // 平台表情：按行铺，一排 8 个。图加载失败（CDN 挂）就留个空框，不当文字插进去
+                // 平台表情：一排 8 个、**全部铺出来并可上下滑**。
+                // 以前是 `chunked(8).take(3)` 最多 24 个 —— B 站实测 82 个，等于四分之三的表情
+                // 用户永远点不到，还以为「就这么点」。高度限 128dp ≈ 四排，再多就滑。
                 Column(
-                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    Modifier.fillMaxWidth().padding(top = 6.dp)
+                        .heightIn(max = 128.dp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    emotes.chunked(8).take(3).forEach { line ->
+                    emotes.chunked(8).forEach { line ->
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             line.forEach { e ->
-                                AsyncImage(
-                                    model = e.url,
-                                    contentDescription = e.code,
-                                    modifier = Modifier
+                                // 加载/失败都留一个浅底的框：CDN 挂的时候整片空白最容易被当成
+                                // 「表情面板坏了」，有框至少能看出这里本来有东西，失败的那格显示个点
+                                Box(
+                                    Modifier
                                         .size(28.dp)
                                         .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0x1FFFFFFF))
                                         .clickable { pick(e.code) },
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    coil3.compose.SubcomposeAsyncImage(
+                                        model = e.url,
+                                        contentDescription = e.code,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize().padding(2.dp),
+                                        loading = {
+                                            Box(
+                                                Modifier.fillMaxSize()
+                                                    .background(Color(0x0FFFFFFF)),
+                                            )
+                                        },
+                                        error = {
+                                            Text("·", color = Color(0x66FFFFFF), fontSize = 14.sp)
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             } else {
-                Row(
+                // 没有平台表情包时退回 Unicode：6 个一行铺两行。
+                // 以前 12 个挤一行，小屏上最后两三个会被右边缘切掉（1024dp 以下都见过）
+                Column(
                     Modifier.fillMaxWidth().padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    for (e in DANMAKU_EMOJI) {
-                        Text(
-                            e, fontSize = 18.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { pick(e) }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                        )
+                    for (line in DANMAKU_EMOJI.chunked(6)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            for (e in line) {
+                                Text(
+                                    e, fontSize = 18.sp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { pick(e) }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -105,7 +105,10 @@ object AuthorHub {
     suspend fun open(key: AuthorKey, force: Boolean = false): AuthorSpace = lock(key) {
         if (!force) {
             cached(key.cacheId)?.let { return@lock it }
-            YLog.i("hub/social", "${key.cacheId} 缓存没命中（TTL 内应该命中，没命中说明没写过或已被覆盖）")
+            // 以前写的是「缓存没命中（TTL 内应该命中，没命中说明没写过或已被覆盖）」——
+            // 第一次进一个作者页本来就没缓存，这句在真机日志里满屏，排查 412 时被它带偏过。
+            // 现在只说事实：这里就是没有可用的缓存，去源里取。
+            YLog.i("hub/social", "${key.cacheId} 无可用缓存（首次进入或超 4 分钟），去源里取")
         }
         val space = load(key)
         // 这次没读到投稿：别把已经拿到的那一屏覆盖成 0 条。

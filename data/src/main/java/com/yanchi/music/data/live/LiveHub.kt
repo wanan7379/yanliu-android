@@ -11,6 +11,9 @@ import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.data.source.LiveSort
 import com.yanchi.music.data.source.LiveState
 import com.yanchi.music.data.source.SourceRegistry
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -28,6 +31,15 @@ import kotlinx.coroutines.flow.Flow
  * 以后接虎牙/斗鱼，只是 `SourceRegistry.registerLive(...)` 多一行 —— 这个文件一行都不用改。
  */
 object LiveHub {
+
+    /**
+     * 不支持批量的源，一批同时问几个房间。
+     *
+     * 不是越大越好：请求仍要过 `HostGate`（`api.bilibili.com` 240ms、其余 80ms），
+     * 并发只解决「排队串行时一次取消就全丢」，不解决限速本身。
+     */
+    private const val STATE_FANOUT = 4
+
 
     data class Feed(
         val rooms: List<LiveRoom>,
@@ -295,6 +307,57 @@ object LiveHub {
 
     /** 轻量查一个房间是否在播。null = 查不到 / 源不支持（轮询方跳过，不误判下播） */
     suspend fun isLive(room: LiveRoom): Boolean? = state(room)?.isLive
+
+    /**
+     * 批量问一批房间的状态，**key = `sourceId:id`**（和 `LiveFollowRules.key` 同一口径）。
+     *
+     * 这是「关注了 100 多个主播，每 2 分钟问一遍谁开播了」的那条路。以前逐个 `state()`：
+     * 单房一次请求，又过 `api.bilibili.com` 的 240ms 慢档限速，100 间 ≈ 24 秒，
+     * 中间一切页面整批被取消（日志里两大段 100 行 was cancelled 就是它）。
+     *
+     * 现在的走法：**按源分组** → 源支持 [LiveSource.states] 就一次问完（B 站 30 一批）；
+     * 不支持的源在组内分批并发，每批 [STATE_FANOUT] 个，既不全挤在限速队列里，
+     * 也不把 100 个请求同时压出去。
+     *
+     * 查不到的房间**不进返回值**（源层约定），上层 `?: continue` —— 不误判下播。
+     */
+    suspend fun states(rooms: List<LiveRoom>): Map<String, LiveState> {
+        if (rooms.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, LiveState>()
+        for ((sid, list) in rooms.groupBy { it.sourceId }) {
+            val src = SourceRegistry.live(sid) ?: continue
+            val ids = list.map { it.id }.filter { it.isNotBlank() }.distinct()
+            if (ids.isEmpty()) continue
+            val batch = runCatching { src.states(ids) }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                YLog.w("live", "批量状态 ${sid} 失败：${e.javaClass.simpleName} ${e.message}")
+                emptyMap()
+            }
+            for ((rid, st) in batch) out["$sid:$rid"] = st
+            // 批量没覆盖到的（源不支持批量 / 这一批里被漏掉的）逐个补，别让这些房间一直是「没问到」
+            val left = ids.filter { batch[it] == null }
+            if (left.isNotEmpty()) {
+                val one = coroutineScope {
+                    val pairs = ArrayList<Pair<String, LiveState?>>(left.size)
+                    for (chunk in left.chunked(STATE_FANOUT)) {
+                        pairs += chunk.map { rid ->
+                            async {
+                                val st = runCatching { src.state(rid) }.getOrElse { e ->
+                                    if (e is kotlinx.coroutines.CancellationException) throw e
+                                    YLog.w("live", "房间状态 ${sid}/${rid} 抛错：${e.javaClass.simpleName} ${e.message}")
+                                    null
+                                }
+                                rid to st
+                            }
+                        }.awaitAll()
+                    }
+                    pairs
+                }
+                for ((rid, st) in one) if (st != null) out["$sid:$rid"] = st
+            }
+        }
+        return out
+    }
 
     /**
      * 取一个可播地址。**界面拿到的是一间房 + 它的 sourceId，不是某个具体的源类**。

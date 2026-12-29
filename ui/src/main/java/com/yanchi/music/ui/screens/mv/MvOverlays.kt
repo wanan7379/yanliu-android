@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.SentimentSatisfied
@@ -746,12 +748,25 @@ fun CommentsPanel(
                                 // 心：点过就是实心琥珀色。点赞走源的能力接口（点不了时源会回原因），
                                 // 界面这里不判断「是哪个平台」
                                 val mine = liked.contains(c.id)
-                                Text(
-                                    (if (mine) "♥ " else "♡ ") + formatLikes(c.likes),
-                                    color = if (mine) Palette.Amber else Color(0xFF6F7278),
-                                    fontSize = 10.sp,
+                                // 「♥/♡」当按钮太糊（空心那半个字在暗底上几乎看不见），换成图标：
+                                // 实心琥珀 = 点过，空心灰 = 没点。点不了时（没登录/源不支持写）也不点亮
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.clickable(enabled = canWrite) { onLike(c) },
-                                )
+                                ) {
+                                    Icon(
+                                        if (mine) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                        contentDescription = if (mine) "取消点赞" else "点赞",
+                                        tint = if (mine) Palette.Amber else Color(0xFF6F7278),
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(
+                                        formatLikes(c.likes),
+                                        color = if (mine) Palette.Amber else Color(0xFF6F7278),
+                                        fontSize = 10.sp,
+                                    )
+                                }
                                 if (canWrite) {
                                     Spacer(Modifier.width(14.dp))
                                     Text(
@@ -837,12 +852,23 @@ fun CommentsPanel(
                                             Text(timeAgo(r.timeSec), color = Color(0xFF6F7278), fontSize = 9.sp)
                                             Spacer(Modifier.width(10.dp))
                                             val kidMine = liked.contains(r.id)
-                                            Text(
-                                                (if (kidMine) "♥ " else "♡ ") + formatLikes(r.likes),
-                                                color = if (kidMine) Palette.Amber else Color(0xFF6F7278),
-                                                fontSize = 9.sp,
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
                                                 modifier = Modifier.clickable(enabled = canWrite) { onLike(r) },
-                                            )
+                                            ) {
+                                                Icon(
+                                                    if (kidMine) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                    contentDescription = if (kidMine) "取消点赞" else "点赞",
+                                                    tint = if (kidMine) Palette.Amber else Color(0xFF6F7278),
+                                                    modifier = Modifier.size(10.dp),
+                                                )
+                                                Spacer(Modifier.width(2.dp))
+                                                Text(
+                                                    formatLikes(r.likes),
+                                                    color = if (kidMine) Palette.Amber else Color(0xFF6F7278),
+                                                    fontSize = 9.sp,
+                                                )
+                                            }
                                             if (canWrite) {
                                                 Spacer(Modifier.width(10.dp))
                                                 Text(

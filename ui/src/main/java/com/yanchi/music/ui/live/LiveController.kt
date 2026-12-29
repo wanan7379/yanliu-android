@@ -1,6 +1,8 @@
 package com.yanchi.music.ui.live
 
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.core.source.PrimarySource
+import com.yanchi.music.core.source.SourceSlot
 import com.yanchi.music.data.live.LiveFollowRules
 import com.yanchi.music.data.live.LiveHub
 import com.yanchi.music.data.local.LiveFollows
@@ -168,13 +170,73 @@ class LiveController(
                 emptyList()
             }
             if (areas.isNotEmpty()) {
-                write { it.copy(liveAreas = areas, liveAreasAt = System.currentTimeMillis()) }
+                write {
+                    it.copy(
+                        liveAreas = areas, liveAreasAt = System.currentTimeMillis(),
+                        // 记下这棵树是问谁要的：主力源换了要能立刻判定作废（见 switchPrimary）
+                        livePrimaryUsed = PrimarySource.of(SourceSlot.LIVE),
+                    )
+                }
                 YLog.i("live", "分区树 源 ${areas.map { it.sourceId }.filter { s -> s.isNotBlank() }.distinct()} -> ${areas.size} 个")
             } else if (cur.liveAreas.isEmpty()) {
                 write { it.copy(liveAreas = emptyList()) }
             }
             // 拉失败时不清旧的：网络抖一下不该把已经画出来的 chip 那一排抹掉
         }
+    }
+
+    /**
+     * 切直播主力源（直播页里就地切，不必再跑一趟内容源页）。
+     *
+     * 三件事必须一起做，少一件就是「切了跟没切一样」或者「切了反而更乱」：
+     * 1. 写 [PrimarySource]：`SourceRegistry.lives()` 按它排序，推荐流/搜索/分区都跟着变；
+     * 2. **分区树作废重拉**：分区 id 是站方自己的一套编号，B 站的「网游」和虎牙的「网游」
+     *    是两棵不同的树、id 也对不上。不重拉就会出现「拿 B 站的 areaId 去问虎牙」，
+     *    结果是空列表 —— 这也是念澄说的「切换主力源之后分区树要更新」；
+     * 3. 清掉当前分区选择、列表回到第 0 页，别让上一家的筛选条件留在界面上。
+     */
+    fun switchPrimary(id: String) {
+        if (id.isBlank()) return
+        // 内容源页那个选择框是**自己先 set、再回调**的（SlotPickerDialog），所以这里不能拿
+        // 「id == 当前值」当早退条件 —— 那样点完就什么都不做了。重复点同一项最多多拉一次树。
+        val cur = PrimarySource.of(SourceSlot.LIVE)
+        PrimarySource.set(SourceSlot.LIVE, id)
+        write {
+            it.copy(
+                // liveAreasAt = 0 让 loadAreas 的 6 小时新鲜度判断失效，下面那次调用才会真去拉
+                liveAreas = emptyList(), liveAreasAt = 0L,
+                liveParent = "", liveArea = "",
+                liveRooms = emptyList(), liveAnswered = emptyList(), livePage = 0,
+                liveError = null, liveFollowSelected = false, liveQuery = "",
+            )
+        }
+        YLog.i("live", "直播主力源 $cur -> $id：分区树作废重拉，列表回第 0 页")
+        loadAreas()
+        load(refresh = true)
+    }
+
+    /**
+     * 进直播页时核对一次：这棵分区树还是不是当前主力源拉的。
+     *
+     * 补的是「在内容源页把直播主力源改了，回到直播页还挂着上一家的分区」这个洞 ——
+     * 内容源页写的是 `PrimarySource`，直播页的 `liveAreas` 不会自己知道。
+     * 对不上就把树作废重拉，跟页内切换走同一条路。
+     */
+    fun ensurePrimary(current: String) {
+        if (current.isBlank()) return
+        val cur = read()
+        if (cur.livePrimaryUsed.isBlank() || cur.livePrimaryUsed == current) return
+        YLog.i("live", "主力源已变为 $current（分区树上次按 ${cur.livePrimaryUsed} 拉的）-> 重拉")
+        write {
+            it.copy(
+                liveAreas = emptyList(), liveAreasAt = 0L,
+                liveParent = "", liveArea = "",
+                liveRooms = emptyList(), liveAnswered = emptyList(), livePage = 0,
+                liveError = null, liveFollowSelected = false,
+            )
+        }
+        loadAreas()
+        load(refresh = true)
     }
 
     /** 点一级分区 chip；空 = 回到全站推荐。点「全站」时才把二级清掉 */
@@ -334,13 +396,27 @@ class LiveController(
         val previous = LiveFollows.liveFlags()
         val current = LinkedHashMap<String, Boolean>()
         val states = LinkedHashMap<String, LiveState>()
+        // 一次批量问（按源分组，B 站 30 一批）。以前是逐个 state()：
+        // 101 个关注房间 × 240ms 限速 ≈ 24s，切页面还会整批 cancelled、刷 100 行日志。
+        val t0 = System.currentTimeMillis()
+        val got = runCatching { LiveHub.states(follows) }.getOrElse { e ->
+            // 切页面/退后台是正常取消，不是失败：静默退出，下一轮再来
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            YLog.w("live", "开播轮询失败 ${follows.size} 间：${e.javaClass.simpleName} ${e.message}")
+            return
+        }
         for (room in follows) {
-            val st = runCatching { LiveHub.state(room) }.getOrNull() ?: continue
+            val st = got[LiveFollowRules.key(room)] ?: continue
             val live = st.isLive ?: continue
             val k = LiveFollowRules.key(room)
             current[k] = live
             states[k] = st
         }
+        YLog.i(
+            "live",
+            "开播轮询 ${follows.size} 间 -> 问到 ${got.size} 间 " +
+                "（${System.currentTimeMillis() - t0}ms，源 ${got.keys.map { it.substringBefore(':') }.distinct()}）",
+        )
         if (current.isEmpty()) return
         val started = LiveFollowRules.started(previous, current)
         val changed = LiveFollows.noteLive(current, started, System.currentTimeMillis(), states)

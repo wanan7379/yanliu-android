@@ -1,12 +1,15 @@
 package com.yanchi.music.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -22,6 +25,7 @@ import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -115,11 +119,18 @@ internal fun LiveTopBar(
                 )
             }
             if (online > 0L) {
-                Text(
-                    "👁 ${compactCount(online)}",
-                    color = Color(0xFFD6D6DA), fontSize = 11.sp,
+                // 以前是「👁 1.2万」：emoji 跟着系统字形变，跟右边那个按钮挤在一起也分不清边界
+                Row(
                     modifier = Modifier.padding(end = 6.dp),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Rounded.Visibility, contentDescription = "在看人数",
+                        tint = Color(0xFFD6D6DA), modifier = Modifier.size(12.dp),
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(compactCount(online), color = Color(0xFFD6D6DA), fontSize = 11.sp)
+                }
             }
             Text(
                 if (followed) "已关注" else "关注",
@@ -221,17 +232,20 @@ private fun RailButton(
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.size(38.dp)
+            Modifier.size(40.dp)
                 .clip(CircleShape)
-                .background(if (dim) Color(0x4D000000) else Color(0x66000000))
+                // 半透明底再压一层描边：深色画面上「小窗」和「全屏退出」两个方框图标会糊在一起，
+                // 描边给它们各自一个边，9sp 的字也提到 10sp（真机看 9sp 在 2.5K 屏上只有一毫米高）。
+                .background(if (dim) Color(0x66000000) else Color(0x99000000))
+                .border(1.dp, Color(0x26FFFFFF), CircleShape)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) { icon() }
         Text(
             label,
-            color = if (dim) Color(0x99FFFFFF) else Color(0xD9FFFFFF),
-            fontSize = 9.sp, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 2.dp),
+            color = if (dim) Color(0xA6FFFFFF) else Color(0xEBFFFFFF),
+            fontSize = 10.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 3.dp),
         )
     }
 }

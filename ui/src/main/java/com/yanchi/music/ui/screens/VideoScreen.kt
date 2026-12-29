@@ -956,8 +956,10 @@ private fun VideoPagerList(
                     var titleOverflow by remember(item.id) { mutableStateOf(false) }
                     Text(
                         text = item.title,
-                        fontSize = 16.sp,
-                        lineHeight = 22.sp,
+                        // 15sp/20sp：16sp 两行在 360dp 宽的手机上几乎占掉屏幕下四分之一，
+                        // 压得画面只剩中间一条（真机截图 11/12 就是这样）。再小就不好读了，所以只收这一档
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         maxLines = if (titleOpen) Int.MAX_VALUE else 2,

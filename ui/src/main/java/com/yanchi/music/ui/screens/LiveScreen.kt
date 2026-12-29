@@ -27,6 +27,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -57,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.core.source.PrimarySource
+import com.yanchi.music.core.source.SourceSlot
 import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.live.LiveHub
 import com.yanchi.music.data.source.LiveSort
@@ -103,11 +107,37 @@ fun LiveScreen(
     /** 当前选中的是「关注」分组 */
     followSelected: Boolean = false,
     onSelectFollow: () -> Unit = {},
+    /** 当前直播主力源 id（`PrimarySource.of(SourceSlot.LIVE)`）；空 = 还没读到 */
+    primaryId: String = "",
+    /** 页内切主力源：换完要重拉分区树、列表回第 0 页 */
+    onSwitchPrimary: (String) -> Unit = {},
+    /** 进页面核对一次「这棵分区树还是不是当前主力源拉的」 */
+    onEnsurePrimary: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var input by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var overviewOpen by remember { mutableStateOf(false) }
+    var primaryOpen by remember { mutableStateOf(false) }
+    // 内容源页改过直播主力源、回到这里时分区树还挂着上一家的：交给编排层判定并重拉
+    LaunchedEffect(primaryId) { onEnsurePrimary(primaryId) }
+    if (primaryOpen) {
+        // 跟内容源页是同一个弹框（`SlotPickerDialog` 里自己 set，再回调），
+        // 选完这里只负责「变了才重拉」，不比 id 就直接喊换会把同一项也重刷一遍
+        com.yanchi.music.ui.screens.sources.SlotPickerDialog(
+            slot = SourceSlot.LIVE,
+            tick = 0,
+            onDismiss = { primaryOpen = false },
+            onPicked = {
+                primaryOpen = false
+                val now = PrimarySource.of(SourceSlot.LIVE)
+                if (now != primaryId) {
+                    YLog.i("live", "页内切直播主力源 $primaryId -> $now")
+                    onSwitchPrimary(now)
+                }
+            },
+        )
+    }
     val focus = LocalFocusManager.current
     val showingFollow = followSelected && query.isBlank()
     val shown = if (showingFollow) followed else rooms
@@ -173,20 +203,38 @@ fun LiveScreen(
             }
         }
 
-        // 本页来源概览：顶部点开/收起，按当前列表实时统计（「本页：B站 18 / 虎牙 8 / 斗鱼 4」）
-        if (sourceLine.isNotEmpty()) {
+        // 本页来源概览（点开/收起，按当前列表实时统计）+ 主力源入口，同一排。
+        // 主力源这半边**列表空也要在**：没数据的时候正是最该换一家试试的时候。
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                if (overviewOpen) "$sourceLine ▴" else "本页来源 ▾",
+                when {
+                    sourceLine.isEmpty() -> "本页来源 —"
+                    overviewOpen -> "$sourceLine ▴"
+                    else -> "本页来源 ▾"
+                },
                 color = if (overviewOpen) Color(0xFF9AA0A6) else Color(0xFF6F7278),
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-                    .clickable {
+                modifier = Modifier.weight(1f, fill = false)
+                    .clickable(enabled = sourceLine.isNotEmpty()) {
                         overviewOpen = !overviewOpen
                         YLog.i("live", "来源概览 -> ${if (overviewOpen) "展开 $sourceLine" else "收起"}")
-                    }
-                    .padding(horizontal = 16.dp, vertical = 3.dp),
+                    },
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                "主力源 · " + (if (primaryId.isBlank()) "默认" else SourceRegistry.label(primaryId).removeSuffix("直播")) + " ▾",
+                color = Color(0xFFFF8A3D),
+                fontSize = 11.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { primaryOpen = true }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
 
@@ -319,8 +367,10 @@ fun LiveScreen(
                 val names = owners.map { SourceRegistry.label(it) }
                 val missing = liveAll.map { it.id }.filter { it !in owners }
                     .map { SourceRegistry.label(it) }
+                // 以前的说法是「这组分区只有 B站 / 虎牙直播 有，斗鱼 / 抖音 只在『推荐』里出」——
+                // 一句开发者口吻的免责说明。同一个事实按用户的话说：这几个站没分这个类，去推荐里刷
                 Text(
-                    "这组分区只有 ${names.joinToString(" / ")} 有，${missing.joinToString(" / ")} 只在「推荐」里出",
+                    "${missing.joinToString("、")}没有这类分区，回「推荐」能看到它们的直播",
                     color = Color(0xFF6F7278), fontSize = 11.sp,
                     modifier = Modifier.padding(start = 16.dp, top = 6.dp),
                 )
@@ -373,6 +423,27 @@ fun LiveScreen(
     }
 }
 
+/**
+ * 卡片角标的「图标 + 数字」。
+ *
+ * 以前是 `👁 1.2万` / `✋ 3456` 两个 emoji：不同系统的 emoji 长得不一样（vivo 和原生 Android
+ * 差得挺远），压在封面上的 10sp 又小，两个字形糊成一团还各自偏一边。矢量图标至少形状稳定。
+ * 语义也照 B 站本来那意思：左边是「在看人数」，右边是「累计看过」。
+ */
+@Composable
+private fun CardStat(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(11.dp))
+        Spacer(Modifier.width(3.dp))
+        Text(text, color = color, fontSize = 10.sp, maxLines = 1)
+    }
+}
+
 @Composable
 private fun LiveCard(room: LiveRoom, onClick: () -> Unit) {
     // 封面 16:10，比视频卡更方一点：直播首页就是这个比例，太宽封面上的人和画都糊
@@ -393,15 +464,13 @@ private fun LiveCard(room: LiveRoom, onClick: () -> Unit) {
                 Modifier.fillMaxWidth().height(26.dp).align(Alignment.BottomCenter)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))),
             )
-            Text(
-                "👁 ${compact(room.online)}",
-                color = Color.White, fontSize = 10.sp,
-                modifier = Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 5.dp),
+            CardStat(
+                Icons.Rounded.Visibility, compact(room.online), Color.White,
+                Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 5.dp),
             )
-            Text(
-                "✋ ${compact(room.watched)}",
-                color = Color(0xFFD6D6DA), fontSize = 10.sp,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 5.dp),
+            CardStat(
+                Icons.Rounded.Groups, compact(room.watched), Color(0xFFD6D6DA),
+                Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 5.dp),
             )
             val badge = when (room.liveStatus) {
                 LiveRoom.STATUS_OFF -> "未开播" to Color(0xFFD6D6DA)

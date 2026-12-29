@@ -429,6 +429,43 @@ class BilibiliLiveSource : LiveSource {
         return parseRoomBase(first)
     }
 
+    /**
+     * 批量开播状态。**开播提醒 101 个关注房间就靠这一条**（以前逐个问，
+     * 单房一次接口 + `api.bilibili.com` 240ms 慢档限速 ≈ 24 秒，切页面还会整批被取消）。
+     *
+     * 写法是实测出来的：`room_ids` 必须**重复 query 参数**，逗号分隔返回 `code=-400 请求错误`。
+     * 2026-12-30 宿主机打：30 个 239ms / 50 个 267ms，`by_room_ids` 里的 key 就是请求里的房间号。
+     * 注意返回条数**可能少于请求数**（房间不存在 / 被删就不返回），这些房间一律不塞进结果，
+     * 否则会被上层当成「已下播」。
+     */
+    override suspend fun states(roomIds: List<String>): Map<String, LiveState> {
+        val ids = roomIds.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, LiveState>()
+        for (chunk in ids.chunked(STATE_BATCH)) {
+            val url = "https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo?" +
+                chunk.joinToString("&") { "room_ids=$it" } + "&req_biz=web_room"
+            val root = runCatching { getJson(url, "https://live.bilibili.com/${chunk.first()}") }.getOrElse { e ->
+                // 取消是上层切页面，不该记成「失败」（以前一次刷 100 行 was cancelled）
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                YLog.w(id, "批量开播状态失败 n=${chunk.size} ${e.javaClass.simpleName} ${e.message}")
+                continue
+            }
+            val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+            if (code != 0) {
+                YLog.w(id, "批量开播状态 code=$code n=${chunk.size}")
+                continue
+            }
+            val byRoom = (root["data"] as? JsonObject)?.get("by_room_ids") as? JsonObject ?: continue
+            for (rid in chunk) {
+                val o = byRoom[rid] as? JsonObject ?: continue
+                out[rid] = parseRoomBase(o)
+            }
+            YLog.i(id, "批量开播状态 ${chunk.size} 间 -> 拿到 ${out.size} 间")
+        }
+        return out
+    }
+
     /** `live_status` 整数 → `ON`/`OFF`/`ROUND`，未知回空串 */
     internal fun statusOf(status: Int?): String = when (status) {
         1 -> LiveRoom.STATUS_ON
@@ -668,6 +705,9 @@ class BilibiliLiveSource : LiveSource {
 
     private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
 
+
+/** 批量问开播状态时一次塞多少个房间。实测 50 个 267ms、30 个 239ms，30 留点余量 */
+private val STATE_BATCH = 30
 
 /** B 站直播 CDN 校验 Referer，缺了 m3u8/ts 直接 403 */
 private val PLAY_HEADERS = mapOf(
