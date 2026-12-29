@@ -189,6 +189,11 @@ fun LiveRoomScreen(
         livePlay = p
         loading = false
         note = when {
+            // 轮播房（主播下播后循环放录播）站方本来就不给实时流：别写成「这个源没给到直链」，
+            // 那句话听起来像源坏了，用户会去内容源里折腾开关
+            p == null && status == LiveRoom.STATUS_ROUND ->
+                "这个房间在轮播（录播），站方不给实时流，用站方网页播"
+            p == null && status == LiveRoom.STATUS_OFF -> "主播未开播，点右上角刷新再查一次"
             p == null -> "这个源没给到直链，用站方网页播"
             !p.playable -> "取到的地址 ${p.format} 播放器不支持，用站方网页播"
             else -> ""

@@ -84,6 +84,25 @@ object LiveHub {
         return out
     }
 
+    /**
+     * 列表展示顺序：**正在开播的排前面**。
+     *
+     * 站方按人气排，但人气高的老房里有不少「轮播」（主播下播后循环放录播），这一类
+     * `live_status=2`，站方基本不给实时流 —— 排在最前面，用户点进去就是一片网页兜底。
+     * 排序口径（稳定排序，同一档里保持站方给的顺序）：
+     * `ON` 0 → 状态未知 1（列表接口只回在播房时留空，按在播看待）→ 其它 2 → `ROUND` 3 → `OFF` 4。
+     * 只改顺序，不删房间：轮播房卡片上有「轮播」角标，用户愿意看录播还能点。
+     */
+    fun displayOrder(rooms: List<LiveRoom>): List<LiveRoom> = rooms.sortedBy { statusRank(it.liveStatus) }
+
+    private fun statusRank(status: String): Int = when (status) {
+        LiveRoom.STATUS_ON -> 0
+        "" -> 1
+        LiveRoom.STATUS_ROUND -> 3
+        LiveRoom.STATUS_OFF -> 4
+        else -> 2
+    }
+
     fun reset(scope: String? = null) {
         if (scope == null) exhausted.clear() else exhausted.remove(scope)
     }
@@ -251,7 +270,8 @@ object LiveHub {
                 if (seen.add("${r.sourceId}:${r.id}")) out += r
             }
         }
-        return out
+        // 关注列表同理：开播的排前面，未开播/轮播沉到下面
+        return displayOrder(out)
     }
 
     /** 站点侧关注 / 取关（best-effort，本地关注表由上层先落）。无源 / 不支持 / 异常都回 false */
@@ -421,6 +441,9 @@ object LiveHub {
             }
             YLog.i("live", "${scope} 源 $id 第 ${page + 1} 页 ${part.size} 条，收下 $took")
         }
-        return Feed(out, page, hasMore = out.isNotEmpty(), answered = answered, issues = issues, asked = asked)
+        return Feed(
+            displayOrder(out), page,
+            hasMore = out.isNotEmpty(), answered = answered, issues = issues, asked = asked,
+        )
     }
 }

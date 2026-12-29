@@ -66,7 +66,7 @@ class LiveController(
             }
             write {
                 it.copy(
-                    liveRooms = feed?.rooms ?: it.liveRooms,
+                    liveRooms = feed?.rooms?.let { r -> LiveHub.displayOrder(r) } ?: it.liveRooms,
                     liveAnswered = feed?.answered ?: it.liveAnswered,
                     livePage = page,
                     liveHasMore = feed?.hasMore ?: false,
@@ -116,7 +116,8 @@ class LiveController(
             val fresh = feed?.rooms.orEmpty().filter { r -> read().liveRooms.none { it.sourceId == r.sourceId && it.id == r.id } }
             write {
                 it.copy(
-                    liveRooms = it.liveRooms + fresh,
+                    // 续页也要重排：第 2 页里正在开播的房间不该排在首页那批轮播房后面
+                    liveRooms = LiveHub.displayOrder(it.liveRooms + fresh),
                     liveAnswered = (it.liveAnswered + feed?.answered.orEmpty()).distinct(),
                     livePage = page,
                     liveHasMore = (feed?.hasMore ?: false) && fresh.isNotEmpty(),
