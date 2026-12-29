@@ -54,6 +54,11 @@ object LiveHub {
          * 0.24.4 模拟器上三个源都空，界面却写「这个源」，就是缺这个数。
          */
         val asked: Int = 0,
+        /**
+         * 这一趟**根本没问**的源（没有搜索/分区这类能力）。
+         * 空列表时界面按「都问了、都没有」说；非空就必须点名，别把「没这项能力」说成「都没有」。
+         */
+        val mute: List<String> = emptyList(),
     )
 
     /** 记住「哪个源到底了」：同一类+同一个词，翻到空就不用再问它 */
@@ -148,9 +153,25 @@ object LiveHub {
                 issues = listOf(SourceIssue("", "", "源已关闭", "直播源全被关掉了（内容源里开一个）")),
             )
         }
-        return collect(page, size, sources.map { it.id }, key("search", kw)) { id, p ->
-            sources.first { it.id == id }.search(kw, p, size)
+        // 没实现 search 的源不进这一趟：让它参与只会多一个「问了、空」，
+        // 界面就会把「它没这项能力」说成「它也没有」
+        val able = sources.filter { it.searchable }
+        val mute = sources.filterNot { it.searchable }.map { it.id }
+        if (able.isEmpty()) {
+            return Feed(
+                rooms = emptyList(), page = page, hasMore = false, mute = mute,
+                issues = listOf(
+                    SourceIssue(
+                        "", "", "没有能搜索的直播源",
+                        "${mute.joinToString("、") { SourceRegistry.label(it) }}都还没有搜索接口，" +
+                            "站内搜直播间这条走不通",
+                    ),
+                ),
+            )
         }
+        return collect(page, size, able.map { it.id }, key("search", kw)) { id, p ->
+            able.first { it.id == id }.search(kw, p, size)
+        }.copy(mute = mute)
     }
 
     /**

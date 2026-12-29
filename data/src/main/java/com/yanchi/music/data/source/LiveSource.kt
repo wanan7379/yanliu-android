@@ -44,6 +44,20 @@ interface LiveSource {
     val nativePlay: Boolean get() = false
 
     /**
+     * 有没有「按关键词搜直播间」这项能力。默认 false。
+     *
+     * **为什么要有这个位**：`search` 的默认实现也回空列表，中间层和界面都分不清
+     * 「搜了，站内没有这个人」和「这个源压根没实现搜索」。2026-12-30 截图里搜一个抖音主播，
+     * 界面说「问过的 4 个直播源都没有直播间在播」—— 实际只有 2 个源真去搜了。
+     */
+    val searchable: Boolean get() = false
+
+    /**
+     * 有没有分区树（[areas]）。默认 false。分区筛选只列这几家，别家的房间只在「推荐」里出现。
+     */
+    val hasAreas: Boolean get() = false
+
+    /**
      * 推荐流一页。`page` 从 0 起。
      * 换一批式的源（没有真页码）在第 0 页之后返回空即可，中间层会把它当「到底」。
      */

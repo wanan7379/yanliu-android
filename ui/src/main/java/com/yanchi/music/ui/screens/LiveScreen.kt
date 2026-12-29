@@ -367,13 +367,19 @@ fun LiveScreen(
             val owners = if (!showingFollow && parent.isNotEmpty()) LiveHub.areaOwners(parent) else emptyList()
             val liveAll = SourceRegistry.lives()
             if (!showingFollow && parent.isNotEmpty() && owners.isNotEmpty() && owners.size < liveAll.size) {
-                val names = owners.map { SourceRegistry.label(it) }
-                val missing = liveAll.map { it.id }.filter { it !in owners }
-                    .map { SourceRegistry.label(it) }
+                val missingIds = liveAll.map { it.id }.filter { it !in owners }
+                val missing = missingIds.map { SourceRegistry.label(it) }
+                // 主力源正好是没分区这张表的那家时点名 —— 否则用户会觉得「我切了主力源，怎么一个分区都没有」
+                val primaryNote =
+                    if (primaryId.isNotBlank() && primaryId in missingIds) {
+                        "（直播主力源现在就是它，切到有分区的源才会出这条树）"
+                    } else {
+                        ""
+                    }
                 // 以前的说法是「这组分区只有 B站 / 虎牙直播 有，斗鱼 / 抖音 只在『推荐』里出」——
                 // 一句开发者口吻的免责说明。同一个事实按用户的话说：这几个站没分这个类，去推荐里刷
                 Text(
-                    "${missing.joinToString("、")}没有这类分区，回「推荐」能看到它们的直播",
+                    "${missing.joinToString("、")}没有这类分区，回「推荐」能看到它们的直播$primaryNote",
                     color = Color(0xFF6F7278), fontSize = 11.sp,
                     modifier = Modifier.padding(start = 16.dp, top = 6.dp),
                 )

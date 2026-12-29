@@ -182,6 +182,9 @@ class BilibiliLiveSource : LiveSource {
      *   `parent=2,area=86` 都 `code=0` + 30 条，与 `online` 顺序完全不同；逐房问 `getRoomBaseInfo`，
      *   `live_time` 严格递减（`online` 那份不是）。所以只给 B 站声明 [areaSorts]，虎牙/斗鱼保持默认。
      */
+    override val searchable = true
+    override val hasAreas = true
+
     override suspend fun areas(): List<LiveArea> {
         val url = "https://api.live.bilibili.com/room/v1/Area/getList?show_pinyin=1"
         val root = runCatching { getJson(url, "https://live.bilibili.com/") }.getOrElse { e ->

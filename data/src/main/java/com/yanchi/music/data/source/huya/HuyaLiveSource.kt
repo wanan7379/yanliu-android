@@ -93,6 +93,9 @@ class HuyaLiveSource : LiveSource {
      * 分区树。一级只有 4 个（页面路径固定），二级从页面卡片里正则取。
      * `group` 是**跨源归并组**：让界面把「网游」「网游竞技」并成同一个 chip。
      */
+    override val searchable = true
+    override val hasAreas = true
+
     override suspend fun areas(): List<LiveArea> {
         val out = ArrayList<LiveArea>()
         for ((path, topName, group) in TOP_PAGES) {
