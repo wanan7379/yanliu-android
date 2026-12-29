@@ -156,6 +156,9 @@ internal object DyProbe {
                         if (hit.isEmpty()) "" else "（${hit.joinToString("/")}）"
                     YLog.i("hook", "注入后 $ckInfo，UA=${web.settings.userAgentString}")
                     HiddenShell.attach(box, web)
+                    // head 提前填上：注入脚本若自己带回了结果（console 分片先到），
+                    // 那时 snap 还没跑，head 空着就看不到「Cookie 有没有灌进去」这条关键诊断
+                    head = "$ckInfo｜"
                     web.loadUrl(pageUrl)
                     HiddenShell.main.postDelayed({
                         if (!done) snap("注入 $reply｜超时 ${seconds}s")

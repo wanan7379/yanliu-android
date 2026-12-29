@@ -106,14 +106,26 @@ object HiddenShell {
         box.addView(web, FrameLayout.LayoutParams(1080, 1920))
     }
 
-    /** 把 CookieStore 里的登录态灌进 WebView（WebView 不认我们自己保存的那份） */
+    /**
+     * 把 CookieStore 里的登录态灌进 WebView（WebView 不认我们自己保存的那份）。
+     *
+     * 只写当前 host 会漏掉一类站点：抖音的 `sessionid` 真身挂在 `.douyin.com` 上，
+     * 登录是在 `www.douyin.com` 做的，页面却在 `live.douyin.com`。只写 host-only 到 live 之后，
+     * 直播页照样显示「登录」—— 2026-12-30 真机就是这么翻车的。
+     * 所以同二级域再补一份带 `domain=.xxx` 的，两个子域都能认。
+     */
     fun injectCookies(hostName: String) {
         val raw = CookieStore.cookieFor(hostName) ?: return
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
+        val root = hostName.split('.').takeLast(2).joinToString(".")
+        val shared = root.contains('.') && root != hostName
         raw.split(';').forEach { part ->
             val kv = part.trim()
-            if (kv.contains('=') && kv.isNotBlank()) cm.setCookie("https://$hostName/", kv)
+            if (kv.contains('=') && kv.isNotBlank()) {
+                cm.setCookie("https://$hostName/", kv)
+                if (shared) cm.setCookie("https://$root/", "$kv; domain=.$root; path=/")
+            }
         }
         cm.flush()
     }

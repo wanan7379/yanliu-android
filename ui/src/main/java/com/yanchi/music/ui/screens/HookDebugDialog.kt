@@ -170,47 +170,49 @@ private fun Box2(label: String, tint: Color, enabled: Boolean, onClick: () -> Un
 }
 
 /**
- * 直播取证脚本：在 `live.douyin.com` 页面上下文里用 XHR 打两个接口。
+ * 第二轮取证脚本：**抄页面自己的请求**，不再由我们猜参数。
  *
- * 用 XHR 不用 fetch：`byted_acrawler` 是挂 XHR/fetch 的钩子给请求补 `a_bogus` 的，
- * 站在页面里发才可能带签；宿主机 curl 就是死在这一步（`10011 Request params error`）。
- * 两份响应都回来了才一次性发，避免两次分片互相覆盖（DyProbe 的拼接表按序号存）。
+ * 上一轮（2026-12-30 04:49 真机）的结果说明了两件事：
+ *  - `more_live` 拿到 `status_code: 0`，`data.room: []` —— a_bogus 是页面里 acrawler 补的，签名不是问题；
+ *  - `partition/detail/header` 仍是 `10011 Request params error` —— 我们拼的那套参数不是它要的。
+ * 所以这一轮改抓：hook 掉 XHR/fetch，滚到底让页面自己发「更多直播 / 分区」请求，
+ * 再把真实 URL（带 a_bogus 与全部参数）连同页面上的分区链接、首屏文字一起带回来。
  */
 private val DEFAULT_LIVE_PROBE_JS = """
 (function () {
-  var got = {}, n = 0, want = 2;
-  function flush() {
-    var text = Object.keys(got).map(function (k) { return '==== ' + k + ' ====\n' + got[k]; }).join('\n\n');
+  var log = window.__yt_reqs = window.__yt_reqs || [];
+  function rec(m, u) { try { log.push('REQ ' + m + ' ' + String(u)); } catch (e) {} }
+  var XO = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u) { rec(m, u); return XO.apply(this, arguments); };
+  var F = window.fetch;
+  if (F) {
+    window.fetch = function (i, o) {
+      rec((o && o.method) || 'GET', typeof i === 'string' ? i : (i && i.url));
+      return F.apply(this, arguments);
+    };
+  }
+  var k = 0;
+  var t = setInterval(function () {
+    window.scrollTo(0, document.body ? document.body.scrollHeight : 9999);
+    if (++k >= 4) clearInterval(t);
+  }, 1200);
+  setTimeout(function () {
+    var reqs = (window.__yt_reqs || []).filter(function (x) { return String(x).indexOf('REQ ') === 0; });
+    var links = [], as = document.querySelectorAll('a[href]');
+    for (var i = 0; i < as.length && links.length < 20; i++) {
+      var h = as[i].getAttribute('href') || '';
+      if ((h.indexOf('partition') >= 0 || h.indexOf('category') >= 0 || h.indexOf('live.douyin.com') >= 0)
+          && links.indexOf(h) < 0) links.push(h);
+    }
+    var text = '页面 ' + location.href
+      + '\n\n== 捕获请求 ' + reqs.length + ' 条（末 25）==\n' + reqs.slice(-25).join('\n')
+      + '\n\n== 分区相关链接 ==\n' + (links.join('\n') || '（页面里没有带 partition/category 的链接）');
     var per = 300, total = Math.ceil(text.length / per);
-    for (var k = 0; k < total; k++) {
-      console.log('YT|' + (k + 1) + '|' + total + '|' + text.slice(k * per, (k + 1) * per));
+    for (var j = 0; j < total; j++) {
+      console.log('YT|' + (j + 1) + '|' + total + '|' + text.slice(j * per, (j + 1) * per));
     }
     document.title = 'YT|' + text.slice(0, 600);
-  }
-  function collect(tag, url) {
-    var x = new XMLHttpRequest();
-    x.open('GET', url, true);
-    x.withCredentials = true;
-    x.onload = function () {
-      got[tag] = 'HTTP ' + x.status + ' len=' + x.responseText.length + '\n' + x.responseText.slice(0, 20000);
-      if (++n >= want) flush();
-    };
-    x.onerror = function () {
-      got[tag] = 'XHR onerror（跨域被挡或网络失败）';
-      if (++n >= want) flush();
-    };
-    x.send();
-  }
-  var q = 'aid=6383&app_name=douyin_web&live_id=1&device_platform=web&language=zh-CN'
-    + '&enter_from=web_live&cookie_enabled=true&screen_width=1920&screen_height=1080'
-    + '&browser_language=zh-CN&browser_platform=Win32&browser_name=Mozilla&browser_version=5.0'
-    + '&webcast_sdk_version=1.0.14&ttwid=&partition_id=';
-  collect('分区树', 'https://live.douyin.com/webcast/web/partition/detail/header/?' + q + '&_t=' + Date.now());
-  setTimeout(function () {
-    collect('更多直播', 'https://live.douyin.com/webcast/web/more_live/?aid=6383&app_name=douyin_web'
-      + '&live_id=1&device_platform=web&language=zh-CN&enter_from=web_live&cookie_enabled=true'
-      + '&count=30&offset=0&_t=' + Date.now());
-  }, 600);
-  return 'sent';
+  }, 6500);
+  return 'hooked';
 })()
 """.trimIndent()
