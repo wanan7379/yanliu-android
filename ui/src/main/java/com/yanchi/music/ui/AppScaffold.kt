@@ -943,6 +943,7 @@ fun AppScaffold(
             BackHandler { onCloseMv() }
             Box(Modifier.fillMaxSize().zIndex(4f)) {
                 MvPlayerScreen(
+                    inPip = inPip,
                     mv = mv,
                     url = if (state.mvUrl.isNullOrBlank()) null else state.mvUrl,
                     audioUrl = state.mvAudioUrl,

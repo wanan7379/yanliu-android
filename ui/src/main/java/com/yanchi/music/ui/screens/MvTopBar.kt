@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -55,6 +56,7 @@ internal fun MvTopBar(
     onPickNode: (String) -> Unit,
     onRotate: () -> Unit,
     onToggleImmersive: () -> Unit,
+    onPip: (() -> Unit)? = null,
     onTouch: () -> Unit,
 ) {
     var nodeSheet by remember { mutableStateOf(false) }
@@ -124,6 +126,23 @@ internal fun MvTopBar(
                 }
             }
             Spacer(Modifier.width(6.dp))
+        }
+        if (onPip != null) {
+            IconButton(
+                // 手动进系统小窗：给「不想按 Home，只想一边刷别的」的人一条路
+                onClick = {
+                    onTouch()
+                    onPip()
+                },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                    contentDescription = "进入画中画小窗",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
         IconButton(
             onClick = onRotate,

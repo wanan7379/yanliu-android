@@ -155,6 +155,8 @@ fun MvPlayerScreen(
     onProgress: (Long) -> Unit = {},
     social: MvSocialUi = MvSocialUi(),
     socialActions: MvSocialActions = MvSocialActions(),
+    /** 系统画中画小窗里：覆盖层（顶栏/底栏/手势/面板）整层不画，只留 PlayerView 的画面 */
+    inPip: Boolean = false,
     /**
      * 进页面时补拉这条的弹幕/评论。
      *
@@ -185,6 +187,20 @@ fun MvPlayerScreen(
     var playbackError by remember(mv.id) { mutableStateOf<String?>(null) }
     // 视频宽高比（宽/高）：<1 是竖屏片子，>1 是横屏片子；null = 还没拿到首帧尺寸
     var videoAspect by remember(mv.id) { mutableStateOf<Float?>(null) }
+    // 这条有没有画面可缩：url 有、player 建起来了才算。比例按首帧（竖屏片 9:16），没拿到先按 16:9
+    DisposableEffect(url, player, videoAspect) {
+        com.yanchi.music.ui.pip.PipEntry.setReady(
+            com.yanchi.music.ui.pip.PipEntry.Kind.Video,
+            url != null && player != null,
+            (videoAspect ?: (16f / 9f)).let { if (it > 0f) it else 16f / 9f },
+        )
+        onDispose { }
+    }
+    // 离开播放页（关闭 / 回视频流）就把「有画面」撤回，免得按 Home 时进一个空小窗
+    DisposableEffect(Unit) {
+        onDispose { com.yanchi.music.ui.pip.PipEntry.setReady(com.yanchi.music.ui.pip.PipEntry.Kind.Video, false) }
+    }
+
     // 用户手动按了旋转键就按他的，别让自动判断立刻把方向抢回去
     var manualLandscape by remember(mv.id) { mutableStateOf<Boolean?>(null) }
     // 控件是否显示。默认常显；3 秒无操作或按「沉浸」才收起
@@ -560,6 +576,8 @@ fun MvPlayerScreen(
                 },
                 update = { view ->
                     view.setPlayer(exo)
+                    // 小窗里没有我们自己的覆盖层，就用 media3 自带控件顶上：暂停/播放/进度都靠它
+                    view.useController = inPip
                     view.resizeMode = when (effectiveScale) {
                         com.yanchi.music.data.model.VideoScale.FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                         com.yanchi.music.data.model.VideoScale.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -568,7 +586,7 @@ fun MvPlayerScreen(
                 },
             )
             // 长按 2 倍速时的角标（松手即消失）
-            if (speedHint) {
+            if (speedHint && !inPip) {
                 Text(
                     "2× 倍速播放中",
                     color = androidx.compose.ui.graphics.Color.White,
@@ -588,7 +606,8 @@ fun MvPlayerScreen(
 
             // 手势层只留两件事：①在同一位置按下+抬起 = 暂停/播放（沉浸态里先唤回控件）
             // ②横向拖动 = 相对 seek。亮度/音量不在这里，改由两侧图标自己接上下滑。
-            Box(
+            // 小窗里手势全部让位给系统（小窗要能拖位置、点展开），这一层不画。
+            if (!inPip) Box(
                 Modifier
                     .fillMaxSize()
                     .pointerInput(mv.id, durMs) {
@@ -785,7 +804,7 @@ fun MvPlayerScreen(
 
         // 底部：进度条 + 一排功能入口。画质/倍速/后台播放都收在这条里，
         // 顶栏只留标题、节点和旋转——节点是"这条流的来源"，本来就不该跟画质混在一起
-        if (controlsVisible) {
+        if (controlsVisible && !inPip) {
             MvBottomBar(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 quality = quality,
@@ -842,7 +861,7 @@ fun MvPlayerScreen(
             )
         }
 
-        if (controlsVisible) {
+        if (controlsVisible && !inPip) {
             MvTopBar(
                 title = mv.title,
                 subtitle = buildString {
@@ -868,13 +887,18 @@ fun MvPlayerScreen(
                     controlsVisible = !immersive
                     lastAction = System.currentTimeMillis()
                 },
+                onPip = {
+                    activity?.let { a ->
+                        com.yanchi.music.ui.pip.PipEntry.enter(a, com.yanchi.music.ui.pip.PipEntry.Kind.Video)
+                    }
+                },
                 onTouch = { lastAction = System.currentTimeMillis() },
             )
         }
         // 沉浸态里控件全收，给一个「轻点任意处退出沉浸」的提示，免得人以为卡住
-        MvImmersiveHint(immersive)
+        if (!inPip) MvImmersiveHint(immersive)
 
-        MvPanelsHost(
+        if (!inPip) MvPanelsHost(
             social = social,
             socialActions = socialActions,
             isLandscape = isLandscape,

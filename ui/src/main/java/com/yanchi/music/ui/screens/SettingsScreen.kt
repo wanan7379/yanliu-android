@@ -110,6 +110,9 @@ fun SettingsScreen(
     var vScale by remember { mutableStateOf(com.yanchi.music.data.local.VideoViewPrefs.scale()) }
     var vSpeed by remember { mutableStateOf(com.yanchi.music.data.local.VideoPlayPrefs.speed()) }
     var vRemember by remember { mutableStateOf(com.yanchi.music.data.local.VideoPlayPrefs.rememberQuality()) }
+    // 画中画两个自动开关：读一次、点即写盘。PipEntry 每次判断都现读，所以改完立刻生效
+    var pipLive by remember { mutableStateOf(com.yanchi.music.data.local.PipPrefs.liveAuto()) }
+    var pipVideo by remember { mutableStateOf(com.yanchi.music.data.local.PipPrefs.videoAuto()) }
     val vQLabel = remember { com.yanchi.music.data.local.VideoPlayPrefs.qualityLabel() }
     var confirmClear by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
@@ -346,6 +349,24 @@ fun SettingsScreen(
                     desc = "横屏时跟随重力方向",
                     checked = videoAutoRotate,
                     onChange = onVideoAutoRotate,
+                )
+                VideoSwitchRow(
+                    title = "直播自动小窗",
+                    desc = "按 Home 时直播画面进系统小窗继续放；播放页右上角也能手动进",
+                    checked = pipLive,
+                    onChange = {
+                        pipLive = it
+                        com.yanchi.music.data.local.PipPrefs.setLiveAuto(it)
+                    },
+                )
+                VideoSwitchRow(
+                    title = "视频自动小窗",
+                    desc = "按 Home 时视频流 / 全屏播放进系统小窗继续放；播放页也能手动进",
+                    checked = pipVideo,
+                    onChange = {
+                        pipVideo = it
+                        com.yanchi.music.data.local.PipPrefs.setVideoAuto(it)
+                    },
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),

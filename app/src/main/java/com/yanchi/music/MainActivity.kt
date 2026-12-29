@@ -288,8 +288,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (com.yanchi.music.ui.live.LivePip.enter(this)) {
-            YLog.i("live", "按 Home -> 直播间进入画中画")
+        // 按 Home / 切到别的应用：谁有画面谁进小窗，开关在设置页（直播 / 视频各一条）
+        when (com.yanchi.music.ui.pip.PipEntry.enterAuto(this)) {
+            com.yanchi.music.ui.pip.PipEntry.Kind.Live -> YLog.i("pip", "按 Home -> 直播间进入画中画")
+            com.yanchi.music.ui.pip.PipEntry.Kind.Video -> YLog.i("pip", "按 Home -> 视频进入画中画")
+            null -> Unit
         }
     }
 
@@ -299,7 +302,7 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pipMode.value = isInPictureInPictureMode
-        YLog.i("live", "画中画状态 -> ${if (isInPictureInPictureMode) "小窗" else "全屏"}")
+        YLog.i("pip", "画中画状态 -> ${if (isInPictureInPictureMode) "小窗" else "全屏"}")
     }
 
     override fun onNewIntent(intent: Intent) {

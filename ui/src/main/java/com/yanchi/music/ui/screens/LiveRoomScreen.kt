@@ -102,7 +102,6 @@ import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.ui.text.EmoteText
 import com.yanchi.music.data.source.LivePlay
-import com.yanchi.music.ui.live.LivePip
 
 /**
  * 直播间。
@@ -239,8 +238,8 @@ fun LiveRoomScreen(
 
     // 有原生画面才允许按 Home 进画中画；网页兜底 / 语音房不进（PiP 抓不到 WebView 画面）
     DisposableEffect(hasPicture) {
-        LivePip.setReady(hasPicture)
-        onDispose { LivePip.setReady(false) }
+        com.yanchi.music.ui.pip.PipEntry.setReady(com.yanchi.music.ui.pip.PipEntry.Kind.Live, hasPicture)
+        onDispose { com.yanchi.music.ui.pip.PipEntry.setReady(com.yanchi.music.ui.pip.PipEntry.Kind.Live, false) }
     }
     // 全屏横屏时按 Home 进小窗：先把方向放开，避免小窗仍被锁在横屏
     LaunchedEffect(inPip) {
@@ -440,6 +439,18 @@ fun LiveRoomScreen(
                         qualitySheet = true
                         lastAction = System.currentTimeMillis()
                     },
+                    onPip = if (hasPicture) {
+                        {
+                            lastAction = System.currentTimeMillis()
+                            // 小窗是 16:9：横屏状态进去会先锁在横屏，这里先放开方向再进
+                            activity?.let { a ->
+                                com.yanchi.music.ui.pip.PipEntry.enter(
+                                    a,
+                                    com.yanchi.music.ui.pip.PipEntry.Kind.Live,
+                                )
+                            }
+                        }
+                    } else null,
                     onToggleFullscreen = {
                         fullscreen = !fullscreen
                         activity?.requestedOrientation = if (fullscreen) {

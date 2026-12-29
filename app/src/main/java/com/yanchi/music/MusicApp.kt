@@ -30,6 +30,7 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
         com.yanchi.music.data.local.PlaybackPrefs.init(this)
         com.yanchi.music.data.local.ThemePrefs.init(this)
         com.yanchi.music.data.local.VideoViewPrefs.init(this)
+        com.yanchi.music.data.local.PipPrefs.init(this)
         com.yanchi.music.data.local.VideoPlayPrefs.init(this)
         SearchHistory.init(this)
         com.yanchi.music.data.local.LiveFollows.init(this)

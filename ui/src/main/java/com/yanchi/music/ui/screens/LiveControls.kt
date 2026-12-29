@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -162,6 +163,8 @@ internal fun LiveActionRail(
     onToggleDanmaku: () -> Unit,
     onQuality: () -> Unit,
     onToggleFullscreen: () -> Unit,
+    /** 手动进系统小窗；null = 这个源/这台机不支持（比如网页兜底、语音房） */
+    onPip: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -183,6 +186,14 @@ internal fun LiveActionRail(
                 label = "画质",
                 dim = false,
                 onClick = onQuality,
+            )
+        }
+        if (hasPicture && onPip != null) {
+            RailButton(
+                icon = { Icon(Icons.Rounded.PictureInPictureAlt, null, tint = Color.White, modifier = Modifier.size(20.dp)) },
+                label = "小窗",
+                dim = false,
+                onClick = onPip,
             )
         }
         if (hasPicture) {
