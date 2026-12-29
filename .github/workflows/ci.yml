@@ -25,9 +25,17 @@ jobs:
 
       - name: 装 Android SDK（只要 platform-tools + 编译用的 platform）
         uses: android-actions/setup-android@v3
+        with:
+          # 这个 action 的默认 packages 是 "tools platform-tools"，而 cmdline-tools 16.0
+          # 已经不再发布 `tools` 包，sdkmanager 会 grep 不到 → "Failed to find package 'tools'"
+          # → 退出码 1。所以显式列包，只装编译真正要的三样，顺带省 1 分钟。
+          packages: 'platform-tools platforms;android-37.2 build-tools;37.0.0'
 
-      # 仓库里没有 gradle wrapper（本地一直用系统装的 gradle），所以用官方 action 提供 gradle
+      # 仓库里没有 gradle wrapper（本地一直用系统装的 gradle），
+      # 这里把版本钉死成本机一致的 9.9.3，免得 runner 自带的 gradle 版本低于 AGP 9.5.3 的下限。
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.3'
 
       - name: 编译红线（compileReleaseKotlin）
         run: |
