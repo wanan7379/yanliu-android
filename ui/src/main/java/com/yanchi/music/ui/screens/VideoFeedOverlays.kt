@@ -194,6 +194,7 @@ internal fun BoxScope.VideoFeedOverlays(
             count = social.commentCount,
             platform = social.platform,
             onClose = { socialActions.onCloseComments() },
+            onRetry = if (social.commentsError != null) ({ socialActions.onRetryComments() }) else null,
             moreLoading = social.commentsMore,
             hasMore = social.commentsHasMore,
             replies = social.replies,

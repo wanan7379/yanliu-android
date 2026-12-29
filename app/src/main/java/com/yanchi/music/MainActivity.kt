@@ -225,6 +225,7 @@ class MainActivity : ComponentActivity() {
                     onOpenComments = vm::openComments,
                     onCloseComments = vm::closeComments,
                     onLoadMoreComments = vm::loadMoreComments,
+                    onRetryComments = vm::retryComments,
                     onLoadReplies = vm::loadReplies,
                     onCollapseReplies = vm::collapseReplies,
                     onToggleDanmaku = vm::toggleDanmaku,

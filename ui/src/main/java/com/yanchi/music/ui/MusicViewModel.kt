@@ -195,6 +195,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun nextMv(current: MvItem) = video.nextMv(current)
     fun loadVideoSocial(mv: MvItem, cid: Long) = video.loadVideoSocial(mv, cid)
     fun openComments() = video.openComments()
+
+    /** 评论读失败后点重试（现签源重来一次） */
+    fun retryComments() = video.retryComments()
     fun closeComments() = video.closeComments()
     fun loadMoreComments() = video.loadMoreComments()
     fun loadReplies(c: com.yanchi.music.data.model.VideoComment) = video.loadReplies(c)

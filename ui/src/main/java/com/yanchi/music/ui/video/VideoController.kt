@@ -332,6 +332,31 @@ class VideoController(
         }
     }
 
+    /**
+     * 评论读失败后手动重试。
+     *
+     * 现签源（抖音）失败大多是签名页被别的链路占着、或者页面还没 ready，
+     * 隔几秒重来一次通常就能出 —— 以前只能关面板再打开，那等于又排一次队。
+     * 重试只清错误、保留「这条是谁」，拉到什么都由 [fetchComments] 写回。
+     */
+    fun retryComments() {
+        val st = read()
+        val videoId = st.mvCommentsFor
+        if (videoId.isBlank() || st.mvCommentsLoading) return
+        val src = videoOf(st.mvPlatform) ?: return
+        write {
+            it.copy(
+                commentsError = null,
+                mvComments = emptyList(),
+                mvReplies = emptyMap(),
+                mvCommentsNext = 0L,
+                mvCommentsEnd = true,
+            )
+        }
+        YLog.i("comments", "手动重试评论（${src.id} $videoId）")
+        scope.launch { fetchComments(videoId, st.mvCommentsAid, src) }
+    }
+
     fun openComments() {
         write { it.copy(commentsOpen = true) }
         refreshCommentAbility()

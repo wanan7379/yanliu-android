@@ -165,10 +165,25 @@ class DouyinLiveSourceTest {
     }
 
     @Test
-    fun `recommend 第 1 页直接空 不走网络`() = runBlocking {
-        // 换一批语义：page>0 必须在发请求之前就返回，否则每次翻页都白打一次接口
-        assertEquals(0, src.recommend(page = 1).size)
-        assertEquals(0, src.recommend(page = 9).size)
+    fun `feed 时间窗去重：见过的房不再推回 过期后重新可推`() {
+        // 2026-12-29 实测：连着三批 feed 的 web_rid 交集 0、并集 60，所以翻页靠「每次要一批新的」；
+        // 源层做第二道去重（第一道在 LiveController.loadMore，按 sourceId:id）。
+        src.clearSeen()
+        fun room(id: String) = com.yanchi.music.data.model.LiveRoom(
+            id = id, uid = 0, title = "t$id", anchor = "a", cover = "", avatar = "",
+            online = 0, area = "", sourceId = src.id, liveStatus = "",
+        )
+        val now = 1_000_000L
+        val first = listOf(room("1"), room("2"), room("3"))
+        assertEquals(listOf("1", "2", "3"), src.freshOf(first, now).map { it.id })
+        src.noteSeen(first, now)
+        // 同一批再来：全被窗口滤掉
+        assertTrue(src.freshOf(first, now + 1_000L).isEmpty())
+        // 夹一条新的：只剩新的
+        assertEquals(listOf("4"), src.freshOf(first + room("4"), now + 2_000L).map { it.id })
+        // 11 分钟后过期，1 又能推回来
+        assertEquals(listOf("1"), src.freshOf(listOf(room("1")), now + 11 * 60_000L).map { it.id })
+        src.clearSeen()
     }
 
     @Test

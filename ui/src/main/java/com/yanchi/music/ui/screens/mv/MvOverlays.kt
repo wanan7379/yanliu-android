@@ -585,6 +585,8 @@ fun CommentsPanel(
     count: Int,
     platform: String,
     onClose: () -> Unit,
+    /** 读失败时点一下重来（现签源的失败大多是签名页被占，隔一会儿就能出）；null = 不给按钮 */
+    onRetry: (() -> Unit)? = null,
     moreLoading: Boolean = false,
     hasMore: Boolean = false,
     replies: Map<String, List<VideoComment>> = emptyMap(),
@@ -678,6 +680,18 @@ fun CommentsPanel(
                 Icon(Icons.Rounded.Forum, null, tint = Color(0xFF6F7278), modifier = Modifier.size(26.dp))
                 Spacer(Modifier.height(10.dp))
                 Text(error ?: "还没有评论", color = Color(0xFF9AA0A6), fontSize = 13.sp)
+                if (error != null && onRetry != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "点这里重试",
+                        color = Palette.Amber,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onRetry() }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
             }
         } else {
             // 翻页/重试时同一个 rpid / cid 可能进两次，LazyColumn 的 key 一撞就直接抛
@@ -1493,6 +1507,8 @@ data class MvSocialActions(
     val onOpenComments: () -> Unit = {},
     val onCloseComments: () -> Unit = {},
     val onLoadMoreComments: () -> Unit = {},
+    /** 评论读失败后点重试（现签源重来一次） */
+    val onRetryComments: () -> Unit = {},
     val onLoadReplies: (VideoComment) -> Unit = {},
     val onCollapseReplies: (VideoComment) -> Unit = {},
     val onOpenUser: (VideoComment) -> Unit = {},

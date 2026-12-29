@@ -25,8 +25,10 @@ import kotlinx.serialization.json.longOrNull
  *
  * 1. 推荐流 `GET live.douyin.com/webcast/feed/`：裸打 400；**必须带一整套浏览器指纹参数**
  *    （`browser_name` / `os_name` / `screen_width` 那一组），齐了回 200 + `data[]` 20 条。
- *    它是**换一批语义**：换 `maxtime`/`offset` 每页还是 20 条但 6~12 条重叠，所以 [recommend]
- *    只在第 0 页问，第 1 页起直接空（和 B 站 `get_user_recommend` 同一个处理）。
+ *    **2026-12-29 重测（改掉「第 1 页起直接空」的老做法）**：同一套参数连打三次，
+ *    回包 738 KB / 761 KB / 745 KB，三次的 `web_rid` 交集 **0**、并集 60 条 ——
+ *    这是纯随机推荐、没有游标（回包里根本没有 `maxtime`），所以每一页都能要新的一批，
+ *    只要本地认过谁、别把见过的推回去。见 [recommend] 的 `seen` 时间窗。
  * 2. 进房 `GET live.douyin.com/webcast/room/web/enter/`：`web_rid` 单参数能进，但
  *    **不带登录 Cookie 会回 200 空字节**（所以界面上要能优雅回落网页）；`a_bogus` 不是必需，
  *    带了反而空。
@@ -116,8 +118,33 @@ class DouyinLiveSource : LiveSource {
             q.joinToString("&") { "${it.first}=${enc(it.second)}" }
     }
 
+    /**
+     * 已推回去过的房间：`web_rid -> 时间戳`。feed 是纯随机推荐（实测三连打交集 0），
+     * 所以不做游标，只做**时间窗去重**：同一间房 10 分钟内不再出现，久了再露头不影响。
+     * 中间层 `loadMore` 也会按 `sourceId:id` 去重，这里是第二道 —— 免得每次续页都白占位置。
+     */
+    private val seen = LinkedHashMap<String, Long>()
+
+    /** 一次调用最多打几次 feed：全是被过滤过的（窗口内大批重复）时再要一批 */
+    private val feedTries = 3
+
     override suspend fun recommend(page: Int, size: Int): List<LiveRoom> {
-        if (page > 0) return emptyList() // 换一批语义：第 0 页之后就是「到底」，交中间层标记
+        val want = size.coerceIn(1, 40)
+        repeat(feedTries) { attempt ->
+            val batch = fetchFeed(want)
+            if (batch.isEmpty()) return emptyList()
+            val fresh = freshOf(batch, System.currentTimeMillis())
+            if (fresh.isNotEmpty() || attempt == feedTries - 1) {
+                noteSeen(fresh.take(want), System.currentTimeMillis())
+                YLog.i(id, "直播推荐 page=$page -> ${fresh.size} 条（本批 ${batch.size}，窗口内已见 ${seen.size}）")
+                return fresh.take(want)
+            }
+            YLog.i(id, "直播推荐 page=$page：这一批 ${batch.size} 条都在 10 分钟窗口里，再要一批")
+        }
+        return emptyList()
+    }
+
+    private suspend fun fetchFeed(want: Int): List<LiveRoom> {
         val body = runCatching {
             Http.call(feedUrl(), headers("https://live.douyin.com/"), raw = true) { it.body.string().orEmpty() }
         }.getOrElse { e ->
@@ -135,11 +162,23 @@ class DouyinLiveSource : LiveSource {
             return emptyList()
         }
         val arr = root["data"] as? JsonArray ?: return emptyList()
-        val list = arr.mapNotNull { parseFeedRoom(it as? JsonObject ?: return@mapNotNull null) }
-            .take(size.coerceIn(1, 30))
-        YLog.i(id, "直播推荐 -> ${list.size} 条（feed 共 ${arr.size} 条）")
-        return list
+        return arr.mapNotNull { parseFeedRoom(it as? JsonObject ?: return@mapNotNull null) }
+            .take(want)
     }
+
+    /** 时间窗去重：先淘汰过期，再滤掉窗口里见过的。抽出来是为了单测，不碰网络 */
+    internal fun freshOf(batch: List<LiveRoom>, now: Long, windowMs: Long = 600_000L): List<LiveRoom> {
+        seen.entries.removeAll { now - it.value > windowMs }
+        return batch.filter { seen[it.id] == null }
+    }
+
+    /** 记进时间窗：推回去过的房 10 分钟内不再出现 */
+    internal fun noteSeen(rooms: List<LiveRoom>, now: Long) {
+        rooms.forEach { seen[it.id] = now }
+    }
+
+    /** 单元测试用：清掉时间窗，免得上一个用例把 id 都占住 */
+    internal fun clearSeen() = seen.clear()
 
     /** feed 一条 → [LiveRoom]。`web_rid` 才是对外房间号（`data.id_str` 是内部 id，不能拿去进房） */
     internal fun parseFeedRoom(item: JsonObject): LiveRoom? {
@@ -175,18 +214,30 @@ class DouyinLiveSource : LiveSource {
      */
     internal suspend fun enterRoom(roomId: String): JsonObject? {
         if (roomId.isBlank()) return null
-        val body = runCatching {
-            Http.call(enterUrl(roomId), headers("https://live.douyin.com/$roomId"), raw = true) {
-                it.body.string().orEmpty()
+        // 空字节/超时都重试一次：拿 0.24.21 的真机日志看，进房偶发「200 空字节」多半是风控瞬时抖动，
+        // 隔 600ms 再打一次能过；重试还空才认「未登录或被风控」，界面走网页兜底。
+        var lastErr = ""
+        repeat(2) { attempt ->
+            val body = runCatching {
+                Http.call(enterUrl(roomId), headers("https://live.douyin.com/$roomId"), raw = true) {
+                    it.body.string().orEmpty()
+                }
+            }.getOrElse { e ->
+                lastErr = "${e.javaClass.simpleName} ${e.message}"
+                ""
             }
-        }.getOrElse { e ->
-            YLog.w(id, "进房请求失败 room=$roomId ${e.javaClass.simpleName} ${e.message}")
-            return null
+            if (body.isBlank()) {
+                YLog.w(id, "进房回空字节 room=$roomId（第 ${attempt + 1} 次${if (lastErr.isBlank()) "" else "，$lastErr"}）")
+                kotlinx.coroutines.delay(600)
+                return@repeat
+            }
+            return parseEnterBody(body, roomId)
         }
-        if (body.isBlank()) {
-            YLog.w(id, "进房回空字节 room=$roomId（未登录或被风控，界面走网页兜底）")
-            return null
-        }
+        YLog.w(id, "进房两次都空 room=$roomId（未登录或被风控，界面走网页兜底）")
+        return null
+    }
+
+    private fun parseEnterBody(body: String, roomId: String): JsonObject? {
         val root = runCatching { AppJson.parseToJsonElement(body).jsonObject }.getOrNull()
         if (root == null) {
             YLog.w(id, "进房回包不是 JSON room=$roomId（${body.length} 字节）")
@@ -252,14 +303,30 @@ class DouyinLiveSource : LiveSource {
             return null
         }
         val avail = QUALITY_ORDER.filter { map[it.first]?.isNotBlank() == true }
-        val picked = pickQuality(map, quality) ?: return null
-        val url = picked.url
         // 只有 UA + Referer，**不带 Cookie**：CDN 上那条 10 KB 登录 Cookie 会被回 400
         val playHeaders = mapOf("User-Agent" to UA, "Referer" to "https://live.douyin.com/$roomId")
-        if (!probe(url, playHeaders)) {
-            YLog.w(id, "取流探测失败 room=$roomId 档位=${picked.label}（m3u8 不是 #EXTM3U）")
+        // 选中档探测失败就按 QUALITY_ORDER 往下换：某一档 CDN 挂了不该整条房间都播不了
+        val first = pickQuality(map, quality) ?: return null
+        val order = listOf(first) + avail.filter { it.first != first.key }.mapNotNull { pickQuality(map, it.first) }
+        var picked = first
+        var ok = probe(first.url, playHeaders)
+        if (!ok) {
+            YLog.w(id, "取流探测失败 room=$roomId 档位=${first.label}（m3u8 不是 #EXTM3U），往下换档")
+            for (next in order.drop(1)) {
+                if (probe(next.url, playHeaders)) {
+                    picked = next
+                    ok = true
+                    YLog.i(id, "取流换档成功 room=$roomId -> ${next.label}")
+                    break
+                }
+                YLog.w(id, "取流探测失败 room=$roomId 档位=${next.label}")
+            }
+        }
+        if (!ok) {
+            YLog.w(id, "取流失败 room=$roomId：${order.size} 档全不通")
             return null
         }
+        val url = picked.url
         YLog.i(id, "取流 room=$roomId -> ${picked.label}（${avail.size} 档可选）")
         return LivePlay(
             url = url,
