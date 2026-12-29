@@ -354,7 +354,7 @@ class BilibiliLiveSource : LiveSource {
                 YLog.w(id, "关注同步取 uid 失败 room=$roomId code=$code")
                 null
             } else {
-                root["data"]?.jsonObject?.get("uid")?.jsonPrimitive?.longOrNull
+                (root["data"] as? JsonObject)?.get("uid")?.jsonPrimitive?.longOrNull
             }
         }.getOrElse { e ->
             YLog.w(id, "关注同步取 uid 异常 room=$roomId ${e.javaClass.simpleName} ${e.message}")
@@ -422,7 +422,9 @@ class BilibiliLiveSource : LiveSource {
             YLog.w(id, "开播状态 code=$code room=$roomId")
             return null
         }
-        val byRoom = root["data"]?.jsonObject?.get("by_room_ids")?.jsonObject ?: return null
+        // 同上逐层判：`data` 或 `by_room_ids` 不是对象时以前会抛，状态查询挂了看起来像「取不到人气」
+        val data = root["data"] as? JsonObject ?: return null
+        val byRoom = data["by_room_ids"] as? JsonObject ?: return null
         val first = byRoom.values.firstOrNull() as? JsonObject ?: return null
         return parseRoomBase(first)
     }
@@ -522,8 +524,20 @@ class BilibiliLiveSource : LiveSource {
             )
             return null
         }
-        val playurl = root["data"]?.jsonObject?.get("playurl_info")?.jsonObject
-            ?.get("playurl")?.jsonObject ?: return null
+        // 字段用 as? 逐个收窄：`?.jsonObject` 遇到非对象的元素（`data` 回的是字符串/数组，
+        // 或者轮播房把 `playurl_info` 给成 null/空串）会直接抛
+        // `IllegalArgumentException: Element class ... is not a JsonObject`。
+        // 0.24.25 真机日志里「取流 bilibili/10448205 抛错」就是这条，报出来像站点挂了，
+        // 其实只是这个房间没给流。现在逐层判，缺哪层就照实说哪层。
+        val data = root["data"] as? JsonObject ?: run {
+            YLog.w(id, "取流 room=$roomId data 不是对象（${root["data"]?.let { it::class.simpleName }}），" +
+                "常见于轮播/未开播房")
+            return null
+        }
+        val playurl = ((data["playurl_info"] as? JsonObject)?.get("playurl") as? JsonObject) ?: run {
+            YLog.i(id, "取流 room=$roomId 没有 playurl_info（未开播/轮播房本来就不给实时流）")
+            return null
+        }
 
         // 每个 (协议, 容器, 编码) 组合摊成候选，排完序取第一个有地址的
         val cands = ArrayList<Array<Any>>()
