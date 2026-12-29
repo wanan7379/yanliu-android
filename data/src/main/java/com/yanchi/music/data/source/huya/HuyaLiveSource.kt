@@ -282,11 +282,13 @@ class HuyaLiveSource : LiveSource {
             .filter { it.first.isNotBlank() }
             .sortedByDescending { it.third }
 
+        val failures = ArrayList<String>(lines.size)
         for ((lineUrl, cdn, rate) in lines) {
             // 域名实测 https 与 http 同结果，统一走 https，少一个明文依赖
             val u = if (lineUrl.startsWith("http://")) "https://" + lineUrl.removePrefix("http://") else lineUrl
-            if (probeOk(u)) {
-                YLog.i(id, "取流 room=$roomId 线路 $cdn($rate) 通过")
+            val probe = probeLine(u)
+            if (probe.playable) {
+                YLog.i(id, "取流 room=$roomId 线路 $cdn($rate) 通过 ${probe.explain()}")
                 return LivePlay(
                     url = u,
                     format = "hls",
@@ -294,23 +296,49 @@ class HuyaLiveSource : LiveSource {
                     headers = PLAY_HEADERS,
                 )
             }
-            YLog.i(id, "取流 room=$roomId 线路 $cdn($rate) 不通，试下一条")
+            failures += "$cdn($rate) ${probe.explain()}"
+            YLog.i(id, "取流 room=$roomId 线路 $cdn($rate) 不通：${probe.explain()}，试下一条")
         }
-        YLog.w(id, "取流 room=$roomId hls 线路全不通（${lines.size} 条）")
+        YLog.w(
+            id,
+            "取流 room=$roomId hls 线路全不通（${lines.size} 条）" +
+                if (failures.isEmpty()) "：接口一条线路都没给" else "：${failures.joinToString("；")}",
+        )
         return null
     }
 
+    /** 一条线路的探测结果：不只是通过/不通过，还要说清是怎么不通过的（L15） */
+    internal data class LineProbe(
+        val code: Int,
+        val playable: Boolean,
+        val detail: String = "",
+    ) {
+        /** 日志口径：`HTTP 403` / `HTTP 200 但不是 m3u8（812 字节 …）` / `TimeoutException …` */
+        fun explain(): String = when {
+            code <= 0 && detail.isNotBlank() -> detail
+            playable -> "HTTP $code"
+            code == 200 -> "HTTP 200 但不是 m3u8（${detail.ifBlank { "0 字节" }}）"
+            else -> "HTTP $code${if (detail.isBlank()) "" else " $detail"}"
+        }
+    }
+
     /** m3u8 只有 1 KB 左右，整段读下来看签名头，不用 Range */
-    private suspend fun probeOk(u: String): Boolean = runCatching {
+    private suspend fun probeLine(u: String): LineProbe = runCatching {
         Http.call(
             u,
             mapOf("User-Agent" to Http.UA, "Referer" to "https://www.huya.com/"),
         ) { resp ->
-            resp.isSuccessful && resp.body?.string().orEmpty().let {
-                it.startsWith("#EXTM3U") || it.contains("#EXTM3U")
-            }
+            val text = resp.body?.string().orEmpty()
+            val ok = resp.isSuccessful && (text.startsWith("#EXTM3U") || text.contains("#EXTM3U"))
+            LineProbe(
+                code = resp.code,
+                playable = ok,
+                detail = if (ok) "" else "${text.length} 字节 ${text.take(40).replace('\n', ' ')}".trim(),
+            )
         }
-    }.getOrDefault(false)
+    }.getOrElse { e ->
+        LineProbe(code = 0, playable = false, detail = "${e.javaClass.simpleName} ${e.message}".trim())
+    }
 
     /**
      * `data.datas` 一条的结构（2026-12-28 实测字段）：

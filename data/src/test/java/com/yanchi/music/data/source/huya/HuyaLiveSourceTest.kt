@@ -53,4 +53,24 @@ class HuyaLiveSourceTest {
     fun `分区排序没探到_不声明假排序`() {
         assertTrue(HuyaLiveSource().areaSorts.isEmpty())
     }
+
+    @Test
+    fun `线路探测日志说清失败原因_L15`() {
+        // 403 且回包没读：只写状态码
+        assertEquals("HTTP 403", HuyaLiveSource.LineProbe(403, false, "").explain())
+        // 200 但不是 m3u8：带字节数与开头 40 字，能看出是不是被换了内容
+        assertEquals(
+            "HTTP 200 但不是 m3u8（31 字节 <html><head><title>404</title>）",
+            HuyaLiveSource.LineProbe(200, false, "31 字节 <html><head><title>404</title>").explain(),
+        )
+        // 200 但空回包：不能写成「0 字节」以外的空括号
+        assertEquals("HTTP 200 但不是 m3u8（0 字节）", HuyaLiveSource.LineProbe(200, false, "").explain())
+        // 通过：只写状态码
+        assertEquals("HTTP 200", HuyaLiveSource.LineProbe(200, true, "").explain())
+        // 没拿到响应（超时/连不上）：写异常类型与原话
+        assertEquals(
+            "SocketTimeoutException timeout",
+            HuyaLiveSource.LineProbe(0, false, "SocketTimeoutException timeout").explain(),
+        )
+    }
 }
