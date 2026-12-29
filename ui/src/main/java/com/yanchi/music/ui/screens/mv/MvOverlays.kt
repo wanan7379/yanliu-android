@@ -672,13 +672,16 @@ fun CommentsPanel(
                 Text(error ?: "还没有评论", color = Color(0xFF9AA0A6), fontSize = 13.sp)
             }
         } else {
+            // 翻页/重试时同一个 rpid / cid 可能进两次，LazyColumn 的 key 一撞就直接抛
+            // `Key "…" was already used` 把整个 App 干掉（评论区最容易踩）。渲染前按 id 去重。
+            val rows = comments.distinctBy { it.id }
             LazyColumn(
                 // fill=false：列表按内容高度长，长到面板上限（84%）才开始滚动。
                 // 原来是 fill=true，列表只有几条也把面板拉到 84%，底下全是空。
                 Modifier.fillMaxWidth().weight(1f, fill = false),
                 state = listState,
             ) {
-                items(comments, key = { it.id }) { c ->
+                items(rows, key = { it.id }) { c ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.Top,
