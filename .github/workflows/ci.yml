@@ -49,6 +49,11 @@ jobs:
       # 这里只借这个 action 做依赖缓存；Gradle 版本以 wrapper 为准，不再单独指定。
       - uses: gradle/actions/setup-gradle@v4
 
+      # 分层方向（模型 → 内核 → 数据 → 播放器 → 界面 → App）在 Gradle 里没有硬约束，
+      # 反向依赖照样能编过。这一步纯静态扫描，几秒钟，先把方向问题挡在编译前面。
+      - name: 依赖方向守护
+        run: python3 tools/dep_guard.py
+
       # 内存：Gradle 官方默认 daemon 堆只有 -Xmx512m，而 :ui 的 Kotlin codegen 要几百 MB 到 1 GB，
       # 0.24.20 那次 runner 上报的就是 `OutOfMemoryError: GC overhead limit exceeded`（:ui:compileReleaseKotlin）。
       # 本机那套 2816m/448m 是 4 GB 无 swap 机器上省出来的值，runner 有 16 GB，不该跟着省。
