@@ -32,6 +32,12 @@ class SearchController(
     private val read: () -> UiState,
     private val write: ((UiState) -> UiState) -> Unit,
     private val sourcesFor: (UiState) -> List<MusicSource>,
+    /**
+     * 记一次搜索词。默认落 [SearchHistory]（要 Context 初始化），
+     * 单独留一个口子是为了让搜索流程能在纯 JVM 里用假源跑通——
+     * 搜索本身跟「历史存哪」无关，不该被一个 SharedPreferences 绑住测不了。
+     */
+    private val rememberSearch: (String) -> Unit = { SearchHistory.add(it) },
 ) {
 
     /**
@@ -93,7 +99,7 @@ class SearchController(
     fun search() {
         val q = read().query.trim()
         if (q.isBlank()) return
-        SearchHistory.add(q)
+        rememberSearch(q)
         write {
             it.copy(
                 loading = true, notice = null, page = 0, hasMore = true, loadingMore = false,

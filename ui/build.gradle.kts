@@ -22,6 +22,14 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    testOptions {
+        unitTests {
+            // 控制器里的日志走 YLog（内部是 android.util.Log）。纯 JVM 用例不需要真日志，
+            // 让未实现的 Android 方法返回默认值，而不是抛「not mocked」把用例打死。
+            isReturnDefaultValues = true
+        }
+    }
 }
 
 kotlin {
@@ -61,4 +69,7 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+
+    // 纯 JVM 单测：用假源钉住控制器的调度口径（不联网、不启设备）
+    testImplementation(libs.junit)
 }
