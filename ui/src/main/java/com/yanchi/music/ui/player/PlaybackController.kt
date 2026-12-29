@@ -558,8 +558,15 @@ class PlaybackController(
                     notice = when {
                         // 直播只有一条流，没有「较高档」这回事，别拿音质降档的文案去糊它
                         song.extra.startsWith("live:") -> null
+                        // 换源成功了顺手给个入口：点「去播放页」直接看封面/进度，
+                        // 不用自己再找一次底部播放条（顶部悬浮提示 + 页面路由）
                         matched.sourceId != song.sourceId ->
-                            Notice(NoticeKind.Info, "已切到${SourceRegistry.byId(matched.sourceId)?.displayName ?: matched.sourceId}播放")
+                            Notice(
+                                NoticeKind.Info,
+                                "已切到${SourceRegistry.byId(matched.sourceId)?.displayName ?: matched.sourceId}播放",
+                                route = com.yanchi.music.ui.NoticeRoute.Player,
+                                routeLabel = "去播放页",
+                            )
                         // 请求的档位拿不到时必须说话：否则用户点了「无损」、
                         // 界面还显示「标准」，看起来就是切换没反应
                         info.quality != read().quality ->

@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.zIndex
 import com.yanchi.music.data.source.historyName
 import com.yanchi.music.core.auth.LoginGate
@@ -310,6 +311,27 @@ fun AppScaffold(
         overlays = overlays.dropLast(1)
         // 从登录页退出来，音源页要重读一次 cookie/开关状态
         if (top is Overlay.Login) sourcesVersion++
+    }
+
+    /**
+     * 提示里带的页面跳转：由界面层翻译成真正的导航。
+     * 提示的构造方（PlaybackController / 各 Controller）拿不到导航能力，
+     * 所以只写「想跳去哪」（[com.yanchi.music.ui.NoticeRoute]），到这一层才落地。
+     */
+    fun openNoticeRoute(route: com.yanchi.music.ui.NoticeRoute) {
+        when (route) {
+            com.yanchi.music.ui.NoticeRoute.Player -> onExpand()
+            is com.yanchi.music.ui.NoticeRoute.Tab -> {
+                // 切栏就把搜索页和覆盖层收掉：用户点「查看」是要看那一栏，不是要看上一层的页面
+                searchOpen = false
+                overlays = emptyList()
+                tab = route.tab
+            }
+            is com.yanchi.music.ui.NoticeRoute.Page -> {
+                searchOpen = false
+                push(route.overlay)
+            }
+        }
     }
 
     // 每次切到新歌就落一条历史，这个列表同时供发现页横滑和我的页统计用
@@ -676,9 +698,6 @@ fun AppScaffold(
                 }
             }
 
-            // 一条提示压在迷你播放条上方：失败/需登录/换源都在这里说话
-            com.yanchi.music.ui.components.NoticeBar(notice = state.notice)
-
             val current = state.current
             // 音乐 tab 在播时整页已经是播放器（封面/进度/播放列表都在），底下再压一条
             // 迷你条就是同一个歌重复两遍；搜索态仍要留，那是另一套内容区
@@ -910,6 +929,14 @@ fun AppScaffold(
 
             null -> Unit
         }
+
+        // 全局提示：浮在状态栏下面的小卡片，任何页面都在最上层（含 MV 全屏、直播间、登录页）。
+        // 以前它挂在内容 Column 里、压在迷你播放条上方，视频流/直播间没有迷你条就错位。
+        com.yanchi.music.ui.components.NoticeBar(
+            notice = state.notice,
+            modifier = Modifier.align(Alignment.TopCenter).zIndex(6f),
+            onRoute = { route -> openNoticeRoute(route) },
+        )
 
         // MV 视频页：不进覆盖层栈，它属于播放动作而不是页面导航 —— 关掉就回原来的列表
         state.playingMv?.let { mv ->
