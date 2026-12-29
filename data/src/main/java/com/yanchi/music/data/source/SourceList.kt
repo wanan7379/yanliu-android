@@ -88,6 +88,9 @@ object SourceList {
         SourceRegistry.registerEmote(com.yanchi.music.data.social.EmotePacks)
         SourceRegistry.registerEmote(com.yanchi.music.data.social.DouyinEmotes)
 
+        // 发现页书架：听书分类架、地区电台架。界面只问 ShelfHub，不认蜻蜓这个类
+        com.yanchi.music.data.discover.ShelfHub.register(com.yanchi.music.data.source.qingting.QingtingShelf)
+
         // 声明式源：同一个 id 覆盖掉上面注册的内置实现。
         // 顺序是有意的——先内置、后覆盖。这样外置配置坏了/解析不了时，
         // 注册表里躺着的是内置那份，等于什么都没发生，绝不会出现「源直接消失」。

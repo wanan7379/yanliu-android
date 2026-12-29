@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.yanchi.music.data.model.AlbumHit
 import com.yanchi.music.data.model.MvItem
+import com.yanchi.music.data.model.Shelf
 import com.yanchi.music.data.model.Song
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.DiscoverTab
@@ -97,7 +98,7 @@ fun DiscoverScreen(
     mvCats: List<String> = emptyList(),
     bookCat: String = "hot",
     bookCats: List<Pair<String, String>> = emptyList(),
-    bookModules: List<Pair<String, List<AlbumHit>>> = emptyList(),
+    bookModules: List<Shelf> = emptyList(),
     hosts: List<AlbumHit> = emptyList(),
     radios: List<AlbumHit> = emptyList(),
     radioRegions: List<Pair<String, String>> = emptyList(),
@@ -294,7 +295,9 @@ fun DiscoverScreen(
                                         onPick = onBookCat,
                                     )
                                 }
-                                bookModules.forEach { (name, list) ->
+                                bookModules.forEach { shelf ->
+                                    val name = shelf.title
+                                    val list = shelf.items
                                     if (bookModules.size > 1) {
                                         item(key = "bk:head:$name") {
                                             Text(

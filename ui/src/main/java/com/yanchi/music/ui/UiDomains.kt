@@ -4,6 +4,7 @@ import com.yanchi.music.core.lyrics.LyricLine
 import com.yanchi.music.data.local.PlaybackPrefs
 import com.yanchi.music.data.model.AlbumDetail
 import com.yanchi.music.data.model.AlbumHit
+import com.yanchi.music.data.model.Shelf
 import com.yanchi.music.data.model.ArtistDetail
 import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.MvItem
@@ -131,11 +132,11 @@ data class DiscoverUi(
     val discoverMvCat: String = "推荐",
     val discoverMv: List<MvItem> = emptyList(),
     val discoverBookCat: String = "hot",
-    val discoverBookModules: List<Pair<String, List<AlbumHit>>> = emptyList(),
+    val discoverBookModules: List<Shelf> = emptyList(),
     val discoverHosts: List<AlbumHit> = emptyList(),
     val discoverRadios: List<AlbumHit> = emptyList(),
     val discoverRadioRegions: List<Pair<String, String>> = emptyList(),
-    val discoverRadioRegion: String = "hot",
+    val discoverRadioRegion: String = "",
     val discoverLoading: Boolean = false,
     val discoverRefreshing: Boolean = false,
     val discoverHasMore: Boolean = true,

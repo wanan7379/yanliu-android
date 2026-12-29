@@ -170,7 +170,7 @@ fun AppScaffold(
     onShuffleAll: (List<Song>, String?, String?) -> Unit = { _, _, _ -> },
     onOpenAlbum: (String, String) -> Unit = { _, _ -> },
     /** 蜻蜓直播电台：没有专辑可进，直接开播 */
-    onPlayLiveRadio: (String, String, String?) -> Unit = { _, _, _ -> },
+    onPlayLiveRadio: (String, String, String, String?) -> Unit = { _, _, _, _ -> },
     onMarkQueueKind: (String) -> Unit = {},
     onCloseAlbum: () -> Unit = {},
     onOpenArtist: (String, String) -> Unit = { _, _ -> },
@@ -565,7 +565,7 @@ fun AppScaffold(
                         mvCat = state.discoverMvCat,
                         mvCats = com.yanchi.music.data.source.VideoSource.MV_CATS,
                         bookCat = state.discoverBookCat,
-                        bookCats = com.yanchi.music.data.source.qingting.QingtingDiscover.BOOK_CATS,
+                        bookCats = com.yanchi.music.data.discover.ShelfHub.bookCategories(),
                         bookModules = state.discoverBookModules,
                         hosts = state.discoverHosts,
                         radios = state.discoverRadios,
@@ -585,10 +585,11 @@ fun AppScaffold(
                             onOpenMv(mv)
                         },
                         onOpenAlbum = { hit ->
-                            // 只有蜻蜓的「电台」是直播频率（radioId），进专辑一定 404，直接播直播流；
+                            // 电台卡片是「直播频率」还是「节目专辑」，由产出它的源自己申报
+                            // （以前这里写 `hit.sourceId == "qingting"`，换个站就 404）；
                             // 荔枝主播用的是 host，点进去要的是主播详情页
-                            if (hit.kind == "radio" && hit.sourceId == "qingting") {
-                                onPlayLiveRadio(hit.id, hit.name, hit.coverUrl)
+                            if (com.yanchi.music.data.discover.ShelfHub.isLiveRadio(hit)) {
+                                onPlayLiveRadio(hit.sourceId, hit.id, hit.name, hit.coverUrl)
                             } else {
                                 onMarkQueueKind(hit.kind)
                                 onOpenAlbum(hit.id, hit.sourceId)

@@ -2,6 +2,7 @@ package com.yanchi.music.ui
 
 import com.yanchi.music.data.model.AlbumDetail
 import com.yanchi.music.data.model.AlbumHit
+import com.yanchi.music.data.model.Shelf
 import com.yanchi.music.data.model.ArtistDetail
 import com.yanchi.music.data.model.ArtistHit
 import com.yanchi.music.data.model.MvItem
@@ -231,10 +232,10 @@ data class UiState(
 
     /** 听书栏：当前子分类（"hot"=热销榜，其余是蜻蜓的真实分类 id） */
     val discoverBookCat: String = "hot",
-    /** 听书内容按模块分组：{模块标题 -> 频道列表} */
-    val discoverBookModules: List<Pair<String, List<AlbumHit>>> = emptyList(),
+    /** 听书内容按书架分组：{书架标题 -> 频道列表} */
+    val discoverBookModules: List<Shelf> = emptyList(),
 
-    /** 电台栏：主播（荔枝，横向两行）+ 电台列表（蜻蜓，按地区/网络台切） */
+    /** 电台栏：主播（横向两行）+ 电台架（按地区/网络台切） */
     val discoverHosts: List<AlbumHit> = emptyList(),
     val discoverRadios: List<AlbumHit> = emptyList(),
     val discoverRadioRegions: List<Pair<String, String>> = emptyList(),

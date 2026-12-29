@@ -157,15 +157,18 @@ class PlaybackController(
     }
 
     /**
-     * 蜻蜓的「电台」是直播频率，不是频道专辑：点它没有节目单可进，直接开播这一路直播流。
-     * （实测 /ajax 那些频道详情接口对 radioId 全 404，以前就卡在这）
+     * 电台架里的「直播频率」不是频道专辑：点它没有节目单可进，直接开播这一路直播流。
+     * （实测蜻蜓 /ajax 那些频道详情接口对 radioId 全 404，以前就卡在这）
+     *
+     * 哪个源、署名写什么，都从参数进来 —— 以前写死 `sourceId = "qingting"` + `"蜻蜓FM 直播"`，
+     * 界面换一家电台源，播放器还在报蜻蜓。
      */
-    fun playLiveRadio(radioId: String, name: String, cover: String?) {
+    fun playLiveRadio(sourceId: String, radioId: String, name: String, cover: String?) {
         val song = Song(
             id = "live:$radioId",
-            sourceId = "qingting",
+            sourceId = sourceId,
             title = name,
-            artist = "蜻蜓FM 直播",
+            artist = com.yanchi.music.data.discover.ShelfHub.stationLabel(sourceId),
             album = "",
             coverUrl = cover,
             durationMs = 0L,
