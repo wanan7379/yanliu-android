@@ -1,14 +1,18 @@
 package com.yanchi.music.data.source.bilibili
 
+import com.yanchi.music.core.auth.AuthHeaders
 import com.yanchi.music.core.crypto.WbiSign
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.LiveDanmaku
+import com.yanchi.music.data.source.DanmakuSendResult
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -20,6 +24,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.FormBody
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -46,11 +51,16 @@ import java.util.zip.Inflater
  * 5. 30 秒内没有 op=2 心跳连接会被服务端掐掉，所以这里自己发。
  *
  * 不做的事：
- * - **不解析 `gethistory` 历史弹幕**（进房首屏那几条）：未登录态它回 `code:0` 但列表是空的，
- *   我这台机器上没有登录态，字段长什么样**没法验证**。没验证的字段不往解析里写，先只做实时。
  * - 不处理礼物/上舰那类 `SEND_GIFT`：本轮只做弹幕，别的消息留着以后按需加。
+ *
+ * 0.24.21 补上 [history]：`gethistory` 历史弹幕当时「没登录态没法验证字段」而跳过，
+ * 2026-12-29 用真实登录态验过（带 SESSDATA 回 200 + `data.room`/`data.admin` 各 10 条，
+ * 去掉 SESSDATA 回两个空数组），字段与顺序见 [parseHistory]。
  */
 internal object BilibiliDanmaku {
+
+    /** 弹幕文本上限：文档经验值 20，最终以服务端 `1003212` 为准（真机再核） */
+    const val MAX_LEN = 20
 
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
@@ -61,7 +71,22 @@ internal object BilibiliDanmaku {
     /** 一个房间的接入口。两个字段都是服务端当次下发的，不能缓存 */
     private class Endpoint(val host: String, val token: String)
 
-    fun flow(roomId: String): Flow<LiveDanmaku> = callbackFlow {
+    /**
+     * 进房弹幕流 = **历史一次性 + 实时 WebSocket**。
+     *
+     * 为什么历史放外面而不是塞进 `callbackFlow` 里：WS 掉线会 `retryWhen` 重连，
+     * 塞在里面就会每重连一次把历史重发一遍（同一批老弹幕反复刷屏）。放在外面只发一次。
+     */
+    fun flow(roomId: String): Flow<LiveDanmaku> = flow {
+        emitAll(historyFlow(roomId))
+        emitAll(wsFlow(roomId))
+    }
+
+    private fun historyFlow(roomId: String): Flow<LiveDanmaku> = flow {
+        history(roomId).forEach { emit(it) }
+    }
+
+    fun wsFlow(roomId: String): Flow<LiveDanmaku> = callbackFlow {
         val ep = endpoint(roomId)
         if (ep == null) {
             YLog.w("danmaku", "B站弹幕 room=$roomId：没拿到通道地址（getDanmuInfo 失败），这个房间先没有弹幕")
@@ -123,6 +148,146 @@ internal object BilibiliDanmaku {
         } else {
             false
         }
+    }
+
+    // ---------- 历史弹幕（进房首屏那几条） ----------
+
+    internal fun historyUrl(roomId: String): String =
+        "https://api.live.bilibili.com/xlive/web-room/v1/dM/gethistory?roomid=$roomId&room_type=0"
+
+    /**
+     * 历史弹幕。**2026-12-29 用真实登录态在宿主验过**：
+     * - 带 `SESSDATA`：200、`code=0`、`data.room` 与 `data.admin` 各 10 条；
+     * - 去掉 `SESSDATA`：同样 200，但两个数组都是空 —— 所以**没登录直接不发请求**。
+     *
+     * 失败只记日志回空列表：历史拿不到不能影响后面的实时 WS，弹幕是锦上添花。
+     */
+    internal suspend fun history(roomId: String): List<LiveDanmaku> {
+        if (roomId.isBlank()) return emptyList()
+        if (!AuthHeaders.contains("https://www.bilibili.com", "SESSDATA")) {
+            YLog.i("danmaku", "B站历史弹幕 room=$roomId：没登录，跳过（未登录只会回空数组）")
+            return emptyList()
+        }
+        val headers = mapOf(
+            "User-Agent" to UA,
+            "Referer" to "https://live.bilibili.com/$roomId",
+            "Accept" to "application/json, text/plain, */*",
+            "Cookie" to AuthHeaders.cookie("https://www.bilibili.com"),
+        )
+        val body = runCatching {
+            Http.call(historyUrl(roomId), headers, raw = true) { it.body?.string().orEmpty() }
+        }.getOrElse { e ->
+            YLog.w("danmaku", "B站历史弹幕 room=$roomId 请求失败 ${e.javaClass.simpleName} ${e.message}")
+            return emptyList()
+        }
+        val root = runCatching { AppJson.parseToJsonElement(body).jsonObject }.getOrNull() ?: run {
+            YLog.w("danmaku", "B站历史弹幕 room=$roomId 回包不是 JSON（${body.length} 字节）")
+            return emptyList()
+        }
+        val code = root["code"]?.jsonPrimitive?.intOrNull
+        if (code != 0) {
+            YLog.w(
+                "danmaku",
+                "B站历史弹幕 room=$roomId code=$code msg=${root["message"]?.jsonPrimitive?.contentOrNull}",
+            )
+            return emptyList()
+        }
+        return parseHistory(root).also { YLog.i("danmaku", "B站历史弹幕 room=$roomId -> ${it.size} 条") }
+    }
+
+    /**
+     * `gethistory` 回包 → 弹幕列表。`data.room`（普通）与 `data.admin`（房管）同构：
+     * `text` / `nickname` / `timeline`（北京时间 `yyyy-MM-dd HH:mm:ss`，用 [biliLiveTime] 解）。
+     *
+     * 两边各自按 timeline 升序，合并后仍按 `at` 升序；`at=0` 的排最后 ——
+     * 站点哪天把格式改了，别让那几条插到首屏中间去。
+     */
+    internal fun parseHistory(root: JsonObject): List<LiveDanmaku> {
+        val data = root["data"] as? JsonObject ?: return emptyList()
+        val out = ArrayList<LiveDanmaku>(20)
+        for (key in listOf("room", "admin")) {
+            for (el in (data[key] as? JsonArray).orEmpty()) {
+                val o = el as? JsonObject ?: continue
+                val text = o.str("text").orEmpty()
+                if (text.isBlank()) continue
+                out += LiveDanmaku(
+                    text = text.trim(),
+                    user = o.str("nickname").orEmpty(),
+                    at = biliLiveTime(o.str("timeline")),
+                )
+            }
+        }
+        return out.sortedWith(compareBy { if (it.at <= 0L) Long.MAX_VALUE else it.at })
+    }
+
+    // ---------- 发送弹幕 ----------
+
+    /**
+     * 发一条直播弹幕。
+     *
+     * **接口存在性验过**（未登录 200 + `{"code":-101,"message":"账号未登录"}`），
+     * **真发没做过**：那要念澄的账号真机授权，宿主机上不拿别人账号试（有频控/封禁风险）。
+     * 参数按 bilibili-API-collect 的 web 表单来，`csrf` 取登录 Cookie 里的 `bili_jct`。
+     */
+    internal suspend fun send(roomId: String, text: String): DanmakuSendResult {
+        val msg = text.trim()
+        if (msg.isEmpty()) return DanmakuSendResult.Failed("说点什么再发")
+        if (msg.codePointCount(0, msg.length) > MAX_LEN) {
+            return DanmakuSendResult.Failed("B 站弹幕最多 $MAX_LEN 个字")
+        }
+        if (!AuthHeaders.contains("https://www.bilibili.com", "SESSDATA")) {
+            return DanmakuSendResult.Failed("登录后才能发弹幕")
+        }
+        val csrf = AuthHeaders.value("https://www.bilibili.com", "bili_jct")
+        if (csrf.isNullOrBlank()) return DanmakuSendResult.Failed("登录态里缺 bili_jct，请重新登录一次")
+
+        val form = FormBody.Builder()
+            .add("roomid", roomId)
+            .add("msg", msg)
+            .add("csrf", csrf)
+            .add("csrf_token", csrf)
+            .add("rnd", (System.currentTimeMillis() / 1000).toString())
+            .add("fontsize", "25")
+            .add("color", "16777215")
+            .add("mode", "1")
+            .add("bubble", "0")
+            .add("room_type", "0")
+            .build()
+        val headers = mapOf(
+            "User-Agent" to UA,
+            "Referer" to "https://live.bilibili.com/$roomId",
+            "Origin" to "https://live.bilibili.com",
+            "Accept" to "application/json, text/plain, */*",
+            "Cookie" to AuthHeaders.cookie("https://www.bilibili.com"),
+        )
+        val raw = runCatching {
+            Http.call("https://api.live.bilibili.com/msg/send", headers, body = form, raw = true) {
+                it.body?.string().orEmpty()
+            }
+        }.getOrElse { e ->
+            YLog.w("danmaku", "B站发弹幕 room=$roomId 请求失败 ${e.javaClass.simpleName} ${e.message}")
+            return DanmakuSendResult.Failed("网络不通，稍后再试")
+        }
+        val obj = runCatching { AppJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+        if (obj == null) {
+            YLog.w("danmaku", "B站发弹幕 room=$roomId 回包不是 JSON（${raw.length} 字节）")
+            return DanmakuSendResult.Failed("服务端回包看不懂")
+        }
+        val code = obj["code"]?.jsonPrimitive?.intOrNull
+        val result = mapSendCode(code, obj["message"]?.jsonPrimitive?.contentOrNull)
+        YLog.i("danmaku", "B站发弹幕 room=$roomId code=$code -> $result")
+        return result
+    }
+
+    /** `msg/send` 的 code → 界面结果。纯函数：真发要账号授权，这里先让单测把映射钉住 */
+    internal fun mapSendCode(code: Int?, serverMessage: String?): DanmakuSendResult = when (code) {
+        0 -> DanmakuSendResult.Ok
+        -101 -> DanmakuSendResult.Failed("账号未登录，去「我的 → 登录」再回来")
+        -111 -> DanmakuSendResult.Failed("CSRF 校验失败，重新登录一次")
+        -400 -> DanmakuSendResult.Failed("参数被拒（房间或文本不合法）")
+        1003212 -> DanmakuSendResult.Failed("弹幕太长了")
+        10031 -> DanmakuSendResult.Failed("发得太快，歇一下再发")
+        else -> DanmakuSendResult.Failed(serverMessage?.takeIf { it.isNotBlank() } ?: "发送失败（code=$code）")
     }
 
     /**

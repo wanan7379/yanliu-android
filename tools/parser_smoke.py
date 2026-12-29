@@ -56,7 +56,26 @@ CASES = [
 SKIP_ON_TIMEOUT = {"qingting_live_stream"}
 # 需要登录态才通的用例：宿主机没有 Cookie，-462 / -101 是预期，记 SKIP 不判红
 SKIP_ON_AUTH = {"netease_search"}
-SKIP_AUTH_CODES = ("-462", "-101", "需要登录")
+SKIP_AUTH_CODES = ("-462", "-101", "需要登录", "回包被加密")
+
+
+def _encrypted(body):
+    """网易云的「加密回包」：200 + 合法 JSON，但 `result` 是一长串 hex，而不是 `songs` 对象。
+
+    2026-12-29 CI 上踩到：GitHub runner 是境外出口、又没有登录 Cookie，网易云就把整个
+    搜索回包换成加密 result。这种情况宿主机**没法**断言字段还在，和 -462 一样属于
+    「无登录态下不可判定」，交给设备层验，不在 CI 里报红。
+    """
+    try:
+        doc = json.loads(body)
+    except Exception:
+        return False
+    if not isinstance(doc, dict):
+        return False
+    r = doc.get("result")
+    if not isinstance(r, str) or len(r) < 64:
+        return False
+    return all(c in "0123456789abcdef" for c in r.lower())
 
 
 def probe(url, headers, expect):
@@ -85,6 +104,8 @@ def probe(url, headers, expect):
         return True, f"200 {ctype} · 前 {len(body)}B"
     if expect not in body:
         head = body[:120].replace("\n", " ")
+        if _encrypted(body):
+            return False, "200 但回包被加密（result 是 hex 串）： " + head
         return False, "200 但没找到 " + expect + "： " + head
     try:
         json.loads(body)  # 顺手确认还是合法 JSON

@@ -138,6 +138,31 @@ interface LiveSource {
      * 弹幕是锦上添花，不能因为它坏了让整个直播间看起来是坏的。
      */
     fun danmakuFlow(roomId: String): Flow<LiveDanmaku>? = null
+
+    /**
+     * 这个源能不能**替用户发**弹幕。false = 界面不画输入条（画了就是个点了没反应的摆设）。
+     *
+     * 和 [danmakuFlow] 分开而不是绑在一起：能收不一定能发（虎牙/斗鱼的收都还没通，
+     * B 站是收已通、发要有登录态），界面按这两条各自判断。
+     */
+    val danmakuSendable: Boolean get() = false
+
+    /**
+     * 发一条弹幕。默认 [DanmakuSendResult.Unsupported]，界面据此不显示输入条。
+     *
+     * 失败约定：**不抛**，把站点返回的 code 翻成人话放在 [DanmakuSendResult.Failed.message]，
+     * 由界面直接显示 —— 弹幕发送失败的提示要具体（未登录 / CSRF 过期 / 太长了 / 太快了），
+     * 一句「发送失败」对用户没有任何帮助。
+     */
+    suspend fun sendDanmaku(roomId: String, text: String): DanmakuSendResult =
+        DanmakuSendResult.Unsupported
+}
+
+/** 发弹幕的结果。只有三种：成功、失败（带人话原因）、这个源不支持发 */
+sealed interface DanmakuSendResult {
+    data object Ok : DanmakuSendResult
+    data class Failed(val message: String) : DanmakuSendResult
+    data object Unsupported : DanmakuSendResult
 }
 
 /**

@@ -26,3 +26,5 @@ buildlogs/
 
 # musicdl 参考源码（99MB，只在本地查资料用，不进库）
 .mdl/
+__pycache__/
+*.pyc

@@ -80,6 +80,9 @@ object SourceList {
         SourceRegistry.registerLive(com.yanchi.music.data.source.bilibili.BilibiliLiveSource())
         SourceRegistry.registerLive(com.yanchi.music.data.source.huya.HuyaLiveSource())
         SourceRegistry.registerLive(com.yanchi.music.data.source.douyu.DouyuLiveSource())
+        // 抖音直播：和视频源共用 `soda` 开关。推荐流只出第 0 页（换一批语义），
+        // 进房要登录 Cookie、取流走 douyincdn 的 HLS 四档，见 DouyinLiveSource 的注释。
+        SourceRegistry.registerLive(com.yanchi.music.data.source.douyin.DouyinLiveSource())
 
         // 表情包能力：界面按评论/弹幕自带的 platform 取，不再直连具体实现
         SourceRegistry.registerEmote(com.yanchi.music.data.social.EmotePacks)

@@ -10,7 +10,23 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.material.icons.rounded.Send
+import com.yanchi.music.data.source.DanmakuSendResult
+import com.yanchi.music.data.social.insertEmote
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -134,6 +150,8 @@ fun LiveRoomScreen(
     // 只有声音。null = 还没判出来（还在取流/未就绪），此时按「有画面」排版，别先给一个假的语音面
     var voice by remember(room.id) { mutableStateOf<Boolean?>(null) }
     var muted by remember(room.id) { mutableStateOf(false) }
+    // 自己刚发出去、还没等到 WS 广播回来的弹幕：本地先回显，真假两条到了就替换（见弹幕层）
+    val echo = remember(room.id) { mutableStateListOf<LiveDanmaku>() }
 
     // 取流：进房一次、切档位一次、点重试一次
     LaunchedEffect(room.id, qualityKey, reloadTick) {
@@ -270,8 +288,22 @@ fun LiveRoomScreen(
         // 直播弹幕：**只在「有原生画面 + 这个源真给了弹幕能力」时叠**。
         // 没有弹幕层的直播间就该是干净画面，所以这里不写「这个源没有弹幕」那种解释文案。
         // 中间层按 room 问，界面不认具体是哪一家站。小窗里不叠弹幕，只留画面。
+        // `canSend`：源说能发（B 站）才画底部输入条；画了就一定发得出去，不做点了没反应的摆设。
+        val canSend = hasPicture && !inPip && !fullscreen && LiveHub.danmakuSendable(shownRoom)
         if (native && !inPip) {
-            LiveDanmakuLayer(shownRoom)
+            LiveDanmakuLayer(shownRoom, echo, bottomInset = if (canSend) 84.dp else 16.dp)
+        }
+        if (canSend) {
+            DanmakuComposer(
+                room = shownRoom,
+                onSent = { text ->
+                    // 本地先回显一条（user 空 = 只画文本）：等 WS 把这条广播回来时，
+                    // 弹幕层会用真实昵称那条替换掉它，见 LiveDanmakuLayer 里的 echo 去重
+                    echo.add(LiveDanmaku(text = text))
+                    while (echo.size > 3) echo.removeAt(0)
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
 
         // 加载中：压在画面上的一层，不挡住已出的画面（小窗里也不画）
@@ -395,27 +427,37 @@ fun LiveRoomScreen(
  * 只留最近 8 条：再多就把画面盖死了。新的一条进来，最上面那条挤出去，看起来就是往上滚。
  */
 @Composable
-private fun LiveDanmakuLayer(room: LiveRoom) {
+private fun LiveDanmakuLayer(
+    room: LiveRoom,
+    echo: SnapshotStateList<LiveDanmaku>,
+    bottomInset: androidx.compose.ui.unit.Dp = 16.dp,
+) {
     val feed = remember(room.sourceId, room.id) { LiveHub.danmaku(room) } ?: return
     val lines = remember(room.sourceId, room.id) { mutableStateListOf<LiveDanmaku>() }
     LaunchedEffect(feed) {
         lines.clear()
         feed.collect { d ->
+            // 自己刚发的那条被 WS 广播回来了：把本地回显的那一条摘掉，用带真实昵称的这条替上。
+            // 不这么做就会出现「同一句连着两条」，用户以为发重了。
+            val i = echo.indexOfFirst { it.text == d.text }
+            if (i >= 0) echo.removeAt(i)
             lines.add(d)
             while (lines.size > 8) lines.removeAt(0)
         }
     }
-    if (lines.isEmpty()) return
+    // 回显的那几条永远排在最后（它们是最新的），总数仍受 8 条上限约束
+    val shown = (lines + echo).takeLast(8)
+    if (shown.isEmpty()) return
     Box(
         Modifier.fillMaxSize()
-            .padding(start = 12.dp, end = 64.dp, bottom = 16.dp),
+            .padding(start = 12.dp, end = 64.dp, bottom = bottomInset),
         contentAlignment = Alignment.BottomStart,
     ) {
         Column(
             modifier = Modifier.animateContentSize(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            lines.forEach { d ->
+            shown.forEach { d ->
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -440,6 +482,147 @@ private fun LiveDanmakuLayer(room: LiveRoom) {
         }
     }
 }
+
+/**
+ * 直播弹幕输入条。**只在源说 `danmakuSendable` 时才挂**（现在只有 B 站）。
+ *
+ * 几条取舍：
+ * - 表情只放 Unicode 码表，**不复用评论那套网络表情面板**：B 站直播没有弹幕表情包接口
+ *   （`business=danmaku` 一律 `-400`，旧归档 B38 已确认），挂个网络面板等于挂个全 400 的按钮。
+ * - 字数按 `codePointCount` 卡 20（B 站口径），不是 `length` —— emoji 是代理对，
+ *   用 `length` 会让「20 个字」变成 10 个 emoji。
+ * - 发送中禁用按钮；失败把源翻好的那句人话直接显示在输入条上方，不做「发送失败」这种糊涂话。
+ */
+@Composable
+private fun DanmakuComposer(
+    room: LiveRoom,
+    onSent: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    var tv by remember(room.id) { mutableStateOf(TextFieldValue("")) }
+    var sending by remember(room.id) { mutableStateOf(false) }
+    var err by remember(room.id) { mutableStateOf<String?>(null) }
+    var emojiOpen by remember(room.id) { mutableStateOf(false) }
+    val used = tv.text.codePointCount(0, tv.text.length)
+
+    fun send() {
+        if (sending) return
+        val text = tv.text.trim()
+        if (text.isEmpty()) {
+            err = "说点什么再发"
+            return
+        }
+        sending = true
+        err = null
+        scope.launch {
+            val r = runCatching { LiveHub.sendDanmaku(room, text) }.getOrNull()
+                ?: DanmakuSendResult.Failed("发送出错")
+            sending = false
+            when (r) {
+                DanmakuSendResult.Ok -> {
+                    onSent(text)
+                    tv = TextFieldValue("")
+                    emojiOpen = false
+                    focus.clearFocus()
+                }
+                is DanmakuSendResult.Failed -> err = r.message
+                DanmakuSendResult.Unsupported -> err = "这个源不支持发弹幕"
+            }
+        }
+    }
+
+    Column(
+        modifier
+            .fillMaxWidth()
+            .imePadding()
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xCC101012))
+            .padding(8.dp),
+    ) {
+        if (err != null) {
+            Text(err!!, color = Color(0xFFFF9A5A), fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "🙂",
+                fontSize = 18.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { emojiOpen = !emojiOpen }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            )
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0x33FFFFFF))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                if (tv.text.isEmpty()) {
+                    Text("说点什么…", color = Color(0xFF8A8A92), fontSize = 13.sp, maxLines = 1)
+                }
+                BasicTextField(
+                    value = tv,
+                    onValueChange = { v ->
+                        // 超长直接不接收这一次输入，别让用户先打上去再被截断
+                        if (v.text.codePointCount(0, v.text.length) <= 20) tv = v
+                    },
+                    textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                    cursorBrush = SolidColor(Color(0xFFFF6A1A)),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { send() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Text(
+                "$used/20",
+                color = Color(0xFF8A8A92), fontSize = 10.sp,
+                modifier = Modifier.padding(horizontal = 6.dp),
+            )
+            IconButton(onClick = { send() }, enabled = !sending, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    Icons.Rounded.Send, "发送",
+                    tint = if (sending) Color(0x55FFFFFF) else Color(0xFFFF6A1A),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        if (emojiOpen) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                for (e in DANMAKU_EMOJI) {
+                    Text(
+                        e, fontSize = 18.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                // 超长时 insertEmote 会给 null（这里 limit 放到最大，字数在下面自己卡）
+                                val r = insertEmote(
+                                    tv.text, tv.selection.start, tv.selection.end, e, Int.MAX_VALUE,
+                                )
+                                if (r != null) {
+                                    val (t, pos) = r
+                                    if (t.codePointCount(0, t.length) <= 20) tv = TextFieldValue(t, TextRange(pos))
+                                }
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 直播弹幕能用的表情：只有 Unicode 码表，B 站直播没有弹幕表情包接口 */
+private val DANMAKU_EMOJI = listOf(
+    "😂", "👍", "❤️", "🔥", "😭", "😅", "🤔", "🎉", "😡", "🐶", "🍺", "💤",
+)
 
 /**
  * 原生播放。`url` 变了只换流、不重建播放器实例。

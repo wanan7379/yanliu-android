@@ -5,6 +5,7 @@ import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.discover.SourceIssue
+import com.yanchi.music.data.source.DanmakuSendResult
 import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.data.source.LiveSort
 import com.yanchi.music.data.source.LiveState
@@ -324,6 +325,32 @@ object LiveHub {
         }
         if (f != null) YLog.i("live", "弹幕 ${room.sourceId}/${room.id} 有实时能力，界面开弹幕层")
         return f
+    }
+
+    /**
+     * 这个房间所属的源能不能发弹幕。界面只问这里，不认站。
+     * false = 不画输入条（画了就是点了没反应的摆设）。
+     */
+    fun danmakuSendable(room: LiveRoom): Boolean {
+        if (room.id.isBlank()) return false
+        val src = SourceRegistry.live(room.sourceId) ?: return false
+        return runCatching { src.danmakuSendable }.getOrDefault(false)
+    }
+
+    /**
+     * 替用户发一条弹幕。**只做转发**：销号/风控/长度这些属于站点侧，由源的返回说明白。
+     * 源不认 / 抛错都收敛成 [DanmakuSendResult.Failed]，界面照实显示那一句。
+     */
+    suspend fun sendDanmaku(room: LiveRoom, text: String): DanmakuSendResult {
+        if (room.id.isBlank()) return DanmakuSendResult.Failed("房间号为空")
+        val src = SourceRegistry.live(room.sourceId)
+            ?: return DanmakuSendResult.Failed("找不到这个源的实现")
+        val r = runCatching { src.sendDanmaku(room.id, text) }.getOrElse { e ->
+            YLog.w("live", "发弹幕 ${room.sourceId}/${room.id} 抛错：${e.javaClass.simpleName} ${e.message}")
+            DanmakuSendResult.Failed("发送出错：${e.message ?: e.javaClass.simpleName}")
+        }
+        YLog.i("live", "发弹幕 ${room.sourceId}/${room.id} -> $r")
+        return r
     }
 
     /**

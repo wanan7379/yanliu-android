@@ -1,0 +1,184 @@
+package com.yanchi.music.data.source.douyin
+
+import com.yanchi.music.core.json.AppJson
+import com.yanchi.music.data.model.LiveRoom
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 抖音直播源：URL 指纹、feed/enter 解析、状态与档位选择。
+ *
+ * 全部是纯函数（URL 拼接 + JSON 解析 + 选档），不打网络：真实接口是 2026-12-29 在宿主机
+ * 用真登录态验过的，样本放在交接包（`feed_p1.json` / `enter_ok.json`），这里按同样结构裁剪。
+ */
+class DouyinLiveSourceTest {
+
+    private val src = DouyinLiveSource()
+
+    private fun obj(json: String) = AppJson.parseToJsonElement(json).jsonObject
+
+    @Test
+    fun `feedUrl 指纹参数齐且不带 a_bogus`() {
+        val url = src.feedUrl()
+        for (p in listOf(
+            "aid=6383", "app_name=douyin_web", "action=load_more", "custom_count=50",
+            "browser_name=Chrome", "browser_version=134.0.0.0", "os_name=Linux",
+            "channel=channel_pc_web", "enter_from=link_share",
+        )) {
+            assertTrue("feedUrl 少了 $p：$url", url.contains(p))
+        }
+        assertTrue("feedUrl 不该带 a_bogus", !url.contains("a_bogus"))
+    }
+
+    @Test
+    fun `enterUrl 带 web_rid 与双流开关且不带 a_bogus`() {
+        val url = src.enterUrl("637140269106")
+        assertTrue(url, url.contains("web_rid=637140269106"))
+        assertTrue(url, url.contains("is_need_double_stream=false"))
+        assertTrue(url, url.contains("browser_platform=Linux+x86_64") || url.contains("browser_platform=Linux%20x86_64"))
+        assertTrue(url, !url.contains("a_bogus"))
+    }
+
+    @Test
+    fun `feed 一条映射到 LiveRoom`() {
+        val item = obj(
+            """
+            {
+              "type": 1,
+              "web_rid": "637140269106",
+              "live_status": 0,
+              "data": {
+                "id_str": "7724537335204793130",
+                "status": 0,
+                "title": "和珅家百亿大豪宅",
+                "user_count": 3672,
+                "cover": {"url_list": ["https://p3.douyinpic.com/cover.jpeg"]},
+                "owner": {
+                  "id_str": "93111009904",
+                  "nickname": "北京导游斌子",
+                  "avatar_thumb": {"url_list": ["https://p26.douyinpic.com/avatar.jpeg"]}
+                },
+                "room_view_stats": {"display_value": 3620, "display_long": "3620在线观众"}
+              }
+            }
+            """.trimIndent(),
+        )
+        val room = src.parseFeedRoom(item)!!
+        // 对外房间号是 web_rid，不是 data.id_str（后者进房会被拒）
+        assertEquals("637140269106", room.id)
+        assertEquals(93111009904L, room.uid)
+        assertEquals("和珅家百亿大豪宅", room.title)
+        assertEquals("北京导游斌子", room.anchor)
+        assertEquals("https://p3.douyinpic.com/cover.jpeg", room.cover)
+        assertEquals("https://p26.douyinpic.com/avatar.jpeg", room.avatar)
+        assertEquals(3620L, room.online)
+        assertEquals("soda", room.sourceId)
+        // feed 的 live_status/status 在在播样本里也是 0，不能拿来判在播
+        assertEquals("", room.liveStatus)
+        assertEquals("", room.area)
+    }
+
+    @Test
+    fun `feed 缺 web_rid 或标题封面都空返回 null`() {
+        assertNull(src.parseFeedRoom(obj("""{"data":{"title":"t"}}""")))
+        assertNull(
+            src.parseFeedRoom(obj("""{"web_rid":"1","data":{"title":"","cover":{"url_list":[]}}}""")),
+        )
+    }
+
+    @Test
+    fun `enter 回包取 data_data_0 空数组回 null`() {
+        val ok = obj("""{"status_code":0,"data":{"data":[{"status":2,"title":"t"}]}}""")
+        val room = src.parseEnterRoom(ok)!!
+        assertEquals(2, (room["status"] as JsonPrimitive).intOrNull)
+        assertNull(src.parseEnterRoom(obj("""{"status_code":0,"data":{"data":[]}}""")))
+        assertNull(src.parseEnterRoom(obj("""{"status_code":0}""")))
+    }
+
+    @Test
+    fun `状态映射 2 在播 4 下播 其它留空`() {
+        assertEquals(LiveRoom.STATUS_ON, src.statusOf(2))
+        assertEquals(LiveRoom.STATUS_OFF, src.statusOf(4))
+        assertEquals("", src.statusOf(0))
+        assertEquals("", src.statusOf(null))
+    }
+
+    @Test
+    fun `人气优先 display_value 再 user_count_str 兜底`() {
+        assertEquals(
+            3620L,
+            src.onlineOf(obj("""{"room_view_stats":{"display_value":3620},"user_count_str":"3000+"}""")),
+        )
+        assertEquals(3000L, src.onlineOf(obj("""{"user_count_str":"3000+"}""")))
+        assertEquals(70000L, src.onlineOf(obj("""{"user_count_str":"7万+"}""")))
+        assertEquals(
+            1200L,
+            src.onlineOf(obj("""{"stats":{"user_count_str":"1200"}}""")),
+        )
+        assertEquals(0L, src.onlineOf(obj("""{}""")))
+    }
+
+    @Test
+    fun `选档 命中就用自己的 不命中按原画优先回落 并把 http 换成 https`() {
+        val map = mapOf(
+            "FULL_HD1" to "http://pull-hls.douyincdn.com/a.m3u8",
+            "HD1" to "http://pull-hls.douyincdn.com/b.m3u8",
+            "SD1" to "http://pull-hls.douyincdn.com/c.m3u8",
+            "SD2" to "http://pull-hls.douyincdn.com/d.m3u8",
+        )
+        assertEquals("HD1", src.pickQuality(map, "HD1")!!.key)
+        assertEquals("高清", src.pickQuality(map, "HD1")!!.label)
+        assertEquals("FULL_HD1", src.pickQuality(map, "NOPE")!!.key)
+        assertTrue(src.pickQuality(map, "HD1")!!.url.startsWith("https://pull-hls.douyincdn.com/b.m3u8"))
+        // 只给低档时不会凑一个不存在的高档
+        val low = mapOf("SD2" to "https://x/l.m3u8")
+        assertEquals("SD2", src.pickQuality(low, "FULL_HD1")!!.key)
+        assertEquals(null, src.pickQuality(emptyMap(), ""))
+    }
+
+    @Test
+    fun `hlsMap 只收非空地址`() {
+        val room = obj(
+            """
+            {"stream_url":{"hls_pull_url_map":{
+              "FULL_HD1":"https://a/1.m3u8","HD1":"","SD1":"https://a/3.m3u8"
+            }}}
+            """.trimIndent(),
+        )
+        assertEquals(setOf("FULL_HD1", "SD1"), src.hlsMap(room).keys)
+        assertEquals(0, src.hlsMap(obj("""{}""")).size)
+    }
+
+    @Test
+    fun `numberIn 处理带加号与万`() {
+        assertEquals(3000L, src.numberIn("3000+"))
+        assertEquals(70000L, src.numberIn("7万+"))
+        assertEquals(0L, src.numberIn(null))
+        assertEquals(0L, src.numberIn("很多"))
+    }
+
+    @Test
+    fun `recommend 第 1 页直接空 不走网络`() = runBlocking {
+        // 换一批语义：page>0 必须在发请求之前就返回，否则每次翻页都白打一次接口
+        assertEquals(0, src.recommend(page = 1).size)
+        assertEquals(0, src.recommend(page = 9).size)
+    }
+
+    @Test
+    fun `没注册也不会崩 源 id 与抖音视频源同用 soda`() {
+        assertEquals(DouyinSource.ID, src.id)
+        assertEquals("抖音直播", src.liveName)
+        assertEquals("https://live.douyin.com/123", src.webUrl("123"))
+        assertTrue(src.nativePlay)
+        assertNull("弹幕交接口径是保持 null", src.danmakuFlow("123"))
+        assertEquals(false, src.danmakuSendable)
+        assertNotNull(src)
+    }
+}

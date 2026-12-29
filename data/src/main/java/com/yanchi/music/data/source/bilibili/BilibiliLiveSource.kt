@@ -8,6 +8,7 @@ import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveRoom
+import com.yanchi.music.data.source.DanmakuSendResult
 import com.yanchi.music.data.source.LivePlay
 import com.yanchi.music.data.source.LiveQuality
 import com.yanchi.music.data.source.LiveSort
@@ -62,6 +63,15 @@ class BilibiliLiveSource : LiveSource {
      */
     override fun danmakuFlow(roomId: String): Flow<LiveDanmaku>? =
         if (roomId.isBlank()) null else BilibiliDanmaku.flow(roomId)
+
+    /**
+     * 发弹幕：B 站这个站**能做到**（`msg/send` 存在，未登录回 `-101`），所以这里开成 true，
+     * 界面才画输入条。能不能真发出去由登录态决定，看 [sendDanmaku] 的返回。
+     */
+    override val danmakuSendable: Boolean get() = true
+
+    override suspend fun sendDanmaku(roomId: String, text: String): DanmakuSendResult =
+        if (roomId.isBlank()) DanmakuSendResult.Failed("房间号为空") else BilibiliDanmaku.send(roomId, text)
 
     private val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
@@ -422,18 +432,10 @@ class BilibiliLiveSource : LiveSource {
     /**
      * `live_time` 字符串（北京时间 `yyyy-MM-dd HH:mm:ss`）→ epoch ms。
      * 未开播的 `0000-00-00 00:00:00` 和非法串都回 0。
+     *
+     * 实现挪到 [biliLiveTime]：历史弹幕的 `timeline` 是同一个格式，两处必须同一口径。
      */
-    internal fun parseLiveTime(raw: String?): Long {
-        val s = raw?.trim().orEmpty()
-        if (s.length != 19 || s.startsWith("0000")) return 0L
-        return runCatching {
-            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA).apply {
-                timeZone = java.util.TimeZone.getTimeZone("Asia/Shanghai")
-                isLenient = false
-            }
-            fmt.parse(s)?.time ?: 0L
-        }.getOrDefault(0L)
-    }
+    internal fun parseLiveTime(raw: String?): Long = biliLiveTime(raw)
 
     /** `by_room_ids` 里一条 → [LiveState] */
     internal fun parseRoomBase(o: JsonObject): LiveState {
