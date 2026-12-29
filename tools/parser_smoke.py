@@ -68,6 +68,10 @@ SKIP_EDGE_CODES = ("HTTP 403", "HTTP 451")
 # 522 是「这个出口到源站的路断了」，不是站点下线 —— 宿主机判不出真假，同样只给这三条开口子。
 # 其它用例真 5xx 仍报红，别把边缘故障当成通用免死金牌。
 SKIP_EDGE_5XX = ("HTTP 520", "HTTP 521", "HTTP 522", "HTTP 523", "HTTP 524", "HTTP 525", "HTTP 527")
+# 同一个出口，同一轮里还会变成读超时：run 52514845041 轮到 `lizhi_voice_info` 就
+# 从 522 换成了 `TimeoutError: read operation timed out`。边缘时通时不通，还是出口的问题。
+SKIP_EDGE_NET = ("TimeoutError", "URLError", "ConnectionResetError", "ConnectionReset",
+                 "ConnectionError", "RemoteDisconnected", "timed out")
 
 
 def _encrypted(body):
@@ -152,6 +156,11 @@ def main():
             skipped += 1
             print("… " + name.ljust(28) + "SKIP".ljust(10) + desc)
             print("    └ " + info + "（边缘 5xx＝这个出口到源站的路断了；本地实测 200，站点没下线，交设备层验）")
+            continue
+        if not ok and name in SKIP_ON_EDGE and any(t in info for t in SKIP_EDGE_NET):
+            skipped += 1
+            print("… " + name.ljust(28) + "SKIP".ljust(10) + desc)
+            print("    └ " + info + "（这个出口到源站时通时断；本地实测 200，交设备层验）")
             continue
         bad += 0 if ok else 1
         print(("✓ " if ok else "✗ ") + name.ljust(28) + ("PASS" if ok else "FAIL").ljust(10) + desc)
