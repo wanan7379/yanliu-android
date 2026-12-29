@@ -6,6 +6,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -512,14 +517,17 @@ fun SheetScaffold(
                     }
                 )
                 .background(areaColor)
-                // 键盘：不给这层 imePadding，输入框会被键盘整个盖住（写评论看不到自己打的字）。
-                // 系统是 adjustResize + edge-to-edge，ime inset 由 Compose 派发到这里。
-                .imePadding()
                 // 键盘弹起时 bottomSpace（默认 92dp，给浮起面板下方的底栏让位）就成了纯空白：
-                // 底栏已经被键盘盖住，imePadding 也已经把键盘高度垫在下面了。
-                // 真机截图红框那块「输入框下到键盘上一大片空」就是这 92dp。
+                // 底栏已经被键盘盖住，键盘自己已经把高度垫在下面了。
                 .padding(bottom = if (imeOnScreen()) 0.dp else bottomSpace)
-                .navigationBarsPadding(),
+                // 键盘上沿 / 导航栏**取并集，不相加**。原来是 `.imePadding()` +
+                // `.navigationBarsPadding()` 两条各垫一次：键盘和导航栏同时报 bottom inset 时
+                // （vivo 上到手势导航、键盘弹出时导航栏 inset 仍在）输入框下面就会多出一条
+                // 导航栏高的空白 —— 就是念澄圈出来的那块（0.24.25 真机截图）。
+                // 并集只留其中较大的那个，键盘在就贴键盘上沿，键盘收就贴导航栏。
+                .windowInsetsPadding(
+                    WindowInsets.ime.union(WindowInsets.navigationBars),
+                ),
         ) {
             Row(
                 Modifier
