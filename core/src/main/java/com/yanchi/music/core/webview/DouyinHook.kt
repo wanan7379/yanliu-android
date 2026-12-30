@@ -63,7 +63,12 @@ object DouyinHook {
     /**
      * 只截「搜索」响应的那一段，**独立于 feed 那份**：
      * 用户改过 feed 脚本也不会把搜索弄坏，反过来也一样。
-     * 命中 `/aweme/v1/web/general/search` 与 `/aweme/v1/web/search/item`，响应体存进 `window.__yt_search`。
+     * 命中 `/aweme/v1/web/general/search`、`/aweme/v1/web/search/item`
+     * 与 `/aweme/v1/web/live/search`，响应体存进 `window.__yt_search`。
+     *
+     * 直播搜索那条是 2026-12-30 补的：`live.douyin.com/category/4_101` 页里的
+     * `GET /aweme/v1/web/live/search/` 实测 200 / 648,701 字节 / `status_code:0`，
+     * 之前漏了它，抓搜索样本时直播那半永远抓不到。
      */
     val SEARCH = """
         (function(){
@@ -73,7 +78,8 @@ object DouyinHook {
           var HIT = function(u){
             var s = String(u || '');
             return s.indexOf('/aweme/v1/web/general/search') >= 0
-                || s.indexOf('/aweme/v1/web/search/item') >= 0;
+                || s.indexOf('/aweme/v1/web/search/item') >= 0
+                || s.indexOf('/aweme/v1/web/live/search') >= 0;
           };
           var push = function(t){ if (t && t.length > 200) window.__yt_search.push(t); };
           try {
