@@ -54,7 +54,7 @@ import kotlinx.serialization.json.put
  * 1) **变量**：`${page}` `${page1}` `${offset}` `${keyword}` `${songId}` `${extra}`，
  *    外加 `vars` 里声明的 `md5uuid` / `uuid` / `rand:a-b`。
  * 2) **音质降级链**：按 [Quality.rank] 跳过比偏好更高的档，再一档一档往下试。
- * 3) **失败分层**：仍走 [Fails]，和手写源落进同一套 UI 文案。
+ * 3) **失败分层**：统一走 [Fails]，界面文案一致。
  *
  * 变量缺失直接抛 [FailKind.Schema]——宁可让配置错误在日志里立刻现形，
  * 也不发一个 `${br}` 还留在 URL 里的畸形请求。
@@ -73,9 +73,6 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
 
     // ---------------- 查询委托（实现全在 DeclQuery） ----------------
-    //
-    // 这一段原来在本文件里（约 180 行）：搜索（退避 / 空结果码 / 首词重搜 / 补搜合并）、
-    // 歌词两步走、补时长。现在归 `DeclQuery`。
 
     private val query: DeclQuery by lazy { DeclQuery(cfg, id, v, net) }
 
@@ -107,9 +104,6 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
     override suspend fun lyric(song: Song): String? = io { query.lyric(song) }
 
     // ---------------- 多类型内容委托（实现全在 DeclAlbum） ----------------
-    //
-    // 这一段原来在本文件里（约 150 行）：卡片、换一批热词、展开详情、跨接口容器信息。
-    // 现在归 `DeclAlbum`——它和搜索共用取值管道，但出口是 AlbumHit / AlbumDetail，不是 Song。
 
     private val album: DeclAlbum by lazy { DeclAlbum(cfg, id, v, net) }
 
@@ -125,9 +119,6 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
 
     // ---------------- 取流委托（实现全在 DeclStream） ----------------
-    //
-    // 这一段原来在本文件里（约 400 行）：直播 / prepare / flow / direct / follow / tiers 六条路，
-    // 加探活、播放头、真实音质判定。现在归 `DeclStream`。
 
     private val stream: DeclStream by lazy { DeclStream(cfg, id, v, net) }
 
@@ -137,9 +128,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     // ---------------- 请求层委托（实现全在 DeclNet） ----------------
     //
-    // 这一段原来在本文件里（约 265 行）：签名拼装、登录态注入、via 三路降级、解密、body 编码。
-    // 现在归 `DeclNet`，它只吃四个闭包：源 id、解密方式、boot Cookie、boot 头——
-    // 都是「联网之后才有值」的，所以传的是取值函数，不是值。
+    // DeclNet 只吃闭包：boot 的 Cookie / 头是「联网之后才有值」的，所以传取值函数，不传值。
 
     private val net: DeclNet by lazy {
         DeclNet(id, cfg.decode, cfg.encode, { v.cookie }, { v.headers })
@@ -197,10 +186,7 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
     // ---------------- 变量与引导（实现全在 DeclVars） ----------------
     //
-    // 这一段原来在本文件里（约 120 行）：vars / stable / cookieVarOf / generate / songVars /
-    // extraVars，加上 `boot` 引导。现在归 `DeclVars`。
-    //
-    // 传导的是**取值函数**不是值：`boot` 跑完才有 Cookie，`stable` 是 lazy，`cookieVars` 每次现读。
+    // 传的是取值函数不是值：`boot` 跑完才有 Cookie，`stable` 是 lazy，`cookieVars` 每次现读。
 
     private val v: DeclVars by lazy {
         DeclVars(cfg, id) { st, ctx ->
@@ -226,16 +212,12 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
 
 
 
-    /**
-     * 日志模块名带上源 id：以前所有声明式源共用 `decl`，真机日志里
-     * 「哪一段是哪个源」只能靠正文里的 id 猜；单测里还会被辅助函数套错 tag。
-     */
+    /** 日志模块名带上源 id，真机日志才看得出是哪一段、哪个源 */
     private val LOG: String get() = "decl/$id"
 
     // ---------------- 取值层委托（实现全在 DeclText） ----------------
     //
-    // 这一层以前全在本文件里（约 480 行），现在归 `DeclText`：纯函数、无状态、无网络，
-    // 能被 JVM 单测直接打。这里每行都只是一次转调，签名和语义与拆之前完全一致。
+    // 每行只是一次转调：DeclText 是纯函数、无状态、无网络，能被 JVM 单测直接打。
 
     private typealias Row = DeclText.Row
 

@@ -18,23 +18,21 @@ import okio.ByteString
 /**
  * 斗鱼直播弹幕（WebSocket + STT 私有协议）。
  *
- * ## 协议（2026-12-30 在宿主真连验证，不是照抄文档）
+ * ## 协议
  * - 连 `wss://danmuproxy.douyu.com:8506/`，**匿名即可**，不需要 Cookie、不需要 `auth`。
  * - 每条消息是「三头 + 正文」的小端帧：
  *   `[4B 长度][4B 长度][4B 类型=689][正文 + \0]`，长度字段 = 正文长度 + 8。
  * - 登录 `type@=loginreq/roomid@=<rid>/` → 服务端回 `type@=loginres/…`；
  *   再 `type@=joingroup/rid@=<rid>/gid@=-9999/`（gid=-9999 表示全站所有礼物/弹幕分组）。
- * - 45 秒内必须发 `type@=mrkl/` 心跳，否则被服务端掐线；服务端也会主动发
- *   `type@=pingreq/tick@=…`，收到就回一次 `mrkl` 最稳。
+ * - 45 秒内必须发 `type@=mrkl/` 心跳，否则被掐线；服务端也会主动发 `type@=pingreq/tick@=…`，
+ *   收到就回一次 `mrkl` 最稳。
  * - 弹幕在 `type@=chatmsg`：`nn` 昵称 / `txt` 正文 / `uid` / `cst` 毫秒时间 / `level` 等级。
- *   实测样本：`type@=chatmsg/rid@=7719479/ct@=1/uid@=358881352/nn@=狠是强大22266/txt@=打野控龙 还是厉害/…`
  *
  * ## 字段转义
  * 正文里的 `/` 被服务端写成 `@S`、`@` 写成 `@A`，所以**必须**按 [unescape] 还原，
  * 否则「打野控龙/还是厉害」这种带斜杠的弹幕会被切成两半。
  *
- * 不做的事：礼物（`dgb`）、进房（`uenter`）、超级弹幕（`ssrc`）本轮都不画，
- * 只把 `chatmsg` 送给界面。
+ * 不做：礼物（`dgb`）、进房（`uenter`）、超级弹幕（`ssrc`），只把 `chatmsg` 送给界面。
  */
 internal object DouyuDanmaku {
 

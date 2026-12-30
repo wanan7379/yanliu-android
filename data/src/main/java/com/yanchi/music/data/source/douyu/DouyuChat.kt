@@ -28,35 +28,25 @@ import kotlin.coroutines.resume
 /**
  * 斗鱼**发弹幕**。
  *
- * ## 为什么不在 [DouyuDanmaku] 里加一个 send
- *
- * 收弹幕和发弹幕在斗鱼是**两个不同的服务器**（这是本轮最大的坑，翻了才知道）：
+ * ## 收和发是两台服务器
  * - 收：`wss://danmuproxy.douyu.com:8506/`，匿名连、`loginreq`+`joingroup` 之后就只往下推。
- *   往这条连接发 `type@=chatmessage` 是**静默丢弃**——帧拼得再对也没人理（踩过整整两轮）。
+ *   往这条连接发 `type@=chatmessage` 是**静默丢弃**，帧拼得再对也没人理。
  * - 发：`wss://wsproxy.douyu.com:<6671..6675>/`，端口每次会话不同，必须先 `loginreq` 带
  *   `launch` 一整套凭据（`ltkid`/`stk`/`jwt`/`devid`/`vk`），通了之后才认 `type@=chatmessage`。
  *
- * ## 凭据从哪来（关键结论：`vk` 算不出来，只能由页面现造）
- *
- * `loginreq` 里 `jwt` 直接等于 cookie `dmjwt_token`（`common_*.js` 里
- * `jwt:this.cookie.get("dmjwt_token")` 就是证据），`ltkid`/`stk` 也都在 cookie 里。
- * 但 **`vk`（32 位 hex）每会话都不同**，且它不是任何一个 cookie 值的 md5、也不是两两拼接的 md5
- * （单值、双值、加 `rt`、各种分隔符全试过，2026-12-30 实算无解），HTTP 侧也没哪个接口下发它
- * ——所以纯 HTTP 拼不出登录帧。
+ * ## 凭据从哪来：`vk` 算不出来，只能由页面现造
+ * `jwt` 直接等于 cookie `dmjwt_token`，`ltkid`/`stk` 也都在 cookie 里。
+ * 但 **`vk`（32 位 hex）每会话都不同**，不是任何一个 cookie 值的 md5、也不是两两拼接的 md5，
+ * HTTP 侧也没有接口下发它 —— 纯 HTTP 拼不出登录帧。
  *
  * 反过来，**页面自己发出的那条 `loginreq` 原字节复放到另一个连接上是能登录成功的**
- * （实测：同一个 `vk` 拿去连 6672/6675/6671 全部 `loginres` 通过，服务端随即推历史弹幕）。
- * 因此这里的做法是：开一个隐藏 WebView 进房间页 → hook `WebSocket.prototype.send` 截下
- * 页面自己的 `loginreq` 正文 → 拿它去原生 WS 登录。**不猜 `vk`，直接用它算好的。**
+ * （同一个 `vk` 拿去连 6672/6675/6671 全部 `loginres` 通过）。所以这里：开隐藏 WebView 进房间页
+ * → hook `WebSocket.prototype.send` 截下页面自己的 `loginreq` 正文 → 拿它去原生 WS 登录。
  *
- * ## 已验证到什么程度
- *
- * 2026-12-30 在宿主上用同一套字节（真登录帧 + `chatmessage`）实发 `abc123` 到 `www.douyu.com/171717`，
- * 服务端回 `type@=chatres/cd@=1/len@=50/res@=391/uid@=987089132/nn@=用户1399225653/txt@=abc123/…`
- * —— `cd@=1` 且回显正文一致，即**真的进了房间**。去掉 `vk` 再发立刻回
- * `type@=error/code@=401000206/`，证明 `vk` 是必需项而不是可有可无的装饰。
- *
- * 未验证的部分写在 [chatPayload] 的注释里（正文转义只在纯 ASCII 实测过）。
+ * ## 验证到哪
+ * 实发 `abc123` 回 `type@=chatres/cd@=1/len@=50/res@=391/uid@=…/txt@=abc123/…`，`cd@=1` 且回显一致；
+ * 去掉 `vk` 立刻回 `type@=error/code@=401000206/`，说明 `vk` 是必需项。
+ * 未验证的部分见 [chatPayload]（正文转义只在纯 ASCII 实测过）。
  */
 internal object DouyuChat {
 
@@ -65,7 +55,7 @@ internal object DouyuChat {
     /** 网关：拿当前会话可用的 `wss` 端口池（不带票据，票据在 `loginreq` 里） */
     private const val GATEWAY = "$BASE/lapi/live/gateway/web/%s?isH5=1"
 
-    /** 网关拿不到就用这份兜底：本轮实测见过 6671/6672/6673/6675 都活着 */
+    /** 网关拿不到就用这份兜底：实测 6671/6672/6673/6675 都活着 */
     private val PORT_FALLBACK = listOf(6675, 6672, 6671, 6673, 6674)
 
     /** 截下来的登录帧复用多久。`vk` 会话级，给 15 分钟余量，过期了会自己重截一次 */
@@ -133,7 +123,7 @@ internal object DouyuChat {
 
     /**
      * 一条连接走完「登录 → 发 → 等回执」。**登录帧和弹幕帧可以连着发**
-     * （实测：两帧先后写入，服务端照样 `chatres`），省掉一次往返。
+     * （实测两帧先后写入，服务端照样 `chatres`），省掉一次往返。
      */
     private suspend fun attempt(port: Int, login: String, msg: String): DanmakuSendResult {
         val req = Request.Builder()
@@ -198,11 +188,9 @@ internal object DouyuChat {
     /**
      * 判读一帧。实测两种回包：
      * - 成功：`type@=chatres/cd@=1/len@=50/res@=391/uid@=987089132/nn@=…/txt@=abc123/cid@=…/`
-     * - 失败：`type@=error/code@=401000206/`（`vk` 不对或登录态失效）、
-     *   `type@=error/code@=51/`（发太快，服务端限流）
+     * - 失败：`type@=error/code@=401000206/`（`vk` 不对或登录态失效）、`code@=51/`（发太快，被限流）
      *
-     * `chatres` 里 `txt` 是回显正文，**必须对上我们发的这条**才算数：
-     * 房间里别人发弹幕不会有 `chatres`（那是 `chatmsg`），但保险起见仍比一次。
+     * `chatres` 里 `txt` 是回显正文，**必须对上我们发的这条**才算数（别人发的是 `chatmsg`）。
      */
     internal fun classify(frame: String, want: String): Reply {
         val type = field(frame, "type")
@@ -227,14 +215,13 @@ internal object DouyuChat {
     // ---------- 帧构造（纯函数，单测直接打） ----------
 
     /**
-     * 发送帧。字段顺序照抄真帧（2026-12-30 抓的 186 B 那条）：
+     * 发送帧。字段顺序照抄真帧（186 B）：
      * `type@=chatmessage/pe@=0/content@=…/col@=0/dy@=<devid>/sender@=<acf_uid>/ifs@=0/nc@=0/dat@=0/rev@=0/tts@=<秒>/admzq@=0/cst@=<毫秒>/`
      *
-     * [tts]/[cst] 是**发送时刻**，服务端会拿它做排序，写死会被当成旧消息丢掉。
+     * [tts]/[cst] 是**发送时刻**，服务端拿它做排序，写死会被当成旧消息丢掉。
      *
-     * 转义：正文里的 `/` → `@S`、`@` → `@A`，这是接收端还原用的口径（见 [DouyuDanmaku.unescape]），
-     * 发送方向按对称处理。**只有纯 ASCII 正文经过实发验证**（`abc123`），带斜杠/at 的正文
-     * 是照口径推的，真机上第一次发带 `/` 的句子时要看一眼回执对不对。
+     * 转义：正文里的 `/` → `@S`、`@` → `@A`（见 [DouyuDanmaku.unescape]），发送方向按对称处理。
+     * **只有纯 ASCII 正文经过实发验证**，带斜杠/at 的正文是照口径推的，第一次发要看一眼回执。
      */
     internal fun chatPayload(text: String, sender: String, devid: String, sec: Long, ms: Long): String {
         val esc = text.replace("@", "@A").replace("/", "@S")
@@ -283,9 +270,8 @@ internal object DouyuChat {
     /**
      * 开隐藏 WebView 进房间，hook 住 `WebSocket` 把页面自己的 `loginreq` 截下来。
      *
-     * 注入时机是重点：页面建聊天连接通常在 DOMContentLoaded 之后几秒，所以
-     * `onPageStarted` 就先注入一次（此时页面脚本还没跑），`onPageFinished` 再补一次兜底。
-     * 之后每 600ms 轮询 `window.__dyLogin`，拿到就撤 WebView。
+     * 注入时机是重点：页面建聊天连接在 DOMContentLoaded 之后几秒，所以 `onPageStarted` 就先注入
+     * （此时页面脚本还没跑），`onPageFinished` 再补一次兜底。之后每 600ms 轮询 `window.__dyLogin`。
      */
     private suspend fun capture(roomId: String): String? = withContext(Dispatchers.Main) {
         val box = HiddenShell.host()

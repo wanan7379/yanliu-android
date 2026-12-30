@@ -33,19 +33,17 @@ import okhttp3.RequestBody.Companion.toRequestBody
 /**
  * B 站直播。只做两件事：推荐流一页、按词搜一页。
  *
- * **两个接口都是 2026-12-27 用真请求逐条验过的**（不是抄文档）：
- *
  * 1. 推荐流 `room/v1/room/get_user_recommend?page=&page_size=`
  *    —— 必须带 `buvid3` + `buvid4` 的 Cookie，不带直接 `-352`（风控校验失败）；
- *    带了就 `code=0` + 30 条，字段有 `roomid/uid/uname/face/user_cover/system_cover/online/areaName/watched_show`。
- *    第一版试的 `x/web-interface/wbi/index/top/feed/rcmd` 是 **404**（那条路径已经不在了）。
+ *    带了 `code=0` + 30 条，字段有 `roomid/uid/uname/face/user_cover/system_cover/online/areaName/watched_show`。
+ *    （`x/web-interface/wbi/index/top/feed/rcmd` 是 404，那条路径不在了。）
  *
  * 2. 搜索 `x/web-interface/search/type?search_type=live&keyword=&page=`
- *    —— `data.result` 是个**对象**（不是数组），里面 `live_room` 才是列表；
- *    直接按数组读会炸（`KeyError: slice`）。`cate_name` 带 `<em class="keyword">` 高亮标签，要剥。
+ *    —— `data.result` 是个**对象**（不是数组），里面 `live_room` 才是列表，按数组读会炸；
+ *    `cate_name` 带 `<em class="keyword">` 高亮标签，要剥。
  *
- * 不继承 `HttpSource`：那个基类是给音乐源用的（它本身就是 `MusicSource`），
- * 直播源往里塞会变成「能往热歌池交歌」。这里直接走 `Http.call`。
+ * 不继承 `HttpSource`：那个基类本身就是 `MusicSource`，直播源塞进去会变成「能往热歌池交歌」。
+ * 这里直接走 `Http.call`。
  */
 class BilibiliLiveSource : LiveSource {
 
@@ -60,15 +58,15 @@ class BilibiliLiveSource : LiveSource {
     override fun webUrl(roomId: String): String = "https://live.bilibili.com/$roomId"
 
     /**
-     * 直播弹幕。**B 站是第一个接上的源**（念澄 2026-12-28：「解决好之后看看各个源怎么接入弹幕」）。
-     * 协议细节与实测记录见 [BilibiliDanmaku]。别的源没有这个能力，接口默认 null，界面就不画弹幕层。
+     * 直播弹幕。协议细节与实测记录见 [BilibiliDanmaku]。
+     * 别的源没有这个能力，接口默认 null，界面就不画弹幕层。
      */
     override fun danmakuFlow(roomId: String): Flow<LiveDanmaku>? =
         if (roomId.isBlank()) null else BilibiliDanmaku.flow(roomId)
 
     /**
-     * 发弹幕：B 站这个站**能做到**（`msg/send` 存在，未登录回 `-101`），所以这里开成 true，
-     * 界面才画输入条。能不能真发出去由登录态决定，看 [sendDanmaku] 的返回。
+     * 发弹幕：`msg/send` 存在（未登录回 `-101`），所以开成 true，界面才画输入条。
+     * 能不能真发出去由登录态决定，看 [sendDanmaku] 的返回。
      */
     override val danmakuSendable: Boolean get() = true
 
@@ -106,13 +104,10 @@ class BilibiliLiveSource : LiveSource {
     /**
      * 推荐流只取前三页（page 0..2）。
      *
-     * `get_user_recommend?page=n` **不是稳定分页，是「换一批」**：同一个 page 换一天再问，
-     * 回来的是另一批。要继续翻，第 4 页之后返回的仍是这个池子里抽出来的东西，
-     * 和前面高度重叠。以前一路问下去，`LiveHub` 按 `sourceId:id` 去重之后越翻越少，
-     * 界面就成了「翻两三页没新内容还在转圈」。
-     *
-     * 所以这里是**源自己说「到底了」**：返回空列表，`LiveHub.collect` 的 `exhausted`
-     * 会把 B 站这一路标成到底，后面的页不再问它。虎牙/斗鱼是稳定分页，不受影响。
+     * `get_user_recommend?page=n` 不是稳定分页，是「换一批」：同一个 page 换一天再问回来的是另一批，
+     * 第 4 页之后仍是这个池子里抽的，和前面高度重叠。所以源自己说「到底了」：返回空列表，
+     * `LiveHub.collect` 的 `exhausted` 会把 B 站这一路标成到底，后面的页不再问它。
+     * 虎牙/斗鱼是稳定分页，不受影响。
      */
     private val recommendPages = 3
 
@@ -170,17 +165,15 @@ class BilibiliLiveSource : LiveSource {
     }
 
     /**
-     * 分区树 + 按分区要房间。**2026-12-28 真打验过**：
+     * 分区树 + 按分区要房间。
      *
      * - 分区树 `room/v1/Area/getList?show_pinyin=1`：无签名、无 Cookie，`code=0`，
      *   返回 网游(118 子) / 手游(205) / 单机(91) / 娱乐(5) / 电台(3) / 虚拟主播(7) / 聊天室(3) / 生活(11)。
      * - 分区房间 `room/v3/area/getRoomList?platform=web&parent_area_id=&area_id=&sort_type=online&page=&page_size=`：
-     *   **连 buvid 都不用**，裸 GET 就 `code=0` + 30 条（`data.count` 是总数）。
-     *   之前走的 `xlive/web-interface/v1/second/getList` 回 -352，不是缺身份，是**接口本身要 wbi**，
-     *   而这条 v3 老接口不要；替它是自找麻烦。
-     * - 排序 `sort_type=live_time`（最新开播）2026-12-28 真打验过：一级 `parent=2,area=0` 与二级
-     *   `parent=2,area=86` 都 `code=0` + 30 条，与 `online` 顺序完全不同；逐房问 `getRoomBaseInfo`，
-     *   `live_time` 严格递减（`online` 那份不是）。所以只给 B 站声明 [areaSorts]，虎牙/斗鱼保持默认。
+     *   不用 buvid，裸 GET 就 `code=0` + 30 条（`data.count` 是总数）。别换
+     *   `xlive/web-interface/v1/second/getList`，那条要 wbi，回 -352。
+     * - `sort_type=live_time`（最新开播）一级 `parent=2,area=0` 与二级 `parent=2,area=86` 都 `code=0` + 30 条，
+     *   逐房问 `getRoomBaseInfo` 时 `live_time` 严格递减（`online` 那份不是）。所以只给 B 站声明 [areaSorts]。
      */
     override val searchable = true
     override val hasAreas = true
@@ -204,8 +197,8 @@ class BilibiliLiveSource : LiveSource {
             val pname = p["name"].str()
             if (pname.isBlank()) continue
             // 跨源归并组：和虎牙同类的并到一起，界面第一排 chip 才会只出现一次「网游」
-            //   B 站「赛事」(13) 是电竞比赛，虎牙把同类放在「网游竞技」页下 → 并进「网游」
-            //   其余各一级（虚拟主播/聊天室/生活/知识/电台/互动玩法/购物）虎牙没有同类，自己成组
+            //   B 站「赛事」(13) 是电竞比赛，虎牙放在「网游竞技」页下 → 并进「网游」
+            //   其余一级（虚拟主播/聊天室/生活/知识/电台/互动玩法/购物）虎牙没有同类，自己成组
             val group = when (pid) {
                 "2", "13" -> "网游"
                 "3" -> "手游"
@@ -272,8 +265,8 @@ class BilibiliLiveSource : LiveSource {
     }
 
     /**
-     * 我关注的主播直播间。**2026-12-28 真打验过接口形状**：
-     * `xlive/web-ucenter/user/following?page=&page_size=10&ignoreRecord=1&hit_ab=true`
+     * 我关注的主播直播间。
+     * `xlive/web-ucenter/user/following?page=&page_size=10&ignoreRecord=1&hit_ab=true`：
      * 未登录回 `{"code":-101,"message":"账号未登录"}`；登录后 `data.list[]` 字段
      * `roomid/uid/uname/title/face/room_cover/area_name_v2/live_status`，另有 `data.totalPage`。
      * page_size 上限 10，这里按页翻到 totalPage（最多 10 页 / 100 个关注）。
@@ -409,7 +402,7 @@ class BilibiliLiveSource : LiveSource {
     }
 
     /**
-     * 房间状态。`getRoomBaseInfo` 实测：单房 `data.by_room_ids` 按 canonical 房间号给
+     * 房间状态。`getRoomBaseInfo`：单房 `data.by_room_ids` 按 canonical 房间号给
      * `live_status`（1=直播中，0=未开播，2=轮播）、`live_time`（`yyyy-MM-dd HH:mm:ss` 北京时间，
      * 未开播是 `0000-00-00 00:00:00`）和 `online`。`playurl_info` 不带人气，靠这条单独问。
      */
@@ -426,7 +419,7 @@ class BilibiliLiveSource : LiveSource {
             YLog.w(id, "开播状态 code=$code room=$roomId")
             return null
         }
-        // 同上逐层判：`data` 或 `by_room_ids` 不是对象时以前会抛，状态查询挂了看起来像「取不到人气」
+        // 逐层判：`data` 或 `by_room_ids` 不是对象时以前会抛，状态查询就挂了，看起来像「取不到人气」
         val data = root["data"] as? JsonObject ?: return null
         val byRoom = data["by_room_ids"] as? JsonObject ?: return null
         val first = byRoom.values.firstOrNull() as? JsonObject ?: return null
@@ -434,12 +427,11 @@ class BilibiliLiveSource : LiveSource {
     }
 
     /**
-     * 批量开播状态。**开播提醒 101 个关注房间就靠这一条**（以前逐个问，
-     * 单房一次接口 + `api.bilibili.com` 240ms 慢档限速 ≈ 24 秒，切页面还会整批被取消）。
+     * 批量开播状态，开播提醒 101 个关注房间就靠这一条（逐个问是 100 次 × 240ms 限速）。
      *
-     * 写法是实测出来的：`room_ids` 必须**重复 query 参数**，逗号分隔返回 `code=-400 请求错误`。
-     * 2026-12-30 宿主机打：30 个 239ms / 50 个 267ms，`by_room_ids` 里的 key 就是请求里的房间号。
-     * 注意返回条数**可能少于请求数**（房间不存在 / 被删就不返回），这些房间一律不塞进结果，
+     * `room_ids` 必须**重复 query 参数**，逗号分隔返回 `code=-400 请求错误`；
+     * 30 个 239ms / 50 个 267ms，`by_room_ids` 里的 key 就是请求里的房间号。
+     * 返回条数**可能少于请求数**（房间不存在 / 被删就不返回），这些房间一律不塞进结果，
      * 否则会被上层当成「已下播」。
      */
     override suspend fun states(roomIds: List<String>): Map<String, LiveState> {
@@ -450,7 +442,7 @@ class BilibiliLiveSource : LiveSource {
             val url = "https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo?" +
                 chunk.joinToString("&") { "room_ids=$it" } + "&req_biz=web_room"
             val root = runCatching { getJson(url, "https://live.bilibili.com/${chunk.first()}") }.getOrElse { e ->
-                // 取消是上层切页面，不该记成「失败」（以前一次刷 100 行 was cancelled）
+                // 取消是上层切页面，不该记成「失败」（否则一次刷 100 行 was cancelled）
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 YLog.w(id, "批量开播状态失败 n=${chunk.size} ${e.javaClass.simpleName} ${e.message}")
                 continue
@@ -480,9 +472,8 @@ class BilibiliLiveSource : LiveSource {
 
     /**
      * `live_time` 字符串（北京时间 `yyyy-MM-dd HH:mm:ss`）→ epoch ms。
-     * 未开播的 `0000-00-00 00:00:00` 和非法串都回 0。
-     *
-     * 实现挪到 [biliLiveTime]：历史弹幕的 `timeline` 是同一个格式，两处必须同一口径。
+     * 未开播的 `0000-00-00 00:00:00` 和非法串都回 0。实现走 [biliLiveTime]：
+     * 历史弹幕的 `timeline` 是同一个格式，两处必须同一口径。
      */
     internal fun parseLiveTime(raw: String?): Long = biliLiveTime(raw)
 
@@ -533,14 +524,13 @@ class BilibiliLiveSource : LiveSource {
     }
 
     /**
-     * 取流。**2026-12-28 用全参数真打验过，纠正 12-27 那条「url_info.base_url 全空、只有 FLV」的结论**：
+     * 取流。请求 `protocol=0,1&format=0,1,2&codec=0,1&qn=10000&platform=web&ptype=8&dolby=5`
+     * → `code=0/OK`，`stream[]` 同时给 `http_stream/flv` 和 `http_hls/ts|fmp4`。
      *
-     * - 请求 `protocol=0,1&format=0,1,2&codec=0,1&qn=10000&platform=web&ptype=8&dolby=5` → `code=0/OK`，
-     *   `stream[]` 同时给 `http_stream/flv` 和 `http_hls/ts|fmp4`。
-     * - 路径**不在** `url_info[0].base_url`（那里只有 `host` / `extra` / `stream_ttl`），而是在
-     *   `codec.base_url`；`format.master_url` 是空串，不是地址来源。
-     * - 完整地址 = `url_info[0].host` + `codec.base_url` + `url_info[0].extra`，
-     *   拼出来 715 字，裸 GET 回 200 + 真 `#EXTM3U`。**media3 能原生播，不需要 FLV 解码器**。
+     * - 路径**不在** `url_info[0].base_url`（那里只有 `host` / `extra` / `stream_ttl`），而在 `codec.base_url`；
+     *   `format.master_url` 是空串，不是地址来源。
+     * - 完整地址 = `url_info[0].host` + `codec.base_url` + `url_info[0].extra`（拼出来 715 字，
+     *   裸 GET 回 200 + 真 `#EXTM3U`）。media3 能原生播，不需要 FLV 解码器。
      * - `accept_qn` 实测 `[10000, 250]`（原画 / 流畅）。
      *
      * 选路优先级：`http_hls/ts/avc` → `http_hls/ts/hevc` → `http_hls/fmp4/avc` → 其余 hls → flv。
@@ -565,11 +555,9 @@ class BilibiliLiveSource : LiveSource {
             )
             return null
         }
-        // 字段用 as? 逐个收窄：`?.jsonObject` 遇到非对象的元素（`data` 回的是字符串/数组，
-        // 或者轮播房把 `playurl_info` 给成 null/空串）会直接抛
-        // `IllegalArgumentException: Element class ... is not a JsonObject`。
-        // 0.24.25 真机日志里「取流 bilibili/10448205 抛错」就是这条，报出来像站点挂了，
-        // 其实只是这个房间没给流。现在逐层判，缺哪层就照实说哪层。
+        // 字段用 as? 逐个收窄：`?.jsonObject` 遇到非对象（`data` 回字符串/数组，或轮播房
+        // 把 `playurl_info` 给成 null/空串）会抛 `Element class ... is not a JsonObject`，
+        // 报出来像站点挂了，其实只是这个房间没给流。缺哪层就照实说哪层。
         val data = root["data"] as? JsonObject ?: run {
             YLog.w(id, "取流 room=$roomId data 不是对象（${root["data"]?.let { it::class.simpleName }}），" +
                 "常见于轮播/未开播房")

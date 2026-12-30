@@ -12,31 +12,17 @@ import kotlin.coroutines.resume
 /**
  * 抖音签名 SDK（`window.byted_acrawler`）的自检。
  *
- * **为什么要有这个**：现签失败时界面只能说「签名 URL 没截到」，这句话把四五种原因揉成一团 ——
- * 内核太旧、脚本被拦、首页 reload 没走完、cookie 被清、登录态失效、被风控。
- * 其中前四种是**能在页面里直接问出来的**，不该让用户猜，也不该让我下次再靠「是不是签名不够快」去瞎归因
- * （0.22.3 就误判过一次）。
+ * 现签失败时界面只能说「签名 URL 没截到」，把四五种原因揉成一团 —— 内核太旧、脚本被拦、
+ * 首页 reload 没走完、cookie 被清、登录态失效、被风控。前四种能在页面里直接问出来，所以有这份自检。
  *
- * **0.22.12 修了一次指标错误**：原来只查 `typeof byted_acrawler.sign`，而抖音网页版**已经没有 `.sign` 了**。
- * 宿主机 Chromium 138（与 App 内系统 WebView 同引擎）2026-12-28 实测 `www.douyin.com` 首页 / `jingxuan` /
- * `discover` 三页，`Object.keys(window.byted_acrawler)` 稳定是这十个：
+ * 口径：抖音网页版**已经没有 `byted_acrawler.sign`**，`Object.keys` 稳定是这十项：
+ * `frontierSign, getReferer, init, isWebmssdk, report, setConfig, setTTWebid, setTTWebidV2, setTTWid, setUserMode`
+ * —— 真正的签名入口是 `frontierSign`，返回 `{"X-Bogus":"……"}`（16 字符）。拿 `.sign` 当标尺永远不会通过。
  *
- * ```
- * frontierSign, getReferer, init, isWebmssdk, report,
- * setConfig, setTTWebid, setTTWebidV2, setTTWid, setUserMode
- * ```
- *
- * 十项里**没有 `sign`**（`typeof .sign === "undefined"`）；真正的签名入口是 `frontierSign`，
- * 返回 `{"X-Bogus":"……"}`（16 字符）。真机报 `acrawler=object sign=undefined` 与宿主机完全一致，
- * → 不是环境坏了，是**自检在查一个早就被删掉的 API**。所以判定改成看 `frontierSign` 能不能真算出东西。
- *
- * 同时把边界说清楚：`frontierSign` 算的是 **X-Bogus（16 字符）**，不是 a_bogus（202~214 字符）。
- * a_bogus 在网页里没有任何公开 API：`window.bdms` 实测只有 `Object.prototype` 上的成员，
- * `sign` / `getABogus` / `aBogus` 全 `undefined`，算法在 JSVMP（`_$webrt_*`）字节码里不对外。
- * → App 的 a_bogus **只能靠页面自己发请求、再截 URL**（`DyPage.grab`），这条路线本来就是对的；
- * 自检只回答「SDK 装好了吗、JSVMP 能跑吗」，不假装能自己签名。
- *
- * 不做什么：不在 Kotlin 里复刻签名算法，也不因为自检失败就伪造一个「成功」；它只负责把话说清楚。
+ * 边界：`frontierSign` 算的是 X-Bogus，**不是 a_bogus（202~214 字符）**。a_bogus 在网页里没有公开 API
+ * （`window.bdms` 只有 `Object.prototype` 上的成员，`sign` / `getABogus` / `aBogus` 全 undefined），
+ * 算法在 JSVMP（`_$webrt_*`）字节码里不对外 —— a_bogus **只能靠页面自己发请求再截 URL**（`DyPage.grab`），
+ * 自检只回答「SDK 装好了吗、JSVMP 能跑吗」，不假装能自己签名，也不因自检失败就伪造成功。
  */
 internal object DySelfCheck {
 
@@ -79,10 +65,9 @@ internal object DySelfCheck {
     /**
      * UA 声称的系统 vs `navigator.platform` 实际报的，是否自洽。
      *
-     * 这是 2026-12-28 宿主机对照实测出来的判据：同一个视频 URL、同一套登录态 Cookie，
-     * UA 写 Windows（机器实际是 Linux）时评论按钮 0 个、`comment/list` 请求 0 条、标题空；
-     * UA 用真实的 Linux 时评论按钮 12 个、`comment/list` 正常发出、标题是真实视频名。
-     * 所以「签名 SDK 正常」不等于「页面会被放行」—— 环境不自洽时页面只给一个首页壳。
+     * 同一视频 URL、同一套登录态 Cookie：UA 写 Windows（机器是 Linux）时评论按钮 0 个、
+     * `comment/list` 请求 0 条、标题空；UA 用真实的 Linux 时按钮 12 个、请求正常发出。
+     * 「签名 SDK 正常」不等于「页面会被放行」—— 环境不自洽时页面只给一个首页壳。
      */
     internal fun envVerdict(ua: String, platform: String): String {
         if (ua.isBlank() || platform.isBlank()) return "未知"
@@ -114,11 +99,9 @@ internal object DySelfCheck {
     /**
      * 自检脚本。返回对象，WebView 会自动 JSON 化，比返回拼接字符串少一层转义坑。
      *
-     * 三件事：
-     * 1. 枚举 SDK 的成员名（站点改版后靠这行定位，不靠猜）；
-     * 2. 数 `_$webrt_*` 有几个 —— 抖音把签名算法编译成 JSVMP 字节码，没有这个就等于没跑；
-     * 3. 拿 `frontierSign` 实算一次（三种形参依次试，实测带 `X-MS-STUB` header 的那种能出 `X-Bogus`），
-     *    出了就记长度，说明 SDK 真能干活，而不是只挂了个空壳。
+     * 三件事：枚举 SDK 成员名（改版后靠这行定位）；数 `_$webrt_*` 有几个（签名算法编译成 JSVMP
+     * 字节码，没有它等于没跑）；拿 `frontierSign` 实算一次（三种形参依次试，带 `X-MS-STUB`
+     * header 的那种能出 `X-Bogus`），出了就记长度。
      *
      * 只记长度，不把签名值送出来 —— 值对排查没意义，还会在日志里落一段可复用的令牌。
      */
@@ -240,10 +223,9 @@ internal object DySelfCheck {
     /**
      * 评论没读到时给用户看的话。
      *
-     * 按自检结果分开说 —— 「SDK 没挂」和「挂了一半」的用户动作完全不同（一个去看内核、一个重开）。
-     * 另外必须点明：**签名这条不通不等于抖音整体不通**，feed 是裸 POST，跟这个 SDK 无关；
-     * 评论真正被挡的是登录身份（UIFID，0.22.3 宿主机实测 `aweme/detail` 回 403 Uifid Not Found）。
-     * 不说清楚，用户看到「签名没过」就会以为整个抖音源都废了。
+     * 按自检结果分开说 ——「SDK 没挂」和「挂了一半」的用户动作完全不同（一个看内核、一个重开）。
+     * 还要点明：**签名不通不等于抖音整体不通**（feed 是裸 POST，跟这个 SDK 无关）；
+     * 评论真正被挡的是登录身份（UIFID，`aweme/detail` 无签名回 403 Uifid Not Found）。
      */
     fun failText(): String {
         val r = last ?: return DEFAULT

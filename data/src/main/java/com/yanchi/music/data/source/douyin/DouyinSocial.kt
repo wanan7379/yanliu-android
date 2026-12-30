@@ -23,19 +23,16 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * 抖音评论 / 主页：走「页面现签一次 → 拿签名 URL → 原生复放」。
  *
- * 为什么要绕这一圈：抖音 web 的 `comment/list`、`user/profile/other`、`aweme/post` 都带
- * 214 字符的 `a_bogus`，它是页面自己用 webmssdk 算的。**不复刻算法**（念澄明确拒绝），
- * 也不在 Kotlin 里拼假签名 —— 而是让真页面把它算出来，我们只截这条 URL。
+ * `comment/list`、`user/profile/other`、`aweme/post` 都带 214 字符的 `a_bogus`，由页面自己用
+ * webmssdk 算。**不复刻算法，也不在 Kotlin 里拼假签名**，只截页面发出的那条 URL 原样复放。
  *
- * 实测（2026-12-15，宿主机 curl 复放，cookie 用 App 里那份登录态）：
- *  - `comment/list` 原样 → 200 / 31,963B / total=10196 / 5 条；
- *  - 把 `cursor=5&count=20` 改掉 → **仍然 200 / status_code=0 / 20 条**，
- *    说明 a_bogus 没有把 cursor/count 算进去 → 拿到一条就能自由翻页，这一步很关键；
- *  - `aweme/post` → 200 / 2,121,734B / 21 条 / has_more=1；
- *  - `user/profile/other` → 200 / 13,121B / 粉丝 7,921,542。
+ * 实测（cookie 用 App 里那份登录态）：
+ * - `comment/list` 原样 → 200 / total=10196 / 5 条；
+ * - 改成 `cursor=5&count=20` → 仍 200 / status_code=0 / 20 条，首条正是第 6 条，
+ *   说明 a_bogus 没把 cursor/count 算进去，拿到一条就能自由翻页；
+ * - `aweme/post` → 21 条 / has_more=1；`user/profile/other` → 粉丝 7,921,542。
  *
- * 缓存：一条视频的签名 URL 缓存 [URL_TTL_MS]（20 分钟）。过期或复放返回空/风控，
- * 就重新开页面取一次 —— 不重复开页面是省电也是省风控次数。
+ * 缓存：一条签名缓存 [URL_TTL_MS]，过期或复放返回空/风控就重新开页面取 —— 省电也省风控次数。
  */
 object DouyinSocial {
 
@@ -43,17 +40,12 @@ object DouyinSocial {
     private const val URL_TTL_MS = 30 * 60 * 1000L
 
     /**
-     * 评论页不会自己弹评论：得点一下那个评论图标（宿主机实测页面有时 12~20s 才自己发，
-     * 有时一直不发）。这里挂一个自循环点击，覆盖二十来秒，点不到也不算失败 ——
-     * 只要页面自己发了同样能截到。
+     * 评论页不会自己弹评论：得点一下那个评论图标（实测页面有时 12~20s 才自己发，有时一直不发）。
+     * 这里挂一个自循环点击覆盖二十来秒，点不到也不算失败 —— 页面自己发了同样能截到。
      *
-     * 0.24.11 前这里只写「`data-e2e` 三个候选 + click()」，日志永远只有一句 `arming`：
-     * 按钮到底找没找到、点的是哪个、点完评论区有没有出来，一概没有 —— 真机超时了也只能
-     * 看见「页面没发出 comment/list」，等于没证据。现在每轮把「候选数 / 面板在不在」
-     * 记进 `window.__ytClickLog`，超时时由 DyPage 的页面特征一起打出来。
-     *
-     * 候选也从 3 个固定选择器扩成「语义兜底」：`aria-label`/`title`/文本里含「评论」的
-     * 可见元素也算。抖音改版换 class 时，data-e2e 会变，但「评论」这两个字不会变。
+     * 候选除了 `data-e2e` 还有语义兜底：`aria-label`/`title`/文本含「评论」的可见元素。
+     * 抖音改版换 class 时 data-e2e 会变，「评论」这两个字不会变。
+     * 每轮的「候选数 / 面板在不在」记进 `window.__ytClickLog`，超时时由 [DyPage] 的页面特征一起打出来。
      */
     private const val CLICK_COMMENT_JS =
         "(function(){if(window.__ytCommentClick)return 'arming';window.__ytCommentClick=1;" +
@@ -79,15 +71,13 @@ object DouyinSocial {
     fun clickCommentJs(): String = CLICK_COMMENT_JS
 
     /**
-     * 页面里的「展开 N 条回复」：点开它，页面才会自己发 `comment/list/reply`
-     * （这条接口的 a_bogus 派生不出来 —— 2026-12-28 宿主机实测：把 `comment/list` 的签名 URL
-     * path 改成 `comment/list/reply/` 再补 `comment_id`，服务端回 **200 + 0 字节**，
-     * 所以只能截页面自己发的那条）。
+     * 页面里的「展开 N 条回复」：点开它，页面才会自己发 `comment/list/reply`。
+     * 这条接口的签名派生不出来 —— 把 `comment/list` 的签名 URL 改成 `comment/list/reply/` 再补
+     * `comment_id`，服务端回 **200 + 0 字节**，所以只能截页面自己发的那条。
      *
-     * 桌面版那个按钮**没有** `data-e2e`，就是一个 `<span>展开1条回复</span>`
-     * （宿主机同引擎实测，注意「展开」和「1」之间没有空格）。原来只按
-     * `data-e2e="comment-reply-expand"` 找，在桌面页上一个都找不到，点了个寂寞。
-     * 现在：先试 data-e2e，再按文本正则兜底；按钮可能在视口外，先 `scrollIntoView` 再点。
+     * 桌面版的按钮**没有** `data-e2e`，就是一个 `<span>展开1条回复</span>`
+     * （注意「展开」和「1」之间没有空格）：先试 data-e2e，再按文本正则兜底；
+     * 按钮可能在视口外，先 `scrollIntoView` 再点。
      */
     private const val CLICK_REPLY =
         "(function(){if(window.__ytReplyClick)return 'arming';window.__ytReplyClick=1;" +
@@ -107,9 +97,8 @@ object DouyinSocial {
     /**
      * 评论签名**全局一份**。
      *
-     * 实测（2026-12-16）：comment/list 的 a_bogus 不绑 aweme_id、不绑 cursor/count、
-     * 甚至能拿去签 feed 的 POST —— 换成别的来源的 a_bogus 也 200，删掉 msToken 也 200。
-     * 所以不再按 awemeId 缓存（那会让「点 20 条视频评论」现签 20 次），改成一个变量。
+     * 实测：`comment/list` 的 a_bogus 不绑 aweme_id、不绑 cursor/count，甚至能拿去签 feed 的 POST；
+     * 别的来源的 a_bogus 也 200，删掉 msToken 也 200。所以不按 awemeId 缓存（那样点 20 条视频要现签 20 次）。
      */
     @Volatile
     private var commentSign: Signed? = null
@@ -145,15 +134,11 @@ object DouyinSocial {
         )
     }
 
-    /** 用户主页资料（`user/profile/other`）：昵称/头像/签名/粉丝/作品数 */
     /**
      * 一条评论下的回复：`aweme/v1/web/comment/list/reply/`。
      *
-     * 和评论同一个签名体系，但页面不一定自己去发这条请求，所以两步走：
-     *  1. 先拿 comment/list 的签名 URL，把路径换成 `comment/list/reply/`、补 `comment_id` 复放 ——
-     *     实测 a_bogus 不参与 cursor/count 的值，路径改写是否同样放行要看 status_code，不认猜；
-     *  2. 第 1 步回非 0 就开页面点「展开 N 条回复」，直接截页面自己发的那条。
-     * 两步都失败就返回 null，界面写「没读到回复」，不编。
+     * 页面不一定自己去发这条请求，所以开一个桌面 UA 页面点「展开 N 条回复」截页面自己发的那条
+     * （见 [replyBody]）；截不到返回 null，界面写「没读到回复」，不编。
      */
     suspend fun replies(awemeId: String, commentId: String, cursor: Long = 0L, count: Int = 10): CommentPage? {
         val body = replyBody(awemeId, commentId, cursor, count)
@@ -183,12 +168,12 @@ object DouyinSocial {
         )
     }
 
+    /** 用户主页资料（`user/profile/other`）：昵称/头像/签名/粉丝/作品数 */
     suspend fun profile(secUid: String): SpaceUser? {
         var body = signed(profileUrls, secUid, "https://www.douyin.com/user/$secUid",
             listOf("user/profile/other"))?.second ?: return null
-        // 实测（2026-12-16 单变量）：这条接口的 a_bogus 与 sec_user_id 绑定，对不上时服务端回
-        // **200 + 0 字节**（不是 4xx、也不是总错）。所以空响应不是「没数据」，是「签名不是这个人」，
-        // 必须重截一条 —— 之前把 0 字节当成功，主页就一直是空白。
+        // 这条接口的 a_bogus 与 sec_user_id 绑定，对不上时服务端回 **200 + 0 字节**（不是 4xx）。
+        // 所以空响应不是「没数据」，是「签名不是这个人」，必须重截一条。
         if (body.length < 300) {
             YLog.w("douyin", "主页签名与 sec_user_id 不匹配（${body.length} 字节），重截一条")
             profileUrls.remove(secUid)
@@ -225,8 +210,7 @@ object DouyinSocial {
     /**
      * 用户投稿（`aweme/post`）。这条接口的 a_bogus 绑整条 query，换 `max_cursor` 一个字就 403，
      * 所以第 2 页起只能让作者页自己滚出来再截（见 `DouyinWeb.collectPosts`）。
-     * 第一页 URL 池里有就直接复放，没有才开页面；第二页不给开页面 —— 由这里显式调收集器，
-     * 免得一次翻页开两次窗。
+     * 第一页签名池里有就直接复放，没有才开页面；第二页不给开页面，免得一次翻页开两次窗。
      */
     suspend fun posts(secUid: String, cursor: Long = 0L): DouyinPage? {
         var body = postPage(secUid, cursor)
@@ -296,10 +280,9 @@ object DouyinSocial {
     /**
      * 抖音搜索（视频）。**签名不可复用**：搜索的 a_bogus 跟 keyword 绑死，换一个词就废。
      *
-     * 2026-12-30 实测：`/search/` 下的任何路径一律撞验证码（8542 字节中间页、可见文字 4 字），
-     * 所以改走「借页面现签」——在 `www.douyin.com/jingxuan` 里用页面自己的 XHR 发
-     * `/aweme/v1/web/general/search/single/`，由 sdk-glue 现补 a_bogus / msToken。
-     * 宿主实测：200、960,820 字节、`status_code:0`、真实视频条目。
+     * `/search/` 下的任何路径一律撞验证码（8542 字节中间页），所以改走「借页面现签」：
+     * 在 `www.douyin.com/jingxuan` 里用页面自己的 XHR 发 `/aweme/v1/web/general/search/single/`，
+     * 由 sdk-glue 现补 a_bogus / msToken。宿主实测 200 / 960,820 字节 / `status_code:0` / 真实条目。
      *
      * 抽取在页面侧做（`__dxExtractVideo`），只回界面画得出来的字段。
      */
@@ -378,8 +361,7 @@ object DouyinSocial {
      * 这一份同时被 feed 借用（[com.yanchi.music.data.source.douyin.DouyinWeb.feedJson] 走签名池）。
      */
     private suspend fun signedComment(awemeId: String): Triple<String, String, String>? {
-        // 先问全站签名池：DyPage 每次截到 URL 都会往里放一份，预热（warm）走的也是这个池。
-        // 以前评论只认自己这个 private var，池里明明有一条现成的也用不上 —— 预热等于白做。
+        // 先问全站签名池：DyPage 每次截到 URL 都会往里放一份，预热（warm）走的也是这个池
         DySignPool.get("comment/list")?.let { pooled ->
             replay(pooled.url, pooled.method)?.let {
                 YLog.i("douyin", "评论用池里的签名（${(System.currentTimeMillis() - pooled.at) / 1000}s 前截的，没开页面）")
@@ -396,9 +378,7 @@ object DouyinSocial {
             YLog.i("douyin", "评论全局签名失效，重新截一条")
         }
         // 借签**提到开页面之前**：借签是一次 HTTP（几百毫秒），开页面是十几秒。
-        // 2026-12-28 18:36 的真机日志里，评论区点开就是「开页面 → 15.4 秒 0 请求 → 销毁 →
-        // 再开一次冷路径」——用户看到的是转圈三十秒。既然评论的 a_bogus 可以借，
-        // 就该先花几百毫秒试一次，试不成再去开页面。
+        // 评论的 a_bogus 既然可以借，就先花几百毫秒试一次，试不成再去开页面。
         if (System.currentTimeMillis() >= borrowColdUntil) {
             borrowComment(awemeId, 0L, 5)?.let { (url, body) ->
                 YLog.i("douyin", "评论借签成功（没开页面，用池里别的签名重拼的）")
@@ -434,9 +414,9 @@ object DouyinSocial {
     /**
      * 借一条池里的签名（任意接口）重拼成 `comment/list`。
      *
-     * 只换 path 和 `aweme_id` / `cursor` / `count`，其余 query 原样带走 —— 那些参数
-     * （device_platform、aid、channel、version_code、webid、uifid、verifyFp…）本来就是
-     * 页面自己发请求时带的，不是我拼的。返回体必须 `status_code=0` 且够长才算数。
+     * 只换 path 和 `aweme_id` / `cursor` / `count`，其余 query（device_platform、aid、channel、
+     * version_code、webid、uifid、verifyFp…）原样带走 —— 本来就是页面自己发请求时带的。
+     * 返回体必须 `status_code=0` 且够长才算数。
      */
     private suspend fun borrowComment(awemeId: String, cursor: Long, count: Int): Pair<String, String>? {
         val (key, sign) = DySignPool.anySign() ?: return null
@@ -478,7 +458,7 @@ object DouyinSocial {
 
     /**
      * 评论：签名 URL 当基底，`cursor`/`count` 直接改 —— 实测 a_bogus 没把这两个算进去
-     * （原样 cursor=0&count=5 与改成 cursor=5&count=20 都 status_code=0，后者首条正好是第 6 条）。
+     * （cursor=0&count=5 与 cursor=5&count=20 都 status_code=0，后者首条正是第 6 条）。
      */
     private suspend fun commentBody(awemeId: String, cursor: Long, count: Int): String? {
         val (url, firstBody, method) = signedComment(awemeId) ?: return null
@@ -500,15 +480,11 @@ object DouyinSocial {
     }
 
     /**
-     * 回复列表的签名 URL：**只能**截页面自己发的那条。
-     *
-     * 以前这里先试「拿 comment/list 的签名，把 path 改成 `comment/list/reply/` + 补 comment_id 复放」，
-     * 2026-12-28 宿主机同引擎实测结果是 **200 + 0 字节**（软拒，和主页那条一样）—— 派生不通，
-     * 留着只是每次白花一次请求、还把「没数据」误判成「没签名」。已删除。
+     * 回复列表的签名 URL：**只能**截页面自己发的那条
+     * （把 `comment/list` 签名改 path 派生回来是 200 + 0 字节，别再试）。
      *
      * 页面必须用 **Linux 桌面 UA** 打开：移动 UA 下 `www.douyin.com/video/{id}` 会 302 到
-     * `m.douyin.com/share/video/{id}`，那页是纯 SSR 分享页，一条 `/aweme/v1/` 都不发
-     * （实测 30 秒 0 条），请求 30 秒也截不到东西。
+     * `m.douyin.com/share/video/{id}`，那页是纯 SSR 分享页，实测 30 秒 0 条 `/aweme/v1/` 请求。
      */
     private suspend fun replyBody(awemeId: String, commentId: String, cursor: Long, count: Int): String? {
         val key = "$awemeId:$commentId"

@@ -17,18 +17,14 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 
 /**
- * 直播的中间层。**直播页只跟它说话，不认 `BilibiliLiveSource` 这个具体类**
- * （念澄 2026-12-27：所有内容源都要经过中间层读，UI 不指定源）。
+ * 直播的中间层。**直播页只跟它说话，不认 `BilibiliLiveSource` 这个具体类**（UI 不指定源）。
  *
- * 和 `ContentHub` 同一套调度思路，只是形状更简单：
- * 1. 顺序由 `SourceRegistry.lives()` 给（已经按「开着的源 + 注册顺序」排好），
- *    这里只按顺序走，不重排、不自己算主力。
+ * 和 `ContentHub` 同一套调度思路，形状更简单：
+ * 1. 顺序由 `SourceRegistry.lives()` 给（已按「开着的源 + 注册顺序」排好），这里不再重排。
  * 2. 一源给一页，够 `size` 就停；不够就补下一个源。单源一轮只问一次
- *    （直播推荐是「换一批」语义，同一个源连问两轮会拿到同一批）。
+ *    （直播推荐是「换一批」语义，连问两轮会拿到同一批）。
  * 3. 出口固定带 `issues`：空列表时界面才能分清「真没有直播间」和「都挂了」。
  * 4. 去重按 `sourceId + id`：各站房间号会撞，单看 roomid 会把两个站当成同一间。
- *
- * 以后接虎牙/斗鱼，只是 `SourceRegistry.registerLive(...)` 多一行 —— 这个文件一行都不用改。
  */
 object LiveHub {
 
@@ -50,8 +46,7 @@ object LiveHub {
         val issues: List<SourceIssue> = emptyList(),
         /**
          * 这一页实际问过几个源（不含「以前就到底了、这次没问」的）。
-         * 全空时 `answered` 是空的，界面光看它只能猜「一个源」还是「几个源」——
-         * 0.24.4 模拟器上三个源都空，界面却写「这个源」，就是缺这个数。
+         * 全空时 `answered` 是空的，界面光看它只能猜「一个源」还是「几个源」，所以要这个数。
          */
         val asked: Int = 0,
         /**
@@ -75,8 +70,8 @@ object LiveHub {
     /**
      * 归并组 → 这个组里各源的一级分区（`sourceId` / 源内 parentId / 源内一级名）。
      *
-     * 为什么要这张表：点「网游」时要**同时**问 B 站 `parent_area_id=2` 和虎牙 `gameId=网游竞技页`，
-     * 两家的 parentId 是各自的站内值，界面拿到的是组名，映射只能在这一层做。
+     * 点「网游」时要**同时**问 B 站 `parent_area_id=2` 和虎牙对应的区，两家的 parentId 是各自的
+     * 站内值，而界面拿到的是组名，映射只能在这一层做。
      */
     @Volatile
     private var areaPlan: Map<String, List<Triple<String, String, String>>> = emptyMap()
@@ -104,11 +99,11 @@ object LiveHub {
     /**
      * 列表展示顺序：**正在开播的排前面**。
      *
-     * 站方按人气排，但人气高的老房里有不少「轮播」（主播下播后循环放录播），这一类
-     * `live_status=2`，站方基本不给实时流 —— 排在最前面，用户点进去就是一片网页兜底。
-     * 排序口径（稳定排序，同一档里保持站方给的顺序）：
+     * 站方按人气排，但人气高的老房里有不少「轮播」（主播下播后循环放录播），`live_status=2`，
+     * 站方基本不给实时流，排在最前面用户点进去就是一片网页兜底。
+     * 口径（稳定排序，同一档里保持站方顺序）：
      * `ON` 0 → 状态未知 1（列表接口只回在播房时留空，按在播看待）→ 其它 2 → `ROUND` 3 → `OFF` 4。
-     * 只改顺序，不删房间：轮播房卡片上有「轮播」角标，用户愿意看录播还能点。
+     * 只改顺序，不删房间：轮播房卡片上有角标，用户愿意看录播还能点。
      */
     fun displayOrder(rooms: List<LiveRoom>): List<LiveRoom> = rooms.sortedBy { statusRank(it.liveStatus) }
 
@@ -181,8 +176,8 @@ object LiveHub {
      * - 一级：`id = 组名`（如「网游」）、`name = 组名`、`sourceId = ""`（跨源，不属于哪一家）；
      * - 二级：`id = "源id:站内分区id"`（各站 id 会撞，必须带前缀）、`parentId = 组名`、`sourceId = 源id`。
      *
-     * 归并组由源自己声明（`LiveArea.group`）：B 站「网游」与虎牙「网游竞技」并成同一个「网游」，
-     * 点一次就能同时拿到两家的房间。没有同类的源自己占一组，不会被强行塞进别人的组。
+     * 归并组由源自己声明（`LiveArea.group`）：B 站「网游」与虎牙「网游竞技」并成同一个组，
+     * 点一次同时拿两家房间；没有同类的源自己占一组。
      */
     suspend fun areas(): List<LiveArea> {
         val plan = LinkedHashMap<String, MutableList<Triple<String, String, String>>>()
@@ -332,13 +327,9 @@ object LiveHub {
     /**
      * 批量问一批房间的状态，**key = `sourceId:id`**（和 `LiveFollowRules.key` 同一口径）。
      *
-     * 这是「关注了 100 多个主播，每 2 分钟问一遍谁开播了」的那条路。以前逐个 `state()`：
-     * 单房一次请求，又过 `api.bilibili.com` 的 240ms 慢档限速，100 间 ≈ 24 秒，
-     * 中间一切页面整批被取消（日志里两大段 100 行 was cancelled 就是它）。
-     *
-     * 现在的走法：**按源分组** → 源支持 [LiveSource.states] 就一次问完（B 站 30 一批）；
-     * 不支持的源在组内分批并发，每批 [STATE_FANOUT] 个，既不全挤在限速队列里，
-     * 也不把 100 个请求同时压出去。
+     * 「关注了 100 多个主播、每 2 分钟问一遍谁开播」走的就是这条路：逐个 `state()` 时单房一次
+     * 请求，还过 `api.bilibili.com` 的 240ms 慢档限速，100 间 ≈ 24 秒。现在按源分组，源支持
+     * [LiveSource.states] 就一次问完（B 站 30 一批），不支持的源组内分批并发，每批 [STATE_FANOUT] 个。
      *
      * 查不到的房间**不进返回值**（源层约定），上层 `?: continue` —— 不误判下播。
      */
@@ -381,22 +372,21 @@ object LiveHub {
     }
 
     /**
-     * 取一个可播地址。**界面拿到的是一间房 + 它的 sourceId，不是某个具体的源类**。
-     *
-     * 返回 null 有三种原因（未开播 / 源没这能力 / 取流失败），三种在界面上走同一条兜底：
-     * 回落站方网页。所以这里不细分，只把原因写进日志，播不播得动由 [LivePlay.playable] 判。
-     */
-    /**
      * 兜底网页地址：问房间所属的源要，**界面不按 `sourceId` 拼 URL**。
      *
-     * 空 = 这个源没有网页可回落（或它压根没注册），界面直说「没有网页地址」，
-     * 不自己拼一个可能 404 的地址糊上去。
+     * 空 = 这个源没有网页可回落（或它压根没注册），界面直说「没有网页地址」。
      */
     fun webUrl(room: LiveRoom): String {
         val src = SourceRegistry.live(room.sourceId) ?: return ""
         return runCatching { src.webUrl(room.id) }.getOrDefault("").ifBlank { "" }
     }
 
+    /**
+     * 取一个可播地址。**界面拿到的是一间房 + 它的 sourceId，不是某个具体的源类**。
+     *
+     * 返回 null 有三种原因（未开播 / 源没这能力 / 取流失败），界面上走同一条兜底：回落站方网页。
+     * 所以这里不细分，只把原因写进日志，播不播得动由 [LivePlay.playable] 判。
+     */
     suspend fun play(sourceId: String, roomId: String, quality: String = ""): LivePlay? {        if (roomId.isBlank()) return null
         val src = SourceRegistry.live(sourceId)
         if (src == null) {

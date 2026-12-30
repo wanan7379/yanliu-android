@@ -26,28 +26,25 @@ import kotlin.coroutines.resume
 /**
  * 斗鱼关注：查状态 / 关注列表 / 关注·取关。
  *
- * ## 接口（2026-12-30 实打，全部带念澄的登录态）
+ * ## 接口（全部要登录态 cookie）
  * - 查状态：`GET /wgapi/livenc/liveweb/follow/query?rids=<rid,rid,...>` → `{"error":0,"data":{"171717":0}}`
- *   （`0` 未关注、`1` 已关注；**参数名是复数 `rids`**，`rid`/`room_ids` 都回「参数错误」）
+ *   （`0` 未关注、`1` 已关注；**参数名是复数 `rids`**，`rid` / `room_ids` 都回「参数错误」）
  * - 关注列表：`GET /wgapi/livenc/liveweb/follow/list?page=1&pageSize=10`
  * - 关注：`POST /wgapi/livenc/liveweb/follow/add`，body `rid=<rid>&ctn=<acf_ccn>`
  * - 取关：`POST /wgapi/livenc/liveweb/follow/rm`，同上
  *
  * ## 为什么「查」走 OkHttp、「改」走页面
- * 查询是纯 GET，站点不校验签名，带上 WebView 里那份登录 cookie 就能用
- * （`171717` 实测回 `{"error":0,"data":{"171717":0}}`），起个 WebView 太重。
+ * 查询是纯 GET，站点不校验签名，带上 WebView 里那份登录 cookie 就能用，起个 WebView 太重。
  *
- * 改关注要 `ctn`（就是 `acf_ccn`），而 `acf_ccn` **必须现种**：
- * 老的那条调 `rm` 会回「您还没关注此直播间」，`/wgapi/.../csrfApi/getCsrfCookie` 又只回
- * `{"error":0,"data":{}}` 不给值 —— 只有 `GET /curl/csrfApi/getCsrfCookie` 会让服务端
- * 通过 `Set-Cookie` 种一条新的。所以这条只能用页面自己的 `fetch`（cookie 自动进出）。
+ * 改关注要 `ctn`（就是 `acf_ccn`），而 `acf_ccn` **必须现种**：老的那条调 `rm` 会回
+ * 「您还没关注此直播间」，`/wgapi/.../csrfApi/getCsrfCookie` 又只回 `{"error":0,"data":{}}` 不给值 ——
+ * 只有 `GET /curl/csrfApi/getCsrfCookie` 会让服务端通过 `Set-Cookie` 种一条新的。
+ * 所以这条只能用页面自己的 `fetch`（cookie 自动进出）。
  *
- * ## 已验证到哪一步（说清楚，别当全通）
- * - `rm`：**真跑成功**（`{"error":0,"msg":"已成功取关！"}`，复检 `total=1→0`）
- * - `query`：**真跑成功**（单个与逗号批量都通）
- * - `add`：用 `rid=999999999`（不存在的房）打通到业务层 —— 回
- *   `{"error":100101,"msg":"添加关注失败，请稍候再试~"}`；而 `rid=abc` / 空回「参数错误」。
- *   说明 csrf 与参数形状都对，**唯独没对真实房间实跑过一次关注**（那会真给主播加一个粉丝）。
+ * ## 验证到哪一步
+ * `rm` 与 `query` 都真跑成功（单个与逗号批量都通）；`add` 用不存在的房号 `rid=999999999`
+ * 打通到业务层（`error:100101`），说明 csrf 与参数形状都对，**唯独没对真实房间实跑过关注**
+ * （那会真给主播加一个粉丝）。
  */
 internal object DouyuFollow {
 
@@ -195,15 +192,12 @@ internal object DouyuFollow {
     }
 
     /**
-     * 关注列表。真实回包（2026-12-30 实打，空列表时）：
-     * `{"error":0,"data":{"allColumn":[],"list":[],"limit":0,"pageCount":0,"nowPage":1,"total":0,...}}`
-     * —— 房间在 **`data.list`**，不是 `data` 本身。
-     *
-     * 单个元素的字段（取关那轮从同一个接口实抓到的那条）：
-     * `{"room_id":9263298,"url":"/171717","room_name":"和平小店来啦！！","nickname":"若若跑的贼快"}`
+     * 关注列表。真实回包：`{"error":0,"data":{"allColumn":[],"list":[],"total":0,...}}`
+     * —— 房间在 **`data.list`**，不是 `data` 本身。单条字段：
+     * `{"room_id":9263298,"url":"/171717","room_name":"…","nickname":"…"}`。
      *
      * **`url` 才是对外房号**：主播改房号后 `room_id` 会变、`url` 跟着变，
-     * 拿 `room_id` 去进房会进到错的房（踩过）。
+     * 拿 `room_id` 去进房会进到错的房。
      */
     internal fun parseList(body: String): List<LiveRoom> = runCatching {
         val o = AppJson.parseToJsonElement(body).jsonObject

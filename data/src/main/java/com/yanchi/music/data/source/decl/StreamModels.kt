@@ -13,11 +13,7 @@ import kotlinx.serialization.json.jsonObject
 /**
  * 取流那一段的配置模型：`stream` 段怎么走、`boot` 怎么引导、流程步骤和轮询长什么样。
  *
- * 从 `SourceConfig.kt` 拆出来的第一份。这几张表是同一件事的不同层（一次请求 / 多步流程 /
- * 轮询等结果 / 先引导拿 Cookie），互相引用，放一起才读得懂。
- */
-/**
- * 取可播放直链。三选一：
+ * 取可播放直链，三选一：
  * - **direct**：不发请求，直接按模板拼（直链可由 id 与固定路径拼出）
  * - **match**：请求后从响应体里正则抓 URL（xmfwav 的详情页 `url: '...'`）
  * - **urlPath**：请求后从 JSON 里取路径（酷我、咪咕）
@@ -36,16 +32,14 @@ data class StreamConfig(
     /**
      * 候选取值路径：按顺序试，取第一个非空。
      *
-     * 喜马拉雅一份 JSON 里同时给 `play_path_64` / `play_path_32` / `play_path`，
-     * 付费集前两个是空串、只有 `play_path` 可能有值。单个 `urlPath` 表达不了这种退化，
-     * 而用 tiers 表达会让同一份响应被请求三次。给了它就以它为准，`urlPath` 不看。
+     * 喜马拉雅一份 JSON 里同时给 `play_path_64` / `play_path_32` / `play_path`，付费集前两个是空串。
+     * 用 tiers 表达会让同一份响应被请求三次。给了它就以它为准，`urlPath` 不看。
      */
     val urlPaths: List<String> = emptyList(),
     /**
      * 从响应体里抓直链，写一个就是单段；写数组就是多段按顺序拼。
      *
-     * htqyy 必须多段：播放页把地址拆成 `fileHost` 和 `mp3` 两半
-     * （`http://s1.htqyy.com/play9/` + `267/mp3/1`），少一段就是个 404。
+     * htqyy 必须多段：播放页把地址拆成 `fileHost` 和 `mp3` 两半，少一段就是个 404。
      */
     val match: List<String>,
     /** 多段 match 的拼接符，默认空串 */
@@ -60,9 +54,8 @@ data class StreamConfig(
     /**
      * 音质也跟着直链后缀走：`.flac/.wav/.ape` 报无损，`.mp3` 报高品。
      *
-     * 夸克系（kkws / 黑山）同一条下载链接背后可能是 FLAC 也可能是 MP3——详情页里写着格式，
-     * 但 flow 分支拿到直链时那个字段已经过去了。按后缀判是唯一还能拿到的事实；
-     * 判不出来就退回 quality，不硬编一个好听的说法。
+     * 夸克系（kkws / 黑山）同一条下载链接背后可能是 FLAC 也可能是 MP3，flow 分支拿到直链时
+     * 格式字段已经过去了；后缀是唯一还能拿到的事实，判不出来就退回 quality。
      */
     val qualityFromUrl: Boolean,
     /** 先请求一次，非 2xx 就当不可用，避免把 404 交给播放器 */
@@ -77,16 +70,16 @@ data class StreamConfig(
     /**
      * 按直链域名把这几个头摘掉。
      *
-     * 聚合站（mitu / buguyy）转出来的是酷我 CDN，酷我只认 UA，
-     * 多带一个 `Referer: 聚合站` 反而被 CDN 当盗链挡掉；同一份配置里另外几家又必须要 Referer，
-     * 所以这件事只能按「最终直链」的域名判，不能按源判。
+     * 聚合站（mitu / buguyy）转出来的是酷我 CDN，酷我只认 UA，多带一个 `Referer: 聚合站`
+     * 反而被当盗链挡掉；同一份配置里另外几家又必须要 Referer。所以只能按「最终直链」的域名判，
+     * 不能按源判。
      */
     val playHeadersOff: Map<String, List<String>> = emptyMap(),
     /**
-     * 降级链超出偏好时仍然往上试。
+     * 降级链超出偏好时仍然往上试。默认 false 只试不高于偏好的档，没拿到就认失败。
      *
-     * 千千就是这样：选「标准」时它先试 1，拿不到还会试 2、试 3。默认（false）只试不高于偏好的档，
-     * 没拿到就认失败——那会让「选标准也能听」变成「选标准就废」，所以老源迁过来要显式打开。
+     * 千千选「标准」时先试 1，拿不到还会试 2、试 3——不开这个，「选标准也能听」会变成
+     * 「选标准就废」，所以这类源要显式打开。
      */
     val tryAllTiers: Boolean = false,
     /** 取流请求的签名，规则同 [SearchConfig.sign] */
@@ -125,8 +118,8 @@ data class StreamConfig(
     /**
      * 直播流：`Song.extra` 以 [prefix] 开头时，不发请求直接按 [url] 拼。
      *
-     * 界面会自己造 `extra = "live:<频率 id>"` 的 Song 交给源（播放器靠这个前缀识别「在放直播、
-     * 不能拖进度」），而直播地址是固定模板，没有节目接口可查。蜻蜓：
+     * 界面会自己造 `extra = "live:<频率 id>"` 的 Song（播放器靠这个前缀识别「在放直播、不能拖
+     * 进度」），直播地址是固定模板，没有节目接口可查。蜻蜓：
      * `https://lhttp.qtfm.cn/live/<id>/24k.mp3`（实测 200 audio/mpeg，64k 那条 404）。
      */
     val live: LiveStream? = null,
@@ -168,16 +161,14 @@ data class StepSpec(
     /**
      * 备选地址：主 [url] 取不到 [take] 里的值时依次换。
      *
-     * 黑山的 FLAC 通道（`?t=0`）对少数歌不给链接，得退到 MP3（`?t=1`）；
-     * 五音有多个 `data-t` 通道。以前这些回退只能写死在 Kotlin 里。
+     * 黑山的 FLAC 通道（`?t=0`）对少数歌不给链接，得退到 MP3（`?t=1`）；五音有多个 `data-t` 通道。
      */
     val alt: List<String> = emptyList(),
     /**
      * 备选请求体：地址不变、`bodyJson` 逐个换。
      *
-     * 5song 的 `/play/songdown.php` 就是这种：URL 固定，`t` 参数决定「FLAC 通道（0）」还是
-     * 「MP3 通道（1）」，详情页只告诉你有哪些通道，拿哪个还得挨个问。
-     * [alt] 管地址、这个管 body，两者不混写。
+     * 5song 的 `/play/songdown.php` URL 固定，`t` 参数决定「FLAC 通道（0）」还是「MP3 通道（1）」，
+     * 详情页只告诉你有哪些通道，拿哪个还得挨个问。[alt] 管地址、这个管 body，两者不混写。
      */
     val altBodies: List<String> = emptyList(),
 )
@@ -185,8 +176,8 @@ data class StepSpec(
 /**
  * 流程里的一步：发请求 → 按 `take` 取值 → 存成 `${name}`（或 `takeAll` 成整列）给后面用。
  *
- * 夸克转存是六步带状态：分享 token → 目录 fid → 我网盘的 fid → 转存拿 task → 轮询 task → 要下载地址。
- * 中间四个值都得留给下一步，`prepare`（单步）和 `follow`（302）都表达不了。
+ * 夸克转存是六步带状态：分享 token → 目录 fid → 我网盘的 fid → 转存拿 task → 轮询 task →
+ * 要下载地址。中间四个值都得留给下一步，`prepare`（单步）和 `follow`（302）都表达不了。
  */
 data class FlowStep(
     val name: String,
@@ -206,9 +197,9 @@ data class PollSpec(
 /**
  * 源级引导：只在第一次联网前跑一次，取到的值进全局变量。
  *
- * 煎饼搜的首页是 494 字节壳页，JS 自己往 document.cookie 里写 `mk_visit=…`；
- * 不带这枚 cookie，后面的请求永远只拿壳页。[cookie] 指出 [step] 里哪个值要当 Cookie 带下去，
- * 该值需已含 `名=值`（正则里把 `mk_visit=` 一起抓进来最省事）。
+ * 煎饼搜的首页是 494 字节壳页，JS 自己往 document.cookie 里写 `mk_visit=…`，不带这枚 cookie
+ * 后面的请求永远只拿壳页。[cookie] 指出 [step] 里哪个值要当 Cookie 带下去，该值需已含 `名=值`
+ * （正则里把 `mk_visit=` 一起抓进来最省事）。
  */
 data class BootSpec(
     val step: StepSpec,
@@ -218,7 +209,6 @@ data class BootSpec(
      * 引导取到的值当**请求头**用：`{ "X-Token": "sess" }` = 把 take 里的 `sess` 放进 `X-Token` 头。
      *
      * 有些站根本不看 Cookie，登录态是某个自定义头（`X-Token` / `Authorization` / `x-qn-token`）。
-     * 以前只能塞 Cookie 头，这类站就只能手写源；现在配置里声明一下就行。
      */
     val header: Map<String, String> = emptyMap(),
 )
@@ -226,8 +216,8 @@ data class BootSpec(
 /**
  * 从本地登录 Cookie 里抠一个变量。
  *
- * QQ 音乐要的就是这个：取流请求体里得带 `uin`，它躺在 `CookieStore` 里 y.qq.com 的登录 Cookie 上，
- * 形如 `uin=o0123456`（前面那个 `o` 要去掉）。服务端并不会下发它，所以 `boot` 那套换不来。
+ * QQ 音乐取流请求体里得带 `uin`，它躺在 `CookieStore` 里 y.qq.com 的登录 Cookie 上，形如
+ * `uin=o0123456`（前面那个 `o` 要去掉）。服务端不下发它，所以 `boot` 那套换不来。
  */
 data class CookieVar(
     /** 去哪个域取 Cookie；`CookieStore` 自己会按主域/二级域兜底 */
@@ -235,9 +225,9 @@ data class CookieVar(
     /**
      * 取第几段（从 1 起）；**不写就是整串 Cookie**。
      *
-     * 整串的用法：有些站不认 Cookie 头，而是要求把登录态原样放进某个请求头
-     * （`X-Cookie`、`Authorization`、`x-qn-token` 这类），那就 `"sess": { "domain": "…" }`
-     * 再在 headers 里写 `"X-Cookie": "${sess}"`——headers 会做模板填充，这条链是通的。
+     * 整串的用法：有些站不认 Cookie 头，而是要求把登录态原样放进某个请求头（`X-Cookie`、
+     * `Authorization`、`x-qn-token` 这类），那就 `"sess": { "domain": "…" }` 再在 headers 里写
+     * `"X-Cookie": "${sess}"`——headers 会做模板填充，这条链是通的。
      */
     val pattern: String? = null,
     val group: Int = 1,

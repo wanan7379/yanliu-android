@@ -3,17 +3,13 @@ package com.yanchi.music.data.source.bilibili
 /**
  * B 站弹幕的真实数据源：`x/v2/dm/web/seg.so`（protobuf），不是老的 `dm/list.so`（XML）。
  *
- * 为什么换：0.18.6 的复核结论（2026-12-15）——XML 接口里**没有**任何扩展字段，
- * 一条弹幕只有「出现秒/模式/字号/颜色/正文」；而 seg.so 的 `DanmakuElem` 还带
- * `action`（`picture:i0.hdslb.com/bfs/...png`）和字段 22 的图片元数据 JSON。
- * B 站现在的「表情弹幕」（`[前方高能]` 这类）就是走 action 发图片，不再有 `[doge]` 文本码。
- * 实测 8 个热门视频 4,515 条：字段 10（action）出现 18 次、字段 22 出现 16 次，
- * content 里 `[doge]` 出现 **0 次** —— 所以照着 382 码表找表情这条路线本身就不成立。
+ * 老 XML 只有「出现秒/模式/字号/颜色/正文」，没有扩展字段；seg.so 的 `DanmakuElem` 还带
+ * `action`（`picture:i0.hdslb.com/bfs/...png`）与字段 22 的图片元数据 —— 现在的「表情弹幕」
+ * （`[前方高能]` 这类）就是走 action 发图，不再有 `[doge]` 文本码。8 个热门视频 4,515 条实测：
+ * action 出现 18 次、字段 22 出现 16 次、content 里 `[doge]` 0 次，照 382 码表找表情不成立。
  *
- * 实现口径：只解析要用的三个字段，不引 protobuf 库。一种消息手写 80 行，比引一个
- * 会改代码生成流程的依赖划算，而且这里必须容错（B 站会加字段，遇到未知字段就跳过）。
- *
- * 字段号全部来自实测 dump，不是抄文档：
+ * 只解析要用的三个字段，不引 protobuf 库；必须容错，B 站会加字段，未知字段直接跳过。
+ * 字段号来自实测 dump：
  * ```
  * DanmakuElem: 1=id(varint) 2=progress(varint,ms) 3=mode 4=fontsize 5=color
  *              6=midHash 7=content(string) 8=ctime 9=weight 10=action(string)

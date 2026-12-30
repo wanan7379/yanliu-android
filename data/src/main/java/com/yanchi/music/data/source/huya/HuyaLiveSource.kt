@@ -19,36 +19,27 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
 /**
- * 虎牙直播。**2026-12-28 全部用真请求验过，不是抄文档**：
+ * 虎牙直播。
  *
- * 1. 推荐/全站列表 `www.huya.com/cache.php?m=LiveList&do=getLiveListByPage&tagAll=0&page=N`
- *    —— 裸 GET 就 `code=200`，**必须处理 gzip**（OkHttp 自己解，这里不用管）；
- *    列表在 `data.datas`（不是 `data.list`），**一页固定 120 条**，`data.totalPage` = 56。
- *
- * 2. 取流 `mp.huya.com/cache.php?m=Live&do=profileRoom&roomid=<房间号>`
- *    —— `data.liveStatus` 是 `ON`/`OFF`；地址在 `data.stream.hls.multiLine[]`，
- *    每条给 `url` / `cdnType` / `webPriorityRate`。
+ * 1. 推荐/全站列表 `www.huya.com/cache.php?m=LiveList&do=getLiveListByPage&tagAll=0&page=N`：
+ *    裸 GET 就 `code=200`（gzip 由 OkHttp 自己解），列表在 `data.datas`（不是 `data.list`），
+ *    **一页固定 120 条**，`data.totalPage` = 56。
+ * 2. 取流 `mp.huya.com/cache.php?m=Live&do=profileRoom&roomid=<房间号>`：`data.liveStatus` 是
+ *    `ON`/`OFF`；地址在 `data.stream.hls.multiLine[]`，每条给 `url` / `cdnType` / `webPriorityRate`。
  *    **线路质量不等于优先值**：实测 TX 50 分、HS 45 分、AL 5 分，但 TX 与 AL 全 403，
  *    只有 HS 回 200 + 真 `#EXTM3U`（http 与 https 都通）。所以按 `webPriorityRate` 降序**逐条探测**，
- *    不能只取第一条。flv 那条 `stream.flv.multiLine[]` 也 200（517 KB），但 media3 不吃，
+ *    不能只取第一条。flv 那条 `stream.flv.multiLine[]` 也 200，但 media3 不吃，
  *    只在 hls 全废时照实回给界面做回落判断。
- *
- * 3. 分区（**2026-12-28 补测后接入，此前 0.23.2 写的「没有分区树」是错的**）：
- *    - 过滤参数是 **`gameId`**，不是 `tagAll`。`...&do=getLiveListByPage&gameId=1&page=1`
- *      120 条**全是英雄联盟**，`data.totalPage=2`；而 `tagAll=0/1/2/3` 四种取值返回同一份 120 条混排
- *      （虚拟偶像/星秀/吃鸡混在一起），`tagId`/`area` 只是回落到某个默认，都不是分区维度。
- *    - 分区树在**页面**上：`/g_ol`(网游竞技)、`/g_pc`(单机热游)、`/g_yl`(娱乐天地)、`/g_sy`(手游休闲)
- *      四个一级页，二级是 `<li class="g-gameCard-item" data-gid="N" title="名字">`，
- *      正则数出来 81 / 117 / 19 / 105 个；`data-gid` 与 `gameId` 同值（`/g/1` 是英雄联盟，`gameId=1` 也回英雄联盟）。
- *      这四个页的 `<title>` 全退化成「虎牙直播-年轻人喜爱的…」，一级名字**拿不到**，只能按页面路径固定。
- *    - 没有「整个一级分类混排」的接口：只有 gameId 维度。所以一级 chip 下选「全部」时虎牙这一段返回空，
- *      如实交给中间层（B 站那段照出），不编一个假的混排。
- *
- * 4. 搜索（**2026-12-29 重新探出来，此前「接口下线」的结论作废**）：
- *    `search.cdn.huya.com/?m=Search&do=getSearchContent&plt=m&uid=0&app=11&v=1&typ=-5&q=<kw>&rows=100&start=0`
- *    裸 GET + Referer `https://m.huya.com/` 就回 JSON。当时拿 `www.huya.com/cache.php?m=Search&do=searchResult`
- *    试，回的是 23 KB 的 HTML 壳（页面骨架），于是记成「没有搜索接口」——**错在域名**：
- *    `www.huya.com/cache.php` 是列表/取流用的，搜索走 `search.cdn.huya.com`。
+ * 3. 分区：过滤参数是 **`gameId`**，不是 `tagAll` —— `&gameId=1&page=1` 的 120 条全是英雄联盟
+ *    （`data.totalPage=2`）；`tagAll=0/1/2/3` 四种取值返回同一份 120 条混排（虚拟偶像/星秀/吃鸡混在一起），
+ *    `tagId`/`area` 都不是分区维度。分区树在**页面**上：`/g_ol`(网游竞技)、`/g_pc`(单机热游)、
+ *    `/g_yl`(娱乐天地)、`/g_sy`(手游休闲) 四个一级页，二级是
+ *    `<li class="g-gameCard-item" data-gid="N" title="名字">`，`data-gid` 与 `gameId` 同值。
+ *    这四个页的 `<title>` 全退化成同一句，一级名字**拿不到**，只能按页面路径固定。
+ *    没有「整个一级分类混排」的接口，所以一级 chip 下选「全部」时这一段返回空，如实交给中间层。
+ * 4. 搜索 `search.cdn.huya.com/?m=Search&do=getSearchContent&plt=m&uid=0&app=11&v=1&typ=-5&q=<kw>&rows=100&start=0`：
+ *    裸 GET + Referer `https://m.huya.com/` 就回 JSON。`www.huya.com/cache.php?m=Search&do=searchResult`
+ *    只回 23 KB 的 HTML 壳 —— **搜索走 search.cdn.huya.com，不是 www 那个 cache.php**。
  */
 class HuyaLiveSource : LiveSource {
 
@@ -214,11 +205,11 @@ class HuyaLiveSource : LiveSource {
     }
 
     /**
-     * 搜索直播间。分组口径：`response.<type>.docs`，`3` = 直播间、`1` = 专区/游戏、`122` = 视频；
-     * 这里只收 `3`。可播性已验：拿第一条 `room_id=883174` 走 [play]（`profileRoom`）直接出 m3u8。
+     * 搜索直播间。分组口径：`response.<type>.docs`，`3` = 直播间、`1` = 专区/游戏、`122` = 视频，
+     * 这里只收 `3`。可播性已验：拿第一条 `room_id=883174` 走 [play] 直接出 m3u8。
      *
-     * `start` 实测无效（`start=30` 仍从第一条开始回），所以一次要 100 条、本地按 `page*size` 切片，
-     * 和推荐流同一套路；切到尽头返回空，让中间层把这个源记为到底。
+     * `start` 实测无效（`start=30` 仍从第一条回），所以一次要 100 条、本地按 `page*size` 切片；
+     * 切到尽头返回空，让中间层把这个源记为到底。
      */
     override suspend fun search(keyword: String, page: Int, size: Int): List<LiveRoom> {
         val kw = keyword.trim()
@@ -442,15 +433,14 @@ class HuyaLiveSource : LiveSource {
     }
 
     /**
-     * `data.datas` 一条的结构（2026-12-28 实测字段）：
-     * `profileRoom` 房间号、`nick` 主播名、`avatar180` 头像、`screenshot` 封面、
+     * `data.datas` 一条的结构：`profileRoom` 房间号、`nick` 主播名、`avatar180` 头像、`screenshot` 封面、
      * `roomName` 常常是空串要用 `introduction`、`totalCount` 人气、`gameFullName` 分区名。
      */
     private fun parseRoom(o: JsonObject): LiveRoom? {
         val roomId = o["profileRoom"]?.jsonPrimitive?.longOrNull ?: return null
         if (roomId <= 0L) return null
         // 分区接口（gameId 维度）**不返回 roomName**，只有主播简介 introduction；
-        // 再兜一层 gameFullName，保证卡片标题永远不为空（实测 5937 前三条全是这种）
+        // 再兜一层 gameFullName，保证卡片标题永远不为空
         val title = o["roomName"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank {
             o["introduction"]?.jsonPrimitive?.contentOrNull.orEmpty()
         }.ifBlank {

@@ -27,8 +27,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * 2) **登录态注入**：`boot` 取到的 Cookie / 头，和借来的身份 Cookie，都只在这一层拼。
  * 3) **`via`**：先原生直连（带身份池），没过才开页面截请求（[ViaSpec]）。
  *
- * 构造函数只吃「读得到当前状态」的闭包，不持源对象：`boot` 是延迟跑的，
- * Cookie 在第一次联网后才有值，传值时会把 null 定型。
+ * 构造函数只吃「读得到当前状态」的闭包，不持源对象：`boot` 是延迟跑的，传值时会把 null 定型。
  */
 internal class DeclNet(
     private val id: String,
@@ -74,9 +73,8 @@ internal class DeclNet(
     /**
      * 主播卡 / 专辑详情这类「非搜索」的请求也吃 `retryOn` 退避。
      *
-     * 起因：荔枝按接口分别风控（搜索放行、`vodapi/user` 可能 403），
-     * 一次 403 就把主播页判成「没这个主播」，是把风控说成功能不存在。
-     * 退避耗尽仍被拒就照实抛 `Fails.http`，不伪装成空。
+     * 起因：荔枝按接口分别风控（搜索放行、`vodapi/user` 可能 403），一次 403 就把主播页判成
+     * 「没这个主播」。退避耗尽仍被拒就照实抛 `Fails.http`，不伪装成空。
      */
     suspend fun fetchWithRetry(s: SearchConfig, ctx: Map<String, String>): String {
         if (s.retryOn.isEmpty()) {
@@ -205,12 +203,12 @@ internal class DeclNet(
 
         val filled = LinkedHashMap<String, String>()
         params.forEach { (k, v) -> filled[k] = fill(v, ctx) }
-        // 签名：先把 add 里要补的参数（timestamp 之类）填进来，再算，最后把结果当成普通参数加回去。
+        // 签名：先把 add 里要补的参数（timestamp 之类）填进来，再算，最后把结果当普通参数加回去。
         // 顺序要紧——签名本身不能参与摘要，否则永远算不出服务器认的值。
         //
-        // `kind` 是白名单算法（目前只有 wbi）：它产出的是**整条 query**，编码规则也和 OkHttp 不同
-        // （值先去 `!'()*` 再 URL 编码），所以必须整条替换 query，不能再让 addQueryParameter 重编一次
-        // —— 一重编，md5 用的串和真正发出去的串就不是同一个了。
+        // `kind` 是白名单算法（目前只有 wbi）：它产出的是**整条 query**，编码规则也和 OkHttp 不同，
+        // 所以必须整条替换 query，不能再让 addQueryParameter 重编一次——一重编，md5 用的串
+        // 和真正发出去的串就不是同一个了。
         var wholeQuery: String? = null
         if (sign != null) {
             sign.add.forEach { (k, v) -> filled[k] = fill(v, ctx) }
@@ -242,7 +240,7 @@ internal class DeclNet(
             if (it.isNotBlank() && hs.keys.none { k -> k.equals("User-Agent", ignoreCase = true) }) hs["User-Agent"] = it
         }
         // 引导取到的 Cookie 拼到每个请求上；配置自己写了 Cookie 就以配置为准（那是登录态，不能被覆盖）。
-        // withCookie=false 时整段不挂 —— 有些接口带登录态反而 500（QQ 搜索，实测见 SearchConfig.cookie）
+        // withCookie=false 时整段不挂——有些接口带登录态反而 500（QQ 搜索，见 [SearchConfig.cookie]）
         if (withCookie) {
             cookie()?.let { if (hs.keys.none { k -> k.equals("Cookie", ignoreCase = true) }) hs["Cookie"] = it }
         }
@@ -257,7 +255,7 @@ internal class DeclNet(
     }
 
     /**
-     * 响应体解密。名字去 [Codecs] 里查，**框架不再有 `when (名字)`**。
+     * 响应体解密。名字去 [Codecs] 里查，框架不再有 `when (名字)`。
      *
      * 明文响应照样从这儿过——codec 自带自检（咪咕看 `AB CD 01` 头或 `signature: 1`），
      * 没加密就原样返回，所以源里写一次 `decode` 不用管哪个接口加过密。
@@ -280,8 +278,8 @@ internal class DeclNet(
     /**
      * 请求体加密。同样查 [Codecs]；codec 返回 null 表示「它不管请求体」，原样发。
      *
-     * 整包变换（把 JSON 变成 `params=<十六进制>`）也走这里，所以 eapi 那类「不加密就不给数据」
-     * 的站可以在配置里写一句 `"encode": "netease-eapi"`，不用改框架。
+     * 整包变换（把 JSON 变成 `params=<十六进制>`）也走这里，所以 eapi 那类站可以在配置里写
+     * `"encode": "netease-eapi"`。
      */
     private fun encodeBody(body: RequestBody?): RequestBody? {
         if (body == null) return null
@@ -296,8 +294,7 @@ internal class DeclNet(
     /**
      * 把配置里的 `body` 变成请求体。
      *
-     * 表单用 `FormBody`——它会自己做 URL 编码；手写 `k=v&k=v` 拼中文和 `&` 一定出事
-     * （煎饼搜、音乐库的手写版都是手拼 + URLEncoder，这里照同一套语义）。
+     * 表单用 `FormBody`——它自己做 URL 编码；手写 `k=v&k=v` 拼中文和 `&` 一定出事。
      * `contentType` 含 `json` 时按 JSON 对象发：值保持字符串，不猜类型。
      * body 为空就是 null，`method` 写了 POST 也只是发个空 POST。
      */

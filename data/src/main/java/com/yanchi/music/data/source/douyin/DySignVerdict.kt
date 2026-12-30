@@ -4,23 +4,19 @@ package com.yanchi.music.data.source.douyin
  * 抖音签名 SDK 自检的判定结果。**故意从 [DySelfCheck] 里拆出来**：
  * 那一侧要引 `android.webkit.WebView`，纯 JVM 单测碰不得；判定本身是纯函数，抽出来就能钉死。
  *
- * 0.22.12 改口径：原来只认 `byted_acrawler.sign`，而**抖音网页版早就没有这个方法了**。
- * 宿主机 Chromium 138（与 App 内系统 WebView 同引擎）实测 `www.douyin.com` 首页 / `jingxuan` / `discover`
- * 三个页面，`Object.keys(window.byted_acrawler)` 稳定是这十个：
+ * 口径：抖音网页版**没有 `byted_acrawler.sign`**，`Object.keys(window.byted_acrawler)` 稳定是这十项：
  *
  * ```
  * frontierSign, getReferer, init, isWebmssdk, report,
  * setConfig, setTTWebid, setTTWebidV2, setTTWid, setUserMode
  * ```
  *
- * 里面**没有 `sign`**（`typeof .sign === "undefined"`），签名入口叫 [frontier]，
- * 返回 `{"X-Bogus":"…"}`（16 字符，老 X-Bogus，不是 202~214 字符的 a_bogus）。
- * 也就是说：拿 `.sign` 当「SDK 好没好」的标尺，**任何时候都不可能通过** —— 这条指标本身是错的，
- * 不是环境有问题（真机 WebView 内核 138.0.7204.179 与宿主机一致，SDK 加载完全正常）。
+ * 签名入口叫 [frontier]，返回 `{"X-Bogus":"…"}`（16 字符，老 X-Bogus，不是 202~214 字符的 a_bogus）。
+ * 拿 `.sign` 当「SDK 好没好」的标尺，**任何时候都不可能通过** —— 是这条指标错了，不是环境有问题。
  *
- * 而 a_bogus 也没有任何公开 API 能算：`window.bdms` 实测只有 Object.prototype 上的东西，
- * `sign` / `getABogus` / `aBogus` 全 undefined；真算法在 JSVMP（`_$webrt_*`）字节码里，不对外。
- * → 所以 App 的 a_bogus **只能靠页面自己发出请求再截 URL**（`DyPage` 那条路），这条路线本来就是对的。
+ * a_bogus 也没有任何公开 API 能算：`window.bdms` 只有 Object.prototype 上的东西，
+ * `sign` / `getABogus` / `aBogus` 全 undefined；算法在 JSVMP（`_$webrt_*`）字节码里，不对外。
+ * → App 的 a_bogus **只能靠页面自己发出请求再截 URL**（`DyPage` 那条路）。
  */
 internal enum class DySignVerdict {
     /** 还没查过 */

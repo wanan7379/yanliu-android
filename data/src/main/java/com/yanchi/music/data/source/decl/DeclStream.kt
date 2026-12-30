@@ -17,7 +17,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /**
  * 取流层：从「这首 + 偏好音质」到一条能播的直链。
  *
- * 六条路，按配置走哪条由 `stream` 段决定：
+ * 六条路，按 `stream` 段配置走：
  * - `live`：直播地址是固定模板，没有节目接口；
  * - `prepare`：先问一句（歌曲宝的 `play_id`），拿到值才能拼下一句；
  * - `flow`：多步带状态的流程（夸克转存六步），中间值靠步骤名进 ctx；
@@ -67,7 +67,7 @@ internal class DeclStream(
 
         // 0) flow：多步带状态的流程（夸克转存六步）。中间值靠步骤名进 ctx，最后一步给直链
         if (s.flow.isNotEmpty()) {
-            // 流程里任何一步失败都当「这首取不到」：最常见的是没登录网盘（401 require login），
+            // 流程里任何一步失败都当「这首取不到」：最常见的是没登录网盘（401），
             // 抛到播放器会变成红色故障条，其实只是要用户去内容源登录一下
             val (direct, _) = runCatching { runFlow(s.flow, base, s.urlPath, s.headers) }
                 .getOrElse { e ->
@@ -123,8 +123,8 @@ internal class DeclStream(
             }
             val combined = base + tierVals
             // 档位自带的键如果 `stream.params` 里没声明，只放进 ctx 是不会出现在 query 上的
-            // （`callRaw` 只遍历 `params` 的键）。酷狗的 hash 本来就在 params 里，所以以前没暴露；
-            // 咪咕的 resourceType / toneFlag 只在档位上，漏了就会收到「must not be blank」。
+            // （`callRaw` 只遍历 `params` 的键）。咪咕的 resourceType / toneFlag 只在档位上，
+            // 漏了就会收到「must not be blank」
             val tierParams = s.params + tierVals.filterKeys { it !in s.params }
 
             // 3) follow：这个源不发 JSON，它回 302；要的是跳出去之后的那个地址（煎饼搜 api.php）
@@ -191,8 +191,8 @@ internal class DeclStream(
             var finalUrl = url
             s.replace.forEach { (from, to) -> finalUrl = finalUrl?.replace(from, to) }
             if (finalUrl.isNullOrBlank() || !finalUrl.startsWith("http")) {
-                // 以前这里直接 continue，静默降档：接口改了、解密没生效、路径写错，
-                // 表现都是「取流全 null 且一条日志都没有」，只能靠猜。留一句，带上前 120 字符的响应。
+                // 取不到直链不能静默降档：接口改了、解密没生效、路径写错都长这样，
+                // 表现是「取流全 null 且一条日志都没有」。留一句，带上前 120 字符的响应。
                 YLog.w(log, "$id 第 ${tier.quality} 档没取到直链（urlPath=${tier.urlPath ?: s.urlPath}）：${body.take(120)}")
                 continue
             }
@@ -235,13 +235,6 @@ internal class DeclStream(
     }
 
     /**
-     * 探活：只问「这个地址能不能连」，不把整首读进内存。
-     *
-     * 用 `Range: bytes=0-0` 要一个字节：CDN 回 206 就说明可播；不支持 Range 的回 200 也算活；
-     * 回 416（区间不合法）同样是「地址存在」。404/403 一律算死。
-     * 网络异常吞掉返回 false——探活失败不该让整条降级链抛异常。
-     */
-    /**
      * 跑一次「先问一句」的请求，把取到的值加上 `p.` 前缀返回。
      *
      * 前缀是为了和 `extra` / 内建变量分开：`${p.playId}` 一眼能看出它来自前置请求，
@@ -266,9 +259,9 @@ internal class DeclStream(
     /**
      * 跑一串带状态的步骤，把每步 `take` 到的值累进 ctx 给后面用。
      *
-     * 和 `prepare` 的区别：`prepare` 只有一步、结果前缀 `p.`；这里可以六步、每步有名字、
-     * 还能轮询（夸克转存建任务后要等 `data.status == 2` 才拿得到 fid）。
-     * 返回 (直链, 最终 ctx)；直链来自 `urlPath` 或最后一步唯一那个 take。
+     * 和 `prepare` 的区别：这里可以六步、每步有名字、还能轮询（夸克转存建任务后要等
+     * `data.status == 2` 才拿得到 fid）。返回 (直链, 最终 ctx)；直链来自 `urlPath` 或最后一步
+     * 唯一那个 take。
      */
     private suspend fun runFlow(
         steps: List<FlowStep>,
@@ -283,9 +276,9 @@ internal class DeclStream(
         for (step in steps) {
             val poll = step.poll
             val rounds = poll?.times?.coerceIn(1, 10) ?: 1
-            // 一步可以带备选：黑山的 FLAC 通道（t=0）对少数歌不给链接，得退到 MP3（t=1）——那是换地址；
-            // 5song 的下载接口地址固定，变的是 body 里的 `t`——那是换 body（`altBodies`）。
-            // 两种候选统一成「(地址, body) 变体」，主变体取不到值就依次换，全试完才报错。
+            // 一步可以带备选：黑山的 FLAC 通道（t=0）对少数歌不给链接，得退到 MP3（t=1），那是换地址；
+            // 5song 地址固定、变的是 body 里的 `t`，那是换 body。两种候选统一成「(地址, body) 变体」，
+            // 主变体取不到值就依次换，全试完才报错。
             val variants: List<Pair<String, String?>> = if (step.step.altBodies.isNotEmpty()) {
                 step.step.altBodies.map { step.step.url to it }
             } else {
@@ -352,6 +345,13 @@ internal class DeclStream(
     }
 
 
+    /**
+     * 探活：只问「这个地址能不能连」，不把整首读进内存。
+     *
+     * 用 `Range: bytes=0-0` 要一个字节：CDN 回 206 就说明可播；不支持 Range 的回 200 也算活；
+     * 回 416（区间不合法）同样是「地址存在」。404/403 一律算死。
+     * 网络异常吞掉返回 false——探活失败不该让整条降级链抛异常。
+     */
     private suspend fun alive(url: String, headers: Map<String, String>, raw: Boolean): Boolean =
         runCatching {
             val code = net.fetch(url, headers + mapOf("Range" to "bytes=0-0"), raw, null).code
@@ -381,9 +381,8 @@ internal class DeclStream(
     }
 
     /**
-     * 体积：数字就按字节，带单位的按单位换算（乐多多/米兔这类聚合站给的是 `8.01 MB` 这种人类可读串）。
-     *
-     * 认 K/M/G 与 KB/MB/GB，按 1024 进位——和安卓文件管理器显示的口径一致，别用 1000 骗自己。
+     * 体积：数字按字节，带单位的按单位换算（乐多多/米兔这类聚合站给 `8.01 MB` 这种串）。
+     * 认 K/M/G 与 KB/MB/GB，按 1024 进位——和安卓文件管理器口径一致。
      */
     private fun sizeBytesOf(text: String?): Long {
         if (text.isNullOrBlank()) return 0L
@@ -411,12 +410,11 @@ internal class DeclStream(
     /**
      * flow 专用客户端：一条**内存 Cookie 罐**串起整串步骤。
      *
-     * 5song 的取流要「先开详情页 → 再 POST 下载接口」，凭据在详情页的 `Set-Cookie` 里
-     * （`secure_guest_token` 是 HttpOnly，页面正文里抠不到，`boot` 那种正则抓法拿它没辙）。
-     * 只有会话罐能表达这种「上一步发给我的，下一步带回去」。
+     * 5song 要「先开详情页 → 再 POST 下载接口」，凭据在详情页的 `Set-Cookie` 里
+     * （`secure_guest_token` 是 HttpOnly，正文里抠不到，`boot` 那种正则抓法没辙）。
      *
-     * `newBuilder()` 克隆 `Http.client`：并发闸、节奏闸、登录态注入、连接池全都保留，
-     * Cookie 也不会跨域名串——罐子按域名匹配，5song 的 token 不会跑到夸克请求上。
+     * `newBuilder()` 克隆 `Http.client`：并发闸、节奏闸、登录态注入、连接池全保留，
+     * Cookie 也不会跨域名串。
      */
     private val flowClient by lazy {
         Http.client.newBuilder()
@@ -425,10 +423,8 @@ internal class DeclStream(
     }
 
     /**
-     * 按直链后缀报音质（`qualityFromUrl`）。
-     *
-     * 夸克系一条链接背后可能是 FLAC 也可能是 MP3，详情页里写的格式到了这步已经拿不到；
-     * 后缀是唯一还能拿到的事实。判不出来就退回声明值，不硬编一个更好听的说法。
+     * 按直链后缀报音质（`qualityFromUrl`）：夸克系一条链接背后可能是 FLAC 也可能是 MP3，
+     * 详情页里写的格式到这步已经拿不到，后缀是唯一还能拿到的事实。判不出来就退回声明值。
      */
     private fun qualityOfUrl(url: String, fallback: Quality): Quality {
         val u = url.lowercase()
@@ -442,8 +438,8 @@ internal class DeclStream(
     /**
      * 按 rank 过滤掉比偏好更高的档；配置顺序就是尝试顺序。
      *
-     * [all] 打开时，先试不高于偏好的档，全失败再把剩下的按声明顺序补上——千千原来就是
-     * 「选标准 → 1、2、3 依次试」，不开这个会让「选标准」在 rate=1 没授权时直接判死。
+     * [all] 打开时，先试不高于偏好的档，全失败再把剩下的按声明顺序补上——不开这个，
+     * 「选标准」在 rate=1 没授权时会直接判死。
      */
     private fun orderedTiers(tiers: List<Tier>, preferred: Quality, all: Boolean): List<Tier> {
         val fit = tiers.filter { it.quality.rank <= preferred.rank }.ifEmpty { tiers.takeLast(1) }

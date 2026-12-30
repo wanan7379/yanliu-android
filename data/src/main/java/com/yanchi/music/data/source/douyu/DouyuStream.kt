@@ -13,37 +13,27 @@ import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.FormBody
 
 /**
- * 斗鱼取流（`getH5PlayV1`）需要的**加密流**：key 下发 + `auth` 现算。
+ * 斗鱼取流（`getH5PlayV1`）的加密流：key 下发 + `auth` 现算。
  *
- * ## 为什么不能像虎牙那样直接要地址
- * 斗鱼 PC/H5 播放器从 2024 年起把请求体整体换成了 `enc_data`（base64 的一段 JSON，
- * 里面带着本次 `key` / `rand_str` / `expire_at` / 服务端 `sign` / 调用方 `did`/`ip`/`ua`），
- * 再配一个 `auth` 校验。缺 `auth` 就走 `403`（正文是「鉴权失败」三个字，不是网页错误页）。
+ * 站点的请求体是整体加密的 `enc_data`（base64 的一段 JSON，带本次 key / rand_str / expire_at /
+ * 服务端 sign / did），再配一个 `auth`；缺 `auth` 直接 403（正文「鉴权失败」）。
  *
- * ## 算法来源（2026-12-30 从站点自己的 `web-encrypt` 包里读出来的，不是猜的）
+ * 算法（从站点自己的 `web-encrypt` 包里读出来的）：
  * ```
  * sign({type:'stream', ts, rid}):
  *   o = is_special==1 ? "" : rid + ts
- *   a = key                        // 顶层 key，不是 cpp 里的
+ *   a = key                        // 顶层 key
  *   h = rand_str
  *   repeat(enc_time) { h = md5(h + a) }
  *   auth = md5(h + a + o)
  * ```
- * 其中 `key` / `rand_str` / `enc_time` / `is_special` / `enc_data` 全部来自
- * `wgapi/livenc/liveweb/websec/getEncryption?did=`，`enc_time` 实测为 1（迭代次数由服务端给，
- * 所以按字段循环，不写死）。
+ * `key` / `rand_str` / `enc_time` / `is_special` / `enc_data` 全部来自
+ * `wgapi/livenc/liveweb/websec/getEncryption?did=`；`enc_time` 由服务端给，所以按字段循环、不写死。
  *
- * ## 已验证
- * - 2026-12-30 用纯 HTTP（无浏览器、无 Cookie、随机 32 位 `did`）实打：
- *   `getEncryption` `error=0` → 按上式算 `auth` → `getH5PlayV1` 回 `error=0 / msg=ok`，
- *   `rtmp_url=https://hw3.douyucdn2.cn/live`，`rtmp_live=2561707rnbHyNki4.flv?wsAuth=…&token=…`。
- * - 同一份 body 在浏览器页面上下文里也回 `error=0`，两条路径结果一致 → **不依赖登录态、不依赖 Cookie**，
- *   App 里 OkHttp 直接能跑，不需要借 WebView。
+ * 已验证不依赖登录态与 Cookie（纯 HTTP、随机 32 位 did 即可），App 里 OkHttp 直接能跑。
  *
- * ## 踩过的坑（别再试）
- * - `lapi/live/getH5Play/<rid>`（**无 V1**）：一律 `403 鉴权失败`，已废弃。
- * - 只带 `{cdn, rate, iar, ive, donor, tt}` 打 V1：回 HTML 错误页，因为缺 `enc_data`/`auth`。
- * - `betard/<rid>` 的 `video_links` 是「推荐视频」列表、`room.live_url` 是 `false`，都不是直链。
+ * 踩过的坑：`lapi/live/getH5Play/<rid>`（无 V1）一律 403；只带 `{cdn, rate, iar, ive, donor, tt}`
+ * 打 V1 回 HTML 错误页；`betard/<rid>` 的 `video_links` 是推荐视频、`room.live_url` 是 `false`。
  */
 internal object DouyuStream {
 

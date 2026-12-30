@@ -18,29 +18,25 @@ import kotlin.coroutines.resume
 /**
  * 虎牙**发弹幕**：让页面自己发，我们只负责填字和点按钮。
  *
- * ## 为什么不自己拼 Tars 包（这轮把结论钉死）
+ * ## 为什么不自己拼 Tars 包
  *
  * 虎牙发送是 WS 上的 Tars RPC（`liveui/sendMessage`，cmd `0x03`），包里嵌着整条 cookie。
- * `Taf.Wup` 的编码器**在页面上是可达的**（`window.Taf.Wup.prototype` 上
- * `setServant/setFunc/writeInt64/writeString/writeStruct/encode` 全在），但真正入口
- * （`taf/fetch.ts` 里的模块内闭包 `Z.send`）不挂 window，`hyTafNetWork.sendWup/sendWupWeb`
- * 被程序化调用时**一帧都不发**、回调也不回。也就是说：自己拼包要么重写一整套 JCE 编码器，
- * 要么去逆闭包，成本都不对。
+ * `Taf.Wup` 的编码器**在页面上是可达的**（`setServant/setFunc/writeInt64/writeString/writeStruct/encode`
+ * 全在），但真正入口（`taf/fetch.ts` 里的模块内闭包 `Z.send`）不挂 window，
+ * `hyTafNetWork.sendWup/sendWupWeb` 被程序化调用时**一帧都不发**、回调也不回。
+ * 自己拼包要么重写一整套 JCE 编码器，要么去逆闭包，成本都不对。
  *
- * ## 实测成立的路（2026-12-30 宿主实发两次）
+ * ## 实测成立的路
  *
  * 1. 页面上真实点 `#pub_msg_input` + `#msg_send_bt` → `wsapi.huya.com` 发出 2610 B 的
- *    `liveui/sendMessage` 帧，正文 `hyzk123` 落在偏移 2459（帧长随正文长度线性变化，
- *    `abc123` 时 2609 B）。
+ *    `liveui/sendMessage` 帧，正文落在偏移 2459（帧长随正文长度线性变化）。
  * 2. **页面内合成事件同样发得出去**：`el.value = 文本` + `dispatchEvent('input')` + 点按钮，
  *    照样抓到 2610 B 帧。所以 App 里不需要模拟真手指，注入 JS 就够。
  *
  * 因此这里只做三件事：开隐藏 WebView 进房间（已注入登录 cookie）→ 注入 JS 填字点按 →
- * **用 WS send 钩子判定「那一帧真的带我的正文出去了」**。判定通过才算成功，
- * 不然界面会骗人说发出去了。
+ * **用 WS send 钩子判定「那一帧真的带我的正文出去了」**，判定通过才算成功。
  *
- * 不做的事：不解析 tRsp（回执字段没实测过）、不猜失败原因。发不出去就给「页面没接受这条」
- * 这种能对得上事实的话，理由写在日志里。
+ * 不做：不解析 tRsp（回执字段没实测过）、不猜失败原因，理由写在日志里。
  */
 internal object HuyaChat {
 
@@ -101,7 +97,7 @@ internal object HuyaChat {
      * 页面侧：装 WS send 钩子 → 等输入框 → 填字 → 点发送 → 等 1.6s 看帧有没有带正文出去。
      *
      * 判据只认「帧里真的出现了我的正文」：输入框被清空、页面弹 toast 都不算，
-     * 这些在斗鱼上都被骗过一次（那是发错服务器的典型表现）。
+     * 这些在别的站上都被骗过。
      */
     internal fun script(text: String): String {
         // JSON 字面量注入：正文里的引号/反斜杠/换行交给序列化器处理，别手拼

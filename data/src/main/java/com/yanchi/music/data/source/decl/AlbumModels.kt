@@ -13,15 +13,9 @@ import kotlinx.serialization.json.jsonObject
 /**
  * 多类型内容与歌词的配置模型：专辑卡片、发现页换一批、展开详情、歌词两步走、档位分级。
  *
- * 从 `SourceConfig.kt` 拆出来的第三份。歌词放这里是因为它也走「列表 → 详情」两步，
- * 和多类型的取法同构，理由写在一处比分散写两遍清楚。
- */
-/**
- * 一类「容器内容」（专辑 / 主播 / 频道 / 听书专辑）怎么取卡、怎么展开。
- *
- * 放在 `albums` 底下按 [MediaKind] 名索引：`{"albums": {"RADIO": {...}, "AUDIOBOOK": {...}}}`。
- * 卡片用一套和 `search` 同构的字段规则（`id`/`title`(当名字)/`cover`/`artist`/`size`），
- * 所以不用再造一套 DSL。
+ * 一类「容器内容」（专辑 / 主播 / 频道 / 听书专辑）怎么取卡、怎么展开：放在 `albums` 底下按
+ * [MediaKind] 名索引（`{"albums": {"RADIO": {...}, "AUDIOBOOK": {...}}}`）；卡片用一套和
+ * `search` 同构的字段规则（`id`/`title`(当名字)/`cover`/`artist`/`size`），不用另造 DSL。
  */
 
 data class AlbumSpec(
@@ -51,7 +45,7 @@ data class AlbumDetailSpec(
     val info: SearchConfig? = null,
     /**
      * 曲目列表要拉几页再拼起来（`${page1}` 从 1 递增）。
-     * 蜻蜓的频道页一页 30 集，首屏要前 3 页；默认 1 就是原来的单请求行为。
+     * 蜻蜓的频道页一页 30 集，首屏要前 3 页；默认 1 = 只发一次请求。
      */
     val pages: Int = 1,
 )
@@ -71,8 +65,7 @@ data class QualityRule(
 /**
  * 歌词：找候选 → 拿 id/accesskey → 下 LRC。
  *
- * 只用两步，不做「歌词候选列表/翻译/逐字」——那三种各家结构差太远，
- * 塞进配置层会长成一个脚本语言，这和当初不做 QuickJS 的理由一样。
+ * 只做两步，不做「歌词候选列表/翻译/逐字」——那三种各家结构差太远，塞进配置层会长成一个脚本语言。
  */
 data class LyricConfig(
     /** 第一步可省：5sing 那种一个请求就带回 `dynamicWords` 的源，只写 `download` 就够 */

@@ -13,22 +13,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
 /**
- * 跨平台「热歌」与「推荐」的来源。
+ * 跨平台「热歌」与「推荐」的来源：问所有源「你有没有榜」，由源自己申报（声明式 `charts` 段）。
  *
- * 之前这两块只有网易云：
- * - `HotSongs` 拉网易云热歌榜（3778678）当进页曲库；
- * - `Recommend` 拉网易云推荐新音乐 + 随机榜。
- *
- * 问题是**同一批歌永远来自同一个站**：网易云没有版权的、或者用户平时在酷狗/QQ 听的，
- * 在热歌里一次都见不到。别的平台明明有榜，只是没人去问。
- *
- * 这里的做法不是「再加一个网易云式的硬编码函数」，而是问所有源「你有没有榜」：
- * 源自己申报（声明式写 `charts` 段），本对象负责三件事：
- *
+ * 本对象负责三件事：
  * 1. **并发去问**，每个源只问一个榜，失败当空——一个站挂掉不能把热歌整块拉空；
  * 2. **轮转混合**：按源轮流取歌，避免某个一次给 50 首的站把整页占满；
  * 3. **保住归属**：每首 `Song.sourceId` 仍是它自己的源，播放时按它取流，
- *    所以跨平台混排不会出现「用网易云的地址播酷狗的歌」。
+ *    所以不会出现「用网易云的地址播酷狗的歌」。
  */
 object ChartHub {
 
@@ -48,10 +39,9 @@ object ChartHub {
         sources: List<MusicSource>? = null,
         pick: (List<com.yanchi.music.data.model.ChartBrief>) -> com.yanchi.music.data.model.ChartBrief? = { it.firstOrNull() },
     ): List<Slice> = io {
-        // sources 留了口子：单测要能指定「就问这两家」，不能靠全局注册表碰运气
-        // 默认只问「主业是音乐」的源，并且主力源排第一：
-        // 以前用的是 online()（含听书/视频站），榜单会为根本没榜的源空打一轮请求；
-        // 更糟的是 B 站这类视频站会把自己的音频条目混进热歌池
+        // sources 留了口子：单测要能指定「就问这两家」，不能靠全局注册表碰运气。
+        // 默认只问「主业是音乐」的源，且主力源排第一：online() 含听书/视频站，榜单会为根本没榜的源
+        // 空打一轮请求，B 站这类还会把自己的音频条目混进热歌池
         val sources = sources
             ?: SourceRegistry.primaryFirst(SourceSlot.MUSIC, SourceRegistry.enabledMusicSites())
         val out = ArrayList<Slice>(sources.size)
@@ -108,14 +98,12 @@ object ChartHub {
     }
 
     /**
-     * 把「音乐主力源」那一段排到最前。
-     *
-     * 轮转混合的第一轮第一首就是主力源的歌——「音乐主力源」这个设置才有可见效果；
-     * 以前是网易云天然排第一（榜单顺序就是注册顺序），用户要求网易云降级后不能再靠这个巧合。
+     * 把「音乐主力源」那一段排到最前：轮转混合的第一轮第一首就是主力源的歌，
+     * 「音乐主力源」这个设置才有可见效果。
      */
     private fun lead(slices: List<Slice>): List<Slice> {
         if (slices.size < 2) return slices
-        // 注册表里查不到（单测直接传 sources、或源还没注册）时，仍然按用户配置的 id 排序：
+        // 注册表里查不到（单测直接传 sources、或源还没注册）时，仍按用户配置的 id 排序：
         // 「主力源排第一」是配置的事实，不该因为注册表空就静默失效
         val want = SourceRegistry.primary(SourceSlot.MUSIC)?.id
             ?: PrimarySource.of(SourceSlot.MUSIC)

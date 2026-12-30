@@ -16,8 +16,8 @@ import kotlinx.serialization.json.longOrNull
 /**
  * 抖音弹幕。
  *
- * 这条**不需要签名**——2026-12-15 实测，只要参数里有 `danmaku_type=0` + `item_id`，
- * 裸 HTTP（无 cookie、无 msToken、无 a_bogus）就回 200：
+ * 这条**不需要签名**：只要参数里有 `danmaku_type=0` + `item_id`，裸 HTTP（无 cookie、无 msToken、
+ * 无 a_bogus）就回 200：
  *
  * ```
  * GET https://www.douyin.com/aweme/v1/web/danmaku/list/
@@ -25,10 +25,9 @@ import kotlinx.serialization.json.longOrNull
  *     &danmaku_type=0&item_id=<id>
  * ```
  *
- * `offset` 是**已取条数**（不是时间）。实测同一视频（aweme_id 7716862028702730186，72 秒）：
- * offset=0 → 239 条（offset_time 0–10387）、offset=239 → 233 条（8278–21258）、
- * 依次到 1217 → 199 条（53020–71756）→ has_more=false，去重后 1,206 条，与详情里
- * `danmaku_control.danmaku_cnt=1206` 完全对得上；`offset_time` 单位是毫秒，最大 71756 ≈ 视频 72 秒。
+ * `offset` 是**已取条数**（不是时间），`offset_time` 单位是毫秒。实测一条 72 秒视频：
+ * offset=0 → 239 条 / offset=239 → 233 条 / 依次到 1217 → 199 条（53020–71756）→ has_more=false，
+ * 去重后 1,206 条，与详情里 `danmaku_control.danmaku_cnt=1206` 对得上。
  *
  * 所以这里只做「按 offset 翻页 + 去重」，不猜任何字段。
  */

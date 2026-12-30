@@ -18,9 +18,8 @@ import com.yanchi.music.data.source.VideoSource
  *
  * 它不是一个能按关键词搜歌的源，所以 [search] 一律空、[resolveStream] 一律 null；
  * 真正的取数在 `DouyinWeb.feedJson()` 里由页面自己现签，解析在 [DouyinFeed]。
- * 注册成 [MusicSource] 只为一件事：让「内容源」里有它自己的开关行，
- * 开关的 key 一直是 `soda`（视频流那边读的就是 `SourceToggle.isEnabled("soda")`），
- * 以前没有这一行，用户在界面上关不掉它。
+ * 注册成 [MusicSource] 只为一件事：让「内容源」里有它自己的开关行，开关 key 是 `soda`
+ * （视频流那边读的也是 `SourceToggle.isEnabled("soda")`）。
  */
 class DouyinSource : MusicSource, VideoSource {
 
@@ -52,14 +51,13 @@ class DouyinSource : MusicSource, VideoSource {
     }
 
     /**
-     * 批量实测里跳过它：这条要起隐藏 WebView 现签 10–20 秒，混在「全部测一下」里
-     * 会把整轮拖成龟速，还会占住身份池。它有自己的「试一下」按钮，按需跑。
+     * 批量实测里跳过它：这条要起隐藏 WebView 现签 10–20 秒，混在「全部测一下」里会把整轮拖成龟速，
+     * 还会占住身份池。它有自己的「试一下」按钮，按需跑。
      */
     override val probeInBatch: Boolean get() = false
 
     /**
-     * 这一句不能套通用模板：抖音没有关键词搜索，写成「直链实时解析」
-     * 会让人以为它是个普通音源。
+     * 这一句不能套通用模板：抖音没有关键词搜索，写成「直链实时解析」会让人以为它是个普通音源。
      */
     override fun statusLine(state: com.yanchi.music.core.auth.AuthProbe.State): String =
         when (state) {
@@ -73,8 +71,8 @@ class DouyinSource : MusicSource, VideoSource {
     /**
      * 「测一下」= 让页面现签一次 feed，看条目数。
      *
-     * 抖音没有「按关键词搜歌」，通用探针拿「周杰伦 晴天」去问永远是 0 条，
-     * 界面上就成了「✓ 通但 0 条」——把「不支持」说成「没数据」，结论正好反了。
+     * 通用探针拿「周杰伦 晴天」去问永远是 0 条，界面上就成了「✓ 通但 0 条」——
+     * 把「不支持」说成「没数据」，结论正好反了。
      */
     override suspend fun selfProbe(budgetMs: Long): String? {
         val t0 = System.currentTimeMillis()
@@ -91,8 +89,7 @@ class DouyinSource : MusicSource, VideoSource {
 
     /**
      * 视频搜索：抖音的 `a_bogus` **跟关键词绑死**，换一个词就废，所以只能让页面自己搜一次，
-     * 也拿不到第二页 —— 第 1 页之后返回空，中间层会把它当「到底」，
-     * 视频搜索的续页只能靠 B 站顶（这一点以前写在 `SearchController` 的注释里，现在归到源上）。
+     * 也拿不到第二页 —— 第 1 页之后返回空，中间层会把它当「到底」，续页只能靠 B 站顶。
      */
     override suspend fun videoSearch(keyword: String, page: Int, size: Int, mvOnly: Boolean): List<MvItem> =
         // 抖音不补后缀：它的搜索不支持「MV」这种范围限定，多一个字反而搜不到东西
@@ -112,9 +109,7 @@ class DouyinSource : MusicSource, VideoSource {
     // ===== VideoSource 契约：抖音有的就实现，没有的分P留默认（空） =====
 
     /**
-     * 现签出来的直链缓存（aweme_id -> url）。
-     * 以前这张表在 `VideoController` 里，叫 `douyinPlays` —— 控制器凭什么替抖音记直链。
-     * 现在归抖音自己：feed 时顺手记下，取流时先查这里，查不到才重新现签。
+     * 现签出来的直链缓存（aweme_id -> url）。feed 时顺手记下，取流时先查这里，查不到才重新现签。
      */
     private val plays = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -126,13 +121,11 @@ class DouyinSource : MusicSource, VideoSource {
     /**
      * 视频流一页。抖音没有页码语义：`page > 0` 一律空（跟 [mvFeed] 一个口径），
      * 换一批靠 [fresh] 重新现签，不靠翻页。
-     * 拿到的直链同时并进条目（`directUrl`）和内部缓存，控制器不用再自己维护 map。
+     * 拿到的直链同时并进条目（`directUrl`）和内部缓存。
      */
     /**
-     * 评论没读到时的说法。**不是一个常量了**：按 [DySelfCheck] 的结果分开讲。
-     *
-     * 以前不管什么原因都回一句「签名 URL 没截到（WebView 没跑起来或风控）」，
-     * 用户看完不知道该干什么，我也只能靠猜（0.22.3 就把「缺 UIFID」猜成了「签名不够快」）。
+     * 评论没读到时的说法。**不是一个常量**：按 [DySelfCheck] 的结果分开讲，
+     * 免得用户看完不知道该干什么。
      */
     override val commentFailText: String get() = DySelfCheck.failText()
 
@@ -155,14 +148,11 @@ class DouyinSource : MusicSource, VideoSource {
     /**
      * 评论签名预热。
      *
-     * 评论是视频流里最常点的入口，而它的签名只能靠开一次页面截 —— 用户点开面板才开始等，
-     * 平均 5–8 秒。这里在他还在看视频的时候先截一条放进池子（`DySignPool` 的
-     * `comment/list` key），点开评论时直接复放，不开页。
+     * 评论的签名只能靠开一次页面截，用户点开面板才开始等平均 5–8 秒。这里在他还在看视频的时候
+     * 先截一条放进池子（`DySignPool` 的 `comment/list` key），点开评论直接复放、不开页。
      *
-     * 三条自我约束：
-     * 1. 池里已经有就不做（30 分钟内的签名照样能用）；
-     * 2. 现签闸被别人占着就放弃（说明 feed 正在开页，抢过来只会两个都慢）；
-     * 3. 只等 12 秒（预热是「顺便」，不是「必须」，超时就当没做）。
+     * 三条自我约束：池里已有就不做；现签闸被别人占着就放弃（抢过来只会两个都慢）；
+     * 只等 12 秒（预热是「顺便」，超时就当没做）。
      */
     override suspend fun warm(videoId: String) {
         if (videoId.isBlank()) return
@@ -212,8 +202,7 @@ class DouyinSource : MusicSource, VideoSource {
 
     /**
      * 抖音取流：先查自己记的直链，没有（或要求重签）就重新现签一次 feed。
-     * 以前这一整段写在 `VideoController.resolveMvStream` 的 `if (mv.sourceId == "douyin")` 分支里，
-     * 连 UA / Referer 头都写在那边——控制器凭什么知道抖音要什么样的 UA。
+     * UA / Referer 归源自己管，控制器不用知道抖音要什么样的头。
      */
     override suspend fun stream(videoId: String, cid: Long?, resign: Boolean): MvStream? {
         if (!com.yanchi.music.core.source.SourceToggle.isEnabled(id)) {

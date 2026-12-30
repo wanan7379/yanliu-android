@@ -22,33 +22,22 @@ import kotlinx.serialization.json.longOrNull
 /**
  * 抖音直播源。
  *
- * **接口是 2026-12-29 在宿主机用真实登录态逐个打出来的**（样本 `feed_p1.json` / `enter_ok.json`，
- * 脱敏后放在交接包里），不是照抄文档：
- *
- * 1. 推荐流 `GET live.douyin.com/webcast/feed/`：裸打 400；**必须带一整套浏览器指纹参数**
+ * 1. 推荐流 `GET live.douyin.com/webcast/feed/`：裸打 400，**必须带一整套浏览器指纹参数**
  *    （`browser_name` / `os_name` / `screen_width` 那一组），齐了回 200 + `data[]` 20 条。
- *    **2026-12-29 重测（改掉「第 1 页起直接空」的老做法）**：同一套参数连打三次，
- *    回包 738 KB / 761 KB / 745 KB，三次的 `web_rid` 交集 **0**、并集 60 条 ——
- *    这是纯随机推荐、没有游标（回包里根本没有 `maxtime`），所以每一页都能要新的一批，
- *    只要本地认过谁、别把见过的推回去。见 [recommend] 的 `seen` 时间窗。
+ *    回包里没有 `maxtime`，是纯随机推荐、没有游标（连打三次 `web_rid` 交集 0），
+ *    所以每页都能要新的一批，只在本地按 [recommend] 的 `seen` 时间窗去重。
  * 2. 进房 `GET live.douyin.com/webcast/room/web/enter/`：`web_rid` 单参数能进，但
- *    **不带登录 Cookie 会回 200 空字节**（所以界面上要能优雅回落网页）；`a_bogus` 不是必需，
- *    带了反而空。
- * 3. 取流：`data.data[0].stream_url.hls_pull_url_map` 有 `FULL_HD1/HD1/SD1/SD2` 四档，
- *    m3u8 直接可达（`http`/`https` 都 200）。**探测 m3u8 时不能带整条登录 Cookie**
- *    （10 KB 的 Cookie 会被 CDN 回 `400 Request Header Or Cookie Too Large`），
- *    [LivePlay.headers] 里只放 UA + Referer，播放器按 host 注入 Cookie 时 CDN 域名不同也不会带。
- *    2026-12-30 真机补证：登录态有效时 `enter` 回 649 KB、`status=2`、`hls_pull_url_map` 齐全；
- *    登录态失效时回 200 空字节 —— 所以「进房空字节」要归因成登录态，不要说成房间不存在。
- * 4. 分区（[areas] / [areaRooms]）：走 `categorynew` 分区页的 SSR，不走进不去的
- *    `webcast/web/partition/detail/header/`（页面自己也回 10011），细节见 [DouyinCategory]。
- * 5. 搜索（[search]）：`/aweme/v1/web/live/search/` **只能由页面自己的 XHR 发**——
- *    页面外裸放只回 543 字节 `verify_check`（2026-12-30 双域实测）。走 [DyXhr] 借
- *    `live.douyin.com/category/4_101` 的页面现签，宿主实测 200 + 648 KB 真实直播间。
+ *    **不带登录 Cookie 会回 200 空字节**；`a_bogus` 不是必需，带了反而空。
+ *    登录态失效也是 200 空字节 —— 别归因成「房间不存在」。
+ * 3. 取流：`data.data[0].stream_url.hls_pull_url_map` 有 `FULL_HD1/HD1/SD1/SD2` 四档，m3u8 直接可达。
+ *    **探测 m3u8 时不能带整条登录 Cookie**（10 KB 的 Cookie 会被 CDN 回
+ *    `400 Request Header Or Cookie Too Large`），[LivePlay.headers] 只放 UA + Referer。
+ * 4. 分区（[areas] / [areaRooms]）：走 `categorynew` 分区页的 SSR，不碰进不去的
+ *    `webcast/web/partition/detail/header/`（页面自己也回 10011），见 [DouyinCategory]。
+ * 5. 搜索（[search]）：`/aweme/v1/web/live/search/` **只能由页面自己的 XHR 发**（页面外裸放只回
+ *    543 字节 `verify_check`），走 [DyXhr] 借 `live.douyin.com/category/4_101` 现签。
  *
- * 不做：关注、弹幕收发。关注接口 `/aweme/v1/web/commit/follow/user/` 在 live 域能被页面签名，
- * 但 aweme 体系认的是 www 域登录态（宿主里 `status_code: 8 用户未登录`，真机另说）；
- * 弹幕是 WSS + protobuf。两者都还没有真机证据，保持父接口默认，不硬造按钮。
+ * 不做：关注、弹幕收发（弹幕是 WSS + protobuf，没有真机证据，保持父接口默认，不硬造按钮）。
  */
 class DouyinLiveSource : LiveSource {
 
@@ -62,7 +51,7 @@ class DouyinLiveSource : LiveSource {
     /** 一级 8 个分区（走 `categorynew` 页面 SSR）；二级拿不到，见 [DouyinCategory] 的注释 */
     override val hasAreas = true
 
-    /** 2026-12-30 起可搜：借 `live.douyin.com/category/4_101` 的页面现签打 `live/search` */
+    /** 可搜：借 `live.douyin.com/category/4_101` 的页面现签打 `live/search` */
     override val searchable = true
 
     override fun webUrl(roomId: String): String = "https://live.douyin.com/$roomId"
@@ -101,8 +90,7 @@ class DouyinLiveSource : LiveSource {
 
         /**
          * 抓分区页用的 UA：桌面 Chrome。**不要换成 App 内核的 WebView UA** ——
-         * 分区页的 SSR 是按 UA 分支渲染的，宿主机用桌面 Chrome 拿到的是整页（1.6 MB、含 roomsData），
-         * 换成移动端 UA 拿到的是壳页，`roomsData` 直接没有。
+         * 分区页的 SSR 按 UA 分支渲染，桌面 Chrome 拿到整页（1.6 MB、含 roomsData），移动 UA 只有壳页。
          */
         const val PAGE_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -113,10 +101,9 @@ class DouyinLiveSource : LiveSource {
         /**
          * 搜索撑签名的宿主页。
          *
-         * **不能用 `www.douyin.com/search/<kw>`**：那个页面一律撞验证码
-         * （8542 字节中间页 + 1 个 iframe，桌面 UA / 移动 UA / 关 webdriver 都一样）。
-         * `live.douyin.com/category/4_101` 是这个站少数「整页放行」的入口，
-         * 页面自身的 `sdk-glue` 在那儿也会包 XHR，借它发 live/search 才有签名。
+         * **不能用 `www.douyin.com/search/<kw>`**：那个页面一律撞验证码（8542 字节中间页，
+         * 桌面 UA / 移动 UA / 关 webdriver 都一样）。`live.douyin.com/category/4_101` 是这个站少数
+         * 「整页放行」的入口，页面自身的 `sdk-glue` 在那儿会包 XHR，借它发 live/search 才有签名。
          */
         const val SEARCH_PAGE = "https://live.douyin.com/category/4_101"
     }
@@ -150,8 +137,8 @@ class DouyinLiveSource : LiveSource {
 
     /**
      * 分区首屏。**只支持第 0 页**：分区页 SSR 固定给 15 条，`more_live` 的翻页参数还没摸对
-     * （带 `partition/partition_type/offset/count` 回 `status_code:0` + `data.room:[]`，
-     * 签名没问题、是参数不对）。所以 `page > 0` 直接回空，中间层当「到底」，不重复推同一批。
+     * （带 `partition/partition_type/offset/count` 回 `status_code:0` + `data.room:[]`：
+     * 签名没问题、是参数不对）。`page > 0` 直接回空，中间层当「到底」。
      */
     override suspend fun areaRooms(
         parentId: String,
@@ -236,9 +223,9 @@ class DouyinLiveSource : LiveSource {
     }
 
     /**
-     * 已推回去过的房间：`web_rid -> 时间戳`。feed 是纯随机推荐（实测三连打交集 0），
-     * 所以不做游标，只做**时间窗去重**：同一间房 10 分钟内不再出现，久了再露头不影响。
-     * 中间层 `loadMore` 也会按 `sourceId:id` 去重，这里是第二道 —— 免得每次续页都白占位置。
+     * 已推回去过的房间：`web_rid -> 时间戳`。feed 是纯随机推荐（连打交集 0），不做游标，
+     * 只做**时间窗去重**：同一间房 10 分钟内不再出现。中间层 `loadMore` 也按 `sourceId:id` 去重，
+     * 这里是第二道。
      */
     private val seen = LinkedHashMap<String, Long>()
 
@@ -250,7 +237,6 @@ class DouyinLiveSource : LiveSource {
     /**
      * 搜直播间。
      *
-     * 2026-12-30 宿主实测（真 cookie、桌面 UA、chromium）：
      * `/aweme/v1/web/live/search/` 由 `live.douyin.com/category/4_101` 页面自己的 XHR 发出时
      * 回 **200 + 648 KB 真实直播间**（`data[].lives`）；同一条 URL 页面外裸放只回 543 字节
      * `verify_check`。所以走 [DyXhr] 借页面现签，不做纯算 a_bogus。
@@ -389,8 +375,8 @@ class DouyinLiveSource : LiveSource {
      */
     internal suspend fun enterRoom(roomId: String): JsonObject? {
         if (roomId.isBlank()) return null
-        // 空字节/超时都重试一次：拿 0.24.21 的真机日志看，进房偶发「200 空字节」多半是风控瞬时抖动，
-        // 隔 600ms 再打一次能过；重试还空才认「未登录或被风控」，界面走网页兜底。
+        // 空字节/超时都重试一次：进房偶发「200 空字节」多半是风控瞬时抖动，隔 600ms 再打一次能过；
+        // 重试还空才认「未登录或被风控」，界面走网页兜底。
         var lastErr = ""
         repeat(2) { attempt ->
             val body = runCatching {

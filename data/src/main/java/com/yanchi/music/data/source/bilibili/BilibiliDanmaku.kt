@@ -37,32 +37,23 @@ import java.util.zip.Inflater
 /**
  * B 站直播弹幕（WebSocket 长连接）。
  *
- * **整条链 2026-12-28 在宿主机用真请求验过一遍**（不是抄文档）：
- *
- * 1. `xlive/web-room/v1/index/getDanmuInfo?id=&type=0` —— **要 wbi 签名**。
- *    裸打是 `code:-352`（风控），签名后 `code:0`，回 `data.token` + `data.host_list[]`。
- * 2. 连 `wss://{host_list[i]}/sub`，发认证包（op=7）；
- *    带 `key=token` 才认，不带直接断连接（实测 `Connection to remote host was lost`）。
+ * 1. `xlive/web-room/v1/index/getDanmuInfo?id=&type=0` —— 要 wbi 签名。裸打是 `code:-352`（风控），
+ *    签名后 `code:0`，回 `data.token` + `data.host_list[]`。
+ * 2. 连 `wss://{host_list[i]}/sub`，发认证包（op=7）；带 `key=token` 才认，不带直接断连接；
  *    认证成功回 `op=8` + `{"code":0}`。
- * 3. 请求 `protover=2` 时服务端回 **zlib** 压缩（`java.util.zip.Inflater` 就能解，
- *    不用引 brotli —— `protover=3` 才是 brotli）。实测 zlib 解压后能解出正常 JSON 包。
- * 4. 弹幕在 `cmd` 以 `DANMU_MSG` 开头的包里：
- *    `info[0][4]` = 毫秒时间戳，`info[1]` = 文本，`info[2][0]` = uid，`info[2][1]` = 用户名。
- *    实测样本：`info[1]="Aurora111出手真阔气，人气票收到啦"` `info[2][1]="和词共振"` `info[0][4]=1798465042558`。
+ * 3. 请求 `protover=2` 时服务端回 **zlib** 压缩（`java.util.zip.Inflater` 能解，不用 brotli；
+ *    `protover=3` 才是 brotli）。
+ * 4. 弹幕在 `cmd` 以 `DANMU_MSG` 开头的包里：`info[0][4]` = 毫秒时间戳，`info[1]` = 文本，
+ *    `info[2][0]` = uid，`info[2][1]` = 用户名。
  * 5. 30 秒内没有 op=2 心跳连接会被服务端掐掉，所以这里自己发。
  *
- * 不做的事：
- * - 不处理礼物/上舰那类 `SEND_GIFT`：本轮只做弹幕，别的消息留着以后按需加。
- *
- * 0.24.21 补上 [history]：`gethistory` 历史弹幕当时「没登录态没法验证字段」而跳过，
- * 2026-12-29 用真实登录态验过（带 SESSDATA 回 200 + `data.room`/`data.admin` 各 10 条，
- * 去掉 SESSDATA 回两个空数组），字段与顺序见 [parseHistory]。
+ * 不做的事：不处理 `SEND_GIFT` 那类礼物/上舰消息，本轮只做弹幕。
  */
 internal object BilibiliDanmaku {
 
     /**
      * 弹幕文本上限 100 字（码位）：B 站网页输入框就是 `0/100`，普通账号也按这个发得出去。
-     * 原先写 20 是我按「文档经验值」猜的，实际把用户能打的字砍掉了五分之四。
+     * 别按「文档经验值」写小，那只会把用户能打的字砍掉。
      */
     const val MAX_LEN = 100
 
@@ -84,10 +75,10 @@ internal object BilibiliDanmaku {
     private class Endpoint(val host: String, val token: String)
 
     /**
-     * 进房弹幕流 = **历史一次性 + 实时 WebSocket**。
+     * 进房弹幕流 = 历史一次性 + 实时 WebSocket。
      *
-     * 为什么历史放外面而不是塞进 `callbackFlow` 里：WS 掉线会 `retryWhen` 重连，
-     * 塞在里面就会每重连一次把历史重发一遍（同一批老弹幕反复刷屏）。放在外面只发一次。
+     * 历史放在 `callbackFlow` 外面：WS 掉线会 `retryWhen` 重连，塞在里面就会每重连一次
+     * 把历史重发一遍（同一批老弹幕反复刷屏）。放外面只发一次。
      */
     fun flow(roomId: String): Flow<LiveDanmaku> = flow {
         val n = flowSeq.getOrPut(roomId) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
@@ -111,7 +102,7 @@ internal object BilibiliDanmaku {
         val uid = AuthHeaders.value("https://www.bilibili.com", "DedeUserID")?.toLongOrNull() ?: 0L
         val buvid = AuthHeaders.value("https://www.bilibili.com", "buvid3").orEmpty()
         val buvidJson = if (buvid.isBlank()) "" else ""","buvid":"$buvid""""
-        // 游客态只给 buvid，**绝不能不匹配地把 SESSDATA 一起带上**：那就是上面那个「认证完被掐」。
+        // 游客态只给 buvid，绝不把 SESSDATA 一起带上（身份不匹配会在认证后被掐线）。
         // 登录态给整条 Cookie（含 SESSDATA），uid 也取自同一条 Cookie，身份自洽。
         val cookie = if (uid > 0L) {
             AuthHeaders.cookie("https://www.bilibili.com")
@@ -134,10 +125,8 @@ internal object BilibiliDanmaku {
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 opened = true
-                // op=7 认证。**uid 必须和握手 Cookie 里的身份一致**：
-                // 之前固定写 uid=0，而握手又被 Http 那层自动注入了带 SESSDATA 的整条登录 Cookie，
-                // 服务端看到「游客 uid + 已登录 Cookie」这种自相矛盾的身份，认证完立刻掐线。
-                // 2026-12-29 11:59 的真机日志就是这个形状：连上 -> 已发认证 -> 1 秒内 EOFException。
+                // op=7 认证。uid 必须和握手 Cookie 里的身份一致：固定 uid=0 而握手又带整条登录 Cookie，
+                // 服务端看到「游客 uid + 已登录 Cookie」就认证完立刻掐线（连上 -> 已发认证 -> 1 秒内 EOF）。
                 val auth = """{"uid":$uid,"roomid":$roomId,"protover":2,"platform":"web","type":2,"key":"${ep.token}"$buvidJson}"""
                 webSocket.send(ByteString.of(*packet(7, auth.toByteArray())))
                 YLog.i("danmaku", "B站弹幕 room=$roomId 连上 ${ep.host}，已发认证（uid=$uid buvid=${if (buvid.isBlank()) "无" else "有"}）")
@@ -146,8 +135,8 @@ internal object BilibiliDanmaku {
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 val frame = bytes.toByteArray()
                 ackOf(frame)?.let { ack ->
-                    // op=8 是认证结果。**必须打出来**：code!=0 就是被拒的原因，
-                    // 之前这一段被静默丢掉，只剩一句「断开：EOFException」，查不出是谁掐的。
+                    // op=8 是认证结果。必须打出来：code!=0 就是被拒的原因，
+                    // 静默丢掉只剩一句「断开：EOFException」，查不出是谁掐的。
                     if (ack.contains("\"code\":0") || ack.contains("\"code\": 0")) {
                         YLog.i("danmaku", "B站弹幕 room=$roomId 认证通过 $ack")
                     } else {
@@ -205,11 +194,10 @@ internal object BilibiliDanmaku {
         "https://api.live.bilibili.com/xlive/web-room/v1/dM/gethistory?roomid=$roomId&room_type=0"
 
     /**
-     * 历史弹幕。**2026-12-29 用真实登录态在宿主验过**：
-     * - 带 `SESSDATA`：200、`code=0`、`data.room` 与 `data.admin` 各 10 条；
-     * - 去掉 `SESSDATA`：同样 200，但两个数组都是空 —— 所以**没登录直接不发请求**。
+     * 历史弹幕。用真实登录态验过：带 `SESSDATA` 回 200、`code=0`、`data.room` 与 `data.admin` 各 10 条；
+     * 去掉 `SESSDATA` 同样 200 但两个数组都是空 —— 所以**没登录直接不发请求**。
      *
-     * 失败只记日志回空列表：历史拿不到不能影响后面的实时 WS，弹幕是锦上添花。
+     * 失败只记日志回空列表：历史拿不到不能影响后面的实时 WS。
      */
     internal suspend fun history(roomId: String): List<LiveDanmaku> {
         if (roomId.isBlank()) return emptyList()
@@ -282,13 +270,13 @@ internal object BilibiliDanmaku {
     /**
      * 拉这个房间能发的平台表情。
      *
-     * 实测（2026-12-29，宿主机带真实登录态）：`GetEmoticons?platform=pc&room_id=X` 回 `code=0`，
-     * `data.data[]` 四个包：`emoji`(type 3, 82 个，码形如 `[dog]`／`[大笑]`)、`通用表情`(type 1)、
-     * `房间专属表情`(type 2)、`装扮表情`(type 5)。每个表情带 `emoji` 码、`url`、`emoticon_unique`。
+     * `GetEmoticons?platform=pc&room_id=X` 回 `code=0`，`data.data[]` 四个包：`emoji`(type 3, 82 个，
+     * 码形如 `[dog]`／`[大笑]`)、`通用表情`(type 1)、`房间专属表情`(type 2)、`装扮表情`(type 5)。
+     * 每个表情带 `emoji` 码、`url`、`emoticon_unique`。
      *
-     * **只取 type 3**：其余三类的「码」是纯文本（`啊`／`你已急哭`／`酷仔`），要真发得靠
-     * `emoticon_unique` 定向发送，宿主机没验过也就没做；而 type 3 的码是方括号占位，
-     * 正好就是别人的弹幕里出现的 `[大笑]`，渲染和发送都能闭环。
+     * 只取 type 3：其余三类的「码」是纯文本（`啊`／`你已急哭`／`酷仔`），要真发得靠
+     * `emoticon_unique` 定向发送（未验过也就没做）；type 3 的码是方括号占位，
+     * 正好是别人的弹幕里出现的 `[大笑]`，渲染和发送都能闭环。
      *
      * `platform=web` 回 `500` 空表，必须 `pc`。
      */
@@ -331,7 +319,7 @@ internal object BilibiliDanmaku {
     /**
      * `GetEmoticons` 回包 → 表情表。**纯函数**，用真样本钉住：
      * 只收 `pkg_type==3`（方括号码）、只收 `http→https` 后仍是 https 的、`unique` 必须非空。
-     * 其余三类（通用/房间/装扮）的「码」是纯文本，宿主机没验过定向发送，一律不进表。
+     * 其余三类（通用/房间/装扮）的「码」是纯文本，定向发送未验过，一律不进表。
      */
     internal fun parseEmoticons(root: JsonObject): List<LiveEmoticon> {
         val out = ArrayList<LiveEmoticon>(96)
@@ -364,7 +352,7 @@ internal object BilibiliDanmaku {
      * 发一条直播弹幕。
      *
      * **接口存在性验过**（未登录 200 + `{"code":-101,"message":"账号未登录"}`），
-     * **真发没做过**：那要念澄的账号真机授权，宿主机上不拿别人账号试（有频控/封禁风险）。
+     * **真发没做过**：那要账号真机授权，宿主机上不拿别人账号试（有频控/封禁风险）。
      * 参数按 bilibili-API-collect 的 web 表单来，`csrf` 取登录 Cookie 里的 `bili_jct`。
      */
     internal suspend fun send(roomId: String, text: String): DanmakuSendResult {
@@ -430,7 +418,7 @@ internal object BilibiliDanmaku {
         return result
     }
 
-    /** `msg/send` 的 code → 界面结果。纯函数：真发要账号授权，这里先让单测把映射钉住 */
+    /** `msg/send` 的 code → 界面结果。纯函数：真发要账号授权，先让单测把映射钉住 */
     internal fun mapSendCode(code: Int?, serverMessage: String?): DanmakuSendResult = when (code) {
         0 -> DanmakuSendResult.Ok
         -101 -> DanmakuSendResult.Failed("账号未登录，去「我的 → 登录」再回来")
@@ -442,7 +430,7 @@ internal object BilibiliDanmaku {
     }
 
     /**
-     * 拿通道地址：`getDanmuInfo` 要 wbi 签名（未签名是 -352），签名这事交给 `WbiSign`，
+     * 拿通道地址：`getDanmuInfo` 要 wbi 签名（未签名是 -352），签名交给 `WbiSign`，
      * 和评论/空间那几处用同一份实现。
      */
     private suspend fun endpoint(roomId: String): Endpoint? {

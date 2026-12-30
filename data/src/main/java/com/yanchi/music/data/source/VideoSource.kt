@@ -19,21 +19,13 @@ data class VideoPart(
 )
 
 /**
- * 视频能力的契约。**和 [MusicSource] 平行**：那边回答「这首歌怎么放」，这边回答
+ * 视频能力的契约。和 [MusicSource] 平行：那边回答「这首歌怎么放」，这边回答
  * 「这条视频的分P / 弹幕 / 直链 / 评论」。
  *
- * 为什么单开一个接口（念澄 2026-12-27 拍板）：
- * - 以前 `VideoController` 里写的是 `bili()?.pages(mv.id)`、`src.danmaku(...)`、
- *   `DouyinSocial.comments(...)`、`DouyinBarrage.list(...)`、`DouyinWeb.feedJson(...)` ——
- *   控制器同时认识两个具体实现，`DouyinSocial` 还是个 object，绕开接口直接静态调。
- *   结果「视频侧能不能换源」「抖音补齐 mvFeed 之后界面要不要动」这种问题，
- *   每次都得回到 `VideoController` 里逐行判断。
- * - 现在控制器只问 [VideoSource]：B 站实现它有的那几个，抖音实现它有的那几个，
- *   两边都有的（弹幕、评论、回复、取流）用同一套签名。界面里再不该出现
- *   `BilibiliSource`、`DouyinSocial`、`DouyinBarrage`、`DouyinWeb` 这几个名字。
+ * 控制器只问 [VideoSource]：各源实现自己有的那几个方法，两边都有的（弹幕、评论、回复、取流）
+ * 用同一套签名。界面里不该出现 `BilibiliSource`、`DouyinSocial`、`DouyinBarrage`、`DouyinWeb` 这些名字。
  *
- * 每个方法默认空实现：源没有这个能力就是没有，调用方拿到空/null 继续往下走，
- * 不再按 `sourceId` 硬分派。
+ * 每个方法默认空实现：源没有这个能力就是没有，调用方拿到空/null 继续往下走，不按 `sourceId` 硬分派。
  */
 interface VideoSource {
     /** 源 id（和 [MusicSource.id] 同一个值，注册表按它取源） */
@@ -51,9 +43,9 @@ interface VideoSource {
     /**
      * 这个源的评论要**开页面现签**才能读（现在就是抖音）。
      *
-     * 这种源的评论不该在「切页/铺屏」时自动拉：一条现签 5–15 秒，还要独占一个常驻
-     * WebView，视频流一次切三条就是三份请求互相打断（0.24.9 前的日志里 6 次现签 5 次
-     * 超时就是这个）。设 true 之后，界面只在用户**真的打开评论面板**时才拉一次。
+     * 这种源的评论不该在「切页/铺屏」时自动拉：一条现签 5–15 秒，还要独占一个常驻 WebView，
+     * 视频流一次切三条就是三份请求互相打断。设 true 之后，界面只在用户**真的打开评论面板**
+     * 时才拉一次。
      */
     val commentsNeedPage: Boolean get() = false
 

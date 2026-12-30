@@ -41,8 +41,7 @@ data class AuthorSpace(
     val hasMore: Boolean = false,
     /**
      * 这个作者一共有多少投稿（B 站是 `data.page.count`；抖音接口没给，留 null）。
-     * 界面上「投稿 N」显示它，不再拿「已加载几条」冒充总数 —— 第一页 20 条写「投稿 20+」
-     * 会让人以为这个 UP 只发了 20 个视频。
+     * 界面「投稿 N」显示它，不拿「已加载几条」冒充总数。
      */
     val total: Long? = null,
     /** 抖音续页游标（B 站用页码，不看这个） */
@@ -53,10 +52,7 @@ data class AuthorSpace(
     /** 这一屏是缓存给的（没有再打站点） */
     val fromCache: Boolean = false,
     /**
-     * 这一屏是谁给的（`"bilibili"` / `"soda"`…）。
-     *
-     * 界面**不许自己拿「有没有 secUid」去猜源**（0.24.0 之前 `AuthorSpaceScreen` 就是
-     * `if (dy != null) "soda" else "bilibili"` 这么猜的）。哪一家给的由这一层告诉它。
+     * 这一屏是谁给的（`"bilibili"` / `"soda"`…）。界面不许自己拿「有没有 secUid」去猜源。
      */
     val sourceId: String = "",
 ) {
@@ -66,23 +62,15 @@ data class AuthorSpace(
 /**
  * 作者 / 社交数据的中间层。**所有「作者主页」都从这里进，界面不许再自己 `as? BilibiliSource`。**
  *
- * 为什么需要它（念澄 2026-12-27 指出的缺口）：
- * - 以前 `AuthorSpaceScreen` 自己去注册表里翻出 `BilibiliSource`，再自己处理风控、自己拼文案、
- *   自己决定「要不要重试」。抖音那条又抄了一遍同样的流程 —— 两套逻辑，两种失败文案，
- *   连「第二次打开会不会又打一遍接口」这种问题都要在两处各答一次。
- * - 首页、视频流头像、评论头像、视频作者名都能点进作者主页，走老写法等于每加一个入口就多一份
- *   风控处理；中间层只有一个入口，缓存 / 节流 / 冷却 / 文案都在这里收口。
- *
  * 这一层做四件事：
  * 1) **统一格式**：B 站 `SpaceBoard`（用户 + 投稿）与抖音 `DouyinSocial`（资料 + 作品）都归一成 [AuthorSpace]。
- * 2) **短期缓存**：同一个作者 [TTL_MS] 内重复打开直接用缓存 —— 这是「第二次打开必触发风控」的正解：
- *    不是再调一次重试间隔，而是压根别再打一遍三条接口。
- * 3) **同 key 串行**：两个入口（视频流头像 / 评论区头像）几乎同时点进来时，只让第一个真打接口，
+ * 2) **短期缓存**：同一个作者 [TTL_MS] 内重复打开直接用缓存——不是调重试间隔，而是压根别再打一遍接口。
+ * 3) **同 key 串行**：两个入口（视频流头像 / 评论区头像）几乎同时点进来时只让第一个真打接口，
  *    第二个等它完事直接吃缓存，不会两条并发把风控额度一次烧光。
  * 4) **失败归一**：各源的异常 → [SourceIssue]（label + detail），界面按 label 显示，不解析字符串。
  *
- * 不做什么：不编数据、不把失败当空列表、不在冷却里偷偷重试（重试由界面的倒计时发起，
- * 且只允许一次 —— 每次重试都会给站点那族再加一次 strike）。
+ * 不做什么：不编数据、不把失败当空列表、不在冷却里偷偷重试（重试由界面的倒计时发起且只允许一次，
+ * 每次重试都会给站点那族再加一次 strike）。
  */
 object AuthorHub {
 
@@ -105,17 +93,11 @@ object AuthorHub {
     suspend fun open(key: AuthorKey, force: Boolean = false): AuthorSpace = lock(key) {
         if (!force) {
             cached(key.cacheId)?.let { return@lock it }
-            // 以前写的是「缓存没命中（TTL 内应该命中，没命中说明没写过或已被覆盖）」——
-            // 第一次进一个作者页本来就没缓存，这句在真机日志里满屏，排查 412 时被它带偏过。
-            // 现在只说事实：这里就是没有可用的缓存，去源里取。
             YLog.i("hub/social", "${key.cacheId} 无可用缓存（首次进入或超 4 分钟），去源里取")
         }
         val space = load(key)
-        // 这次没读到投稿：别把已经拿到的那一屏覆盖成 0 条。
-        // 2026-12-27 21:17 真机日志：21:17:26 拿到 12 条，21:17:34 同 mid 再进来撞 HTTP 412，
-        // 「资料=读到 投稿=空」直接盖掉缓存 —— 之后 4 分钟里每次进页面都是 0 条，
-        // 用户看到的就是「第二次获取投稿数量失效」。界面那句「成功才覆盖」只保住了同一次会话，
-        // 新开一次页面就全靠缓存，缓存脏了就只能干等 TTL 过期。
+        // 这次没读到投稿就别覆盖已拿到的屏：撞 412 时会出现「资料有、投稿空」，
+        // 盖掉缓存等于之后 4 分钟里每次进页面都是 0 条。
         if (space.posts == null) {
             val old = peek(key.cacheId)
             if (old != null && old.space.posts != null) {
@@ -172,8 +154,7 @@ object AuthorHub {
     private fun remember(id: String, space: AuthorSpace) {
         // 全空的一屏不进缓存：那是风控/网络问题，缓存它等于把故障固化 4 分钟
         if (space.empty) return
-        // 投稿这次没读到也不进缓存：哪怕资料读到了。缓存住「有头像没作品」等于让
-        // 用户以为这个作者真没作品，且 TTL 内再进页面都拿不到投稿（见 open 里的真机日志）。
+        // 投稿这次没读到也不进缓存（哪怕资料读到了）：否则用户会以为这个作者真没作品
         if (space.posts == null) return
         synchronized(cache) { cache[id] = Hit(System.currentTimeMillis(), space.copy(fromCache = false)) }
     }

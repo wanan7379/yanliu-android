@@ -17,12 +17,10 @@ import java.util.Base64
 /**
  * 配置语言的**取值层**：模板填充、行切分、字段加工、时长解析。
  *
- * 这一层是纯函数，不碰网络、不碰状态、不碰 Android——所以它能被 JVM 单测直接打，
- * 也是整个声明式框架里唯一「改错了会静默少几条结果」的地方（路径写歪、正则不中、
- * 加工管道顺序错），单独拎出来是为了能给它写死用例。
+ * 这一层是纯函数，不碰网络、不碰状态、不碰 Android——能被 JVM 单测直接打。它也是整个
+ * 声明式框架里唯一「改错了会静默少几条结果」的地方（路径写歪、正则不中、加工管道顺序错）。
  *
- * 所有方法都带 [sourceId]：只用于报错文案和日志前缀。以前这些错误都报 `decl`，
- * 真机上分不清是哪个源，现在每条都能落到具体源。
+ * 所有方法都带 [sourceId]：只用于报错文案和日志前缀。
  */
 internal object DeclText {
 
@@ -236,16 +234,15 @@ internal object DeclText {
     fun polish(raw: String, r: FieldRule, sourceId: String): String? {
         var s = raw
         if (r.stripTags) s = s.replace(TAG, "")
-        // 荔枝的主播名长这样：`薯仔]]>&#x1f954;<![CDATA[`——XML 的 CDATA 边界没被切干净，
-        // 后面还跟着 HTML 数字实体。以前这些卡没人聚到一起看，乱码就一直躺在列表里；
-        // 名字是给人看的字段，这类边界标记一律剥掉、数字实体解成真正的字符。
+        // 荔枝的主播名长这样：`薯仔]]>&#x1f954;<![CDATA[`——XML 的 CDATA 边界没切干净，
+        // 后面还跟着 HTML 数字实体。名字是给人看的字段，这类边界标记一律剥掉。
         if (s.contains("CDATA") || s.contains("]]>")) s = s.replace("<![CDATA[", "").replace("]]>", "")
         if (s.contains("&#")) s = decodeNumEntities(s)
         if (s.contains('&')) s = s.replace(AMP, "&").replace(QUOT, "\"").replace(APOS, "'").replace(NBSP, " ")
         r.before?.let { b -> s = s.substringBefore(b) }
         r.replace.forEach { (from, to) -> s = s.replace(from, to) }
-        // 字段级解码放在 replace 之后：站点先把 '#'/'%' 换进 base64 串里躲扫描，
-        // 换字用 `replace` 表达，这里只管解（歌曲客 / 歌曲海的 window.mp3_extra_url）
+        // 字段级解码放在 replace 之后：站点先把 '#'/'%' 换进 base64 串里躲扫描，换字用 `replace`
+        // 表达，这里只管解（歌曲客 / 歌曲海的 window.mp3_extra_url）
         r.decode?.let { d -> s = decodeField(s, d, sourceId) ?: return null }
         r.thenPattern?.let { p ->
             s = runCatching { Regex(p).find(s)?.groupValues?.getOrNull(1) }.getOrNull() ?: return null

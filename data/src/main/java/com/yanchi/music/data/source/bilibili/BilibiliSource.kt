@@ -49,22 +49,15 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
         login = true,
     )
 
-    /**
-     * 音频 + 视频两类都提供。
-     *
-     * 它取的一直是 `dash.audio` 那条纯音频流（m4s），本来就是能当歌听的；
-     * 只登记成 VIDEO 的后果是「搜歌时它根本不参与」——`enabledSongSources()` 只收 AUDIO。
-     * MV 栏走的是另一个方法 `searchMvs()`，不受这里影响。
-     */
+    /** 音频 + 视频两类都提供：取的是 `dash.audio` 纯音频流（m4s），本来就是能当歌听的。MV 栏走 [searchMvs]，不受这里影响 */
     override val kinds: Set<MediaKind> = setOf(MediaKind.AUDIO, MediaKind.VIDEO)
 
 
     /**
-     * 兜底指纹：只在 `Buvid.finger` 还没取到真值时用。
+     * 兜底指纹：只在 [Buvid.finger] 还没取到真值时用。
      *
-     * 0.18.12 之前**所有**请求都用这个自拼的 `UUIDinfoc`——真机上这就是 412 的主因：
-     * `api.bilibili.com` 对 web 接口认 spi 下发的真 `buvid3`，自拼值能过一部分（搜索偶尔成功），
-     * 但取流、弹幕、空间接口踩中的概率明显高。现在真值优先，自拼只做兜底。
+     * `api.bilibili.com` 的 web 接口只认 spi 下发的真 `buvid3`，自拼的 `UUIDinfoc` 是 412 主因
+     * （搜索偶尔能过，取流 / 弹幕 / 空间接口必踩）。所以真值优先，自拼只兜底。
      */
     private val buvid: String = UUID.randomUUID().toString().replace("-", "").uppercase() + "infoc"
 
@@ -106,8 +99,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
                 .addQueryParameter("search_type", "video")
                 .addQueryParameter("keyword", keyword)
                 .addQueryParameter("page", (page + 1).toString())
-                // tids=3 是音乐区（130 音乐综合 / 193 MV / 31 翻唱 都在它下面）。
-                // 不加的话搜「晴天」会混进日常 vlog、鬼畜这些——它在搜歌里是音乐源，不该出这些
+                // tids=3 是音乐区（130 音乐综合 / 193 MV / 31 翻唱）。不加会混进日常 vlog、鬼畜
                 .addQueryParameter("tids", "3")
                 .build()
 
@@ -182,8 +174,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
 
     /**
      * MV 搜索：同一个 search/type 接口，但保留 up 主、播放量、时长，用来做「MV」分类。
-     *
-     * 实测 2026-12-10：带 buvid3 才能过 412 风控；结果里 title 带 <em> 高亮标签、pic 是 // 开头。
+     * 必须带 buvid3 才过 412；结果里 title 带 <em> 高亮标签、pic 是 // 开头。
      */
     suspend fun searchMvs(
         keyword: String,
@@ -235,8 +226,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     /**
      * 中间层要的「视频搜索」：内部把 0 起页码换成 B 站 1 起的 `page`。
      *
-     * `mvOnly` 决定补不补 "MV" 后缀：视频 tab 搜「这个词的视频」，MV tab 搜「这个词的 MV」。
-     * 这个差别以前写在 `SearchController` 的两个分支里，中间层接管后由槽位决定。
+     * `mvOnly` 决定补不补 "MV" 后缀（视频 tab 搜「这个词的视频」，MV tab 搜「这个词的 MV」）。
      */
     override suspend fun videoSearch(keyword: String, page: Int, size: Int, mvOnly: Boolean): List<MvItem> =
         searchMvs(keyword, page + 1, size, appendMvSuffix = mvOnly)
@@ -244,11 +234,9 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     /**
      * 发现页「MV」分类的列表。
      *
-     * 实测 2026-12-10（免登录仅 buvid3）：
-     *  - page=0 走音乐区排行榜 `x/web-interface/ranking/v2?rid=3`，一次给 97 条，按播放量排，
-     *    拿不到分页参数，所以首页就吃这一份；
-     *  - page>=1 走分区最新 `x/web-interface/newlist?rid=3&ps=&pn=`（20/页，可一直翻，count 恒为 0 不可信，
-     *    以「返回空」作为到底），用来续接懒加载。
+     * 免登录、仅 buvid3：
+     * - page=0 走音乐区排行榜 `x/web-interface/ranking/v2?rid=3`，一次 97 条，无分页参数；
+     * - page>=1 走 `x/web-interface/newlist?rid=3&ps=&pn=`（20/页，count 恒为 0 不可信，以「返回空」为到底）。
      * 两条都要 `Cookie: buvid3=` + Referer，否则 412。
      */
     override suspend fun mvFeed(page: Int, size: Int): List<MvItem> = io {
@@ -290,9 +278,8 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     /**
      * 单条视频的元数据（调试直达 & 视频流的「按 bvid 定位」用）。
      *
-     * `x/web-interface/view` 不带真 buvid 会回 HTML(412) —— 0.18.9 实测：只带自拼 `UUIDinfoc`
-     * 直接被风控页拦掉，`x/frontend/finger/spi` 拿到的 `b_3`/`b_4` 才 code=0。
-     * 所以这里必须走 [Buvid.finger]。拿不到就返回 null，由调用方如实报失败。
+     * `x/web-interface/view` 不带真 buvid 会回 HTML(412)，必须走 [Buvid.finger]
+     * （只带自拼 `UUIDinfoc` 会被风控页拦掉）。拿不到就 null，由调用方如实报失败。
      */
     suspend fun mvMeta(bvid: String): MvItem? = io {
         if (!bvid.startsWith("BV")) return@io null
@@ -327,10 +314,10 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     }
 
     /**
-     * 视频流（发现页「视频」栏，上下滑那种）用的综合热门。
+     * 视频流（发现页「视频」栏）用的综合热门。
      *
-     * 实测用的 `x/web-interface/popular?ps=&pn=`，返回 data.list（bvid/title/owner/pic/duration/stat.view），
-     * 和 mvFeed 的字段一致，所以共用一套解析。pn 从 1 开始，返回空即到底。
+     * `x/web-interface/popular?ps=&pn=` 返回 data.list（bvid/title/owner/pic/duration/stat.view），
+     * 和 mvFeed 字段一致，共用一套解析。pn 从 1 开始，返回空即到底。
      */
     suspend fun videoFeed(page: Int, size: Int = 20): List<MvItem> = io {
         warmIdentity()
@@ -344,12 +331,11 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
         } else emptyList()
         // 推荐打头：fresh_idx 每次都随机，所以首条不再老是热门第一页那一支
         val merged = if (page == 0) (rec + hot + rank) else (rec + hot)
-        // rcmd 那条要 wbi 签名，失败时是**静默返回 0 条**（code=0、data.item 空），
-        // 不报错也不提示 —— 只从日志能看出来它这一路空。写清楚，免得又像「没数据」。
+        // rcmd 那条要 wbi 签名，失败时静默返回 0 条（code=0、data.item 空），只能从日志看出来
         com.yanchi.music.core.log.YLog.i(id, "视频流 p=$page rcmd=${rec.size} popular=${hot.size} rank=${rank.size}")
         if (merged.isEmpty()) {
-            // 三路全空（wbi 静默空 + popular 被 -352/-412 顶掉）时，用 ranking/v2 兜底：
-            // 实测这条不带任何签名，全站 100 条、分区 93 条，是当前唯一稳定的无签名入口。
+            // 三路全空（wbi 静默空 + popular 被 -352/-412 顶掉）时用 ranking/v2 兜底：
+            // 这条不带任何签名，全站 100 条、分区 93 条，是唯一稳定的无签名入口。
             val fb = runCatching { rankingFeed() }.getOrDefault(emptyList())
             com.yanchi.music.core.log.YLog.w(
                 id,
@@ -426,12 +412,10 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     /**
      * MV 播放地址：pagelist 拿 cid → playurl 用 fnval=16（dash）。
      *
-     * 实测（2026-12-10）：
-     *  - `fnval=1`/`0` 返回 durl，音视频合一，但**最高只到 360p**（quality=16），
-     *    这就是「B 站登录了还是 360p」的真因 —— 拿的是只给 360p 的那条接口。
-     *  - `fnval=16` 返回 dash：video 是 [{id:80,64,32,16}]、audio 是 [{id:30280,30232,30216}]，
-     *    分成两路，必须自己合流。免登录只放 16/32（360p/480p）；带 SESSDATA 才出现 64/80。
-     * 所以画质取决于两件事：本地有没有 SESSDATA，以及播放器会不会合流（这里交给播放页做）。
+     * - `fnval=1`/`0` 返回 durl，音视频合一，但最高只到 360p（quality=16）——「登录了还是 360p」的真因；
+     * - `fnval=16` 返回 dash：video [{80,64,32,16}] + audio [{30280,30232,30216}] 分两路，必须自己合流。
+     *   免登录只放 16/32（360p/480p），带 SESSDATA 才出现 64/80。
+     * 所以画质取决于有没有 SESSDATA，以及播放器会不会合流（合流交给播放页）。
      */
     suspend fun mvStream(bvid: String, cidOverride: Long? = null): MvStream? = io {
         warmIdentity()
@@ -447,8 +431,6 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
             .addQueryParameter("fnval", "16")
             .addQueryParameter("fourk", "1")
             .build()
-        // 局部函数原来是普通 fun；改成 suspend 才能在 lambda 里用 Http.call。
-        // 调用点在 io {} 里，本来就是 suspend 上下文，行为不变。
         suspend fun fetchOnce(): kotlinx.serialization.json.JsonObject? = runCatching {
             Http.call(url.toString(), searchHeaders(), raw = true) { resp ->
                 if (!resp.isSuccessful) return@call null
@@ -457,8 +439,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
         }.getOrNull()
 
         var root = fetchOnce()
-        // -352 / -412 / -799 是 B 站的频控/风控，多数是瞬时的：隔 700ms 再打一次通常就过。
-        // 以前这里直接 return null，用户看到的就是「经常取不到直链 + 风控提示」。
+        // -352 / -412 / -799 / -509 是频控/风控，多数是瞬时的：隔 700ms 再打一次通常就过
         if (root != null) {
             val code = root["code"]?.jsonPrimitive?.intOrNull ?: 0
             if (code == -352 || code == -412 || code == -799 || code == -509) {
@@ -490,8 +471,8 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
                     .orEmpty()
                 val audios = dash["audio"]?.jsonArray?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
                     .orEmpty()
-                // 同一档画质会同时给 avc1(H.264) 和 hev1(H.265) 两条，直接按 id 取会拿到 HEVC，
-                // 部分机型解不了就是黑屏。所以：先只留 avc1，再按 id 取最高档。
+                // 同一档画质会同时给 avc1 和 hev1 两条，直接按 id 取会拿到 HEVC（部分机型黑屏）。
+                // 所以先只留 avc1，再按 id 取最高档。
                 fun pickVideo(): kotlinx.serialization.json.JsonObject? {
                     val avc = videos.filter {
                         (it["codecs"]?.jsonPrimitive?.contentOrNull ?: "").startsWith("avc1")
@@ -503,8 +484,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
                     audios.maxByOrNull { it["id"]?.jsonPrimitive?.intOrNull ?: 0 }
                 val bestVideo = pickVideo()
                 val bestAudio = pickAudio()
-                // 节点先并按一下：B 站 backupUrl 里混着 edge.mountaintoys.cn:4483 这种死节点，
-                // 以前"先拿第一个直接播"撞上它就只能黑屏干等（线上日志里 9 秒才切）。
+                // backupUrl 里混着死节点（如 edge.mountaintoys.cn:4483），直接播第一个会黑屏干等。
                 // 这里并发发 `Range: bytes=0-1`，谁先回 200/206 用谁，1.2 秒内全不通就退回第一路。
                 val videoCands = candidatesOf(bestVideo)
                 val audioCands = candidatesOf(bestAudio)
@@ -597,10 +577,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
         }.sortedBy { it.page }
     }
 
-    // ===== VideoSource 契约：控制器只认这几个方法，不再认识 BilibiliSource =====
-    //
-    // B 站这边六个能力齐全（分P / 取流 / 弹幕 / 视频流 / 评论 / 子回复），
-    // 下面几个是给中立签名做适配：方法体调的是本类原有的实现，不改行为。
+    // ===== VideoSource 契约：下面几个方法把中立签名转成上面已有的实现 =====
 
     override suspend fun stream(
         videoId: String,
@@ -625,8 +602,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
         cursor: Long,
         size: Int,
     ): com.yanchi.music.data.model.CommentPage? {
-        // 首屏没有游标 -> 走页码版第 1 页；有游标 -> 按游标续。
-        // 以前这段判断在 `VideoController` 里，控制器得同时知道「页码版」和「游标版」两个方法名。
+        // 首屏没有游标 -> 走页码版第 1 页；有游标 -> 按游标续
         if (aid <= 0L) return null
         return runCatching {
             if (cursor > 0L) commentsCursor(aid, cursor, size) else commentsPage(aid, 1, size)
@@ -646,18 +622,14 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
         runCatching { mvMeta(bvid) }.getOrNull()
 
     // ================= 评论写操作 =================
-    // 门槛是登录态：写接口必须带 SESSDATA，并且 csrf 参数要等于 Cookie 里的 bili_jct。
-    // 两个接口的路径和参数形状已实测过（无登录态回 code=-101「账号未登录」，
-    // 给个不存在的路径回 404 —— 不是猜的）。没登录态时如实回 NeedLogin，让界面去引导登录。
+    // 门槛是登录态：写接口必须带 SESSDATA，csrf 参数要等于 Cookie 里的 bili_jct。
+    // 路径与参数形状已实测（无登录态回 -101，乱路径回 404）；没登录态如实回 NeedLogin。
 
     override val canWriteComments: Boolean = true
 
     /**
-     * 发评论能带图。
-     *
-     * 上传接口 `x/upload/web/image` 是实测出来的：不带登录态回 200/-101（接口存在，门槛是登录态），
-     * 另外试的四个候选路径（`x/v2/reply/upload`、`x/reply/image/upload`、`x/comment/image/upload`、
-     * `x/dynamic/feed/dyn_img/upload`）全 404。所以这里不是猜路径。
+     * 发评论能带图。上传接口 `x/upload/web/image` 实测存在（不带登录态回 200/-101，门槛是登录态）；
+     * 另试的四个候选路径全 404，所以这里不是猜路径。
      */
     override val canPostImages: Boolean = true
 
@@ -796,11 +768,8 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     }
 
     /**
-     * 传一张图到 B 站图床，拿回写进 `pictures` 的 url。
-     *
-     * 字段名用 web 端通用的 `file`；返回体的 url / 宽高按候选名取
-     * （`url`|`img_url`、`image_width`|`width`），一个都取不到就如实报错并打原始 JSON
-     * —— 结构对不上是站点的事，不是我猜一个值填进去。
+     * 传一张图到 B 站图床，拿回写进 `pictures` 的 url。字段名用 web 端通用的 `file`；
+     * 返回体的 url / 宽高按候选名取（`url`|`img_url`、`image_width`|`width`），都取不到就如实报错并打原始 JSON。
      */
     private suspend fun uploadCommentImage(
         csrf: String,
@@ -866,10 +835,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
             }
         ).toString()
 
-    /**
-     * 解析一条评论对象。和列表那两处同一套字段，单独抽出来是给「发评论接口把新评论原样回给我」用
-     * —— 这样发完插进列表的是服务端真给的那条，不是本地拼的假条目。
-     */
+    /** 解析一条评论对象。和列表那两处同一套字段，抽出来是给「发评论接口回的新评论」用——插进列表的是服务端真给的那条 */
     private fun commentOf(o: JsonObject): com.yanchi.music.data.model.VideoComment? {
         val member = o["member"] as? JsonObject
         val rpid = o["rpid_str"]?.jsonPrimitive?.contentOrNull
@@ -902,9 +868,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
                 .getOrNull() ?: return@use null
             val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
             if (code != 0) {
-                // 视频被删 / 私有 / 番剧或课程不开放：这里以前直接把 data 当数组读，
-                // data 为 null 时会抛 "Element class X is not a JsonArray"，
-                // 日志里就变成一句没头没尾的「MV 解析失败」，看不出真实原因
+                // 视频被删 / 私有 / 番剧课程：data 为 null，直接当数组读会抛，按 code 如实记日志
                 com.yanchi.music.core.log.YLog.w(
                     id,
                     "pagelist $bvid code=$code ${root["message"]?.jsonPrimitive?.contentOrNull}",
@@ -963,10 +927,9 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
         /**
          * 发现页 MV 的子分类。
          *
-         * 实测 2026-12-10：B 站的子分区（原创音乐 28 / 翻唱 31 / 演奏 59 …）在新接口里已经废了 ——
-         * `ranking/v2?rid=28` 全回 -400，`newlist?rid=28` archives 为空，`ranking/region?rid=28` 只有 4 个空 section。
-         * 稳定出数据的只有主分区 rid=3（音乐区排行榜 97 条）。
-         * 所以除「推荐」外，子分类都走站内搜索（search/type，词就是分类名），这条实测可用且能翻页。
+         * B 站的子分区（原创音乐 28 / 翻唱 31 / 演奏 59 …）已废：`ranking/v2?rid=28` 全 -400、
+         * `newlist?rid=28` archives 空、`ranking/region?rid=28` 只有 4 个空 section；只有主分区 rid=3
+         * 稳定出数据（排行榜 97 条）。所以除「推荐」外子分类都走站内搜索（词就是分类名），可翻页。
          */
         val MV_CATS = listOf("推荐", "MV", "翻唱", "演奏", "说唱", "电音", "舞蹈", "现场")
         const val MV_RECOMMEND = "推荐"
@@ -976,11 +939,8 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     /**
      * UP 主页一次取全：账号信息 + 首屏投稿，各自带失败原因。
      *
-     * 为什么不让 UI 分别调 [spaceUser] / [spaceVideos]：两者都只回 null / emptyList，
-     * 「接口失败」和「确实 0 条」分不开；而且 info 成功后投稿一 412，同一次进页面就成了
-     * 「有头像没作品」，再点一次重试又整页空（族冷却里 info 一起被挡）。2026-12-27 真机日志：
-     * 12:50:40 投稿 412、12:51:25 再 412 → 12:51:27 两条都「冷却中，还剩 18s」→ 页面空态，
-     * 用户只能一直手点「重试」，而每次重试都落在冷却里。
+     * 分两次调的话只回 null / emptyList，「接口失败」和「确实 0 条」分不开；且 info 成功后投稿一 412，
+     * 同一次进页面就成了「有头像没作品」，重试又整页空（`x/space/wbi` 族冷却把 info 一起挡住）。
      */
     data class SpaceBoard(
         /** null = 这次没读到（不是「没有这个用户」） */
@@ -1052,8 +1012,8 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
             return null to "code=$code ${root["message"]?.jsonPrimitive?.contentOrNull.orEmpty()}".trim()
         }
         val d = root["data"]?.jsonObject ?: return null to "接口回了 code=0 但没有 data"
-        // `acc/info` 的 data 里**没有** stat（实测 keys：mid/name/sex/face/sign/rank/level/…），
-        // 粉丝数要单独问 `x/relation/stat?mid=`；问不到就记 0，界面上少一行，不编数
+        // `acc/info` 的 data 里没有 stat（keys：mid/name/sex/face/sign/rank/level/…），
+        // 粉丝数要单独问 `x/relation/stat?vmid=`；问不到记 0，界面上少一行，不编数
         val stat = runCatching {
             jsonText("https://api.bilibili.com/x/relation/stat?vmid=$mid", h, raw = true).jsonObject
         }.getOrNull()?.takeIf { it["code"]?.jsonPrimitive?.intOrNull == 0 }?.get("data")?.jsonObject
@@ -1073,7 +1033,6 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
      * 返回结构与搜索不同（`data.list.vlist`），封面字段叫 `pic`、时长叫 `length`（"12:34" 字符串）。
      * 分页从 1 开始，和站内其他接口的「从 0 开始」不一样 —— 这里显式 +1。
      */
-    /** 投稿一页：`first` 是这页（null = 没读到），`second` 是失败原因（null = 成功） */
     suspend fun spaceVideosOr(mid: Long, page: Int = 0, size: Int = 20): SpacePage = io {
         if (mid <= 0L) return@io SpacePage(null, null, "mid 无效")
         val h = spaceHeaders() ?: return@io SpacePage(null, null, "取不到 buvid3/4（身份请求失败）")
@@ -1095,11 +1054,9 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
         params["ps"] = size.toString()
         params["pn"] = (page + 1).toString()
         params["order"] = "pubdate"
-        // 这四个参数一个都不能省（2026-12-27 用真实请求逐组验过）：
-        // 只带 mid/ps/pn/order + dm_img_* 指纹 → HTTP **412 request was banned**；
-        // 补上 tid=0 / keyword=（空串）/ special_type=0 / order_avoided=true → 200 且 vlist 有数据。
-        // 少了它们不是「风控」，是服务端把请求判成非法；而被判 412 又会触发 `x/space/wbi` 族冷却，
-        // 把同一秒里的 acc/info 一起拖死 —— 真机上就是「第二次进主页必空、投稿永远 0」。
+        // 这四个参数一个都不能省：只带 mid/ps/pn/order + dm_img_* 指纹会回 HTTP 412 request was banned；
+        // 补上 tid=0 / keyword=（空串）/ special_type=0 / order_avoided=true 才 200 且 vlist 有数据。
+        // 被判 412 又会触发 `x/space/wbi` 族冷却，把同一秒里的 acc/info 一起拖死。
         params["tid"] = "0"
         params["keyword"] = ""
         params["special_type"] = "0"
@@ -1144,19 +1101,12 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     }
 
     /**
-     * 空间接口的头。
-     *
-     * **412 那条线（2026-12-28 宿主机 Chromium 138 单变量实测，与 App 内系统 WebView 同引擎）**：
-     * 同一 URL、同一份 `w_rid`、同一 UA、同一 Referer 下只改 Cookie ——
-     * `buvid3` + `buvid4` + `b_nut` → **HTTP 412**（WAF 的 HTML 风控页）；
-     * 再加一条 `buvid_fp=<随机 32 hex>` → **200 / code=0 / vlist=20**。
-     * 也就是说 `x/space/wbi/arc/search` 的 412 判据是「有没有 `buvid_fp`」，
-     * 不是参数缺项、不是签名算错、也不是 Referer 写错（`space.bilibili.com/` 与 `/<mid>` 两种都试过，
-     * 差别只在有没有这条 fp）。而 `acc/info` 对这条不敏感 —— 所以真机上「头像有、作品 412」是这么来的。
-     *
-     * 另外两条老门槛仍然算数：
-     * 1. Cookie 必须是 spi 下发的真 `buvid3` + `buvid4`（自己拼的 `UUIDinfoc` 会 -352）；
-     * 2. 查询参数要带 `dm_img_*` 那组指纹，见 [spaceFingerprint]。
+     * 空间接口的头。三条门槛：
+     * 1. Cookie 必须是 spi 下发的真 `buvid3` + `buvid4`（自拼 `UUIDinfoc` 会 -352）；
+     * 2. `x/space/wbi/arc/search` 的 412 判据是「有没有 `buvid_fp`」——只有 buvid3/4/b_nut 回 412，
+     *    加一条 `buvid_fp=<32 hex>` 就 200；与参数、签名、Referer 无关（`space.bilibili.com/` 与
+     *    `/<mid>` 两种 Referer 结果一样）。`acc/info` 对此不敏感，所以真机上是「头像有、作品 412」；
+     * 3. 查询参数要带 `dm_img_*` 那组指纹，见 [spaceFingerprint]。
      * 拿不到 buvid 就返回 null，让调用方报失败，不拿假 Cookie 硬打。
      */
     private suspend fun spaceHeaders(): Map<String, String>? {
@@ -1172,11 +1122,8 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     }
 
     /**
-     * 空间接口要求的那组「设备指纹」参数。
-     *
-     * 少任何一个都回 -352（风控校验失败）。值本身不用真——实测用固定的
-     * `WebGL 1.0 (OpenGL ES 2.0 Chromium)` 这类串，服务端只校验格式和长度——
-     * 但字段必须齐。`dm_img_inter` 是固定结构 JSON。
+     * 空间接口要求的那组「设备指纹」参数：少任何一个都回 -352（风控校验失败）。
+     * 值不用真（服务端只校验格式和长度，用固定串即可），但字段必须齐；`dm_img_inter` 是固定结构 JSON。
      */
     private fun spaceFingerprint(midKey: String, mid: String): MutableMap<String, String> = mutableMapOf(
         midKey to mid,
@@ -1216,13 +1163,12 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
     /**
      * 弹幕：`x/v2/dm/web/seg.so?type=1&oid=<cid>&segment_index=<n>`（protobuf）。
      *
-     * 为什么不用 `x/v1/dm/list.so`（XML）：那条接口里没有 `action` 字段，
-     * 而 B 站现在的表情弹幕（`[前方高能]` 这类）全走 `picture:<url>` 发图片。
-     * 实测（2026-12-15）8 个热门视频 4,515 条：XML 里 `[doge]` 出现 0 次，
-     * seg.so 里字段 10（action）出现 18 次 —— 表情只活在 protobuf 里。
+     * 不用 `x/v1/dm/list.so`（XML）：那条没有 `action` 字段，而表情弹幕（`[前方高能]` 这类）
+     * 全走 `picture:<url>` 发图。8 个热门视频 4,515 条实测：XML 里 `[doge]` 出现 0 次，
+     * seg.so 字段 10（action）出现 18 次 —— 表情只活在 protobuf 里。
      *
-     * 坑：**必须带 `type=1`**。不带只回 46 字节空壳（这也是之前误判「接口没了」的原因）。
-     * 分段按 360 秒一段，最多取 6 段（36 分钟），够覆盖一般 MV；更长的视频只取前 6 段。
+     * 坑：必须带 `type=1`，不带只回 46 字节空壳（别再误判成「接口没了」）。
+     * 分段 360 秒一段，最多取 6 段（36 分钟），更长的视频只取前 6 段。
      */
     suspend fun danmaku(cid: Long, durationMs: Long = 0L): List<com.yanchi.music.data.model.DanmakuCue> = io {
         if (cid <= 0L) return@io emptyList()
@@ -1263,7 +1209,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
 
     /**
      * 评论：`x/v2/reply?type=1&oid=<aid>&pn=&ps=&sort=2`（sort=2 按热度）。
-     * 只读不写——发评论要登录 Cookie + csrf，这条链路现在没有登录态，不假装能发。
+     * 这里只读；写评论走 [postComment]（要 SESSDATA + csrf）。
      */
     suspend fun comments(aid: Long, page: Int = 1, size: Int = 20): List<com.yanchi.music.data.model.VideoComment> =
         commentsPage(aid, page, size).list
@@ -1364,7 +1310,7 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
 
     /**
      * 子回复（「展开 N 条回复」那一层）：`x/v2/reply/reply?type=1&oid=<aid>&root=<rpid>&pn=&ps=`。
-     * 实测（2026-12-13 16:2x）免登录可用，返回 code=0 + page.count。
+     * 免登录可用，返回 code=0 + page.count。
      */
     suspend fun subReplies(aid: Long, root: String, page: Int = 1, size: Int = 10): com.yanchi.music.data.model.CommentPage = io {
         if (aid <= 0L || root.isBlank()) return@io com.yanchi.music.data.model.CommentPage()

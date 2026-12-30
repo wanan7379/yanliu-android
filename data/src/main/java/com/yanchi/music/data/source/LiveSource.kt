@@ -12,14 +12,13 @@ import com.yanchi.music.data.model.LiveState
 import kotlinx.coroutines.flow.Flow
 
 /**
- * 直播能力的契约。**和 [MusicSource] / [VideoSource] 平行**，但故意不继承任何一个：
+ * 直播能力的契约。和 [MusicSource] / [VideoSource] 平行，但故意不继承任何一个：
  * 直播源不是音乐源（不能往热歌池交歌、不该出现在「音乐主力源」候选里），
  * 也不是视频源（没有分P/弹幕/取流这套东西）。
  *
- * 为什么单开一个接口（念澄 2026-12-27：以后还要接别的直播源）：
- * - 直播页只问 [LiveSource] 要「推荐流一页」「搜一页」，不问注册表里那个具体的类；
- *   以后接虎牙/斗鱼，只是 `SourceRegistry.registerLive(...)` 多一行，界面一行不动。
- * - 每个方法默认空实现：源没有这个能力就是没有，拿空继续走，不按 id 硬分派。
+ * 直播页只问 [LiveSource] 要「推荐流一页」「搜一页」，不问注册表里那个具体的类；
+ * 以后接虎牙/斗鱼只是 `SourceRegistry.registerLive(...)` 多一行，界面一行不动。
+ * 每个方法默认空实现：源没有这个能力就是没有，拿空继续走，不按 id 硬分派。
  */
 interface LiveSource {
 
@@ -39,9 +38,8 @@ interface LiveSource {
     /**
      * 有没有「按关键词搜直播间」这项能力。默认 false。
      *
-     * **为什么要有这个位**：`search` 的默认实现也回空列表，中间层和界面都分不清
-     * 「搜了，站内没有这个人」和「这个源压根没实现搜索」。2026-12-30 截图里搜一个抖音主播，
-     * 界面说「问过的 4 个直播源都没有直播间在播」—— 实际只有 2 个源真去搜了。
+     * 为什么要这个位：`search` 的默认实现也回空列表，中间层和界面分不清
+     * 「搜了，站内没有这个人」和「这个源压根没实现搜索」—— 界面会报成「问过的 N 个直播源都没有」。
      */
     val searchable: Boolean get() = false
 
@@ -90,13 +88,12 @@ interface LiveSource {
      * 批量问开播状态（前台轮询用）。默认空 = 这个源不支持批量，中间层会退化成逐个问。
      *
      * 两个约定，都是踩过的：
-     * 1. **查不到的房间不要塞进返回值**。塞 `false` 等于告诉上层「他下播了」，
-     *    房间被删、被限流、id 写错都会变成一次误报的下播状态，基线一乱下次开播就提醒不出来。
-     * 2. key 用**请求里那个 id**（不是站方内部 id），上层按 `sourceId:id` 直接拼。
+     * 1. 查不到的房间不要塞进返回值：塞 `false` 等于告诉上层「他下播了」，房间被删、被限流、
+     *    id 写错都会变成一次误报的下播状态，基线一乱下次开播就提醒不出来。
+     * 2. key 用请求里那个 id（不是站方内部 id），上层按 `sourceId:id` 直接拼。
      *
-     * B 站实测（2026-12-30）：`getRoomBaseInfo` 只认重复 query 参数
-     * （`room_ids=1&room_ids=2…`），逗号分隔返回 `code=-400`；50 个一次 267ms。
-     * 也就是说 100 个关注房间从「100 次 × 240ms 限速 ≈ 24s」压成「2 次 ≈ 0.5s」。
+     * B 站：`getRoomBaseInfo` 只认重复 query 参数（`room_ids=1&room_ids=2…`），逗号分隔回 `code=-400`；
+     * 50 个一次 267ms，100 个关注房间从「100 次 × 240ms 限速 ≈ 24s」压成「2 次 ≈ 0.5s」。
      */
     suspend fun states(roomIds: List<String>): Map<String, LiveState> = emptyMap()
 

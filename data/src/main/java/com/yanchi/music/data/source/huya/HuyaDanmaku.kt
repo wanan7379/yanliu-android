@@ -20,9 +20,7 @@ import okio.ByteString
 /**
  * 虎牙直播弹幕的**帧解析**（只管解字节，不管连接）。
  *
- * ## 连接（2026-12-30 在宿主真连打通，纯 HTTP，不需要 WebView）
- *
- * 此前记的「WS 地址是 JS 现拼、只能靠 WebView 取 baseinfo」已被证伪，实际两条腿等效：
+ * ## 连接（纯 HTTP，不需要 WebView）
  *
  * 1. 房间页 HTML 明文里有 `"sFlvAntiCode":"wsSecret=…&wsTime=…&fm=…"`，`wsTime` 是十六进制 unix 秒。
  * 2. 连 `wss://wsapi.huya.com/?wsSecret=<wsSecret>&wsTime=<wsTime>&u=0&t=100&sv=2401090219&sdk_sid=<ms>&a=0`
@@ -31,48 +29,31 @@ import okio.ByteString
  * 4. 发 [LAUNCH] 帧（`wsLaunch` 应用层握手，**不含房号，可硬编**）。
  * 5. 发订阅 `live:<主播uid>`（cmd `0x10`）→ 回 `0x11` 订阅成功。
  *    **真人弹幕频道是 `live:<uid>`**；`chat:<uid>-caption-<32hex>` 那套是 AI 弹幕（`aibarrage`），
- *    `chat:` / `-barrage` / `-message` 全部回 `0x13` 订阅失败；`live:0` 能订上但推不来本房消息。
+ *    `chat:` / `-barrage` / `-message` 全回 `0x13` 订阅失败；`live:0` 能订上但推不来本房消息。
  * 6. 弹幕从 `0x16` 推下来，交给 [parse]。
  *
- * 实测解出的正文：`金州的游戏`、`布达拉广场`、`发福的香蕉树`、`一个游戏`、`扎达广场`。
  * 没有明面心跳帧，页面靠频繁建连；这里每 30 秒重发一次注册帧保活。
  *
- * ## 帧格式（2026-12-30 用宿主抓的 129 帧验证，不是抄文档）
+ * ## 帧格式
  *
  * ```
  * [00][cmdType][1d][00][01][len BE 2B][payload len][7 字节固定尾 2c 36 00 4c 5c 66 00]
  * ```
  *
- * 总长 = len + 14。三条真帧交叉验证：
- * - 182 = 168 + 14（一条弹幕）
- * - 651 = 637 + 14（三条弹幕）
- * - 206 = 192 + 14（页面自己发的订阅请求）
- *
+ * 总长 = len + 14，三条真帧交叉验证：182 = 168 + 14、651 = 637 + 14、206 = 192 + 14。
  * `cmdType` 22 (`0x16`) 是弹幕推送（`EWSCmdS2C_MsgPushReq`）。
  *
  * ## payload 长什么样
  *
- * Tars 编码，`tag0` 是 `live:<主播uid>`，往后是消息体。**但内层 LIST/STRUCT 用的长度字段
- * 和标准 Tars 不一样**（虎牙把 4 字节长度压成 2 字节，SIMPLE_LIST 的 4 字节压成 2 字节），
- * 严格按标准 Tars 去递归会在第三个字段就漂掉。
+ * Tars 编码，`tag0` 是 `live:<主播uid>`。**但内层 LIST/STRUCT 的长度字段和标准 Tars 不一样**
+ * （4 字节长度压成 2 字节），严格按标准 Tars 递归会在第三个字段就漂掉。
  *
- * 所以这里**不做全量递归**：只按一个在真实样本上反复成立的模式取正文 ——
- * 每条弹幕的正文都是「`0x16`（tag1 + STRING1）+ 1 字节长度 + 该长度的 UTF-8 串」，
- * 且紧跟其后就是发送者头像。四条真弹幕全部命中：
+ * 所以**不做全量递归**，只按一个在真实样本上反复成立的模式取正文 ——
+ * 每条弹幕的正文都是「`0x16`（tag1 + STRING1）+ 1 字节长度 + 该长度的 UTF-8 串」，紧跟其后是头像。
+ * 不能靠「后面必须有头像」确认（有的房间那人没头像），只能靠 `0x16 + 长度 + 合法 UTF-8`：
+ * 长度 2..60、不含替换字符、不含控制字符、且不是 `live:` / `chat:` 这种频道标识。
  *
- * | 帧 | 正文 | 头像跟在后面 |
- * |---|---|---|
- * | 651B | 星星爱啵啵 | 有 |
- * | 651B | 丰哥 | 有 |
- * | 651B | 猫脸逗逗 | 有 |
- * | 182B | 学则对古城 | 无（这间房那人没头像） |
- *
- * 第 4 条说明**不能靠「后面必须有头像」来确认**，只能靠 `0x16 + 长度 + 合法 UTF-8` 本身。
- * 反过来，只要这三条同时成立就不会误命中二进制块：长度 2..60、不含替换字符、不含控制字符、
- * 且不是 `live:` / `chat:` 这种频道标识。
- *
- * 不做的事：礼物（`R` 帧里的 `dgb`）、进房、贵族进场、超管提示本轮都不画，
- * 只把有正文的那些送给界面 —— 界面只有「谁说了什么」这一行能放。
+ * 不做：礼物（`R` 帧里的 `dgb`）、进房、贵族进场、超管提示，只把有正文的送给界面。
  */
 internal object HuyaDanmaku {
 
@@ -88,7 +69,7 @@ internal object HuyaDanmaku {
     private const val REGISTER_HEX = "000c0000"
 
     /**
-     * `wsLaunch` 应用层握手，117 B，实测不含房号、跨房间通用（2026-12-30 抓自 660000 房）。
+     * `wsLaunch` 应用层握手，117 B，实测不含房号、跨房间通用。
      * 串为 `webh5&0.1.0&websocket`；旧版是 `0.0.1` 且带 `h5_/<roomId>`，那版才绑房号。
      */
     private const val LAUNCH_HEX =
@@ -142,7 +123,7 @@ internal object HuyaDanmaku {
     }
 
     /**
-     * 在 payload 里扫正文。见类头那四条样本：正文 = `0x16` + 长度 + UTF-8。
+     * 在 payload 里扫正文：正文 = `0x16` + 1 字节长度 + UTF-8。
      */
     private fun texts(buf: ByteArray, from: Int, end: Int): List<LiveDanmaku> {
         val out = ArrayList<LiveDanmaku>()
@@ -173,7 +154,7 @@ internal object HuyaDanmaku {
         return true
     }
 
-    // ---------- 连接层（2026-12-30 宿主实连验证） ----------
+    // ---------- 连接层 ----------
 
     /** 房间页上取到的三样：签名、时间、主播 uid */
     private data class HyInfo(val secret: String, val time: String, val uid: String)

@@ -13,7 +13,7 @@ import kotlinx.serialization.json.jsonObject
 /**
  * 搜索那一段的配置模型：`search` 段本身，加上行过滤、详情补字段、补搜一轮。
  *
- * 从 `SourceConfig.kt` 拆出来的第二份。四块按执行顺序排：切行 → `filters` → `enrich` → 补搜。
+ * 四块按执行顺序排：切行 → `filter` → `enrich` → 补搜。
  */
 data class SearchConfig(
     val url: String,
@@ -24,13 +24,11 @@ data class SearchConfig(
     /**
      * 这条搜索请求要不要挂登录态 Cookie。默认要。
      *
-     * 关掉的理由只有一个：**带了反而更糟**。QQ 音乐老搜索接口
-     * `client_search_cp` 实测——带 `c.y.qq.com` 的登录 Cookie 回 500 空 body，
-     * 同一个 URL 不带 Cookie 回 200 和 19KB JSON。它的 cookie 得配 `g_tk`/`skey`
-     * 那套签名参数才认，只挂一枚裸 Cookie 是被拒的。
+     * 关掉的理由只有一个：**带了反而更糟**。QQ 音乐 `client_search_cp` 实测——带 `c.y.qq.com`
+     * 的登录 Cookie 回 500 空 body，同一个 URL 不带 Cookie 回 200 和 19KB JSON（它的 cookie 得配
+     * `g_tk`/`skey` 那套签名参数才认）。
      *
-     * 所以「登录了反而搜不到」不是登录没生效，是登录态挂错了请求：
-     * 取流要登录（要高品质），搜索不能带。开关按段开，不按源开。
+     * 开关按段开，不按源开：取流要登录（要高品质），搜索不能带。
      */
     val cookie: Boolean = true,
     /** 结果条数上限，模板，通常写 `"${size}"` */
@@ -44,9 +42,8 @@ data class SearchConfig(
     /**
      * 一次响应里有好几组同类条目时，把它们的路径都写进来，按顺序合并成一张列表。
      *
-     * 典型形态：搜索响应里并排放着几组同类条目（书 / 专辑 / 朗读，或歌曲 / MV），
-     * 结构完全一样、只是分类不同。只写 `listPath` 就只能拿到其中一类，
-     * 用户搜一样东西却只出现别的类型——这不是「站点只有这些」，是我们自己丢了几份。
+     * 典型形态：搜索响应里并排放着几组同类条目（书 / 专辑 / 朗读，或歌曲 / MV），结构一样、
+     * 只是分类不同。只写 `listPath` 就只能拿到其中一类，等于自己丢了几份结果。
      *
      * 与 [listPath] 二选一，写了这个就优先用它。
      */
@@ -75,38 +72,34 @@ data class SearchConfig(
     val sign: SignSpec? = null,
 
     /**
-     * 这次请求**不走 OkHttp，改由一个专门开的 WebView 代发**。
-     *
-     * 给的是「页面自己发出来的那条请求」——它天然带着这套浏览器身份（`_uuid` / `b_lsid` /
-     * `buvid_fp` / `xm-sign` 之类由页面 JS 现算、绑 navigator 与 canvas 的东西）。
-     * 复刻这些等于自研浏览器指纹，没有维护底；借页面上下文是唯一稳的解法
-     * （抖音从 0.18.15 起就是这么跑的）。详见 [ViaSpec]。
+     * 这次请求**不走 OkHttp，改由一个专门开的 WebView 代发**：给的是页面自己发出的那条请求，
+     * 天然带着这套浏览器身份（`_uuid` / `b_lsid` / `buvid_fp` / `xm-sign` 之类由页面 JS 现算的东西）。
+     * 详见 [ViaSpec]。
      */
     val via: ViaSpec? = null,
 
     /**
      * 带空格的词搜出 0 条时，用第一个词再搜一次（乐多多）。
      *
-     * 这类站点的搜索是整串匹配，「周杰伦 晴天」等于要求标题里同时有两个词，命中率极低；
-     * 退化成「周杰伦」反而有结果。默认关，别让所有源都偷偷多打一次请求。
+     * 这类站的搜索是整串匹配，「周杰伦 晴天」等于要求标题里同时有两个词，命中率极低。
+     * 默认关，别让所有源都偷偷多打一次请求。
      */
     val retryFirstWord: Boolean = false,
 
     /**
      * `extra` 结构化：一个 key 一个 JSON 路径，拼成 JSON 字符串塞进 `Song.extra`。
      *
-     * 酷狗三档哈希（`FileHash` / `HQFileHash` / `SQFileHash`）必须同时带上，
-     * 取流时按档挑一个——这就是 `extra` 不能只存字符串的原因。
-     * 也可以写成完整规则（`{"path":"href","pattern":"/s/(\\w+)"}`）：夸克分享链接的 pwd_id
-     * 就藏在 `href` 里，得靠正则抠出来才进得了 `extra`。规则对 json/dom/regex 三种行都生效。
+     * 酷狗三档哈希（`FileHash` / `HQFileHash` / `SQFileHash`）必须同时带上，取流时按档挑一个，
+     * 这就是 `extra` 不能只存字符串的原因。也可以写成完整规则（`{"path":"href","pattern":"/s/(\\w+)"}`）：
+     * 夸克分享链接的 pwd_id 藏在 `href` 里。规则对 json/dom/regex 三种行都生效。
      */
     val extraFields: Map<String, FieldRule> = emptyMap(),
 
     /**
      * 把这几个状态码当成「没有结果」而不是故障。
      *
-     * 歌曲宝、放屁网这种老站，「搜不到」不给你空列表，直接 404——
-     * 当成接口坏了会报错给用户看，当成空列表才是它真正的意思（`/s/青花瓷` 是 200，冷门词是 404）。
+     * 歌曲宝、放屁网这类老站，「搜不到」直接回 404（`/s/青花瓷` 是 200，冷门词是 404）——
+     * 当成故障会报错给用户看，当成空列表才是它真正的意思。
      */
     val emptyOn: List<Int> = emptyList(),
 

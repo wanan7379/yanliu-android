@@ -13,13 +13,9 @@ import kotlinx.serialization.json.jsonObject
 /**
  * 把 JSON 文本读成 [SourceConfig]。只认 `schema=1`，其余直接报错，不猜。
  *
- * 这一整块从 `SourceConfig.kt` 挪出来：模型是「配置长什么样」，parser 是「怎么把 JSON 变成它」。
- * 放在一起时读模型要翻过 400 行解析代码，读解析又要往上翻 600 行。
- *
- * 注意每个 `parseXxx` 都**不做兜底**：缺字段就报出是哪个源的哪个段缺什么，
- * 而不是悄悄给个默认值 —— 默认值会让「源坏了」变成一个跑到真机上才发现的问题。
+ * 注意每个 `parseXxx` 都**不做兜底**：缺字段就报出是哪个源的哪个段缺什么，而不是悄悄给个
+ * 默认值——默认值会让「源坏了」变成一个跑到真机上才发现的问题。
  */
-/** 把 JSON 文本读成 [SourceConfig]。只认 schema=1，其余直接报错，不猜。 */
 object SourceConfigParser {
 
     const val SCHEMA = 1
@@ -294,9 +290,7 @@ object SourceConfigParser {
     )
 
     /**
-     * `artist` 段：主体 + 热门歌曲（+ 专辑墙）。
-     *
-     * 三段都按 `json` 解析：音乐人接口给的都是 JSON，没见过后两种形态。
+     * `artist` 段：主体 + 热门歌曲（+ 专辑墙）。三段都按 `json` 解析。
      * `info` / `albums` 不产 Song，所以放开「必须有 id/title」那两条硬要求。
      */
     private fun parseArtist(o: JsonObject): ArtistSpec {
@@ -310,7 +304,7 @@ object SourceConfigParser {
         )
     }
 
-    /** `lyric` 段：两步。字段名写死，不搞「任意步数」——两步够用，三步开始就没人看得懂配置了 */
+    /** `lyric` 段：两步，字段名写死，不搞「任意步数」 */
     private fun parseLyric(o: JsonObject): LyricConfig {
         // search 段可省（单请求歌词），download 段必须有
         val up = o.obj("search")
@@ -363,12 +357,11 @@ object SourceConfigParser {
         altBodies = o.strList("altBodies"),
     )
 
-    /** `sign` 段：拼串规则 + 摘要算法 + 自检向量，没有第四样东西 */
     /**
      * `via`：借 WebView 的页面身份取数。
      *
-     * `web` 和 `page` 两个键都收（前者是口语说法：走 web），但必须写一个 ——
-     * 只写 match 不写页面，等于没地方去借身份，装载时报错比运行时空转好。
+     * `web` 和 `page` 两个键都收，但必须写一个——只写 match 不写页面等于没地方去借身份，
+     * 装载时报错比运行时空转好。`wait` 会被夹到 2~120 秒。
      */
     private fun parseVia(o: JsonObject): ViaSpec {
         val page = (o.str("web") ?: o.str("page"))?.trim().orEmpty()
@@ -386,6 +379,7 @@ object SourceConfigParser {
         )
     }
 
+    /** `sign` 段：拼串规则 + 摘要算法 + 自检向量，没有第四样东西 */
     private fun parseSign(o: JsonObject): SignSpec {
         val st = o.obj("selfTest")?.let { t ->
             SignTest(

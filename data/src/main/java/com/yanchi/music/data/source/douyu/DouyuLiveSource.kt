@@ -20,33 +20,25 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
 /**
- * 斗鱼直播。**只接到「看得到、点得进去」，取流没接通，这一条如实写在下面。**
+ * 斗鱼直播。
  *
- * 2026-12-28 实测：
- *
- * 1. 列表 `www.douyu.com/japi/weblist/apinc/allpage/6/<页码>`
- *    —— 裸 GET `error=0`，列表在 `data.rl`，**一页 40 条**。字段 `rid` 房间号 / `rn` 标题 /
- *    `nn` 主播 / `av` 头像 / `rs16` 封面 / `ol` 热度 / `c2name` 二级分类。
- *    第一段路径是分类 id，这里固定用 `6`（实测返回全站热门池），**它的确切语义没有文档可对，
- *    所以只当「推荐」用，不当分区**——别把它写进 [areas]。
- *
- * 2. 取流 **已接通**（2026-12-30）：`lapi/live/getH5Play/<房间号>`（**无 V1**）一律
- *    `403 鉴权失败`、`betard/<房间号>` 的 `video_url` 是 `null`（只有元信息）—— 这两条别再试。
- *    正路是 `POST lapi/live/getH5PlayV1/<rid>`，配 `wgapi/livenc/liveweb/websec/getEncryption?did=`
- *    下发的 `key / rand_str / enc_time`，按站点自己 `web-encrypt` 包里的 sign 现算 `auth`
- *    （公式、试错记录全在 [DouyuStream] 类注释）。**纯 HTTP 即可：不依赖登录态、不需要 WebView。**
- *
- * 3. 分区树 **走移动端 `m.douyu.com/api/cate/list`（2026-12-30 实测 code=0）**：
- *    一级 10 个 / 二级 479 个，二级带 `shortName`（LOL、WZRY…）与 `count`。
- *    之前 12-28 说「搜索和分区都不通」，是只试了 web 那几条路（`allpage` 的 cate、`directory/columnRoom`、
- *    `g_<short>` 页面、`japi/getCateList`），结论只对 web 成立，**整段已作废**。
- *    分区房间 `m.douyu.com/api/room/list?type=<shortName>&page=<n>[&sort=hot]`：
- *    `page` 有效、`sort=hot` 有效（按热度降序）、**pageSize 无效（固定 8 条）**。
+ * 1. 列表 `www.douyu.com/japi/weblist/apinc/allpage/6/<页码>`：裸 GET `error=0`，列表在 `data.rl`，
+ *    **一页 40 条**。字段 `rid` 房间号 / `rn` 标题 / `nn` 主播 / `av` 头像 / `rs16` 封面 /
+ *    `ol` 热度 / `c2name` 二级分类。第一段路径是分类 id，固定用 `6`（实测返回全站热门池），
+ *    语义没有文档可对，只当「推荐」用，**别写进 [areas]**。
+ * 2. 取流：`lapi/live/getH5Play/<房间号>`（**无 V1**）一律 `403 鉴权失败`、`betard/<房间号>` 的
+ *    `video_url` 是 `null`（只有元信息）—— 这两条别再试。正路是 `POST lapi/live/getH5PlayV1/<rid>`，
+ *    配 `wgapi/livenc/liveweb/websec/getEncryption?did=` 下发的 `key / rand_str / enc_time`，
+ *    按站点自己 `web-encrypt` 包的 sign 现算 `auth`（见 [DouyuStream]）。
+ *    **纯 HTTP 即可：不依赖登录态、不需要 WebView。**
+ * 3. 分区树走移动端 `m.douyu.com/api/cate/list`（实测 code=0）：一级 10 个 / 二级 479 个，
+ *    二级带 `shortName`（LOL、WZRY…）与 `count`。分区房间
+ *    `m.douyu.com/api/room/list?type=<shortName>&page=<n>[&sort=hot]`：`page` 有效、
+ *    `sort=hot` 有效（按热度降序）、**pageSize 无效（固定 8 条）**。
  *    字段 `rid` / `roomName` / `nickname` / `avatar` / `roomSrc` / `isLive` / **`hn`（"187.3万" 字符串）**。
- *
- * 4. 搜索 `www.douyu.com/japi/search/api/searchShow?kw=&page=&pageSize=`：
- *    裸 curl 连发两次稳定 `error=9 搜索过于频繁`（按 IP 限频），**带站方 Referer 请求就 200**；
- *    结果在 `data.relateShow`，`hot` 同为「426.4万」字符串。`getSearchRec` 只回联想词，不用。
+ * 4. 搜索 `www.douyu.com/japi/search/api/searchShow?kw=&page=&pageSize=`：裸 curl 连发两次稳定
+ *    `error=9 搜索过于频繁`（按 IP 限频），**带站方 Referer 请求就 200**；结果在 `data.relateShow`，
+ *    `hot` 同为「426.4万」字符串。`getSearchRec` 只回联想词，不用。
  */
 class DouyuLiveSource : LiveSource {
 
@@ -96,7 +88,7 @@ class DouyuLiveSource : LiveSource {
         const val PER_PAGE = 40
         const val POOL = 6
         const val MEMO_MS = 120_000L
-        /** 移动端分类表地址（2026-12-30 实测 code=0，10 个一级 / 479 个二级） */
+        /** 移动端分类表地址（实测 code=0，10 个一级 / 479 个二级） */
         const val MOBILE_CATE = "https://m.douyu.com/api/cate/list"
         /** 移动端分类房间：`type` 要 shortName（`LOL`/`WZRY`…），一页固定 8 条，`sort=hot` 实测生效 */
         const val MOBILE_LIST = "https://m.douyu.com/api/room/list"
@@ -178,7 +170,7 @@ class DouyuLiveSource : LiveSource {
     /**
      * 房间状态：`betard/<房间号>` 的 `room.show_status` 实测 1=在播、0=未开播、2=轮播，
      * `show_time` 是开播时间（秒）。betard 没有可靠的人气字段（实测无 ol/online/hot），
-     * online 留 0，界面不会拿 0 覆盖已有数字。其它状态值当作查不到（null）。
+     * online 留 0。其它状态值当作查不到（null）。
      */
     override suspend fun state(roomId: String): LiveState? {
         if (roomId.isBlank()) return null
@@ -246,9 +238,7 @@ class DouyuLiveSource : LiveSource {
             sourceId = id,
         )
     }
-    // ── 以下是 2026-12-30 补的三块：分区树 / 分区房间 / 搜索。都走的移动端接口 ──
-    // 旧注释里「斗鱼没有分区、搜索走不通」的结论是只试了 web 那几条路得出的，
-    // 移动端 `m.douyu.com/api/*` 全部可用，所以那两段说明已经作废（见类注释）。
+    // ── 分区树 / 分区房间 / 搜索：都走移动端 `m.douyu.com/api/*`（web 那几条路不通，别再试） ──
 
     override val searchable = true
     override val hasAreas = true
@@ -319,9 +309,9 @@ class DouyuLiveSource : LiveSource {
     }
 
     /**
-     * 分区房间。斗鱼只认二级分类的 shortName（`type=LOL`），
-     * 所以点一级分区时并这个一级下**房间数最多的 3 个二级**—— 站方没有「按一级拉全部」的接口，
-     * 全并（最多 189 个二级）等于一轮 189 个请求，那是打站方。
+     * 分区房间。斗鱼只认二级分类的 shortName（`type=LOL`），所以点一级分区时并这个一级下
+     * **房间数最多的 3 个二级** —— 站方没有「按一级拉全部」的接口，全并（最多 189 个二级）
+     * 等于一轮 189 个请求，那是打站方。
      */
     override suspend fun areaRooms(
         parentId: String,
@@ -382,9 +372,9 @@ class DouyuLiveSource : LiveSource {
     }
 
     /**
-     * 搜索直播间。`japi/search/api/searchShow` 实测要点（2026-12-30）：
-     * - 裸 curl 连发两次会回 `error=9 搜索过于频繁`，**在站方页面上下文里带 cookie 请求就 200**；
-     *   所以这里必须带 Referer，且失败时如实打日志，不静默返回空。
+     * 搜索直播间。`japi/search/api/searchShow` 要点：
+     * - 裸 curl 连发两次回 `error=9 搜索过于频繁`（站方按 IP 限频），**带站方 Referer 请求就 200**；
+     *   所以这里必须带 Referer，失败时如实打日志，不静默返回空。
      * - 结果在 `data.relateShow`，`hot` 是 `"426.4万"` 这种字符串，要自己换算。
      */
     override suspend fun search(keyword: String, page: Int, size: Int): List<LiveRoom> {

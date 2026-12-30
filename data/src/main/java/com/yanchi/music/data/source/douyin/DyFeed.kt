@@ -22,13 +22,12 @@ import kotlin.coroutines.resume
  *
  * 三条路，先快后慢：
  *  1. **裸 POST**：带登录态 cookie、不带签名（[byBare]）—— 实测 200 / 2.85MB / 52 条，最省；
- *  2. **签名池**：复用页面截到的签名 URL，换个 path/参数复放（[byPool]）；
+ *  2. **签名池**：复用页面截到的签名 URL，换 path/参数复放（[byPool]）；
  *  3. **现签**：上面都不行才开页面，让页面自己发 `module/feed`，hook 读响应体（[byPage]）。
  *
- * 2026-12-15 真机日志暴露两个浪费：一次进视频流有 **8 个调用者**各要一份 feed
- * （`[douyin] feed 拿到 3127533 字节` 打了 8 遍），而且从「Cookie 已写入」到「feed 拿到」
- * 整整 19 秒。所以这里加 30 分钟短缓存 + 排队后二次命中：一次现签只开一个 WebView 抓 3MB，
- * 其余调用者直接复用。直链有时效，到期才值得重签（`force` 由「重试/重签」路径显式传）。
+ * 一次进视频流会有多个调用者各要一份 feed，所以这里用 30 分钟短缓存 + 排队后二次命中：
+ * 一次现签只开一个 WebView 抓 3MB，其余调用者直接复用。直链有时效，到期才值得重签
+ * （`force` 由「重试/重签」路径显式传）。
  */
 internal object DyFeed {
 
@@ -88,9 +87,8 @@ internal object DyFeed {
                 return@withLock it
             }
             val t0 = System.currentTimeMillis()
-            // 第一优先：裸 POST。带登录态 cookie、不带任何签名 —— 2026-12-26 宿主机实测
-            // 200 / 2.85MB / 52 条 aweme_list（没有 a_bogus、也没有 msToken 就过了）。
-            // 这条能过的时候，原来「开页面抓 hook 约 19 秒」整条路都不必走。
+            // 第一优先：裸 POST。带登录态 cookie、不带任何签名 —— 实测 200 / 2.85MB / 52 条 aweme_list
+            // （没有 a_bogus、没有 msToken 就过了），这条能过时开页面抓 hook 那条路整条不必走。
             val ck = WebIdentity.of("www.douyin.com", HiddenShell.UA_DESKTOP)?.cookie
                 ?: HiddenShell.cookieOf("www.douyin.com")
             byBare(count, ck)?.let {
@@ -122,13 +120,11 @@ internal object DyFeed {
     /**
      * 裸 POST：只带登录态 cookie 和桌面 UA，**不带任何签名**。
      *
-     * 2026-12-26 实测（宿主机、App 导出的真实登录态）：
-     * `aweme/v2/web/module/feed/?device_platform=webapp&aid=6383&channel=channel_pc_web`
+     * 实测：`aweme/v2/web/module/feed/?device_platform=webapp&aid=6383&channel=channel_pc_web`
      * `&module_id=3003101&count=10&refresh_index=1` POST 空 body
      * → **200 / 2,847,927 字节 / 52 条 aweme_id / has_more=1**，全程没有 a_bogus、没有 msToken。
      *
-     * 之前认定「必须签名」是没登录态时的观测；带账号之后风控宽松了。风控随时会变，
-     * 所以失败照常降级：裸 POST → 签名池 → 开页现签。
+     * 风控随时会变，所以失败照常降级：裸 POST → 签名池 → 开页现签。
      */
     private suspend fun byBare(count: Int, cookie: String): String? {
         if (cookie.isBlank()) return null
@@ -181,14 +177,12 @@ internal object DyFeed {
     }
 
     /**
-     * 现签：页面在站内自己发 `module/feed`（实测桌面 UA 带登录态 +6.2s 才发）。
+     * 现签：页面在站内自己发 `module/feed`（桌面 UA 带登录态实测 +6.2s 才发）。
      * 这条 path 在 v2 上原生复放会 404 `Unsupported path(Janus)`，所以以 hook 读响应体为准；
      * `shouldInterceptRequest` 只用来存签名池（拿到一条之后 30 分钟内不用再开页面）。
      *
-     * 2026-12-15 两个改动：
-     *  - hook 的注入从「onPageFinished 再等 2.5s」提前到「onPageStarted 后 800ms 先试一次」，
-     *    否则首屏那条 feed 早就发完了，只能等滚动触发的下一次（旧逻辑实测 37s 才放弃）；
-     *  - `shouldInterceptRequest` 只记「页面第一次发 feed 是第几毫秒」，不拿它做复放。
+     * hook 必须在 `onPageStarted` 后 800ms 就注入：首屏 feed 在 `onPageFinished` 之前就发完了，
+     * 晚一步只能等滚动触发的下一次。
      */
     private suspend fun byPage(count: Int = 20): String? = withContext(Dispatchers.Main) {
         val box = HiddenShell.host()

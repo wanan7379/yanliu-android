@@ -15,16 +15,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
 /**
- * 所有网络源的基类。
- *
- * 存在的意义只有一个：把「切线程 + 建请求 + 判 HTTP + 读 body + 报错分层」这几件
- * 每个源都要重抄一遍的事收在一处。新接一个源时，源里只剩「URL 怎么拼、JSON 怎么读」：
+ * 所有网络源的基类：把「切线程 + 建请求 + 判 HTTP + 读 body + 报错分层」这几件每个源都要重抄的事收在一处，
+ * 新接一个源时源里只剩「URL 怎么拼、JSON 怎么读」：
  *
  * ```
  * class FooSource : HttpSource() {
  *     override val id = "foo"
- *     override val displayName = "Foo"
- *     override val spec = SourceSpec(id, displayName, setOf(MediaKind.Song))
  *     override suspend fun search(q: String, limit: Int): List<Song> = io {
  *         val body = text("https://foo.example/search?q=$q")
  *         ...解析...
@@ -123,17 +119,12 @@ abstract class HttpSource : MusicSource {
 
 
     /**
-     * GET 一个页面并解析成 DOM。
-     *
-     * 有些源没有 JSON 接口，只能抓 HTML / 读服务端渲染的 SPA（放屁网、歌曲宝、音乐岛这几个就是）。
-     * 它们的数据出口和其它源完全一样（`search` 给 `List<Song>`、`resolveStream` 给 `StreamInfo`），
-     * 不同的是「怎么取、怎么读页面」。取页面这件事收在这里，源里只写选择器：
+     * GET 一个页面并解析成 DOM。没有 JSON 接口、只能抓 HTML / 读服务端渲染 SPA 的源用这个，
+     * 源里只写选择器：
      *
      * ```
-     * override suspend fun search(q: String, limit: Int): List<Song> = io {
-     *     val doc = html("$home/search?q=$q", headers(), raw = true)
-     *     doc.select("li.song").mapNotNull { row -> ... }   // 只写页面结构，不碰请求
-     * }
+     * val doc = html("$home/search?q=$q", headers(), raw = true)
+     * doc.select("li.song").mapNotNull { row -> ... }   // 只写页面结构，不碰请求
      * ```
      *
      * 页面被风控（登录墙 / 验证页）时 [text] 给的是 200 + 空壳 HTML，靠选择器读不到东西，
