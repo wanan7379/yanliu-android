@@ -35,6 +35,11 @@ internal object DyProbe {
         withContext(Dispatchers.Main) {
             val box = HiddenShell.host()
             val ctx = box.context.applicationContext
+            // Hook 取证期间让常驻签名页退场：取证页同样打开 douyin.com，它往同一个 localStorage
+            // 写 ttwid / s_v_web_id，两条身份同时写等于给取证页面塞一份别人的设备身份。
+            // finally 保证超时/取消也能复位，不然计数漏减会让常驻页永久不再建。
+            DyWarm.hold("hook")
+            try {
             withTimeoutOrNull(seconds * 1000L + 20_000L) {
                 suspendCancellableCoroutine<String> { cont ->
                     // 默认用内核真实 UA：伪造 UA 与真机指纹矛盾时，acrawler 只给首页壳
@@ -165,5 +170,8 @@ internal object DyProbe {
                     }, seconds * 1000L + 5000L)
                 }
             } ?: "整体超时：WebView 没在限定时间内给结果"
+            } finally {
+                DyWarm.release("hook")
+            }
         }
 }

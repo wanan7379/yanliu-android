@@ -209,6 +209,12 @@ internal fun LoginGroup(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
+                                // 0) 抖音：先让常驻签名页退场再清。它活着的时候页面脚本还在写
+                                //    ttwid / s_v_web_id，刚清完就被它补回来，退出等于没退。
+                                //    清完 release 一次：罐里已经没有 sessionid，会继续销毁、不重建。
+                                if (spec.sourceId == "douyin") {
+                                    com.yanchi.music.data.source.douyin.DyWarm.hold("logout")
+                                }
                                 // 退出 = 真清干净，不是只删一条键：
                                 // 1) 按**整个二级域族**清 CookieStore——cookieFor 有「同级域兜底」，
                                 //    只删 www.douyin.com 时 live.douyin.com 那份会顶上来，界面照旧写着「凭据已保存」
@@ -233,6 +239,9 @@ internal fun LoginGroup(
                                     "${spec.sourceId} 退出：清 Cookie ${names.size} 键 · " +
                                         "存储 ${TokenStore.entriesOf(spec.sourceId).size} 项 · WebView 过期 $expired 条",
                                 )
+                                if (spec.sourceId == "douyin") {
+                                    com.yanchi.music.data.source.douyin.DyWarm.release("logout")
+                                }
                                 Toast.makeText(ctx, "已退出 ${spec.displayName}", Toast.LENGTH_SHORT).show()
                                 onLogoutTick()
                             }

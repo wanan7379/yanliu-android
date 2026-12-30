@@ -97,6 +97,13 @@ internal object DyPage {
         val box = HiddenShell.host()
         val ctx = box.context.applicationContext
 
+        // 让位中（登录页/退出清理/Hook）一律不建页：任何抖音页都会往同一个 localStorage 写
+        // s_v_web_id / msToken 这类设备标识，登录期间再开一个就等于让登录页带着别人的身份去登。
+        if (DyWarm.isHeld()) {
+            YLog.w("douyin", "抖音让位中，这次不现签也不建页（$pageUrl）")
+            return@withContext null
+        }
+
         // 内核门槛：系统 WebView 太旧时 webmssdk 连全局都挂不上，开页只是白等 30 秒，直接不跑
         if (WebViewInfo.tooOld(ctx)) {
             YLog.w("douyin", "系统 WebView 内核 ${WebViewInfo.short(ctx)} 低于 ${WebViewInfo.MIN_MAJOR}，这次不跑现签")
@@ -121,7 +128,8 @@ internal object DyPage {
         val locked = kotlinx.coroutines.withTimeoutOrNull(8_000) { DyWarm.mutex.lock() }
         if (locked != null) {
             try {
-                val warm = runCatching { DyWarm.ensure(ctx, ua) }.getOrNull()
+                // 不让调用方指定 UA：常驻页必须和登录页同一套身份（DyWarm 自己读 UaPrefs/FpPrefs）
+                val warm = runCatching { DyWarm.ensure(ctx) }.getOrNull()
                 if (warm != null) {
                     var pagesSeen = 0
                     val got = grab(
