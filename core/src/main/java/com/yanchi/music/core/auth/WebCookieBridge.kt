@@ -93,7 +93,11 @@ object WebCookieBridge {
      */
     fun expire(cm: CookieManager, host: String, names: List<String>): Int {
         if (names.isEmpty()) return 0
-        val h = host.trim().lowercase()
+        // host 可能是 `www.douyin.com`，也可能是 `https://www.douyin.com`（LoginSpecs 里就是带协议的）。
+        // 以前直接拿原串拼 URL，得到 `https://https://www.douyin.com/` 这种畸形地址，
+        // setCookie 不报错也不生效 —— 真机日志里 21 个名字只动作了 21 次（应该是 42 次），
+        // host-only 那份一条没删，罐里两份 sessionid 原样并存。
+        val h = hostOf(host)
         val base = baseDomain(h)
         val urls = buildList {
             add("https://$h/")
@@ -107,12 +111,26 @@ object WebCookieBridge {
                 // 删除只作用于完全相同的 (domain, path)：站点在 `.douyin.com` 与 host-only 各存过一份
                 // 同名 cookie 时，只删 host-only 那条不够，带 domain 的也要各删一次。
                 if (base.isNotBlank() && base != h) {
-                    runCatching { cm.setCookie(u, "$name=; Max-Age=0; Path=/; Domain=.$base") }
+                    if (runCatching { cm.setCookie(u, "$name=; Max-Age=0; Path=/; Domain=.$base") }.isSuccess) n++
                 }
             }
         }
         runCatching { cm.flush() }
         return n
+    }
+
+    /**
+     * 是不是一个「干净」的抖音会话 id：32 位十六进制。
+     *
+     * 罐里同名 cookie 有多份时 `CookieManager.getCookie` 会把它们挤在同一段里返回，
+     * 长度能到 91 位（真机 06:04 / 06:08 日志都是 `sessionid=有 fb62f3…91位`）。
+     * 以前只判 `length > 20`，等于把拼接串当真值写进库、又写回罐。
+     */
+    fun isSid(v: String): Boolean {
+        // 站点的 sessionid 有两种写法：纯 32 位十六进制，以及 `id%7C过期%7C签发%7C日期`
+        // （0.18.25 能登录的那份导出就是后一种，93 字符）。取 `%7C` / `|` 之前那段判。
+        val core = v.substringBefore("%7C").substringBefore('|').trim()
+        return core.length == 32 && core.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
     }
 
     /** `name=value; name2=value2` 切成单条；属性段（Path/Domain/Expires…）不往 CookieStore 里写 */

@@ -43,6 +43,8 @@ object DyWarm {
 
     private var web: WebView? = null
     private var ua: String = ""
+    /** 建这个页面时的「指纹对齐」开关值：UA 一样但指纹开关变了也要重建 */
+    private var fpAt: Boolean = false
 
     /** 上次往签名池里塞预热签名的时间（0 = 还没塞过） */
     @Volatile
@@ -91,9 +93,12 @@ object DyWarm {
     /** 罐里有没有会话：只看 CookieManager 当前状态，不看 CookieStore 那份旧的 */
     private fun hasSession(): Boolean = runCatching {
         val ck = CookieManager.getInstance().getCookie("https://www.douyin.com/").orEmpty()
+        // 必须 32 位十六进制：游客会话也是 `sessionid=` 开头、也是 32 位，这里挡不住；
+        // 但拼接串（91 位）能挡住 —— 以前只看长度，把拼接串也当成了登录态，
+        // 于是 p=8 还照样重建常驻页（06:05:01 那次「罐里有 sessionid，立刻重建」）。
         ck.split(';').any {
             val kv = it.trim()
-            kv.startsWith("sessionid=") && kv.substringAfter('=').length > 20
+            kv.startsWith("sessionid=") && com.yanchi.music.core.auth.WebCookieBridge.isSid(kv.substringAfter('=').trim())
         }
     }.getOrDefault(false)
 
@@ -135,8 +140,12 @@ object DyWarm {
             return null
         }
         val want = uaFor()
+        val wantFp = FpPrefs.isAligned(SOURCE)
         web?.let { w ->
-            if (w.parent != null && ua == want) return w
+            if (w.parent != null && ua == want && fpAt == wantFp) return w
+            if (fpAt != wantFp) {
+                YLog.i("douyin", "常驻签名页指纹开关变了（$fpAt → $wantFp），销毁重建")
+            }
             if (ua != want) {
                 YLog.i("douyin", "常驻签名页 UA 变了（${ua.take(40)} → ${want.take(40)}），销毁重建")
             }
@@ -150,6 +159,7 @@ object DyWarm {
         w.loadUrl(HOME)
         web = w
         ua = w.settings.userAgentString ?: ""
+        fpAt = wantFp
         YLog.i(
             "douyin",
             "常驻签名页开始加载抖音首页（身份与登录页一致：UA ${ua.take(70)}，指纹对齐 " +

@@ -28,11 +28,17 @@ internal const val MOBILE_UA =
 internal const val CLEAN_PAGE = "https://www.douyin.com/robots.txt"
 
 /**
- * 抖音「会话簇」：进登录页时清掉；设备标识（ttwid / s_v_web_id / __ac_nonce / UIFID /
- * bd_ticket_guard_*）一个都不动。
- *
- * 理由：这些键上一轮登录写过一份、站点这次会再写一份。同名两条不同值并存时 `getCookie` 只返回一条，
- * 真正发出去的请求可能带另一条。
+ * 抖音会话 cookie 可能出现的 path。删 cookie 只作用于完全相同的 (domain, path)，
+ * 不知道 path 就只能按常见值挨个删，光删 `Path=/` 会漏。
+ */
+internal val SID_PATHS = listOf(
+    "/", "/jingxuan", "/follow", "/discover", "/hot", "/search", "/video",
+    "/user", "/live", "/share", "/recommend",
+)
+
+/**
+ * 抖音「会话簇」：设备标识（ttwid / s_v_web_id / __ac_nonce / UIFID / bd_ticket_guard_*）不动。
+ * 上一轮登录写过一份、站点会再写一份，同名两条并存时 `getCookie` 只返回一条，发出去的可能是另一条。
  */
 internal val DOUYIN_SESSION_KEYS = listOf(
     "sessionid", "sessionid_ss", "sid_tt", "sid_guard", "sid_ucp_v1", "ssid_ucp_v1",
