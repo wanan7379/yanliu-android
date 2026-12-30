@@ -156,7 +156,11 @@ fun SourcesScreen(
             packed = true
         }
         if (text.length > AuthPacker.CLIP_LIMIT) {
-            YLog.w("auth", "$label 太大：原文 ${json.length} 字符，压完 ${text.length}，剪贴板放不下")
+            YLog.w(
+                "auth",
+                "$label 太大：原文 ${json.length} 字符，压完 ${text.length}，剪贴板放不下" +
+                    "；体积明细 ${AuthPort.sizeReport()}",
+            )
             Toast.makeText(
                 ctx,
                 "$label 有 ${json.length / 1000} 千字符，剪贴板放不下，请用「导出登录态」存成文件",

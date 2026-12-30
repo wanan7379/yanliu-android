@@ -17,6 +17,98 @@ internal object LoginPageJs {
 
     const val PROBE_LAYERS = """(function(){try{if(!document.body||!document.documentElement)return 'not-ready';var pts=[[180,60],[180,277],[180,450],[40,277],[320,277]];var out=[];pts.forEach(function(p){var e=document.elementFromPoint(p[0],p[1]);if(!e){out.push('null');return;}var s=getComputedStyle(e);out.push((e.tagName||'')+'#'+(e.id||'-')+' op='+s.opacity+' vis='+s.visibility+' bg='+s.backgroundColor+' z='+s.zIndex+' h='+Math.round(e.getBoundingClientRect().height));});var app=document.querySelector('#app');var k='';if(app){var n=Math.min(app.children.length,4);for(var i=0;i<n;i++){var c=app.children[i];var s2=getComputedStyle(c);var r=c.getBoundingClientRect();k+=c.tagName+' h='+Math.round(r.height)+' w='+Math.round(r.width)+' op='+s2.opacity+' dis='+s2.display+' pos='+s2.position+' ov='+s2.overflow+' | ';}}var htmlS=getComputedStyle(document.documentElement);var bodyS=getComputedStyle(document.body);return 'html[hov='+htmlS.overflow+' hh='+htmlS.height+'] body[ov='+bodyS.overflow+' h='+bodyS.height+'] pts['+out.join(' ;; ')+'] kids['+k+']';}catch(e){return 'ERR '+e;}})()"""
 
+    /**
+     * 抖音登录到底成没成，只有页面自己说了算。
+     *
+     * 为什么不信 Cookie：实测游客开一次 www.douyin.com 就会被发一条 `sessionid` +
+     * `sid_guard` + `login_time`，跟真登录长得一模一样（6 小时有效期、字段齐全），
+     * 所以「requiredKeys 命中 sessionid」永远为真——这就是界面上一直喊「已保存」
+     * 而服务器回 20003 的来源。把这份 Cookie 灌进干净浏览器打开首页，右上角照样
+     * 是红色「登录」按钮，服务端 `profile/self` 回 status_code=8。
+     *
+     * 页面自身的表现是唯一的真话：未登录时右上角必然挂着一个「登录」按钮，
+     * 登进去之后那个按钮就没了、头像出现。这里把这两件事一起数出来，
+     * 顺带把二维码元素的状态带回来（有码/没码/尺寸），下次不用靠截图猜。
+     */
+    const val DY_STATE = """(function(){try{
+      var btn=0,avatar='none',avatarSrc='',nick='';
+      var els=document.querySelectorAll('button,a,div,span');
+      for(var i=0;i<els.length;i++){var e=els[i];if(!e.offsetParent)continue;
+        var t=(e.textContent||'').trim();if(t!=='登录'&&t!=='立即登录')continue;
+        var r=e.getBoundingClientRect();if(r.width>0&&r.width<170&&r.height>0&&r.height<70)btn++;}
+      var av=document.querySelectorAll('img[src*="aweme-avatar"]');
+      for(var j=0;j<av.length;j++){var a=av[j];var b=a.getBoundingClientRect();
+        if(b.width>20&&b.width<80&&b.height>20&&b.height<80){avatar='ok';avatarSrc=(a.src||'').slice(0,40);break;}}
+      var panel=document.querySelector('#douyin_login_comp_flat_panel_header')?1:0;
+      var qr='none';
+      var box=document.querySelector('#douyin_login_comp_scan_code_qrcode');
+      if(box){var qi=box.querySelector('img');
+        if(!qi)qr='no-img';
+        else if(!qi.complete)qr='loading';
+        else if(!qi.naturalWidth)qr='broken';
+        else qr=qi.naturalWidth+'x'+qi.naturalHeight;}
+      var ck=(document.cookie||'');var n=0;var parts=ck.split('; ');
+      for(var k=0;k<parts.length;k++){if(parts[k].indexOf('=')>0)n++;}
+      var body=(document.body&&document.body.innerText||'').length;
+      return 'btn='+btn+'|avatar='+avatar+'|avatarSrc='+avatarSrc+'|panel='+panel+'|qr='+qr+'|cookies='+n+'|cklen='+ck.length+'|body='+body+'|me='+(window.__ytMe||'');
+    }catch(e){return 'ERR '+e;}})()"""
+
+
+    /**
+     * 抖音到底收不收这份会话——在**页面里同源**问一次身份接口。
+     *
+     * 为什么必须在这里问：登录在服务端是成功的（抖音 App「登录设备」里能看到
+     * `Chrome / 抖音Web / 验证码登录 / 03:39:07`），但页面 UI 停在游客态没刷新。
+     * 拿 Cookie 灌进别的浏览器、或者用 curl 问，只会得到"未登录"——抖音的会话和
+     * `ttwid`、`s_v_web_id`、设备指纹绑在一起，换环境必然被判游客，那个结论不成立。
+     * 同源 fetch 走的是同一个 WebView：同样的 TLS、同样的指纹、同样的 ttwid，
+     * 服务端怎么判就是怎么判。
+     *
+     * 两个接口都试：`profile/self` 回 status_code=8 表示未登录、0 表示登录并带回
+     * user（昵称/头像）；`webcast/user/me` 回 20003 表示未登录。两条都放行无签名请求
+     * （宿主 Chromium 实测 status_code 原样返回，不是 verify_check）。
+     * 结果只写进 `window.__ytMe`，原生每 2.5 秒读一次，不靠 console 回传。
+     */
+    const val DY_ME_WATCH = """(function(){try{
+      if(window.__ytWatch)return 'on';
+      window.__ytWatch=1;window.__ytMe='';
+      function tick(){
+        var p=fetch('/aweme/v1/web/user/profile/self/?aid=6383&device_platform=webapp&channel=channel_pc_web',{credentials:'include'})
+          .then(function(r){return r.json()}).catch(function(){return null});
+        var w=fetch('/webcast/user/me/?aid=6383&device_platform=web',{credentials:'include'})
+          .then(function(r){return r.json()}).catch(function(){return null});
+        Promise.all([p,w]).then(function(a){
+          var j=a[0]||{},u=j.user||null;
+          var k=a[1]||{},ku=(k.data&&k.data.user)||null;
+          var nick=(u&&u.nickname)||(ku&&ku.nickname)||'';
+          var av='';
+          try{var at=(u&&u.avatar_thumb)||(ku&&ku.avatar_thumb);av=(at&&at.url_list&&at.url_list[0])||'';}catch(e){}
+          window.__ytMe='p='+(j.status_code!=null?j.status_code:-1)
+            +'|w='+(k.status_code!=null?k.status_code:-1)
+            +'|nick='+encodeURIComponent(nick)
+            +'|av='+encodeURIComponent(av).slice(0,300);
+        });
+      }
+      tick();setInterval(tick,2500);
+      return 'on';
+    }catch(e){return 'ERR '+e;}})()"""
+
+    /** 抖音首页不点「登录」就不出码：页面加载完替用户点一下，省掉一次踩不准的点击 */
+    const val DY_OPEN = """(function(){try{
+      if(document.querySelector('#douyin_login_comp_flat_panel_header'))return 'panel-open';
+      var best=null,bestTop=1e9;
+      var els=document.querySelectorAll('button,a,div,span');
+      for(var i=0;i<els.length;i++){var e=els[i];if(!e.offsetParent)continue;
+        var t=(e.textContent||'').trim();if(t!=='登录'&&t!=='立即登录')continue;
+        var r=e.getBoundingClientRect();
+        if(r.width<=0||r.width>170||r.height<=0||r.height>70)continue;
+        if(r.top<bestTop){bestTop=r.top;best=e;}}
+      if(!best)return 'no-button';
+      best.click();
+      var r2=best.getBoundingClientRect();
+      return 'clicked at '+Math.round(r2.left)+','+Math.round(r2.top)+' '+Math.round(r2.width)+'x'+Math.round(r2.height);
+    }catch(e){return 'ERR '+e;}})()"""
+
     const val SCAN_STORAGE = """(function(){try{var out=[];for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);out.push(k+'='+localStorage.getItem(k));}for(var i=0;i<sessionStorage.length;i++){var k=sessionStorage.key(i);out.push('sess:'+k+'='+sessionStorage.getItem(k));}return out.join('\n');}catch(e){return '';}})()"""
 
     /**

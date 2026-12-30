@@ -50,8 +50,26 @@ object AuthPort {
         return root.toString(2)
     }
 
-    /** 导出到应用私有目录，方便 adb pull 或直接分享出去 */
-    fun exportFile(context: Context): File {
+    /**
+     * 导出体积明细：整包几 MB 时，一眼看出是哪个域名 / 哪条 token 撑大的。
+     *
+     * 真机上导出过一份 2.58 MB 的登录态，压完还有 51 万字符，剪贴板照样放不下。
+     * 抖音 83 个键的 Cookie 原文只有 8 K 左右，多出来的量必然是别的域写了巨型串
+     * （整页 HTML、或者把某个 storage 大对象塞进了 cookie）。没有这份明细，
+     * 只能靠猜是哪一家。
+     */
+    fun sizeReport(top: Int = 6): String {
+        val rows = mutableListOf<Pair<String, Int>>()
+        CookieStore.allEntries().forEach { (host, raw) -> if (raw.isNotBlank()) rows += "ck:$host" to raw.length }
+        TokenStore.allEntries().forEach { (k, v) -> if (v.length > 200) rows += "tk:$k" to v.length }
+        if (rows.isEmpty()) return "登录态为空"
+        val total = rows.sumOf { it.second }
+        val head = rows.sortedByDescending { it.second }.take(top)
+            .joinToString("、") { "${it.first}=${it.second / 1024}K" }
+        return "共 ${rows.size} 项 ${total / 1024}K，最大 $head"
+    }
+
+    /** 导出到应用私有目录，方便 adb pull 或直接分享出去 */    fun exportFile(context: Context): File {
         val dir = File(context.filesDir, "auth")
         if (!dir.exists()) dir.mkdirs()
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.CHINA).format(Date())
