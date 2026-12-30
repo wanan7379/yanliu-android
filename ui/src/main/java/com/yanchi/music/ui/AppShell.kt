@@ -11,9 +11,8 @@ import com.yanchi.music.ui.components.AppTab
 
 /**
  * 覆盖层页面。页面之间的关系只有一条：越靠后进入的越在上面。
- * 以前这里是六个互不相干的布尔值（sourcesOpen / logsOpen / cacheOpen / localOpen ...），
- * 谁压谁全靠 if 先后顺序，登录页套在音源页上还要写 `sourcesOpen && loginSpec == null` 这种补丁。
- * 收成一个栈之后，叠层顺序、返回键该退哪一层，都只由栈决定。
+ * 用栈而不是几个互不相干的布尔值：叠层顺序、返回键该退哪一层，都只由栈决定，
+ * 不需要「登录页套在音源页上」这类 if 补丁。
  */
 sealed interface Overlay {
     data object Settings : Overlay
@@ -33,12 +32,11 @@ sealed interface Overlay {
 /**
  * 页面骨架自己的状态：现在在哪一栏、搜索页开没开、覆盖层栈顶是谁、几个需要跨页面共享的计数。
  *
- * 以前这些是 AppScaffold 里的一堆局部 `var ... by remember`，页面一拆文件就传不动了；
- * 收成一个对象之后，路由（[AppContent]）、覆盖层（[AppOverlayStack]）、播放层（[AppPlayerLayers]）
+ * 路由（[AppContent]）、覆盖层（[AppOverlayStack]）、播放层（[AppPlayerLayers]）
  * 读写的都是同一份，返回值与叠层顺序的口径也只有这里一处。
  *
  * 只有 [tab] 与 [searchOpen] 进 [Saver]：它们跨进程重建要复原（旋转屏幕不能跳回音乐页），
- * 其余（覆盖层栈、队列弹层、「接着看」询问）和原来一样，重建即清空。
+ * 其余（覆盖层栈、队列弹层、「接着看」询问）重建即清空。
  */
 @Stable
 class AppShell(

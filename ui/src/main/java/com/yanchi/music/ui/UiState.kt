@@ -26,8 +26,7 @@ enum class DiscoverTab(val label: String) {
 /**
  * 音乐页首屏「今日热歌」的状态。
  *
- * 以前是 `hotStatus: Int` 的 0/1/2/3，含义只写在注释里；Compose 里拿魔术数比较，
- * 想加一种状态得回头翻所有分支。换成枚举后漏写分支编译就报。
+ * 用枚举而不是 Int 魔术数：想加一种状态时漏写分支编译就报。
  */
 enum class HotState {
     /** 就绪：热歌已铺好，或还没开始 */
@@ -41,9 +40,8 @@ enum class HotState {
 }
 
 /**
- * 搜索范围。原来四个布尔（bookMode / radioMode / mvMode / videoMode）各自独立，
- * 「互斥」靠每次 copy 时手动把另外三个清掉——漏一处就有「听书和电台同时生效」。
- * 枚举只有一个值，互斥是编译期的事。
+ * 搜索范围。用枚举而不是四个独立布尔：互斥是编译期的事，
+ * 不用每次 copy 时手动把另外三个清掉（漏一处就「听书和电台同时生效」）。
  */
 enum class SearchMode {
     /** 默认：全源混搜歌曲 */
@@ -274,8 +272,8 @@ data class UiState(
     /**
      * 分区树取回来的时刻（毫秒），0 = 还没取过。
      *
-     * 以前 `loadAreas()` 只看 `liveAreas` 是不是空的，非空就直接 return ——
-     * 进程内永不过期，等于「新分区要重启 App 才看得到」。见 `LiveController.loadAreas` 的 6 小时 TTL。
+     * 只看 `liveAreas` 空不空会「进程内永不过期」（新分区要重启才看得到），
+     * 所以记时间戳，见 `LiveController.loadAreas` 的 6 小时 TTL。
      */
     val liveAreasAt: Long = 0L,
     /**

@@ -483,9 +483,6 @@ fun MineScreen(
 
 }
 
-private fun onOpenDiscoveryOrPlay(song: Song?, onPlay: (Song) -> Unit, onOpenDiscover: () -> Unit): () -> Unit =
-    if (song != null) ({ onPlay(song) }) else onOpenDiscover
-
 @Composable
 private fun MiniStat(value: String, label: String, valueColor: Color, labelColor: Color) {
     Row(verticalAlignment = Alignment.Bottom) {

@@ -76,19 +76,19 @@ private fun defaultProbeKeyword(src: com.yanchi.music.data.source.MusicSource): 
 
 /** 在手机本机对单个源真搜一次，返回给人看的结论 */
 private suspend fun probeSource(src: com.yanchi.music.data.source.MusicSource): String {
-    // 预算与关键词都问源自己；以前是两个 `when (id)` 写在界面里
+    // 预算与关键词都问源自己，不在界面里写 when (id)
     val budget = src.spec.probeBudgetMs.takeIf { it > 0L } ?: PROBE_BUDGET_MS
     // 有自定义试法的源先让它自己来（抖音：没有关键词搜索，只能让页面现签看条目数）
     src.selfProbe(budget)?.let { return it }
-    // 视频站不能拿搜歌去探：拿「周杰伦 晴天」去问永远是空，
-    // 界面上就写成「✓ 通但 0 条」——等于把「不支持」说成「没数据」。
+    // 视频站不能拿搜歌去探：拿「周杰伦 晴天」问永远是空，界面上就成了「✓ 通但 0 条」，
+    // 等于把「不支持」说成「没数据」。
     val videoOnly = com.yanchi.music.data.source.MediaKind.AUDIO !in src.kinds &&
         com.yanchi.music.data.source.MediaKind.VIDEO in src.kinds
     val keyword = src.spec.probeKeyword.ifEmpty { defaultProbeKeyword(src) }
     val probeWord = if (videoOnly) "周杰伦" else keyword
     val t0 = System.currentTimeMillis()
-    // 9 秒对要现签、要探多节点的源不够：实测咪咕第一遍超时、第二遍 6.4 秒才回来。
-    // 所以预算由源声明（见 `SourceSpec.probeBudgetMs`），饿死式超时只在真的连不上时才出现。
+    // 9 秒对要现签、要探多节点的源不够（实测咪咕第二遍 6.4 秒才回来），所以预算由源声明
+    // （`SourceSpec.probeBudgetMs`），饿死式超时只在真的连不上时才出现。
     return try {
         val first = kotlinx.coroutines.withTimeoutOrNull(budget) {
             if (videoOnly) src.videoSearch(probeWord, 0, 10) else src.search(probeWord, 0, 10)
@@ -138,12 +138,11 @@ internal fun SourceListSection(
                         probing = true
                         probeResult = emptyMap()
                         scope.launch {
-                            // 谁先测完谁先上屏：同时最多 4 个在跑，每出一条就刷一条，
-                            // 不让用户盯着「正在实测」等全部跑完
+                            // 谁先测完谁先上屏：同时最多 4 个在跑，不让用户盯着「正在实测」等全部跑完
                             coroutineScope {
                                 val gate = Semaphore(4)
-                                // 有的源光测一次就要起 WebView 现签十几秒，混进来会把整轮拖死，
-                                // 它自己去说「这次批量里不参加」（`MusicSource.probeInBatch`）
+                                // 有的源测一次要起 WebView 现签十几秒，混进来会把整轮拖死，
+                                // 它自己申报「这次批量里不参加」（`MusicSource.probeInBatch`）
                                 SourceRegistry.online().filter { it.probeInBatch }.forEach { src ->
                                     launch(Dispatchers.IO) {
                                         gate.withPermit {
@@ -164,11 +163,10 @@ internal fun SourceListSection(
         Spacer(Modifier.height(10.dp))
         // 筛选：20+ 行平铺时最常问的就是「哪些还要登录」和「哪些能放视频」
         var srcFilter by remember { mutableStateOf("全部") }
-        // 「直播」是一类独立能力（LiveSource，不是 MusicSource），以前只在「分类主力源」里露过一行，
-        // 筛选 chip 和源列表里根本没有它 —— 用户想「只看能直播的源」无从下手。
+        // 「直播」是独立能力（LiveSource，不是 MusicSource），必须能在筛选和列表里看见
         val filters = listOf("全部", "仅未登录", "音频", "视频", "有声书", "电台", "直播")
-        // 31 个源平铺下来要滚好几屏，而日常真正会动的只有开着的那十来个。
-        // 默认「只看已开启」，关掉的源折叠在「全部」里，需要时再切过去。
+        // 31 个源平铺要滚好几屏，日常真正会动的只有开着的那十来个：
+        // 默认「只看已开启」，关掉的折叠在「全部」里。
         var onlyEnabled by remember { mutableStateOf(true) }
         var srcQuery by remember { mutableStateOf("") }
         androidx.compose.foundation.layout.FlowRow(
@@ -219,9 +217,8 @@ internal fun SourceListSection(
         }
         Spacer(Modifier.height(10.dp))
 
-        // 需要登录但还没登的源：只有它才吃「仅未登录」这个筛子
-        // 「仅未登录」这个筛子：没凭据的、以及**凭据已被服务端作废**的都算——这两种用户都得去登一次。
-        // UNKNOWN 不算：有凭据、只是没验过，把它塞进来会让人以为登录没了。
+        // 「仅未登录」只收「没凭据的」和**凭据已被服务端作废的**——这两种用户都得去登一次。
+        // UNKNOWN 不算：有凭据、只是没验过，塞进来会让人以为登录没了。
         val needsLoginUnlogged = { id: String ->
             val spec = LoginSpecs.every.firstOrNull { it.sourceId == id }
             if (spec == null) false else when (authStateOf(spec, authStates)) {
@@ -232,7 +229,7 @@ internal fun SourceListSection(
         }
         // srcTick 一变（导入/移除源配置）就重新取一遍注册表，列表当场变
         val allSources = remember(tick) { SourceRegistry.all() }
-        // 哪些 id 带直播能力：同一 id 的直播源与音乐源共用同一个开关，所以不新开一行，
+        // 哪些 id 带直播能力：直播源与音乐源共用同一个开关，所以不新开一行，
         // 只在原来那一行的类别里补一个「直播」
         val liveIds = remember(tick) { SourceRegistry.allLives().map { it.id }.toSet() }
         val shownSources = allSources.filter { src ->
@@ -275,10 +272,9 @@ internal fun SourceListSection(
                             color = MaterialTheme.colorScheme.onSurface)
                         Text(
                             buildString {
-                                // 以前这里对所有源写死「在线 · 直链实时解析」——那是句口气，
-                                // 不是事实：要登录才能取流的源在未登录状态下根本拿不到直链。
-                                // 现在先问源自己有没有专属说法（`MusicSource.statusLine`），
-                                // 它不表态才走按登录态的通用模板。
+                                // 先问源自己有没有专属说法（`MusicSource.statusLine`），
+                                // 它不表态才走按登录态的通用模板——写死「在线 · 直链实时解析」是句口气，
+                                // 要登录才能取流的源在未登录状态下根本拿不到直链。
                                 val ownSpec = com.yanchi.music.core.auth.LoginSpecs.every
                                     .firstOrNull { it.sourceId == src.id }
                                 val ownState = ownSpec?.let { authStateOf(it, authStates) }
@@ -286,8 +282,7 @@ internal fun SourceListSection(
                                 append(
                                     src.statusLine(ownState) ?: run {
                                         // 借登录态的源（夸克分享站）：自己站内没账号，取流全看用户的夸克网盘。
-                                        // 这句必须先于 noLoginNote——否则界面还在说「免登录 · 站内无账号」，
-                                        // 用户照着点，搜到歌、一播 401，只会认为 App 坏了。
+                                        // 这句必须先于 noLoginNote，否则界面说「免登录」、用户一播 401。
                                         val needs = src.loginViaSource
                                         val spec = if (needs != null)
                                             com.yanchi.music.core.auth.LoginSpecs.every
@@ -316,9 +311,8 @@ internal fun SourceListSection(
                                         }
                                     }
                                 )
-                                // 类别标签挪到副标题里：以前它在右侧独占一格，把副标题挤成两行，
-                                // 一行源就顶到 100dp 高，三十个源滚半天。一个源可以同时是
-                                // 「有声书·电台」（蜻蜓），所以这里是集合不是单选。
+                                // 类别标签放副标题里：在右侧独占一格会把副标题挤成两行，一行源顶到 100dp。
+                                // 一个源可以同时是「有声书·电台」（蜻蜓），所以这里是集合不是单选。
                                 if (!src.spec.hideKindsLabel) {
                                     append("  ·  ")
                                     append(src.kinds.sortedBy { it.ordinal }.joinToString("·") { it.label })
@@ -384,17 +378,15 @@ internal fun LiveSourcesSection(
         val musicIds = allSources.map { it.id }.toSet()
         SourceRegistry.allLives().filter { it.id !in musicIds }
     }
-        // 纯直播源（虎牙、斗鱼）：它们不是 MusicSource，进不了上面那张表，
-        // 但用户得在同一个地方能关掉它们——不然「关掉某个站」这件事在直播上做不到。
-        // B 站不在这里：它本来就是音乐/视频源，跟直播共用同一个开关，上面那行已经能关。
+        // 纯直播源（虎牙、斗鱼）不是 MusicSource，进不了上面那张表，但用户得在同一处能关掉它们。
+        // B 站不在这里：它本来就是音乐/视频源，跟直播共用同一个开关。
         if (liveOnly.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
             Text(
                 "直播源 · ${liveOnly.size} 个",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                // 显式给色：这块以前没写 color，直接放在 Column 里，
-                // 拿到的是 Compose 兜底的 Color.Black，深色底上就是一行几乎看不见的黑字
+                // 显式给色：不写 color 拿到的是 Compose 兜底的 Color.Black，深色底上几乎看不见
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
             )

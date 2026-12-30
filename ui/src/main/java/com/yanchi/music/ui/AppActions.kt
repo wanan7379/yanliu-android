@@ -6,9 +6,8 @@ import com.yanchi.music.ui.components.AppTab
 /**
  * AppScaffold 要用的全部回调，一个数据类装起来。
  *
- * 以前这些是 90 多个平铺的 lambda 参数，签名长到要滚三屏，改一个页面的回调得在
- * 一百多行里找位置；现在按「动作」收成一个对象，往下传也只需要传一个引用。
- * 每一个的语义和默认值都与原来逐条一致（没接的地方 = 什么都不做）。
+ * 按「动作」收成一个对象，往下传只传一个引用；每个回调的语义与默认值都是
+ * 「没接 = 什么都不做」。
  */
 data class AppActions(
     val onQueryChange: (String) -> Unit,

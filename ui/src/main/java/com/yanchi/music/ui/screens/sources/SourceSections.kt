@@ -131,9 +131,8 @@ internal fun LoginGroup(
     ) {
         specs.forEachIndexed { index, spec ->
             // 没实现的源不能给个能点的登录页糊弄人：登进去也放不出声，等于空按钮。
-            // 例外是 standalone（夸克网盘）：账号先落地，解析器接上就能直接用
-            // 直播源（虎牙/斗鱼）不在音乐源注册表里，但它是真实现——登录页能开、Cookie 能落地，
-            // 所以这里也要认它。0.23.2 之前只看 byId，这两家的登录入口直接被判成「未实现」变灰。
+            // 例外：standalone（夸克网盘）账号先落地；直播源（虎牙/斗鱼）不在音乐源注册表里
+            // 但登录页能开、Cookie 能落地，所以 byId、live、standalone 三者认一个就算实现。
             val impl = SourceRegistry.byId(spec.sourceId) != null ||
                 SourceRegistry.live(spec.sourceId) != null || spec.standalone
             // has = 本地有没有凭据（事实）；st = 服务端认不认（问出来的结论）。
@@ -182,8 +181,8 @@ internal fun LoginGroup(
                     )
                 }
                 if (impl && has) {
-                    // 把这份登录态原文复制到剪贴板：方便用户自己核对，也方便贴给
-                    // 开发者排查（cookie 等同于登录凭证，只在用户主动点时才复制）
+                    // 把登录态原文复制到剪贴板，方便用户核对或贴给开发者排查
+                    // （cookie 等同于登录凭证，只在用户主动点时才复制）
                     Text(
                         "复制",
                         fontSize = 12.sp,
@@ -210,11 +209,9 @@ internal fun LoginGroup(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
-                                // 退出 = 真清干净，不是只删一条键。
-                                // 1) 先记下键名，再按**整个二级域族**清 CookieStore——
-                                //    cookieFor 有「同级域兜底」，只删 www.douyin.com 时
-                                //    live.douyin.com 那份会顶上来，界面照旧写着「凭据已保存」，
-                                //    用户看到的就正是「点退出没清空」。
+                                // 退出 = 真清干净，不是只删一条键：
+                                // 1) 按**整个二级域族**清 CookieStore——cookieFor 有「同级域兜底」，
+                                //    只删 www.douyin.com 时 live.douyin.com 那份会顶上来，界面照旧写着「凭据已保存」
                                 val names = CookieStore.namesOf(spec.cookieHost)
                                 CookieStore.clearFamily(spec.cookieHost)
                                 CookieStore.clearFamily(spec.loginUrl)
@@ -312,7 +309,7 @@ internal fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
                 else SourceRegistry.byId(cur)?.displayName ?: cur
             }
             // 指定的那个源被关掉（或被删掉）时会退回同类第一个源，这里必须说出来：
-            // 否则用户看到的是「音乐主力源 = B站」，会以为自己从没选过、设置没保存
+            // 否则用户看到「音乐主力源 = B站」，会以为自己从没选过、设置没保存
             val want = remember(tick, slot) { PrimarySource.of(slot) }
             val fellBack = cur != want
             // 退回来的原因有两种，说法不能混：指定的源「被关了」和「它根本不是这一类的站」
@@ -339,7 +336,7 @@ internal fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
                         when {
                             !fellBack -> ""
                             wantUsable -> "（指定的「$wantName」没开）"
-                            // 典型：旧版本把 B 站设成了音乐主力。B 站能搜到歌，但主业是视频，
+                            // 典型：旧版本把 B 站设成了音乐主力。B 站能搜到歌但主业是视频，
                             // 现在不再接受它当音乐主力，得把原因写清楚，不然像设置被吞了
                             else -> "（「$wantName」不是${slot.label}站，已改用它）"
                         },

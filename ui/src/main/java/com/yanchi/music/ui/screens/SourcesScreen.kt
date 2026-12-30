@@ -105,31 +105,27 @@ fun SourcesScreen(
     val ctx = LocalContext.current
     // 登录态导入导出：换设备、重装、或者让别人帮着测，不用重新扫码一遍
     var showImport by remember { mutableStateOf(false) }
-    // 登录态一有变化（登出 / 导入 / 抓取保存）就要让 remember 缓存失效，
-    // 否则列表还显示导入前的状态（导入完仍全是「未登录」）
+    // 登录态一有变化（登出 / 导入 / 抓取保存）就要让 remember 缓存失效，否则列表还显示导入前的状态
     var logoutTick by remember { mutableStateOf(0) }
     // 源配置导入：一份 JSON 就是一个源，装完立刻可用，不用 adb push、不用重启
     var srcTick by remember { mutableStateOf(0) }
     var showSrcPanel by remember { mutableStateOf(false) }
 
     // 登录态体检结果：sourceId -> 服务端怎么回答的。空 = 还没问过。
-    // 为什么要有这一层：用户视角只有两种状态「能用 / 不能用」，而「本地有 Cookie」既不代表能用、
-    // 也不代表不能用。B 站 SESSDATA 时间戳写到 2027 却回 -100，抖音 sid_guard 过期半个月——
+    // 「本地有 Cookie」既不代表能用也不代表不能用（B 站 SESSDATA 写到 2027 却回 -100），
     // 只有真去问站点，绿点才不是一句谎话。
     val authStates = remember { androidx.compose.runtime.mutableStateMapOf<String, com.yanchi.music.core.auth.AuthProbe.Result>() }
     var authChecking by remember { mutableStateOf(false) }
 
     androidx.compose.runtime.LaunchedEffect(logoutTick, srcTick) {
         authChecking = true
-        // 顺序问，不并发：这些接口（B站 nav / 懒人 getUserInfo）都是风控敏感的，
-        // 一次体检不该把用户自己的账号打出 412
+        // 顺序问，不并发：这些接口都是风控敏感的，一次体检不该把用户自己的账号打出 412
         com.yanchi.music.core.auth.LoginSpecs.every.forEach { spec ->
             if (!loggedIn(spec)) {
                 authStates.remove(spec.sourceId)
                 return@forEach
             }
-            // force=false：10 分钟内的结论直接复用。进一次页面就打八个站太浪费，
-            // 重登/导入时 AuthProbe 已经把那个源的缓存清掉了，下次必然重新问
+            // force=false：10 分钟内的结论直接复用，重登/导入时 AuthProbe 已清掉那个源的缓存
             val r = runCatching {
                 io { com.yanchi.music.core.auth.AuthProbe.check(spec) }
             }.getOrNull()
@@ -189,8 +185,8 @@ fun SourcesScreen(
     }
 
     fun doExport(uri: android.net.Uri?) {
-        // 导出前先看一眼体检结论：过期的那几个，导出去的就是一份「本地有、服务端不认」的旧快照。
-        // 不说这一句，换台机器导进去还是登不上，用户只能再猜一轮。
+        // 导出前先看一眼体检结论：过期的那几个，导出去的就是一份「本地有、服务端不认」的旧快照
+        // 不说这一句，换台机器导进去还是登不上
         val stale = LoginSpecs.every.filter {
             com.yanchi.music.core.auth.AuthProbe.cached(it.sourceId)?.state ==
                 com.yanchi.music.core.auth.AuthProbe.State.EXPIRED
@@ -264,8 +260,7 @@ fun SourcesScreen(
             modifier = Modifier.clickable { introOpen = !introOpen },
         )
         Spacer(Modifier.height(8.dp))
-        // 四个入口：以前为了不换行做成一行横滚，结果最右边那个被裁在屏幕外，
-        // 等于把它藏起来了（用户截图里就是「复制全部…」半截）。四个都不宽，换行放得下就换行。
+        // 四个入口：做成一行横滚时最右边那个会被裁在屏幕外、等于藏起来；四个都不宽，换行放得下
         FlowRow(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

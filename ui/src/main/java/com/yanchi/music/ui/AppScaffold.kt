@@ -30,7 +30,7 @@ import com.yanchi.music.ui.screens.VideoScreen
 
 /**
  * 整体页面框架：发现 / 音乐 / 我的 三个 shell.tab + 搜索页 + 全屏播放页 + 覆盖层栈。
- * 页面层级按汽水移动版来：底部导航常驻，播放条压在导航之上，播放页整屏覆盖。
+ * 页面层级：底部导航常驻，播放条压在导航之上，播放页整屏覆盖。
  */
 @Composable
 fun AppScaffold(
@@ -52,10 +52,9 @@ fun AppScaffold(
     val shell = rememberSaveable(saver = AppShell.Saver) { AppShell(launch.tab, launch.searchOpen) }
 
     /**
-     * 视频流「该不该出声」由整个页面的可见性裁决，而不是靠 `VideoScreen` 的 dispose 单点：
-     * 切 shell.tab 时它确实会 dispose，但旧逻辑用 `isPlaying()` 判断，播放器卡在缓冲时是 false，
-     * 于是漏停、页面走了声音还留着（念澄 2026-12-15 真机日志：切到「我的」前 1 秒 isPlaying=true，
-     * 切走后没有任何暂停记录）。实例归属（owner）由 VideoEngine 管，这里只管可见性。
+     * 视频流「该不该出声」由整个页面的可见性裁决，不靠 `VideoScreen` 的 dispose 单点：
+     * 它按 `isPlaying()` 判断，播放器卡在缓冲时是 false，于是漏停、页面走了声音还留着。
+     * 实例归属（owner）由 VideoEngine 管，这里只管可见性。
      */
     val feedVisible = shell.tab == AppTab.Video && !shell.searchOpen &&
         state.artistDetail == null && state.playingMv == null
@@ -194,15 +193,14 @@ fun AppScaffold(
             factory = { ctx ->
                 android.widget.FrameLayout(ctx).also { com.yanchi.music.core.bridge.HiddenShell.bind(it) }
             },
-            // 一定要真实尺寸：给 1dp 的话 WebView 视口只有 2px，抖音会把这种环境判定为异常，
-            // 直接降级成验证码页（实测可见的验证窗不弹验证、隐藏的这个一进去就 nocaptcha）。
-            // 所以铺满屏幕再整块挪到屏幕外，用户看不见，但页面测到的 innerWidth/innerHeight 是真的。
+            // 一定要真实尺寸：给 1dp 的话 WebView 视口只有 2px，抖音会判定环境异常，
+            // 直接降级成验证码页。所以铺满屏幕再整块挪到屏幕外，页面测到的 innerWidth/innerHeight 是真的。
             modifier = Modifier
                 .fillMaxSize()
                 .offset(x = androidx.compose.ui.unit.Dp(3000f)),
         )
-        // 启动后预热一次源层（现在是把抖音常驻签名页开起来）。
-        // 等 1.8 秒再动：别和首屏渲染、启动期的源注册抢内存和主线程。
+        // 启动后预热一次源层（现在是把抖音常驻签名页开起来），等 1.8 秒：
+        // 别和首屏渲染、启动期的源注册抢内存和主线程。
         LaunchedEffect(Unit) {
             kotlinx.coroutines.delay(1_800)
             com.yanchi.music.data.source.Preheat.start()
@@ -232,7 +230,7 @@ fun AppScaffold(
         )
 
         // 全局提示：浮在状态栏下面的小卡片，任何页面都在最上层（含 MV 全屏、直播间、登录页）。
-        // 以前它挂在内容 Column 里、压在迷你播放条上方，视频流/直播间没有迷你条就错位。
+        // 挂在内容 Column 里会被压在迷你播放条上方，视频流/直播间没有迷你条就错位。
         com.yanchi.music.ui.components.NoticeBar(
             notice = state.notice,
             modifier = Modifier.align(Alignment.TopCenter).zIndex(6f),
@@ -244,7 +242,7 @@ fun AppScaffold(
 }
 
 
-/** 视频流页与 MV 播放页要的是同一份「视频社交状态」，以前两处各手写 35 行 */
+/** 视频流页与 MV 播放页要的是同一份「视频社交状态」，两处共用这一个映射 */
 internal fun UiState.mvSocialUi(): com.yanchi.music.ui.screens.mv.MvSocialUi =
     com.yanchi.music.ui.screens.mv.MvSocialUi(
         danmaku = mvDanmaku,

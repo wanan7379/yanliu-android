@@ -72,8 +72,8 @@ import androidx.compose.runtime.setValue
 /**
  * 评论面板。
  *
- * 现在只有 B 站能免登录读；抖音那条在 [error] 里如实写「要 a_bogus 现签」，
- * 不塞假评论。表情码按 [platform] 翻译成 Unicode，B 站的 `[doge]`、抖音的 `[捂脸]` 都认。
+ * 免登录能读的源才直接出数据；要现签的在 [error] 里如实写原因，不塞假评论。
+ * 表情码按 [platform] 翻译成 Unicode，B 站的 `[doge]`、抖音的 `[捂脸]` 都认。
  */
 @Composable
 fun CommentsPanel(
@@ -122,11 +122,9 @@ fun CommentsPanel(
 ) {
     val listState = rememberLazyListState()
     // 滚到倒数第 3 条就静默要下一页；不用「加载更多」按钮，抖音那套手感。
-    // 触发只认「用户真的滚了」（first/last visible 变了）：以前用 nearEnd 的 Boolean 当 key，
-    // 追加一页后 size 变 → effect 重跑 → 还在底部 → 立刻再要一页，实测 3 分钟自动拉了 1300 条，
-    // 这种连环请求也正好容易被 B 站当爬虫（-352）。
-    // 发评成功会把新评论插进列表头部，列表整体下移 —— 用户正看着某一条时会觉得"列表自己刷新了"。
-    // 这里只在「头部多了 N 条」时把滚动位置补回去，保持视口不动。
+    // 触发只认「用户真的滚了」（first/last visible 变了）：用 nearEnd 布尔当 key 会在追加一页后
+    // size 变 → effect 重跑 → 还在底部 → 立刻再要一页，实测 3 分钟自动拉了 1300 条（也容易被 B 站当爬虫）。
+    // 发评成功会把新评论插到头部、列表整体下移，所以只在「头部多了 N 条」时把滚动位置补回去。
     var prevSize by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(comments.size) }
     var prevHead by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(comments.firstOrNull()?.id) }
     androidx.compose.runtime.LaunchedEffect(comments.size, comments.firstOrNull()?.id) {
@@ -153,8 +151,8 @@ fun CommentsPanel(
             if (curHasMore && !curMore && last >= 0 && last >= curComments.size - 3) onLoadMore()
         }
     }
-    // 面板占满 84%，列表用 weight 撑开：以前 LazyColumn 写死 heightIn(max=420.dp)，
-    // 在竖屏上只占半屏，用户想「一甩滑到底」时手指往往从列表外面起手，于是被判成点空白关掉（B1）。
+    // 面板占满 84%，列表用 weight 撑开：写死 heightIn 会让列表只占半屏，
+    // 用户想一甩滑到底时手指往往从列表外起手，被判成点空白关掉。
     SheetScaffold(
         title = if (count > 0) "评论 $count" else "评论",
         onClose = onClose,
@@ -165,8 +163,7 @@ fun CommentsPanel(
             Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(color = Palette.Amber, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                    // 抖音这类源要开页面现算签名，实测 5–15 秒。只给一个圈，用户会以为卡死了，
-                    // 一遍遍关掉再打开——每次关开都是一次新的现签，反而更慢。
+                    // 现签源要 5–15 秒，只给一个圈用户会以为卡死，反复关开反而每次都要重新现签
                     if (waitHint != null) {
                         Text(
                             waitHint,
@@ -196,12 +193,11 @@ fun CommentsPanel(
                 }
             }
         } else {
-            // 翻页/重试时同一个 rpid / cid 可能进两次，LazyColumn 的 key 一撞就直接抛
-            // `Key "…" was already used` 把整个 App 干掉（评论区最容易踩）。渲染前按 id 去重。
+            // 翻页/重试时同一个 rpid 可能进两次，LazyColumn 的 key 一撞会抛
+            // `Key "…" was already used` 把整个 App 干掉，渲染前按 id 去重。
             val rows = comments.distinctBy { it.id }
             LazyColumn(
-                // fill=false：列表按内容高度长，长到面板上限（84%）才开始滚动。
-                // 原来是 fill=true，列表只有几条也把面板拉到 84%，底下全是空。
+                // fill=false：列表按内容高度长，长到面板上限（84%）才开始滚动，否则几条评论也把面板拉满
                 Modifier.fillMaxWidth().weight(1f, fill = false),
                 state = listState,
             ) {
@@ -245,11 +241,9 @@ fun CommentsPanel(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(timeAgo(c.timeSec), color = Color(0xFF6F7278), fontSize = 10.sp)
                                 Spacer(Modifier.width(12.dp))
-                                // 心：点过就是实心琥珀色。点赞走源的能力接口（点不了时源会回原因），
-                                // 界面这里不判断「是哪个平台」
+                                // 心：点过就是实心琥珀色。点赞走源的能力接口，界面不判断平台
                                 val mine = liked.contains(c.id)
-                                // 「♥/♡」当按钮太糊（空心那半个字在暗底上几乎看不见），换成图标：
-                                // 实心琥珀 = 点过，空心灰 = 没点。点不了时（没登录/源不支持写）也不点亮
+                                // 用图标而不是「♥/♡」：空心那半个字在暗底上看不清。点不了时（没登录/源不支持写）不点亮
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.clickable(enabled = canWrite) { onLike(c) },
@@ -276,14 +270,12 @@ fun CommentsPanel(
                                         modifier = Modifier.clickable { onReply(c) },
                                     )
                                 }
-                                // 原来只认首屏的 rcount：B 站新版接口大量评论回 rcount=0，
-                                // 明明有回复却没有入口（B11-b）。改成「先给入口，点了再探真实条数」：
+                                // B 站新版接口大量评论回 rcount=0，所以「先给入口，点了再探真实条数」：
                                 // 有 rcount 就写条数，没有就写「查看回复」，点开空就当场说「没有回复」。
                                 run {
                                     val opened = replies[c.rootId] != null
                                     val busy = repliesLoading.contains(c.rootId)
-                                    // 没有回复就不给入口：以前 rcount=0 也画「查看回复」，点开空列表更假。
-                                    // 只有「接口给了条数」「正在拉」「已经展开」三种情况才出现这一行。
+                                    // 没有回复就不给入口：只有「接口给了条数」「正在拉」「已展开」三种情况才出现这一行
                                     if (busy || opened || c.replyCount > 0) {
                                         Spacer(Modifier.width(14.dp))
                                         Text(
@@ -308,8 +300,7 @@ fun CommentsPanel(
                                     Modifier.fillMaxWidth().padding(top = 8.dp),
                                     verticalAlignment = Alignment.Top,
                                 ) {
-                                    // 层级竖线只占 2dp，不参与对齐：以前回复行没有头像，
-                                    // 和主评论并排看分不清谁说的（念澄要「展开回复也显示对应头像」）
+                                    // 层级竖线只占 2dp，不参与对齐；回复行必须有头像，否则和主评论分不清谁说的
                                     Box(
                                         Modifier.width(2.dp).height(20.dp).background(Color(0xFF3A3A40)),
                                     )
@@ -403,7 +394,7 @@ fun CommentsPanel(
             }
         }
         // 面板里的列表在模拟器上拖不动（拖动会被底下的视频翻页吃掉），
-        // 所以除了滚到底自动加载，这里再给一个明确可点的翻页入口。
+        // 所以除滚到底自动加载外，再给一个明确可点的翻页入口。
         if (hasMore || moreLoading) {
             Box(
                 Modifier.fillMaxWidth().height(44.dp).clickable(enabled = !moreLoading) { onLoadMore() },
@@ -432,10 +423,8 @@ fun CommentsPanel(
 }
 
 /**
- * 一条评论最多带几张图。
- *
- * 9 不是我们定的：B 站 web 端评论配图上限就是 9 张，超过的被站方拒。
- * 界面按同一个数收，用户选到第 10 张时按钮直接置灰（而不是选完再被服务端退回）。
+ * 一条评论最多带几张图。9 是 B 站 web 端评论配图上限，超过的被站方拒；
+ * 界面按同一个数收，选到第 10 张时按钮直接置灰（而不是选完再被服务端退回）。
  */
 private const val MAX_COMMENT_IMAGES = 9
 
@@ -445,8 +434,8 @@ private class PickedImage(val uri: Uri, val image: com.yanchi.music.data.model.C
 /**
  * 把相册里选中的一张图读成 [CommentImage]。
  *
- * 长边压到 1080、JPEG 86：B 站图床收原图，但一条评论四张原图会有十几 MB，
- * 在手机流量上是灾难。原图本来就小（没缩放、重压反而更大）时直接用原字节，不做二次压缩。
+ * 长边压到 1080、JPEG 86：一条评论四张原图有十几 MB，在手机流量上是灾难。
+ * 原图本来就小（没缩放、重压反而更大）时直接用原字节。
  */
 private fun readCommentImage(
     ctx: android.content.Context,
@@ -482,11 +471,11 @@ private fun readCommentImage(
 /**
  * 底部发评论 / 回复框。
  *
- * 为什么单独一个 composable：这个框要在「回复态」和「发新评论态」之间切换，
- * 文字、提示语、按钮都变，塞在面板里会把那边已经 200 行的 Column 撑得更难读。
+ * 单独一个 composable：回复态和发新评论态切换时文字、提示、按钮都变，
+ * 塞进面板会把那边已经很长的 Column 撑得更难读。
  *
  * 登录态检查不放在这里：能不能写由 [canWrite] 决定（来自源的 canWriteComments），
- * 真发出去之后没登录、csrf 过期这些由源回 NeedLogin，界面只负责把话说清。
+ * 真发出去后没登录、csrf 过期由源回 NeedLogin，界面只负责把话说清。
  */
 @Composable
 private fun CommentComposer(
@@ -500,13 +489,13 @@ private fun CommentComposer(
     onCancelReply: () -> Unit,
     onSubmit: (String, List<com.yanchi.music.data.model.CommentImage>) -> Unit,
 ) {
-    // 用 TextFieldValue 而不是 String：插表情必须知道光标在哪，插完还要把光标放到码后面，
+    // 用 TextFieldValue 而不是 String：插表情必须知道光标在哪，插完把光标放到码后面，
     // 否则连点两个表情要么全插到末尾、要么覆盖前面的内容。
     var value by remember { mutableStateOf(TextFieldValue("")) }
     var picker by remember { mutableStateOf(false) }
 
     // ---- 待发图片 ----
-    // 图在界面这一层选、读、压好，交给源的是「字节 + 尺寸」；`Uri` 不出这一层（data 层不碰 Android）。
+    // 图在界面这层选、读、压好，交给源的是「字节 + 尺寸」；`Uri` 不出这一层（data 层不碰 Android）。
     // 缩略图直接用 Uri 画，省一次解码。
     var pics by remember { mutableStateOf<List<PickedImage>>(emptyList()) }
     var reading by remember { mutableStateOf(false) }
@@ -519,8 +508,7 @@ private fun CommentComposer(
         scope.launch {
             reading = true
             val made = withContext(Dispatchers.IO) {
-                // 已选够就不再加：B 站一条评论上限 9 张，系统选择器也只放 9 张进来，
-                // 这里再按剩余额度截一次，防止「先选 7 张、再选时又挑了 9 张」叠成 16 张
+                // 按剩余额度再截一次，防止「先选 7 张、再选时又挑了 9 张」叠成 16 张
                 val room = MAX_COMMENT_IMAGES - pics.size
                 uris.take(room).mapNotNull { u -> readCommentImage(ctx, u)?.let { PickedImage(u, it) } }
             }
@@ -537,9 +525,8 @@ private fun CommentComposer(
     }
     val kb = LocalSoftwareKeyboardController.current
     val replying = replyToName.isNotBlank()
-    // 面板和键盘互斥：以前只靠 onFocusChanged 收面板，但「面板开着时点输入框」这条路上
-    // 焦点本来就在输入框里、不会产生焦点变化事件，于是面板和键盘同时存在，固定高度相加
-    // 把抽屉 84% 的高度撑破、塞不下的部分被裁。改成盯 ime 本身。
+    // 面板和键盘互斥：只靠 onFocusChanged 不够——「面板开着时点输入框」焦点本来就在输入框里、
+    // 不产生焦点变化事件，于是面板和键盘同时在，固定高度把抽屉 84% 撑破。改成盯 ime 本身。
     val imeUp = imeOnScreen()
     LaunchedEffect(imeUp) { if (imeUp && picker) picker = false }
 
@@ -572,8 +559,7 @@ private fun CommentComposer(
                 Text("取消", color = Color(0xFF9AA0A6), fontSize = 11.sp, modifier = Modifier.clickable { onCancelReply() })
             }
         }
-        // 已选图片：最多 9 张，一行摆不下（9×52dp 超过屏宽），所以用 FlowRow 自动换行，
-        // 不用 Row —— Row 不换行，第 6 张起会被裁到屏幕外面去。
+        // 已选图片最多 9 张，一行摆不下（9×52dp 超过屏宽），必须 FlowRow 换行，用 Row 会裁到屏幕外
         if (pics.isNotEmpty() || reading) {
             FlowRow(
                 Modifier.fillMaxWidth().padding(bottom = 6.dp),

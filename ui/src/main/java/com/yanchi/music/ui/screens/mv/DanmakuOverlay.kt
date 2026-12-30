@@ -155,8 +155,7 @@ fun DanmakuLayer(
         val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val out = HashMap<String, ImageBitmap>(urls.size)
             for (u in urls) {
-                // 下载与站点特例（B 站图床要 Referer）都在 data 层 `DanmakuImage` 里，
-                // 界面不再自己开连接、自己拼 UA
+                // 下载与站点特例（B 站图床要 Referer）都在 data 层 `DanmakuImage` 里，界面不自己开连接
                 val bytes = com.yanchi.music.data.social.DanmakuImage.bytes(u) ?: continue
                 val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
                 out[u] = bmp.asImageBitmap()
@@ -179,9 +178,8 @@ fun DanmakuLayer(
         val heightPx = with(density) { maxHeight.toPx() }
         val fontSizePx = with(density) { fontSize.toPx() }
 
-        // 轨道分配只做一次，而且**不在这里量文字**：6796 条弹幕一次性 measure 会把主线程卡死
-        // （用户说的「弹幕很卡」一半来自这里，另一半来自每帧只走 300ms 一跳的时钟）。
-        // 宽度先用字数估：ASCII 约 0.62em，CJK 约 1em，估得偏大一点，宁可少放一条也不叠。
+        // 轨道分配只做一次，而且**不在这里量文字**：6796 条弹幕一次性 measure 会把主线程卡死。
+        // 宽度先用字数估：ASCII 约 0.62em，CJK 约 1em，估得偏大，宁可少放一条也不叠。
         val schedule = remember(cues, widthPx, heightPx, area, speedFactor, sizeLevel, density.fontScale, dmParts) {
             val t0 = System.nanoTime()
             val laneH = maxOf(fontSizePx * 1.55f, with(density) { 20.dp.toPx() })
@@ -347,10 +345,9 @@ fun DanmakuOverlay(
     if (!enabled || cues.isEmpty()) return
     var ms by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        // 位置不直接用播放器报的 currentPosition 当帧值：ExoPlayer 的 currentPosition 是按播放时钟
-        // 跳着报的（这台模拟器实测 3 次/秒），弹幕就变成「卡成 PPT」。这里做外推：
-        // 锚定一次播放器位置，之后按 SystemClock 自己按帧往前算；播放器报的数跟外推差太多（seek / 重开）
-        // 才重新锚定，暂停就用播放器的真实位置。
+        // 位置不直接用播放器报的 currentPosition 当帧值：它是按播放时钟跳着报的（实测 3 次/秒），
+        // 弹幕会卡成 PPT。这里做外推：锚定一次位置后按 SystemClock 自己逐帧算，
+        // 播放器报的数差太多（seek / 重开）才重新锚定，暂停就用真实位置。
         var anchorPos = -1L
         var anchorAt = 0L
         while (true) {

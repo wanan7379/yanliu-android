@@ -46,8 +46,8 @@ import com.yanchi.music.data.model.LiveRoom
 /**
  * 原生播放。`url` 变了只换流、不重建播放器实例。
  *
- * 同时负责**判「这是不是只有声音」**：拿 `currentTracks` 里有没有视频轨 + `videoSize.width`，
- * 判据抽在 [LiveModes.voiceOnly]，只在 `STATE_READY` 之后判（未就绪时 width 恒 0，会把真视频房误判）。
+ * 同时负责判「是不是只有声音」：看 `currentTracks` 有没有视频轨 + `videoSize.width`，
+ * 判据在 [LiveModes.voiceOnly]，只在 `STATE_READY` 之后判（未就绪时 width 恒 0，会误判真视频房）。
  */
 @Composable
 internal fun NativePlayer(
@@ -60,10 +60,8 @@ internal fun NativePlayer(
     onMuteChange: (Boolean) -> Unit,
     onPlayerError: (String) -> Unit,
     /** 播起来了（STATE_READY）要把红字清掉。**必须和 [onPlayerError] 分开**：
-     *  以前这里是 `cbErr.value("")`，共用同一个回调，于是每次播放成功都等于上报一次空错误，
-     *  外层就会「第 N 次自动重取流」→ 再探测一次虎牙 CDN。播成功→重取→播成功→重取无限打转，
-     *  几轮就把 IP 拉到 403 风控、线路全不通、只能走网页兜底黑屏。
-     *  真机 20:54 日志里那条「第 1 次自动重取流：（原地址…）」冒号后为空，就是这个空串。 */
+     *  共用一个回调时，每次播放成功都等于上报一次空错误，外层就会「第 N 次自动重取流」→
+     *  播成功→重取→无限打转，几轮就把 IP 拉到 403 风控。 */
     onReady: () -> Unit,
     onVoiceOnly: (Boolean) -> Unit,
     /** 轻点画面：交给页面显隐控件。暂停不再靠点画面，见中间那颗播放键 */
@@ -100,12 +98,9 @@ internal fun NativePlayer(
         }
     }
 
-    // 2026-12-30 念澄定的口径（改了这一段的语义）：
-    //  - 设置里「直播自动小窗」开着 → 按 Home 变成系统小窗，画面继续；
-    //  - 关着 → 不进小窗，但直播**留在后台继续放**（要的是听声音，不是掐掉）。
-    // 所以这里不再在 ON_STOP 无条件 pause。0.24.1 加那句是为了修「退出直播间偶尔一直在后台播放」，
-    // 而那件事的正确边界是「离开这一页就停」，由下面 `onDispose → exo.release()` 负责；
-    // 把「App 进了后台」也当成「离开」，用户明确要后台播放时就会被静音。
+    // 口径：设置里「直播自动小窗」开着 → 按 Home 变系统小窗、画面继续；关着 → 不进小窗，
+    // 但直播留在后台继续放（要的是听声音，不是掐掉）。所以 ON_STOP 不无条件 pause。
+    // 「离开页面就停」由下面 `onDispose → exo.release()` 负责，把进后台也当成离开就会误静音。
     val life = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(life, exo) {
         val obs = LifecycleEventObserver { _, e ->
@@ -148,9 +143,8 @@ internal fun NativePlayer(
                     .take(4)
                     .joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message}" }
                 YLog.w("live", "原生播放出错 ${error.errorCodeName}(${error.errorCode}) $chain")
-                // 第一次不惊动外层：重新取流会再向 CDN 打一次探测请求（虎牙同一条 m3u8
-                // 被连拉几次就会被判风控 403），先原地用同一个地址重建一次 MediaSource。
-                // 地址本身还新鲜时，这一步就能救回来。
+                // 第一次不惊动外层：重新取流会再向 CDN 打一次探测（同一条 m3u8 被连拉会被判风控 403），
+                // 先用同一个地址原地重建一次 MediaSource，地址还新鲜时就能救回来。
                 if (localRetry < 1) {
                     localRetry += 1
                     YLog.w("live", "同一地址原地重建一次（本地第 $localRetry 次），先不打 CDN")
@@ -183,12 +177,10 @@ internal fun NativePlayer(
             exo.release()
         }
     }
-    // m3u8 明确按 HLS 处理：默认嗅探对带一堆参数的直播地址不稳
     LaunchedEffect(url, format, localRetry) {
         // m3u8 明确按 HLS 处理：默认嗅探对带一堆参数的直播地址不稳。
         // flv 走 ProgressiveMediaSource + FlvExtractor，mime 用字面量 "video/x-flv"：
-        // media3 1.11.1 的 MimeTypes 里没有 FLV 的应用层常量（只有 FlvExtractor.sniff 按
-        // 文件头 'FLV' 三字节认），写常量会编译不过。
+        // media3 1.11.1 的 MimeTypes 里没有 FLV 的应用层常量，写常量会编译不过。
         val mime = if (format == "flv") "video/x-flv" else MimeTypes.APPLICATION_M3U8
         YLog.i("live", "原生播放装载 $format ${url.take(80)}…")
         exo.setMediaItem(MediaItem.Builder().setUri(url).setMimeType(mime).build())
@@ -219,8 +211,7 @@ internal fun NativePlayer(
                         )
                     }
                 },
-                // 卸载时解绑：PlayerView 持有 surface 与 renderer，不放的话 release 之后
-                // 它还会拖着一个空 surface 等下一帧
+                // 卸载时解绑：PlayerView 持有 surface 与 renderer，不放的话 release 后还会拖着空 surface
                 onRelease = { v -> v.player = null },
                 // 小窗里给 media3 自带控件（暂停/继续），大屏里仍用我们自己的播放键：
                 // 小窗只有一块巴掌大的画面，自己画按钮既小又抢地方。

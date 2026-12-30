@@ -27,16 +27,15 @@ import kotlinx.coroutines.launch
 /**
  * 应用级状态容器 + 页面编排。
  *
- * 三个域已经各自独立成 Controller，这里只剩：状态骨架、调试/发现页编排、
- * 内容源开关口径、以及给三个 Controller 的薄转发。
+ * 三个域已各自独立成 Controller，这里只剩状态骨架、调试/发现页编排、内容源开关口径和薄转发：
  *  - 播放域：ui/player/PlaybackController.kt（队列 / 取流 / ticker / 歌词 / 音质）
  *  - 视频域：ui/video/VideoController.kt（MV / 视频流 / 评论弹幕 / 续播）
  *  - 搜索域：ui/search/SearchController.kt（搜索 / 分页 / 补时长）
  */
 class MusicViewModel(app: Application) : AndroidViewModel(app) {
     /**
-     * 源列表直接从注册表读，装配在 `MusicApp.onCreate` 里做一次
-     * （`data/source/SourceList`）。这里不再列一遍，加源不用改 ViewModel。
+     * 源列表直接读注册表，装配在 `MusicApp.onCreate` 里做一次（`data/source/SourceList`），
+     * 这里不再列一遍，加源不用改 ViewModel。
      */
     internal val sources: List<MusicSource> get() = SourceRegistry.all()
 
@@ -51,14 +50,14 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         // 「我关注的」本地表先读出来，不依赖站点也能显示
         liveFollowed = com.yanchi.music.data.local.LiveFollows.rooms(),
         liveFollowKeys = com.yanchi.music.data.local.LiveFollows.keys(),
-        // MV tab 没有从任何内容点进来时的落脚站：问 MV 主力源槽，不在状态里写死某个站。
-        // 槽位那边有三級回退（用户指定 → 同类第一个开着的 → 按优先级），空串也不会把 MV 页整空。
+        // MV tab 没有入口时的落脚站：问 MV 主力源槽，不在状态里写死某个站。
+        // 槽位有三级回退（用户指定 → 同类第一个开着的 → 按优先级），空串也不会把 MV 页整空。
         mvPlatform = SourceRegistry.primary(SourceSlot.MV)?.id.orEmpty(),
     )
 
     /**
-     * 五个域各一条流。谁写哪一片，谁就让那一片的订阅者醒来；
-     * 对外仍然只暴露一个 `state: StateFlow<UiState>`，UI 侧 0 改动。
+     * 六个域各一条流：谁写哪一片，谁就让那一片的订阅者醒来；
+     * 对外仍只暴露一个 `state: StateFlow<UiState>`，UI 侧 0 改动。
      */
     private val playerFlow = MutableStateFlow(snap.playerUi())
     private val searchFlow = MutableStateFlow(snap.searchUi())
@@ -68,9 +67,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     private val liveFlow = MutableStateFlow(snap.liveUi())
 
     val state: StateFlow<UiState> =
-        // liveFlow 并到 shellFlow 那一路里再 combine：Kotlin 的 combine 只有到五路的
-        // 具名重载，六路会落到 vararg 版本、lambda 只剩一个 Array 参数。语义不变——
-        // 任一域变化就重新发一次快照。
+        // liveFlow 并到 shellFlow 那一路再 combine：combine 的具名重载只到五路，
+        // 六路会落到 vararg 版本、lambda 只剩一个 Array 参数。语义不变：任一域变化就重发快照。
         combine(
             playerFlow,
             searchFlow,
@@ -159,9 +157,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 调试直达：按 bvid 直接开 MV 播放页（`--es yanting_mv BV1xx…`）。
      *
-     * 为什么需要：视频流是上下滑的推荐池，顺序和热门榜不一致，想验一条特定视频的弹幕/图片弹幕
-     * 得滑十几屏。先查 videoFeed 前几页（热门/推荐流本来就在池子里），查不到再走 `view` 直取元数据。
-     * 拿不到就如实打印失败，不编一条假条目出来。
+     * 视频流是上下滑的推荐池，想验一条特定视频的弹幕得滑十几屏，所以先查 videoFeed
+     * 前几页，查不到再走 `view` 直取元数据；拿不到就如实打日志，不编假条目。
      */
     fun openMvByBvid(bvid: String, atMs: Long = 24_000L) {
         val want = bvid.trim()
@@ -261,7 +258,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     fun search() = searchCtl.search()
 
-    /** 视频 / MV 搜索结果翻页（以前这两个 tab 是死列表） */
+    /** 视频 / MV 搜索结果翻页 */
     fun loadMoreSearchMv() = searchCtl.loadMoreSearchMv()
     fun loadMore() = searchCtl.loadMore()
 
@@ -291,9 +288,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         update { it.copy(albumLoading = true, albumDetail = null) }
         viewModelScope.launch {
             YLog.i("album", "打开专辑 $albumId ($sourceId)")
-            // 详情交给源自己：专辑 / 主播 / 频道 / 听书各家的形状不一样，但入口是同一个方法。
-            // 以前这里是一串 `when (sourceId)`，每接一种内容就要回来改一次界面。
-            // 先问「卡片所属源」，问不到再由 hub 按顺序兜底；界面不再自己 byId + 直调
+            // 详情交给源自己：专辑/主播/频道/听书的形状不一样但入口同一个方法。
+            // 先问「卡片所属源」，问不到再由 hub 按顺序兜底
             val detail = com.yanchi.music.data.discover.ContentHub.albumDetail(albumId, sourceId)
             update {
                 it.copy(
@@ -316,11 +312,9 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 每次打开搜索页先复位：上一轮的结果、模式、分页都不能留到下一次。
-     * 之前是「打开就还是上次那批结果」，容易让人以为搜过了。
      */
     fun resetSearch() {
-        // 中间层的翻页游标跟着一起清：不清的话下次打开搜索页输同一个词，
-        // 第一页拿到的会是上次翻到一半的续页
+        // 中间层的翻页游标一起清，否则下次输同一个词，第一页拿到的是上次的续页
         com.yanchi.music.data.discover.ContentHub.reset()
         update {
             it.copy(
@@ -343,13 +337,11 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 唯一入口：切搜索范围。
      *
-     * 以前是四个独立布尔，每处 copy 都要手动把另外三个清 false；漏一处就变成
-     * 「听书和电台同时生效」。现在枚举只有一支，互斥不需要维护。
+     * 用枚举而不是几个独立布尔：只有一支生效，互斥不需要每处 copy 手动维护。
      */
     fun setSearchMode(mode: SearchMode) {
         if (snapshot().searchMode == mode) return
-        // 切 tab 先清掉上一条提示：搜歌失败的红条不该挂在「视频」tab 上，
-        // 那是上一次查询的结果，跟这一栏没关系。清完再按新档位重搜。
+        // 切 tab 先清上一条提示：搜歌失败的红条不该挂在「视频」tab 上。清完按新档位重搜。
         update { it.copy(searchMode = mode, notice = null) }
         if (snapshot().query.isNotBlank()) search()
     }
@@ -456,8 +448,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             when (st.discoverTab) {
                 DiscoverTab.MV -> {
-                    // 视频站不再单独走 B 站：源在接口上申报 videoSearch/videoFeed，
-                    // 主力优先、备用补量、去重、失败收敛全归中间层（B 站关掉时抖音也能顶出来）
+                    // 视频类不再单走 B 站：源在接口上申报 videoSearch/videoFeed，
+                    // 主力优先、备用补量、去重、失败收敛全归中间层
                     val paged = runCatching {
                         if (st.discoverMvCat == "推荐") {
                             com.yanchi.music.data.discover.ContentHub.mvFeed(SourceSlot.MV, page = 0, size = 20)
@@ -481,8 +473,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 DiscoverTab.BOOK -> {
-                    // 听书主力源决定这一屏是谁：蜻蜓提供分类维度的书架，别的源只有卡片流。
-                    // 以前这里无条件问蜻蜓——用户把主力换成喜马拉雅，这一屏还是蜻蜓的内容。
+                    // 听书主力源决定这一屏是谁：主力不是蜻蜓就退化成卡片流
                     val primary = SourceRegistry.primary(SourceSlot.AUDIOBOOK)
                     // 哪一家能给「分类书架」由中间层说（现在只有蜻蜓，换站不用改这里）
                     val shelfId = com.yanchi.music.data.discover.ShelfHub.books()?.id
@@ -500,8 +491,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     } else null
                     val cards = hubPaged?.items.orEmpty()
                     val useShelf = shelfId != null && (primary == null || primary.id == shelfId)
-                    // 以前 runCatching{}.getOrDefault(emptyList()) 把失败和「这栏真没内容」混成一件事，
-                    // 用户看到的是空屏、没有任何原因。现在把失败单独记下来，只在屏幕上真的空的时候说。
+                    // 失败单独记下来，只在屏幕上真的空的时候说；不把「失败」和「这栏真没内容」混成一件事
                     var qtError: String? = null
                     val modules = when {
                         primary != null && primary.id != shelfId ->
@@ -532,14 +522,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 DiscoverTab.RADIO -> {
-                    // 电台主力源决定首屏：能给「按地区」电台架的源（ShelfHub 说哪家）走区域架，
-                    // 别的源只能给卡片流
+                    // 电台主力源决定首屏：能按地区给架的源（ShelfHub 说哪家）走区域架，别的源只给卡片流
                     val primary = SourceRegistry.primary(SourceSlot.RADIO)
                     val shelf = com.yanchi.music.data.discover.ShelfHub.radios()
                     val shelfName = shelf?.shelfName ?: "电台"
                     val useShelf = shelf != null && (primary == null || primary.id == shelf.id)
-                    // 主播流不再写死荔枝：谁在这一类里、并且能「换一批」，就各自交自己的。
-                    // 混合、去重、分页游标都归中间层（和搜索页的卡同一套），这里只关心「这一屏要几张」
+                    // 主播流不写死某家：谁在这一类里、且能「换一批」，就各自交自己的。
+                    // 混合、去重、分页游标都归中间层，这里只关心这一屏要几张
                     var regionError: String? = null
                     // 地区架先拉地区：默认「还没选」时落到源给的第一个地区
                     val regions = if (!useShelf) emptyList() else runCatching {
@@ -585,7 +574,6 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     // 推荐栏的数据在 `DiscoverScreen` 自己手里（HotRecommend 卡片 + 缓存），
                     // 这里**不要**再往 `results` 里写：`results` 是搜索结果字段，
                     // 写进去等于「进一次发现页，搜索页的结果被推荐歌单顶掉」。
-                    // 以前这里还白跑一次 `Recommend.load(20)`，结果没人读。
                     update { it.copy(discoverLoading = false, discoverRefreshing = false, discoverLoadedFor = st.discoverTab, discoverHasMore = false) }
                 }
             }
@@ -597,8 +585,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         if (s.discoverLoading || s.discoverRefreshing || !s.discoverHasMore) return
         when (s.discoverTab) {
             DiscoverTab.MV -> {
-                // MV 一栏以前是「一次到底」：滚到底没有下一页，也没有 hasMore 的出处。
-                // 现在页码交给中间层，各源自己的游标在那边记着，不会重拿第一页。
+                // 页码交给中间层，各源自己的游标在那边记着，不会重拿第一页
                 val next = s.discoverMvPage + 1
                 update { it.copy(discoverLoading = true) }
                 viewModelScope.launch {
@@ -622,18 +609,13 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             DiscoverTab.BOOK, DiscoverTab.RADIO -> update { it.copy(discoverLoading = false) }
-            // 推荐栏没有「下一页」：卡片是本地缓存 + 一次热词拉取，没有分页语义。
-            // 以前这里空转一个 loading 又立刻关掉，用户看到转圈却什么都不会加载。
+            // 推荐栏没有「下一页」：卡片是本地缓存 + 一次热词拉取，没有分页语义，不要空转 loading
             DiscoverTab.RECOMMEND -> Unit
         }
     }
 
     /**
-     * 按分类取源，且一律过一遍「内容源」里的开关。
-     * 以前这里写死成 ximalaya / lizhi / 其余两两排除，开关只管歌曲源，听书电台源关了照样被用。
-     */
-    /**
-     * B10 解析器回归：让当前开着的歌曲源各搜一次（真实请求，不用假响应），
+     * 解析器回归：让当前开着的歌曲源各搜一次（真实请求，不用假响应），
      * 结果落 `getExternalFilesDir/regress/latest.json`，宿主脚本 `tools/regress_sources.sh` 读它做断言。
      */
     fun runSourceRegress(query: String = "jay") {
@@ -645,10 +627,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 参与搜索/解析的源。**主力源排第一**，其余保持原序。
-     *
-     * 以前这里只按类取，顺序就是注册顺序，等于「谁先注册谁优先」——用户要的「每类指定一个主力源」
-     * 必须在搜索与取流这一步就生效，否则列表里排后面的源永远轮不到。
+     * 参与搜索/解析的源。**主力源排第一**，其余保持原序：
+     * 顺序就是优先级，排在后面的源否则永远轮不到。
      */
     internal fun activeSources(state: UiState): List<MusicSource> = when (state.searchMode) {
         SearchMode.AUDIOBOOK ->
@@ -661,7 +641,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 按分类取某个具体实现（听书分类 / 电台地区这些接口目前只有一家实现了）。
-     * 仍然先过一遍「这一类里谁被开着」：源被关掉就当它不存在，别偷偷发请求。
+     * 一律先过「这一类里谁被开着」：源被关掉就当它不存在，别偷偷发请求。
      */
     private inline fun <reified T : MusicSource> enabledOf(kind: MediaKind): T? =
         SourceRegistry.enabled(kind).firstOrNull { it is T } as? T
@@ -669,9 +649,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 视频 / MV 源。
      *
-     * 权限链：MV 槽位指定的源 → 视频槽位指定的源 → 视频类里第一个 B 站实现。
-     * 现在只有 B 站实现了「MV feed / 按分类搜 MV / 分P」这套，所以两个槽位实际上都只能选 B 站；
-     * 但取源方式已经是「按用户指定」，以后抖音把 mvFeed 补齐就能直接顶上，不用再改这里。
+     * 权限链：MV 槽位指定的源 → 视频槽位指定的源 → 视频类里第一个实现。
+     * 现在只有 B 站实现了 mvFeed / 按分类搜 MV / 分P，两个槽位实际都只能选它。
      */
     internal fun videoSource(): VideoSource? {
         (SourceRegistry.primary(SourceSlot.MV) as? VideoSource)?.let { return it }
@@ -696,8 +675,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 音乐人页：点搜索结果里的歌手卡进来。
      *
-     * 取数交给 `ContentHub`：它先问「这张卡来自哪个源」（[fromSourceId]），问不到再按主力顺序兜底。
-     * 界面这一层不再关心有几家能给、谁先谁后，也不再认识任何具体源类。
+     * 取数交给 `ContentHub`：先问「这张卡来自哪个源」（[fromSourceId]），问不到再按主力顺序兜底，
+     * 界面这层不认识任何具体源类。
      */
     fun openArtist(artistId: String, fromSourceId: String? = null) {
         update { it.copy(artistLoading = true) }

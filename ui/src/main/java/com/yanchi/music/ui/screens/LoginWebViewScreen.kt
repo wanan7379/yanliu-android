@@ -75,10 +75,8 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 内嵌浏览器登录页，三路取凭据：
- *  1) Cookie — CookieManager.getCookie（arl / oauth_token / sessionid 这类）
- *  2) localStorage / sessionStorage — evaluateJavascript 读（token / session 这类）
- *  3) 请求头 — shouldInterceptRequest 看真实请求里的 Authorization / x-auth-token
+ * 内嵌浏览器登录页，三路取凭据：Cookie（CookieManager）、
+ * localStorage/sessionStorage（evaluateJavascript）、请求头（shouldInterceptRequest）。
  *
  * 只读浏览器自己发出的东西，不做模拟登录、不碰密码。
  */
@@ -91,9 +89,8 @@ fun LoginWebViewScreen(
 ) {
     val context = LocalContext.current
 
-    // 键盘弹起一律不许改窗口大小：adjustResize 会把窗口一起缩，WebView 视口跟着变矮，
-    // 登录页再按小视口重排/缩放（喜马拉雅那个二维码就是这样被挤到左上角一小块的）。
-    // ADJUST_NOTHING 后键盘盖在页面上，视口不动。
+    // 键盘弹起不许改窗口大小：adjustResize 会缩视口，登录页按小视口重排，二维码被挤到角落。
+    // ADJUST_NOTHING 让键盘盖在页面上，视口不动。
     DisposableEffect(Unit) {
         val w = context.findLoginActivity()?.window
         val old = w?.attributes?.softInputMode
@@ -103,11 +100,11 @@ fun LoginWebViewScreen(
         }
     }
 
-    // 网页控制台噪音条数。用 int 数组当可变格子：这个消息通道一秒能进几十条，
+    // 网页控制台噪音条数。用 int 数组当可变格子：一秒能进几十条，
     // 走 mutableStateOf 会把重组打成一片。
     val consoleNoise = remember { intArrayOf(0) }
 
-    // 噪音不是「消失」，是「汇总」：离开页面时补一条，免得以后没人知道这里压过东西
+    // 噪音只汇总不丢弃：离开页面时补一条总数
     DisposableEffect(Unit) {
         onDispose {
             if (consoleNoise[0] > 0) {
@@ -119,37 +116,33 @@ fun LoginWebViewScreen(
     var webView by remember { mutableStateOf<WebView?>(null) }
     var hitKeys by remember { mutableStateOf<List<String>>(emptyList()) }
     var savedHint by remember { mutableStateOf<String?>(null) }
-    // 保存成功后留在本页看结果，不自动退出（抓取结果要能看见）
+    // 保存后留在本页，抓取结果要能看见
     var savedDone by remember { mutableStateOf(false) }
     var savedDetail by remember { mutableStateOf<List<String>>(emptyList()) }
     val probeScope = rememberCoroutineScope()
-    // 页面里播放时抓到的那条音视频地址：懒人的音频直链藏在请求里，页面 HTML 和 bundle 都查不到，
-    // 只能在 WebView 真的播一次、把它自己发出的请求截下来
+    // 页面播放时抓到的音视频直链：藏在请求里，HTML/bundle 都查不到，
+    // 只能让 WebView 真播一次、截它自己发出的请求
     var mediaUrl by remember { mutableStateOf<String?>(null) }
     var storageCount by remember { mutableStateOf(0) }
     var headerCount by remember { mutableStateOf(0) }
     var storageHits by remember { mutableStateOf<List<String>>(emptyList()) }
-    // 页面自检：网页里到底是什么（标题、有没有密码框、有没有「登录」字样），
-    // 用来区分「这是登录页」和「这是导流下载页」——WebView 内容不进 uiautomator，只能这样看
+    // 页面自检：标题、有无密码框、有无「登录」字样，用来区分登录页和导流下载页
     var pageInfo by remember { mutableStateOf("页面加载中…") }
-    // 上一次打过的版面指纹，避免每 2.5 秒重复刷同一条日志
+    // 上一次打过的版面/元素层指纹，避免每 2.5 秒刷同一条日志
     var lastProbeLine by remember { mutableStateOf("") }
     var lastLayerLine by remember { mutableStateOf("") }
-    // 白屏 / 黑屏到底是「没网」「证书错」还是「页面自己空白」，写到界面上也写进日志
+    // 白屏/黑屏的原因：没网、证书错、还是页面自己空白
     var loadError by remember { mutableStateOf<String?>(null) }
-    // 登录 iframe 已经被提到页面顶层时的尺寸，用来只在变化时打一行日志
+    // iframe 提到顶层后的尺寸，只在变化时打日志
     var promotedInfo by remember(spec) { mutableStateOf("") }
-    // UA 记住上次用过的那个：每个源单独记，没记过才用 spec 的默认（默认桌面）。
-    // 站点行为会变，桌面/移动哪个能出登录页得现场试，试完就别再让人重试一遍。
+    // UA 按源记住上次用过的：站点行为会变，桌面/移动哪个能出登录页得现场试一次就别再重试
     remember(spec, context) { UaPrefs.init(context); spec.sourceId }
     var usingDesktop by remember(spec) {
         mutableStateOf(UaPrefs.isDesktop(spec.sourceId, spec.desktopUa))
     }
-    // 只有抖音需要指纹对齐：它用桌面 UA 跑桌面站，而 WebView 的 navigator.platform 是
-    // 「Linux aarch64」—— 两套身份叠在一条请求里。别的站不做这件事，别把它们的登录页也改了。
-    //
-    // 但"对齐"= 把真实安卓指纹改写成 Windows，整套都是假的（见 [FpPrefs] 注释）。
-    // 所以改成现场可切、默认关：关着 = 真实设备身份，开着 = 伪造桌面身份，登两次对比日志。
+    // 只有抖音需要指纹对齐：桌面 UA 跑桌面站，而 WebView 的 navigator.platform 是
+    // 「Linux aarch64」，两套身份叠在一条请求里。别的站本就自洽，别去动。
+    // 开关默认关：关 = 真实设备身份，开 = 伪造桌面身份（见 [FpPrefs]）。
     val isDouyinLogin = remember(spec) { spec.loginUrl.contains("douyin.com") }
     remember(spec, context) { FpPrefs.init(context) }
     var fpAligned by remember(spec) { mutableStateOf(FpPrefs.isAligned(spec.sourceId)) }
@@ -157,12 +150,12 @@ fun LoginWebViewScreen(
     var showPaste by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
     var retried by remember(spec) { mutableStateOf(false) }
-    // 切 UA 后这一次加载要绕开磁盘缓存：同一个 URL 的缓存正文可能是旧 UA 拿到的，
-    // 命中缓存等于白切。页面加载完成就恢复默认缓存策略。
+    // 切 UA 后这次加载要绕开磁盘缓存：同一 URL 的缓存正文可能是旧 UA 拿到的。
+    // 页面加载完成即恢复默认缓存策略。
     var bypassCache by remember(spec) { mutableStateOf(false) }
-    // 「页面有内容但整屏全黑」已经试过软件渲染兜底了，别循环重载
+    // 「有内容但整屏全黑」已试过软件渲染兜底，别循环重载
     var softwareFallback by remember(spec) { mutableStateOf(false) }
-    // 把内核版本显示出来：黑屏到底是内核老、还是页面自己画不出来，一眼能分
+    // 内核版本上屏：黑屏是内核老还是页面画不出来，一眼能分
     val webViewVer = remember(context) {
         val ua = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull().orEmpty()
         Regex("Chrome/(\\d+)").find(ua)?.groupValues?.get(1)?.let { " · 内核 $it" }.orEmpty()
@@ -170,8 +163,8 @@ fun LoginWebViewScreen(
 
     val seenHeaders = remember { ConcurrentHashMap<String, String>() }
     val seenStorage = remember { ConcurrentHashMap<String, String>() }
-    // 写穿专用：页面上每次写 cookie 都会把「这一条」推过来。桥看不见 HttpOnly 的会话 Cookie，
-    // 所以它只作补充，落库时和 CookieManager 的完整串合并
+    // 写穿专用：页面每次写 cookie 都把「这一条」推过来。桥看不见 HttpOnly 会话 Cookie，
+    // 只作补充，落库时与 CookieManager 的完整串合并
     val liveCookie = remember { ConcurrentHashMap<String, String>() }
     // 已落库过的键，避免每次 setItem 都重写一遍 SharedPreferences
     val flushedKeys = remember { java.util.Collections.synchronizedSet(HashSet<String>()) }
@@ -184,19 +177,17 @@ fun LoginWebViewScreen(
         val cookie = readCookie()
         val names = cookie?.split(';')?.map { it.trim().substringBefore('=').trim() } ?: emptyList()
         hitKeys = spec.requiredKeys.filter { it in names }
-        // 存储里命中关键键名才算数（qobuz 这类 token 不放 Cookie，只放 localStorage）
-        // 精确比对键名：之前用 contains 宽松匹配，结果 long/游客态下
-        // app-session-id、migu-utoken-sessionid 这类含 sid 的键会被误判成「已登录」。
+        // 存储里命中关键键名才算数（qobuz 这类 token 只放 localStorage）。
+        // 必须精确比对键名：contains 会把 app-session-id、migu-utoken-sessionid 这类含 sid 的键误判成已登录。
         storageHits = spec.requiredKeys.filter { key ->
             seenStorage.keys.any { it.removePrefix("sess:").trim() == key }
         }
     }
 
     /**
-     * 写穿落库：页面写什么，这里立刻存什么，不等用户点「保存」、也不等 2.5 秒一轮的扫描。
+     * 写穿落库：页面写什么立刻存什么，不等点「保存」、也不等 2.5 秒一轮的扫描。
      *
-     * 以前的问题是「登录其实成功了，但 App 不知道」——站点把 `sessionid` 写进 cookie
-     * 那一瞬没人接，只有用户手动点保存才读一次；抓取窗口一错过，界面上就还是「未登录」。
+     * 站点把 `sessionid` 写进 cookie 那一瞬没人接，用户不点保存界面上就一直是「未登录」。
      */
     fun persistLive() {
         if (savedDone) return
@@ -244,25 +235,12 @@ fun LoginWebViewScreen(
             (spec.requiredKeys.isEmpty() && !readCookie().isNullOrBlank())
 
     /**
-     * 站点点登录后，会把表单塞进 passport.migu.cn 的跨域 iframe。
-     * 从外面既读不到它内部，也改不动它的尺寸（改了也只是在猜），之前那套撑浮层的
-     * CSS/JS 注入纯属绕路。这里换个更直接的思路：把站点自己生成的那个地址
-     * （带 sourceid、带回跳参数，是完整可用的）整页读过来跳过去，表单原生尺寸能输能点；
-     * Cookie 仍写进同一个 CookieManager，回跳后照常抓取。
-     */
-    /**
      * 登录必须留在主站自己的 iframe 里跑，不能整页跳走。
      *
-     * 依据是咪咕那个授权中转页（y.migu.cn/app/v3/p/api/auth/index.html）的源码：
-     *   if (callbackURL === 'PostToken' && window.parent) {
-     *       window.parent.postMessage({channel:'__AUTH_LOGIN__', token: ...}, '*'); return;
-     *   }
-     * 它只负责把 token 丢给父窗口，自己不写 Cookie、也不跳转。整页打开时
-     * window.parent === window，token 丢给自己没人接，于是永远停在 loading...
-     *
-     * 站点那张浮层本来是正确的入口，只是 iframe 被压在 #login-content（实测 37px 高）
-     * 里看不见。所以这里不改 src、不重载、不碰 UA —— 只把 iframe 挪到 body 顶层，
-     * 居中摆成 420x480 并加遮罩/关闭：postMessage 的父窗口仍是主站，链路不变。
+     * 站点授权中转页只把 token postMessage 给 window.parent，自己不写 Cookie 也不跳转；
+     * 整页打开时 window.parent === window，token 丢给自己没人接，永远停在 loading。
+     * iframe 被压在 #login-content 里（实测 37px 高）看不见，所以这里不改 src、不重载、
+     * 不碰 UA，只把 iframe 挪到 body 顶层居中摆成 420x480；postMessage 父窗口仍是主站。
      */
     fun promoteLoginIframe(view: WebView?) {
         val target = view ?: return
@@ -278,9 +256,8 @@ fun LoginWebViewScreen(
 
     fun probePage(view: WebView?) {
         val target = view ?: return
-        // 除了「是不是登录页」，这次把版面本身也量出来：
-        // 视口尺寸、页面总高、body 底色、有没有盖满屏幕的 fixed 层。
-        // 黑屏到底是「页面被压扁」「盖了一层遮罩」还是「真没画」，靠这几个数字分。
+        // 顺带量版面：视口尺寸、页面总高、body 底色、有无盖满屏幕的 fixed 层，
+        // 黑屏是「被压扁」「盖了遮罩」还是「真没画」，靠这几个数字分。
         target.evaluateJavascript(LoginPageJs.PROBE_PAGE) { raw ->
             val clean = raw?.removeSurrounding("\"")
                 ?.replace("\\n", " ")?.replace("\\\"", "'")?.replace("\\\\", "\\")
@@ -308,13 +285,12 @@ fun LoginWebViewScreen(
                         (if (overflow) " 【横向溢出】" else "") +
                         " 样式链接 $linkCount 条/未生效 $deadLinks 条 #app 子节点 $appKids" +
                         " 文本 ${parts[7]}"
-                // 每 2.5 秒都会探一次，页面没变就别把同一条刷满日志
+                // 每 2.5 秒都会探一次，页面没变就别刷满日志
                 if (line != lastProbeLine) {
                     lastProbeLine = line
                     YLog.i("login", line)
                 }
-                // 浮层里一旦挂出登录 iframe 就把它提到顶层摆正（2.5 秒一轮，很便宜）
-                // 只有 spec.promoteIframe 的源才做：别的站没有这种被压扁的跨域 iframe
+                // 浮层挂出登录 iframe 就提到顶层；只有 spec.promoteIframe 的源有这种被压扁的跨域 iframe
                 if (spec.promoteIframe) promoteLoginIframe(target)
                 pageInfo = buildString {
                     append(parts[0].ifBlank { "（无标题）" })
@@ -329,17 +305,10 @@ fun LoginWebViewScreen(
     }
 
     /**
-     * 咪咕 auth SDK 的浮层挂出来是 0 高：`.login-container` 宽 980、高 0、只有一个子节点。
-     * 容器是 absolute + 无高度参照，里面的表单全被压成 0——所以点了「登录」页面一动不动。
-     * 这里给它一个铺满视口的参照系，再把内部那块撑到能放下一张登录卡。
-     */
-    /**
      * 直接在页面里点「登录」。
      *
-     * 咪咕 v5 的登录按钮是 div.login + onClick，点了由它自己的 auth SDK 在
-     * #login-content 里挂一个登录浮层（we.config withCookie:true）。
-     * 但整页按 PC 版排版后会被缩放塞进手机宽，那个按钮在屏幕上只剩二十来像素，
-     * 手指基本踩不准——所以这里不走触摸，直接调它的 click()。
+     * 登录按钮是 div.login + onClick，由站点自己的 auth SDK 在 #login-content 挂浮层。
+     * 整页按 PC 版排版后按钮只剩二十来像素，手指踩不准，所以这里不走触摸，直接调 click()。
      */
     fun tapPageLogin(view: WebView?) {
         val target = view ?: return
@@ -350,7 +319,7 @@ fun LoginWebViewScreen(
                 java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "overlay.txt")
                     .appendText("点击: " + (msg ?: "?") + "\n")
             }
-            // 点完等一下：站点挂出登录 iframe 就整页跳过去，不再复盘高度
+            // 点完等一下再自检浮层高度
             target.postDelayed({
                 target.evaluateJavascript(
                     "(function(){var c=document.querySelector('.login-container');" +
@@ -365,10 +334,9 @@ fun LoginWebViewScreen(
     }
 
     /**
-     * 内容在 DOM 里、样式表也生效，但页面高度是 0、屏幕全黑——这时候唯一有用的信息
-     * 是「屏幕中央那个像素到底属于谁」。elementFromPoint 会把命中的元素连同它的
-     * opacity / visibility / 背景色一起交出来：#app 里的容器被某个 0 高 flex 撑不住，
-     * 还是被一层透明遮罩盖住，这个答案分得干净。
+     * 全黑但 DOM 有内容时，唯一有用的信息是「屏幕中央那个像素属于谁」。
+     * elementFromPoint 带回命中的元素及其 opacity/visibility/背景色，能分清
+     * 「容器被 0 高 flex 撑不住」还是「被一层透明遮罩盖住」。
      */
     fun probeLayers(view: WebView?) {
         val target = view ?: return
@@ -400,17 +368,16 @@ fun LoginWebViewScreen(
                 if (v.length >= 8) seenStorage[k] = v
             }
             storageCount = seenStorage.size
-            // 对账时发现了新的存储项，也立刻落库：跨域 iframe 的写入桥看不到，只能靠这里补
+            // 跨域 iframe 里的写入和 HttpOnly Cookie 桥看不到，只能靠这里对账
             if (seenStorage.size != before && !savedDone) persistLive()
         }
     }
 
-    // 页面有内容、也有高度，但画面整片黑：先把当前画面缩到 36×72 采样亮度，
-    // 真的全黑就切软件渲染层再重载一次。系统浏览器能开、内嵌全黑，多半卡在这里。
+    // 页面有内容也有高度但整片黑：采样亮度（36×72 全黑判定 0..8），
+    // 真全黑就切软件渲染层重载一次
     fun checkBlackScreen(view: WebView?) {
         val target = view ?: return
         if (softwareFallback) return
-        // 已经走软件渲染层就没必要再查了
         if (target.layerType == View.LAYER_TYPE_SOFTWARE) return
         target.postDelayed({
             if (softwareFallback) return@postDelayed
@@ -445,10 +412,8 @@ fun LoginWebViewScreen(
         }, 900)
     }
 
-    // 页面会不断跳，登录态可能在任意时刻写进存储。
-    // 现在 cookie/存储/请求头是**写穿**的（LoginWriteThrough 直接推过来），
-    // 所以这里只留「对账」：页面自检 2.5 秒一拍，存储全量扫 15 秒一次
-    // （跨域 iframe 里的写入和 HttpOnly Cookie 桥看不到，只能靠它兜）。
+    // 登录态可能在任意时刻写进存储，cookie/存储/请求头已是写穿的（LoginWriteThrough），
+    // 这里只做对账：页面自检 2.5 秒一拍，存储全量扫 15 秒一次。
     LaunchedEffect(webView, spec) {
         var tick = 0
         while (webView != null) {
@@ -524,8 +489,8 @@ fun LoginWebViewScreen(
                         fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.clip(CircleShape).clickable {
-                            // 切完立刻重载：UA 只对新发出的请求生效，reload 有可能命中缓存还带着旧 UA，
-                            // 所以直接重新 load 一次登录页，确保这次的请求头里就是新 UA。
+                            // 切完立刻重载：UA 只对新请求生效，reload 可能命中旧缓存，
+                            // 直接 load 一次确保请求头里就是新 UA。
                             usingDesktop = !usingDesktop
                             UaPrefs.put(
                                 spec.sourceId,
@@ -548,7 +513,7 @@ fun LoginWebViewScreen(
                 }
                 Spacer(Modifier.size(8.dp))
                 // 指纹对齐开关：只对抖音出示。关 = 真实设备身份（默认），开 = 改写成 Windows 桌面。
-                // 做成可切而不是写死，是因为"哪套身份能被抖音认"只能靠两次真扫码对比日志定论。
+                // 做成可切而非写死：哪套身份能被认出得靠两次扫码对比日志。
                 if (isDouyinLogin) {
                     Box(
                         Modifier.size(40.dp).clip(CircleShape).background(
@@ -593,8 +558,8 @@ fun LoginWebViewScreen(
                 }
             }
 
-            // 视口高度 = 这一页真正的可用高度（屏幕高减去标题栏、说明区和底部按钮），
-            // 进页面时量一次就钉死。之前用整屏像素当高度，页面比可视区还大，荔枝那个二维码就被推到框外。
+            // 视口高度取这一页真正的可用高度（屏幕高减标题栏、说明区、底部按钮），
+            // 进页面量一次就钉死，不能用整屏像素，否则页面比可视区大、二维码被推出框外。
             androidx.compose.foundation.layout.BoxWithConstraints(
                 Modifier
                     .weight(1f)
@@ -610,16 +575,14 @@ fun LoginWebViewScreen(
                     WebView(ctx).apply {
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        // 内嵌浏览器默认桌面 UA：移动 UA 在多数站点会被导到「去下载 App」的落地页
-                        // （实测 pan.quark.cn 移动 UA 直接 302 到 h5.sm.cn），只有桌面 UA 才给真正的登录页。
-                        // 站点行为会变，界面上的 UA 键可现场切回移动。
+                        // 默认桌面 UA：移动 UA 在多数站点会被导到「去下载 App」的落地页
+                        // （实测 pan.quark.cn 移动 UA 直接 302 到 h5.sm.cn）。界面上的 UA 键可现场切回移动。
                         settings.userAgentString = if (usingDesktop) DESKTOP_UA else MOBILE_UA
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
                         // 页面自带 viewport meta 就尊重它。
-                        // scaleToFit：桌面版式（咪咕 PC 版、Apple 登录页）按整页缩放塞进屏幕，
-                        // 并放开双指放大，否则表单框被挤扁、输入框溢出容器。
+                        // scaleToFit：桌面版式按整页缩放塞进屏幕并放开双指放大，否则表单被挤扁、输入框溢出容器。
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = spec.scaleToFit
                         settings.setSupportZoom(spec.scaleToFit)
@@ -629,31 +592,24 @@ fun LoginWebViewScreen(
                         // 部分登录页会混用 http 资源，混用就白屏/停摆
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         settings.mediaPlaybackRequiresUserGesture = false
-                        // 白底，不是深色底。
-                        // 实测咪咕 v5：body 底色 transparent、字色 rgb(0,0,0)，
-                        // 之前给近黑底(#0A0A0B)等于「黑字刷在黑纸上」——内容早就在画，
-                        // 只是被自己的衬底吃掉了，看起来就是整屏全黑。
-                        // 登录页绝大多数是浅色主题，白底最安全；深色主题的站(Apple)自带底色，不受影响。
+                        // 白底不是深色底：实测咪咕 v5 body 底色 transparent、字色 rgb(0,0,0)，
+                        // 近黑底等于「黑字刷在黑纸上」，看起来就是整屏全黑。
+                        // 登录页绝大多数是浅色主题，白底最安全；深色主题站自带底色，不受影响。
                         setBackgroundColor(android.graphics.Color.WHITE)
-                        // 关键：Compose 的 AndroidView 里 WebView 走 GPU 合成，在部分 ROM 上
-                        // 会出现「DOM 有几百字、view.draw() 采出来也有像素（亮度 10），屏幕上却整片黑」，
-                        // 也就是最后一步贴屏丢了。实测咪咕 v5 在系统浏览器正常、内嵌全黑，正是这一例。
+                        // Compose 的 AndroidView 里 WebView 走 GPU 合成，部分 ROM 上会
+                        // 「DOM 有内容、draw() 也有像素，屏幕却整片黑」（贴屏那一步丢了）。
                         // 登录页不需要 60fps 动画，走软件渲染最稳；页面真的卡再单独回退。
                         setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                         // 页面自己报的错只有这里能看到：SPA 挂载失败、脚本被 CSP 拦、
-                        // 样式表被 MIME 拒绝，都会在这条通道里冒出来。
-                        // 注意：compileSdk 37 的 WebViewClient 里没有 onConsoleMessage（实测 javap 无此方法），
-                        // 只有 WebChromeClient 上还留着这个回调。
+                        // 样式表被 MIME 拒绝。compileSdk 37 的 WebViewClient 没有 onConsoleMessage，
+                        // 只有 WebChromeClient 上还有这个回调。
                         webChromeClient = object : WebChromeClient() {
                             override fun onConsoleMessage(m: ConsoleMessage): Boolean {
                                 val level = m.messageLevel() ?: return true
                                 if (level < ConsoleMessage.MessageLevel.WARNING) return true
                                 val msg = m.message()
-                                // 实测：登录页一打开就刷几百条
-                                //   "Fetch API cannot load chrome-extension://<id>/…"
-                                // （页面自己在探浏览器扩展，WebView 里当然没有），
-                                // 500 条的运行日志被这一个模式占掉大半，真正要看的那几行被挤没了。
-                                // 这类整条丢弃，只计数，离开页面时汇总一条。
+                                // 登录页一打开就刷几百条 "Fetch API cannot load chrome-extension://…"
+                                // （页面自己在探浏览器扩展），整条丢弃只计数，离开页面时汇总一条。
                                 if (isConsoleNoise(msg)) {
                                     consoleNoise[0]++
                                     return true
@@ -674,8 +630,8 @@ fun LoginWebViewScreen(
                                 super.onReceivedError(view, request, error)
                                 if (request?.isForMainFrame == false) return
                                 val desc = error?.description?.toString() ?: "未知错误"
-                                // 区分「网络层拒绝连接」和「页面自己白」：CONNECTION_REFUSED 说明解析到了地址
-                                // 但对方端口直接拒连，多半是这个网络把它拦了，不是登录页本身的问题
+                                // 区分「网络层拒绝连接」和「页面自己白」：CONNECTION_REFUSED 说明
+                                // 解析到了地址但端口拒连，多半是网络拦的，不是登录页的问题
                                 loadError = when {
                                     desc.contains("ERR_CONNECTION_REFUSED") ->
                                         "网络拒绝连接（ERR_CONNECTION_REFUSED）：这个网络连不上 ${Uri.parse(spec.loginUrl).host}，" +
@@ -689,7 +645,7 @@ fun LoginWebViewScreen(
                                     else -> "加载失败：$desc"
                                 }
                                 YLog.w("login", "WebView onReceivedError ${request?.url} code=${error?.errorCode} $desc")
-                                // 偶发的瞬时失败，自动重载一次；再失败就交给上面那两个手动入口
+                                // 偶发瞬时失败自动重载一次；再失败交给系统浏览器/粘贴 Cookie 两个手动入口
                                 if (!retried) {
                                     retried = true
                                     view?.postDelayed({ view.reload() }, 1200)
@@ -713,9 +669,9 @@ fun LoginWebViewScreen(
                                 YLog.w("login", "WebView SSL 错误 primary=${error?.primaryError} url=${error?.url}")
                             }
 
-                            // 抖音：页面自报的 navigator.platform 是「Linux aarch64」、screen 是 361×801，
-                            // 而 UA 是 Windows Chrome —— 同一条请求里两套身份，发评论实测被 403。
-                            // 页面一开就把它对齐成桌面（只对抖音，别的站本来就是自洽的，别去动）。
+                            // 抖音：页面自报 navigator.platform 是「Linux aarch64」、screen 是 361×801，
+                            // 而 UA 是 Windows Chrome，同一条请求两套身份，发评论被 403。
+                            // 页面一开就对齐（只对抖音）。
                             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                                 super.onPageStarted(view, url, favicon)
                                 if (isDouyinLogin && fpAligned) DesktopFingerprint.inject(view, "login")
@@ -728,26 +684,23 @@ fun LoginWebViewScreen(
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                // 每页加载完再挂一次斗鱼/抖音这类 SPF/SPA 站，脚本重写会让钩子丢
+                                // 每页加载完再挂一次：SPA 重写脚本会让钩子丢
                                 view?.evaluateJavascript(LoginPageJs.WRITE_THROUGH) { _ -> }
-                                // 抖音在页面解析完再补一次：onPageStarted 那次可能被导航丢掉，
-                                // 而签名 SDK 是发请求那一刻才读 navigator 的。
-                                // 只有开着"指纹对齐"才补；关着就走真实设备身份，一个字都不改。
+                                // 抖音在解析完再补一次：onPageStarted 那次可能被导航丢掉，
+                                // 而签名 SDK 是发请求那一刻才读 navigator。只有开着指纹对齐才补。
                                 if (isDouyinLogin && fpAligned) {
                                     DesktopFingerprint.inject(view, "login")
                                     DesktopFingerprint.probe(view, "login", "抖音页已就绪")
                                 } else if (isDouyinLogin) {
-                                    // 关着也打一行：两次扫码的日志能直接对上"哪次用哪种身份"
+                                    // 关着也打一行：两次扫码的日志能对上「哪次用哪种身份」
                                     DesktopFingerprint.probe(view, "login", "抖音页已就绪（指纹对齐关闭）")
                                 }
-                        // 主文档已经在 shouldInterceptRequest 里把 viewport meta 删掉了，
-                        // 这里只对没走改写的站点兜一次，且绝不 reload——
-                        // reload 会重新解析 HTML，meta 又回来，反而把视口变回 360。
-                        // 主站重新加载（含登录后回跳）就把跳转标记复位，
-                        // 下次再挂 iframe 还能跳
+                        // 主文档的 viewport meta 已在 shouldInterceptRequest 里删掉，
+                        // 这里只兜没走改写的站点，且绝不 reload——reload 会让 meta 回来、视口变回 360。
+                        // 主站重新加载（含登录后回跳）就把跳转标记复位，下次再挂 iframe 还能跳
                         val isMiguMain = url?.contains("music.migu.cn") == true
-                        // 在站内页面接一次 postMessage，把 __AUTH_LOGIN__ 的 token 打进日志：
-                        // 有这行就说明登录链路真的跑通了（站点 SDK 同时也是靠它完成登录的）
+                        // 站内页面接一次 postMessage，把 __AUTH_LOGIN__ 的 token 打进日志：
+                        // 有这行就说明登录链路真的跑通了
                         if (isMiguMain) {
                             view?.evaluateJavascript(
                                 "(function(){if(window.__ytMsgListener)return 'on';window.__ytMsgListener=1;" +
@@ -757,20 +710,17 @@ fun LoginWebViewScreen(
                                     "return 'on';})()",
                             ) { _ -> }
                         }
-                        // PC 版补高只对主站生效：passport 是它自己的移动页，
-                        // 强设 html/body/#app 高度只会把人家布局搞塌
+                        // PC 版补高只对主站生效：passport 是它自己的移动页，强设高度会把布局搞塌
                         if (spec.scaleToFit && isMiguMain) {
                             view?.evaluateJavascript(
                                 "(function(){try{" +
                                     "var ns=document.querySelectorAll('meta[name=\"viewport\"]');" +
                                     "for(var i=0;i<ns.length;i++){ns[i].parentNode.removeChild(ns[i]);}" +
-                                    // 实测咪咕 PC 版：html/body/#app 的 height 全是 0，
-                                    // 内部再用 height:100% 和 flex:1 —— 它们认父元素的 height，
-                                    // 不认 min-height，所以链条一直断在 0，白底上什么都看不到。
-                                    // 这里直接给 height(不是 min-height)，把链条接上。
+                                    // 实测咪咕 PC 版 html/body/#app 的 height 都是 0，内部用 height:100%
+                                    // 和 flex:1 认父元素 height、不认 min-height，链条断在 0 → 白底全空。
+                                    // 直接给 height（不是 min-height）接上链条。
                                     // 一律用实测像素：这套 WebView 里 vh 不可靠（删掉 viewport meta 后
-                                    // 基准会退化成个位数像素），calc(100vh-96px) 算出来就是 0，
-                                    // 整页内容被塌成 0 高 —— 连带登录按钮和浮层一起消失。
+                                    // 基准退化成个位数像素，calc(100vh-96px) 算出来是 0，整页塌成 0 高）。
                                     "var H=(window.innerHeight||600);" +
                                     "document.documentElement.style.height=H+'px';" +
                                     "document.body.style.height=H+'px';" +
@@ -808,18 +758,14 @@ fun LoginWebViewScreen(
                             override fun shouldInterceptRequest(
                                 view: WebView?, request: WebResourceRequest?,
                             ): WebResourceResponse? {
-                                // 桌面版式的站点（咪咕 PC 版 / Apple 登录页）自带
-                                // <meta name=viewport content="width=device-width">，
-                                // 这一行会让 WebView 把 1200px 的 PC 版式按 360 排版：
-                                // 主容器宽度还勉强算出 1050，高度直接塌成 0，整屏因此全黑。
-                                // 在 onPageFinished 里摘 meta 来晚了（布局已按 360 算完），
-                                // reload 又会把 meta 带回来，所以只能在响应源头删这一行。
-                                // 注意：这个回调跑在 WebView 的 IO 线程，WebSettings 不是线程安全的。
-                                // 0.13.8 里在这里读 view.settings.userAgentString，异常被 runCatching
-                                // 静默吞掉——既是"改写从未触发"的真因，也让 0.13.9 撤掉兜底后直接闪退。
-                                // 现在一律用常量 UA，且整段自己兜住异常，绝不让它冲进 WebView 内部。
+                                // 桌面版式的站点自带 <meta name=viewport content="width=device-width">，
+                                // 这一行让 WebView 把 1200px 的 PC 版式按 360 排版，主容器高度塌成 0 整屏全黑。
+                                // onPageFinished 里摘 meta 太晚（布局已按 360 算完），reload 又会带回来，
+                                // 只能在响应源头删这一行。
+                                // 约束：本回调跑在 WebView 的 IO 线程，WebSettings 不是线程安全的，
+                                // 一律用常量 UA，绝不读 view.settings，且整段自己兜异常。
                                 // 只对主站删 viewport：passport 登录页靠自己的 viewport 排版，
-                                // 删了它就按 980 宽重排、整页缩成一团
+                                // 删了会按 980 宽重排、整页缩成一团
                                 val vpHost = spec.rewriteViewportHost
                                 val hitVpHost = vpHost != null && request?.url?.toString()?.contains(vpHost) == true
                                 if (spec.scaleToFit && request != null && request.isForMainFrame && hitVpHost) {
@@ -835,7 +781,7 @@ fun LoginWebViewScreen(
                                     }
                                     if (rewritten != null) return rewritten
                                 }
-                                // 截音频请求：懒人这类「播放地址由页面运行时拼出来」的站，只有这里能看见真链
+                                // 截音频请求：播放地址由页面运行时拼出来，只有这里能看见真链
                                 val reqUrl = request?.url?.toString()
                                 if (!reqUrl.isNullOrBlank() && spec.mediaUrlPatterns.isNotEmpty() &&
                                     spec.mediaUrlPatterns.any { reqUrl.contains(it) }
@@ -855,7 +801,7 @@ fun LoginWebViewScreen(
                                 return null
                             }
                         }
-                        // 写穿：页面每次写 cookie / 存储 / 请求头都当场接住，不再靠「用户点保存」那一下
+                        // 写穿：页面每次写 cookie / 存储 / 请求头都当场接住
                         addJavascriptInterface(
                             LoginWriteThrough(
                                 onCookie = { raw ->
@@ -940,8 +886,7 @@ fun LoginWebViewScreen(
                 if (spec.note.isNotBlank()) {
                     Text(spec.note, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                // 桌面版式页面被缩放后，「登录」按钮在屏幕上只剩二十来像素，手指踩不准。
-                // 这个入口直接调它自己的 click()，不依赖触摸坐标。
+                // 桌面版式被缩放后「登录」按钮只剩二十来像素，这个入口直接调它自己的 click()
                 if (spec.tapLoginInPage) {
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -1023,12 +968,11 @@ fun LoginWebViewScreen(
                                     TokenStore.put(spec.sourceId, "storage", k.removePrefix("sess:"), v)
                                 }
                                 seenHeaders.forEach { (k, v) -> TokenStore.put(spec.sourceId, "header", k, v) }
-                                // 刚存进来的登录态，之前那次「已过期」的体检结论立刻作废，
-                                // 否则退回内容源页还挂着那句旧红字
+                                // 新登录态进来，之前「已过期」的体检结论立刻作废，
+                                // 否则退回内容源页还挂着旧红字
                                 com.yanchi.music.core.auth.AuthProbe.invalidate(spec.sourceId)
                                 savedHint = "已保存：Cookie ${cookie?.length ?: 0} 字符 · 存储 ${seenStorage.size} 项 · 头 ${seenHeaders.size} 项"
-                                // 只打键名不打值：要确认关键凭据到底落在 Cookie 还是 localStorage、
-                                // 叫什么名，后面的解析器才接得准（上一版只听「contains sid」会假命中）
+                                // 只打键名不打值：后面的解析器靠它确认关键凭据落在 Cookie 还是 localStorage
                                 val cookieKeys = cookie?.split(';')?.map { it.trim().substringBefore('=').trim() }
                                     ?.filter { it.isNotEmpty() }?.take(20) ?: emptyList()
                                 val storageKeys = seenStorage.keys.map { it.removePrefix("sess:") }.take(30)
@@ -1038,8 +982,7 @@ fun LoginWebViewScreen(
                                 YLog.i("login", "${spec.sourceId} 命中 required=${spec.requiredKeys.joinToString("/")} -> cookieHits=${hitKeys.joinToString(",")} storageHits=${storageHits.joinToString(",")}")
                                 savedDone = true
                                 if (spec.postSaveAccountProbe) {
-                                    // 两件事一次问清楚：①服务器认不认这个登录态（昵称就是认）
-                                    // ②搜索到底通不通（参数名大小写在站点自己那边）
+                                    // 两件事一次问清：服务器认不认这个登录态（昵称就是认）、搜索通不通
                                     probeScope.launch {
                                         val who = io { LrtsProbe.who(cookie) }
                                         val search = io { LrtsProbe.search(cookie) }
@@ -1121,11 +1064,11 @@ fun LoginWebViewScreen(
 }
 
 /**
- * 写穿桥：页面里那三个写入点（`document.cookie`、`Storage.setItem`、`fetch` 头）
+ * 写穿桥：页面里三个写入点（`document.cookie`、`Storage.setItem`、`fetch` 头）
  * 一转手就把「这一条」交给原生。
  *
- * 只做搬运，不做判断——判断全在 [persistLive] 那边，桥必须极轻：
- * 它跑在 WebView 的 JavaBridge 线程上，任何阻塞都会直接拖慢页面自己的脚本。
+ * 只做搬运不做判断（判断在 [persistLive]）：它跑在 JavaBridge 线程上，
+ * 任何阻塞都会直接拖慢页面自己的脚本。
  */
 private class LoginWriteThrough(
     private val onCookie: (String) -> Unit,

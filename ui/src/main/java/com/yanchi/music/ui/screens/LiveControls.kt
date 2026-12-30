@@ -246,7 +246,7 @@ private fun RailButton(
             Modifier.size(40.dp)
                 .clip(CircleShape)
                 // 半透明底再压一层描边：深色画面上「小窗」和「全屏退出」两个方框图标会糊在一起，
-                // 描边给它们各自一个边，9sp 的字也提到 10sp（真机看 9sp 在 2.5K 屏上只有一毫米高）。
+                // 描边给它们各自一个边；9sp 的字提到 10sp（2.5K 屏上 9sp 只有一毫米高）。
                 .background(if (dim) Color(0x66000000) else Color(0x99000000))
                 .border(1.dp, Color(0x26FFFFFF), CircleShape)
                 .clickable(onClick = onClick),
@@ -264,7 +264,7 @@ private fun RailButton(
 /**
  * 画质选择：居中单选弹窗。
  *
- * 直播间档位一般 2~4 个，原来横排胶囊塞在顶栏里，把标题和全屏都挤没了（念澄说的「控件太分散」）。
+ * 直播间档位一般 2~4 个，横排胶囊塞在顶栏会把标题和全屏挤没。
  * 换成弹窗：点一下就关，不用在顶栏找位置，也不会因为档位多而改布局。
  */
 @Composable
@@ -310,9 +310,9 @@ internal fun LiveQualityDialog(
 /**
  * 底栏容器：只在能发弹幕时用，给一条压暗的底，输入框才看得清。
  *
- * 写成 `BoxScope` 扩展不是为了好看：原来它只 `fillMaxWidth()`、**没说要贴哪一边**，
- * 而根容器是 `Box`（默认 TopStart），于是输入框跑到了屏幕最上面、还压在状态栏上 ——
- * 2026-12-29 真机截图就是这个错位。贴底这件事由这里自己保证，别指望调用方记得加 align。
+ * 写成 `BoxScope` 扩展是为了自己保证贴底：根容器是 `Box`（默认 TopStart），
+ * 只写 `fillMaxWidth()` 而不 align，输入框会跑到屏幕最上面、压在状态栏上。
+ * 贴底这件事别指望调用方记得加 align。
  */
 @Composable
 internal fun BoxScope.LiveBottomScrim(content: @Composable () -> Unit) {

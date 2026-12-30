@@ -39,20 +39,17 @@ import com.yanchi.music.data.model.LivePlay
 /**
  * 直播间。
  *
- * **三条路**（0.23.1 起从两条变三条，按「取到什么流」自动选，界面不认具体站）：
+ * **三条路**（按「取到什么流」自动选，界面不认具体站）：
  *
- * 1. 原生画面：`LiveHub.play()` 拿到 `hls` + 解码出来是正常尺寸的画面 → media3 `PlayerView`。
- *    B 站、虎牙都走这条，画质档位/全屏由 App 自己控制。
- * 2. **原生声音**：拿到 `hls` 但**没有视频轨**或**画面只有 100 来像素宽**（B 站「聊天室」区的
- *    语音点唱厅、交友房，实测 ts 是 `aac 48k` + `h264 100×178` 的占位图）→ 只出声音，
- *    界面换成封面舞台（大封面 + 主播 + 静音开关），不把那张 100 宽的图糊满屏。
- *    判定见 [LiveModes.voiceOnly]，靠**解码后的真实尺寸**，不靠分区名也不靠 `is_portrait`
- *    （同区 `540×960` 的真竖屏房证明这两个都不成立）。
+ * 1. 原生画面：`LiveHub.play()` 拿到 `hls` 且解码出来是正常尺寸 → media3 `PlayerView`，
+ *    画质档位/全屏由 App 自己控制。
+ * 2. **原生声音**：有 `hls` 但没视频轨，或画面只有 100 来像素宽（语音点唱厅，实测 ts 是
+ *    `aac 48k` + `h264 100×178` 占位图）→ 只出声音，界面换成封面舞台，不把占位图糊满屏。
+ *    判定见 [LiveModes.voiceOnly]，只认**解码后的真实尺寸**，不认分区名也不认 `is_portrait`。
  * 3. 兜底网页：拿不到、或只给到 `flv`（media3 不吃）→ 回落站方网页。
- *    斗鱼现在走这条：`getH5Play` 要页面自算的 `v`，没接通。
  *
- * 为什么直播另起一个 ExoPlayer 而不是复用主播放器：直播没有进度、没有队列，
- * 混进主播放器会把「正在听的歌」顶掉。这里开独立实例，退出就 release。
+ * 直播另起一个 ExoPlayer，不复用主播放器：直播没有进度、没有队列，
+ * 混进去会把「正在听的歌」顶掉。独立实例，退出就 release。
  */
 @Composable
 fun LiveRoomScreen(
@@ -69,11 +66,9 @@ fun LiveRoomScreen(
 
     var livePlay by remember(room.id) { mutableStateOf<LivePlay?>(null) }
     /**
-     * 要不要挂兜底网页。**必须和 `livePlay == null` 分开**：
-     * 那个判断把「还在取流」和「取流结束但没地址」混成了一件，于是轮播房
-     * （B 站没有 playurl_info、`LiveHub.play` 回 null）取流结束后既不播也不挂网页，
-     * 整片黑 —— 2026-12-30 02:18 日志：`取流 bilibili/10448205 没有可播地址，界面走网页兜底`，
-     * 后面一条「直播间网页打开」都没有。
+     * 要不要挂兜底网页。**必须和 `livePlay == null` 分开**：那个判断把「还在取流」
+     * 和「取流结束但没地址」混成一件，轮播房（站方不给 playurl_info、`LiveHub.play` 回 null）
+     * 取流结束后既不播也不挂网页，整片黑。
      */
     var webFallback by remember(room.id) { mutableStateOf(false) }
     var qualityKey by remember(room.id) { mutableStateOf("") }
@@ -87,9 +82,8 @@ fun LiveRoomScreen(
     var fullscreen by remember { mutableStateOf(false) }
     // 播放器自己报的错（和「取不到地址」分开：一个是没地址，一个是地址播不动）
     var playerErr by remember(room.id) { mutableStateOf<String?>(null) }
-    // 断流自动重连次数。直播地址里带 expire（虎牙 hs / tx.hls 族尤其短），房间里播着播着
-    // 分片就会 403 —— 表现就是「画面还在，顶上突然一条 ERROR_CODE_IO_BAD_HTTP_STATUS」。
-    // 这种错重取一次流（拿到新 expire 的地址）就能好，不该让用户自己去点右上角。
+    // 断流自动重连次数。直播地址里带 expire（虎牙 hs / tx.hls 族尤其短），播着播着分片就 403
+    // （顶上一条 ERROR_CODE_IO_BAD_HTTP_STATUS）。重取一次流拿到新 expire 就能好，不用用户去点刷新。
     var autoRelink by remember(room.id) { mutableStateOf(0) }
     // 只有声音。null = 还没判出来（还在取流/未就绪），此时按「有画面」排版，别先给一个假的语音面
     var voice by remember(room.id) { mutableStateOf<Boolean?>(null) }
@@ -133,7 +127,7 @@ fun LiveRoomScreen(
         webFallback = p == null || !p.playable
         loading = false
         note = when {
-            // 轮播房（主播下播后循环放录播）站方本来就不给实时流：别写成「这个源没给到直链」，
+            // 轮播房（主播下播后循环放录播）站方本来就不给实时流：别写成「源没给到直链」，
             // 那句话听起来像源坏了，用户会去内容源里折腾开关
             p == null && status == LiveRoom.STATUS_ROUND ->
                 "这个房间在轮播（录播），站方不给实时流，用站方网页播"
@@ -182,7 +176,7 @@ fun LiveRoomScreen(
     val danmakuFeed = remember(shownRoom.sourceId, shownRoom.id) { LiveHub.danmaku(shownRoom) }
 
     // 小窗状态：与设置页同一个开关，页内这颗按钮只翻状态，不负责「现在立刻进小窗」。
-    // 关着的时候按 Home 不进小窗，但直播继续在后台出声、视频实例不销毁（离开房间才 release）。
+    // 关着时按 Home 不进小窗，但直播继续后台出声、实例不销毁（离开房间才 release）。
     var pipOn by remember { mutableStateOf(com.yanchi.music.data.local.PipPrefs.liveAuto()) }
 
     // 有原生画面才允许按 Home 进画中画；网页兜底 / 语音房不进（PiP 抓不到 WebView 画面）
@@ -207,11 +201,9 @@ fun LiveRoomScreen(
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
-            // 关键：取流还没回来时**不挂 WebView**。
-            // 0.23.2 之前这里是 `native -> ... else -> WebFallback(...)`，而 native 要等取流返回
-            // 才变 true，于是每次进房都会先起一个站方网页、0.1~1 秒后被原生画面替换。
-            // 那个 WebView 里的播放器已经在自动播了（mediaPlaybackRequiresUserGesture=false），
-            // 而它又从来没被 destroy —— 退出直播间偶尔还在后台出声，就是这么来的。
+            // 关键：取流还没回来时**不挂 WebView**。按 `native -> ... else -> WebFallback` 写，
+            // 每次进房都会先起一个站方网页、0.1~1 秒后被原生画面替换，而那个 WebView 里的播放器
+            // 已经在自动播（mediaPlaybackRequiresUserGesture=false）又从不 destroy，退出后还在后台出声。
             livePlay?.playable == true -> NativePlayer(
                 url = livePlay!!.url,
                 format = livePlay!!.format,
@@ -221,8 +213,7 @@ fun LiveRoomScreen(
                 inPip = inPip,
                 onMuteChange = { muted = it },
                 onPlayerError = { msg ->
-                    // 播到一半断流（最常见是地址过期 403）：自动重取一次流，静默重连。
-                    // 两次还不行才把红字交给用户，让他自己决定要不要出去换房间。
+                    // 播到一半断流（最常见是地址过期 403）：自动重取一次流，两次不行才把红字交给用户
                     if (autoRelink < 2) {
                         autoRelink += 1
                         // 把这次播的地址也打出来：光有错误码看不出是哪个 CDN 族在拒，
@@ -255,21 +246,19 @@ fun LiveRoomScreen(
                 },
             )
 
-            // 兜底网页：只在「取流已经结束、确实没有可播地址」时才挂。
-            // 上一版这里是 `livePlay == null -> Unit`，把「还在取流」和「取流失败回 null」
-            // 混成一件 —— 轮播房就是这么黑掉的。
+            // 兜底网页：只在「取流已经结束、确实没有可播地址」时才挂，
+            // 不能写成 `livePlay == null -> Unit`，那会把「还在取流」和「取流失败回 null」混成一件。
             webFallback -> WebFallback(room = shownRoom)
 
             // 还在取流 / 主播未开播：什么都不挂，别让 WebView 在后台白耗内存
             else -> Unit
         }
 
-        // 直播弹幕：**只在「有原生画面 + 这个源真给了弹幕能力」时叠**。
-        // 没有弹幕层的直播间就该是干净画面，所以这里不写「这个源没有弹幕」那种解释文案。
-        // 中间层按 room 问，界面不认具体是哪一家站。小窗里不叠弹幕，只留画面。
-        // `canSend`：源说能发（B 站）才画底部输入条；画了就一定发得出去，不做点了没反应的摆设。
+        // 直播弹幕：**只在「有原生画面 + 这个源真给了弹幕能力」时叠**，没有弹幕层就是干净画面，
+        // 所以不写「这个源没有弹幕」那种解释文案。小窗里不叠弹幕，只留画面。
+        // `canSend`：源说能发才画底部输入条，画了就一定发得出去，不做点了没反应的摆设。
         val canSend = hasPicture && !inPip && LiveHub.danmakuSendable(shownRoom)
-        // 平台表情：按房间拉一次（中间层自己带 10 分钟缓存）。没登录 / 源不支持 / 网络不通都是空表，
+        // 平台表情：按房间拉一次（中间层自带 10 分钟缓存）。没登录 / 源不支持 / 网络不通都是空表，
         // 这时界面退回 Unicode 码表，输入条和弹幕列表都还能用。
         var emotes by remember(shownRoom.sourceId, shownRoom.id) {
             mutableStateOf<List<com.yanchi.music.data.model.LiveEmoticon>>(emptyList())

@@ -103,15 +103,12 @@ import com.yanchi.music.ui.components.PlayerSeekBar
 import com.yanchi.music.ui.theme.Palette
 
 /**
- * MV 播放页。
+ * MV 播放页。播放器用 [VideoEngine] 的共享实例，页面只挂自己的 PlayerView；
+ * 请求头沿用 [PlaybackHeaders] 快照（B 站 CDN 认 Referer/UA）。
+ * 不复用后台播放器的 MediaSession：那条链路只有音频输出口。
  *
- * 这里**故意不复用后台播放器的 MediaSession**：那条链路只有音频输出口，
- * 视频画面传不进单独的 ExoPlayer 实例里；而且 MV 是一次性的，退出就该释放。
- * 所以这一页自己 new 一个 ExoPlayer + PlayerView，请求头沿用 PlaybackHeaders 的快照（B 站 CDN 认 Referer/UA）。
- *
- * 直链来源：B 站 playurl 的 fnval=16（dash）。高清档（720P/1080P）在这里是**音视频两路**，
- * 所以这一页用 MergingMediaSource 把 video + audio 合成一条；只有老视频退化成 durl 单文件时才单路。
- * 之前只用 fnval=1 的 durl，音视频虽合一但最高 360P —— 这是"登录了还是 360p"的真因，不是登录没生效。
+ * 直链取 B 站 playurl 的 fnval=16（dash）：720P/1080P 是**音视频两路**，用 MergingMediaSource 合流；
+ * 老视频退化成 durl 单文件时才单路（durl 上限 360P，这才是「登录了还是 360p」的真因）。
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -122,8 +119,7 @@ fun MvPlayerScreen(
     audioUrl: String? = null,
     /**
      * 这条直链要带的请求头（B 站是 UA + Referer + Origin + Cookie）。
-     * 以前这里写死 `null`，结果「从历史/搜索直接点 MV」拿不到 Referer，CDN 回 403；
-     * 从视频流点全屏不炸，是因为那时源已经挂好了、没重挂。
+     * 缺 Referer 会被 CDN 回 403，从历史/搜索直进 MV 时最容易漏。
      */
     headers: Map<String, String>? = null,
     quality: String = "",
@@ -158,10 +154,7 @@ fun MvPlayerScreen(
     /** 系统画中画小窗里：覆盖层（顶栏/底栏/手势/面板）整层不画，只留 PlayerView 的画面 */
     inPip: Boolean = false,
     /**
-     * 进页面时补拉这条的弹幕/评论。
-     *
-     * 以前只有视频流页会调它 —— 从历史、搜索、`yanting_mv` 直达进来的 MV 页，
-     * 弹幕层一直是空的，日志里连一条 `弹幕 seg` 都不会有。这里补一个入口，空表才拉。
+     * 进页面时补拉这条的弹幕/评论。空表才拉，否则从历史、搜索、`yanting_mv` 直达的 MV 页弹幕层一直空着。
      */
     onNeedSocial: () -> Unit = {},
 ) {
@@ -169,16 +162,15 @@ fun MvPlayerScreen(
     // 小窗状态：与设置页同一个开关。这颗按钮只翻状态，点它不会立刻缩成小窗
     var pipOn by remember { mutableStateOf(com.yanchi.music.data.local.PipPrefs.videoAuto()) }
     LaunchedEffect(mv.id) {
-        // 以前判的是「弹幕和评论都空才拉」：切到新的一条时，表里是**上一条**的数据（非空），
-        // 于是永远不拉 —— 用户看到的就是「切了视频，评论还是上一条的」。
-        // 现在按「这批数据属于哪条」判断，切条必重拉。
+        // 按「这批数据属于哪条」判断，切条必重拉；
+        // 只看「都空才拉」会永远不拉（表里是上一条的数据，非空）
         val stale = social.danmakuFor.substringBefore(":") != mv.id || social.commentsFor != mv.id
         if (stale) onNeedSocial()
     }
     var player by remember(mv.id) { mutableStateOf<ExoPlayer?>(null) }
     var playWhenReady by remember(mv.id) { mutableStateOf(true) }
     var positionTick by remember(mv.id) { mutableIntStateOf(0) }
-    // 默认倍速从偏好读：以前每条视频都要重新选一次 1.25x / 1.5x（B14）
+    // 默认倍速从偏好读，省得每条视频重选一次
     var playbackSpeed by remember(mv.id) {
         mutableFloatStateOf(com.yanchi.music.data.local.VideoPlayPrefs.speed())
     }
@@ -212,7 +204,7 @@ fun MvPlayerScreen(
     var immersive by remember(mv.id) { mutableStateOf(false) }
     // 视窗填充：自动 / 铺满 / 适应 / 拉伸，点一下换下一档，选择记在本地
     var scaleMode by remember { mutableStateOf(com.yanchi.music.data.local.VideoViewPrefs.scale()) }
-    // 自动档按片子自己的比例判：竖片子铺满、横片子适应（和以前写死的规则一致）
+    // 自动档按片子自己的比例判：竖片子铺满、横片子适应
     val effectiveScale = if (scaleMode == com.yanchi.music.data.model.VideoScale.AUTO) {
         if ((videoAspect ?: 1f) < 1f) com.yanchi.music.data.model.VideoScale.FILL else com.yanchi.music.data.model.VideoScale.FIT
     } else scaleMode
@@ -223,8 +215,7 @@ fun MvPlayerScreen(
     var busOpen by remember { mutableStateOf(BusPanelAutoOpen.take()) }
     // 横向拖动时的目标时间（null = 没在拖）；和视频流那条一样，松手才 seek
     var scrubMs by remember(mv.id) { mutableStateOf<Long?>(null) }
-    // 「后台播放」不是摆设：关着时 App 退到后台（ON_STOP）就把视频暂停，
-    // 开着才允许延续。以前这个开关只改颜色和文字，player 根本没被管到。
+    // 「后台播放」要真的生效：关着时 App 退到后台（ON_STOP）就暂停，开着才继续
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, backgroundPlay) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -296,13 +287,12 @@ fun MvPlayerScreen(
         if (wantLandscape != isLandscape) applyOrientation(wantLandscape)
     }
 
-    // 控件常显：以前 3 秒自动收起，结果拖进度条拖到一半控件自己消失、系统栏也跟着藏，
-    // 用户手一抬就点不到、拖不动。沉浸式只留"系统栏藏起来"，控件不再自动消失。
+    // 控件常显，不自动收起：否则拖进度条拖到一半控件消失、系统栏也藏，手一抬就点不到。
+    // 沉浸式只负责「系统栏藏起来」。
 
-    // 控件收起时连系统状态栏一起隐藏，真正沉浸（横竖屏一致）。
-    // 换成 WindowInsetsController + BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE：
-    // 老的 systemUiVisibility 在部分机器上会变成"第一次触摸只负责把导航栏唤出来"，
-    // 表现就是沉浸式里点屏幕没反应、点不到暂停。这版也顺手把恢复路径收进 onDispose。
+    // 沉浸态连系统状态栏一起隐藏，横竖屏一致。
+    // 必须用 WindowInsetsController + BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE：老的 systemUiVisibility
+    // 在部分机器上会变成「第一次触摸只把导航栏唤出来」，表现是沉浸式里点屏幕没反应、点不到暂停。
     DisposableEffect(immersive) {
         val act = activity ?: return@DisposableEffect onDispose { }
         val wic = androidx.core.view.WindowCompat.getInsetsController(act.window, act.window.decorView)
@@ -321,8 +311,8 @@ fun MvPlayerScreen(
 
     LaunchedEffect(mv.id, url, audioUrl) {
         if (url == null) return@LaunchedEffect
-        // 切画质会把 url 换掉、这条 effect 重跑：先从「同一个实例」上读位置再重挂，
-        // 不再 release 重建 —— 实例所有权在 VideoEngine（0.16.2）
+        // 切画质会换 url、这条 effect 重跑：先从「同一个实例」上读位置再重挂，
+        // 不 release 重建 —— 实例所有权在 VideoEngine
         val resumeMs = player?.currentPosition?.takeIf { it > 0L } ?: startMs.coerceAtLeast(0L)
         val exo = VideoEngine.setSource(
             context = context,
@@ -338,8 +328,8 @@ fun MvPlayerScreen(
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 // 外部（缓冲、系统打断）改了播放态，图标跟着走，别和真实状态对不上
                 playWhenReady = isPlaying
-                // 真的播起来了就把错误条收掉：3.2s 超时判定先判死、播放器随后自己救活的情况，
-                // 以前错误条会一直压在画面上（画面在播，中间却写着「这条播不动」）
+                // 真的播起来了就把错误条收掉：3.2s 超时判定先判死、播放器随后自己救活时，
+                // 错误条会一直压在画面上（画面在播，中间却写着「这条播不动」）
                 if (isPlaying) playbackError = null
                 // 暂停就把控件和状态栏放出来，别让人找不到按钮
                 if (!isPlaying) {
@@ -401,10 +391,8 @@ fun MvPlayerScreen(
         val host = runCatching { android.net.Uri.parse(url).host }.getOrNull() ?: "-"
         YLog.i("mv", "视频页开播 ${mv.id} host=$host 视频+${if (audioUrl.isNullOrBlank()) "单路" else "音轨合流"} url=${url.take(150)}")
         // 挂起在这里直到 effect 重跑或页面销毁，再摘监听。
-        // 这个 effect 的 key 里有 url：切画质、全屏回来重新解析直链时 url 变 → effect 重跑，
-        // 以前 addListener 但从来不 remove，每换一次就多挂一份 —— 2026-12-27 真机日志里
-        // `[mv] state=…`、`[mv] 视频尺寸 …` 同一毫秒打两行、`[bus] video/stream` 也两行，
-        // 就是两份监听各回调一次。挂越久越多份，还会顺带重复 setSpeed/playWhenReady。
+        // key 里有 url：切画质、全屏回来重新解析直链都会重跑，不 remove 就会累积多份监听
+        // （日志同一毫秒打两行 `state=…`），还会重复 setSpeed/playWhenReady。
         try {
             kotlinx.coroutines.awaitCancellation()
         } finally {
@@ -439,9 +427,8 @@ fun MvPlayerScreen(
         }
     }
 
-    // 运行中卡死监控（B11-a）：起播探针只管「进 READY 之前」，播到一半掉进 BUFFERING、
-    // 位置不动时它管不到，全屏页就会一直耗着不换节点（视频流那边早有这段，这边一直没有）。
-    // 判据与视频流完全一致：在播、3 秒位置没动、buffered 只剩不到 1.5 秒、不在片尾、且 READY 过。
+    // 运行中卡死监控：起播探针只管「进 READY 之前」，播到一半掉进 BUFFERING、位置不动它管不到。
+    // 判据：在播、3 秒位置没动、buffered 剩不到 1.5 秒、不在片尾、且 READY 过。
     LaunchedEffect(mv.id, url, audioUrl) {
         var lastPos = -1L
         var stuckMs = 0L
@@ -465,7 +452,7 @@ fun MvPlayerScreen(
             val dur = p.duration
             val atEnd = (dur > 0L && now >= dur - 1_000L) ||
                 p.playbackState == androidx.media3.common.Player.STATE_ENDED
-            // 刚 seek 完 buffer 落在播放点后面 = 正在补数据，不是卡死（0.16.2 踩过）
+            // 刚 seek 完 buffer 落在播放点后面 = 正在补数据，不是卡死
             val refilling = buf <= now
             val thin = !refilling && buf - now < 1_500L
             val ready = p.playbackState == androidx.media3.common.Player.STATE_READY
@@ -492,9 +479,9 @@ fun MvPlayerScreen(
     // 和视频流同一套判断：直链到手但 CDN 不下数据时会一直 BUFFERING，9 秒还起不来就换节点
     LaunchedEffect(mv.id, url, audioUrl) {
         if (url == null) return@LaunchedEffect
-        // 原来一刀切「5 秒没 READY 就判死」：1080P 软解 + seek 到 44 秒时 buffered 已经 42 秒、
-        // 明明在进数据也被判死，还连带把画质往下退。改成「看它到底有没有在进字节」：
-        // 每 200ms 对一次 buffered，涨就续命（最多 10 秒），连续 3 秒不涨才真判死。
+        // 起播探针不能一刀切「5 秒没 READY 就判死」：1080P 软解 + seek 到 44 秒时 buffered 已 42 秒，
+        // 明明在进数据也被判死。改成看字节有没有在涨：每 200ms 采样，涨就续命（上限 10 秒），
+        // 连续 3 秒不涨才真判死。
         val p0 = player ?: return@LaunchedEffect
         var waited = 0L
         var lastBuf = -1L
@@ -516,9 +503,8 @@ fun MvPlayerScreen(
         }
     }
 
-    // 退出播放器（关闭按钮 / 返回手势 / 页面被销毁）都要把屏幕摆回竖屏。
-    // 以前只进不改：横屏片子播完关掉，activity 还停在 SENSOR_LANDSCAPE，
-    // 人就横着用整个 App，得手动转回来。
+    // 退出播放器（关闭 / 返回手势 / 页面销毁）都要把屏幕摆回竖屏，
+    // 否则横屏片子播完关掉，人会横着用整个 App。
     DisposableEffect(Unit) {
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -553,8 +539,8 @@ fun MvPlayerScreen(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
-            // 任何一次按下都算「有人在用」：立刻退出沉浸、把 3 秒计时重置到这一刻。
-            // 以前只有点按钮/拖进度条才算互动，摸一下画面不算，于是「刚摸完就自己进沉浸」。
+            // 任何一次按下都算「有人在用」：立刻退出沉浸、重置 3 秒计时。
+            // 只把按钮/进度条算互动的话，摸一下画面会被当成没操作、转头自己进沉浸。
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -606,9 +592,9 @@ fun MvPlayerScreen(
                 )
             }
 
-            // 手势层只留两件事：①在同一位置按下+抬起 = 暂停/播放（沉浸态里先唤回控件）
-            // ②横向拖动 = 相对 seek。亮度/音量不在这里，改由两侧图标自己接上下滑。
-            // 小窗里手势全部让位给系统（小窗要能拖位置、点展开），这一层不画。
+            // 手势层只留两件事：①原位按下+抬起 = 暂停/播放（沉浸态先唤回控件）
+            // ②横向拖动 = 相对 seek。亮度/音量由两侧图标自己接上下滑。
+            // 小窗里手势全让位给系统，这一层不画。
             if (!inPip) Box(
                 Modifier
                     .fillMaxSize()
@@ -626,10 +612,9 @@ fun MvPlayerScreen(
                                 var longCancelled = false
                                 // 这一手势里进过 2 倍速：松手后不算单击（否则 2x 一闪就暂停）
                                 var longDone = false
-                                // 长按 2 倍速：独立协程计时，不塞进 awaitPointerEvent 的循环。
-                                // 计时从 420ms 收到 320ms：真机上 420 太靠后，手指按够一秒只剩半秒在 2x；
-                                // 取消阈值从 1 倍 slop 放宽到 2 倍 —— 手指按屏几乎不可能完全不动，
-                                // 用 slop 判会大量「按了半天没反应」（念澄说的「被吞了」）。
+                                // 长按 2 倍速：独立协程计时，不塞进 awaitPointerEvent 循环。
+                                // 320ms 起效（420ms 太靠后，按够一秒只剩半秒在 2x）；
+                                // 取消阈值放宽到 2 倍 slop，手指按屏几乎不可能完全不动。
                                 val longSlop = slopPx * 2f
                                 val longJob = launch {
                                     delay(320)
@@ -804,8 +789,7 @@ fun MvPlayerScreen(
             }
         }
 
-        // 底部：进度条 + 一排功能入口。画质/倍速/后台播放都收在这条里，
-        // 顶栏只留标题、节点和旋转——节点是"这条流的来源"，本来就不该跟画质混在一起
+        // 底部：进度条 + 功能入口。画质/倍速/后台播放收在这条里，顶栏只留标题、节点和旋转
         if (controlsVisible && !inPip) {
             MvBottomBar(
                 modifier = Modifier.align(Alignment.BottomCenter),

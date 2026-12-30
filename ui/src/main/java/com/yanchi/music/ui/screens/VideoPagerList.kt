@@ -82,7 +82,7 @@ import com.yanchi.music.ui.format.formatMvDuration
 
 /**
  * 视频流主体：一屏一条，进这一栏就播当前这条。
- * 播放器全页只建一个，跟着当前屏换片；点画面 = 暂停/播放，右下橙钮 = 进全屏播放页（那边有画质入口）。
+ * 播放器全页只用一个（[VideoEngine]），跟着当前屏换片；点画面 = 暂停/播放，右下橙钮 = 进全屏播放页。
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -112,8 +112,7 @@ internal fun VideoPagerList(
     val pagerState = rememberPagerState(initialPage = startPage.coerceIn(0, (video.size - 1).coerceAtLeast(0))) {
         video.size
     }
-    // 双击暂停/播放：单击只记一下时间，不动作。
-    // 原来单击就暂停，「手一抖想滑、想长按、想调进度」都会被当成暂停 —— 用户体感是「暂停在吞手势」。
+    // 双击暂停/播放，单击只记时间不动作：单击即暂停会把滑、长按、调进度的手势全吞掉
     var lastTapAt by remember { mutableLongStateOf(0L) }
     var lastTapId by remember { mutableStateOf<String?>(null) }
     val current = video.getOrNull(pagerState.currentPage)
@@ -126,16 +125,14 @@ internal fun VideoPagerList(
     var lastStreamId by remember { mutableStateOf<String?>(null) }
     // 长按 2 倍速时一直挂着的提示，松手就消失
     var speedHint by remember { mutableStateOf(false) }
-    // 2026-12-30 念澄：视频流页不进画中画了。这里不再向 PipEntry 报「可以缩小窗」，
-    // 于是按 Home 只走普通后台播放，不会跳一个竖屏小窗出来。
+    // 视频流页不进画中画：不向 PipEntry 报「可缩小窗」，按 Home 只走普通后台播放。
     // 横向拖动看进度：拖动时显示的落点（毫秒），松手才真 seek
     var scrubMs by remember { mutableStateOf<Long?>(null) }
     var scrubFrom by remember { mutableLongStateOf(0L) }
 
     var pageW by remember { mutableIntStateOf(1) }
-    // 视频流自己的设置面板（0.16.3）
-    // B0：总线调试面板。启动参数 `--es yanting_panel bus` 时自动打开一次
-    // 实例所有权在 VideoEngine：feed 和全屏页共用这一个，不再各建一个（0.16.2）
+    // 设置面板与总线调试面板（启动参数 `--es yanting_panel bus` 自动打开一次）在 VideoFeedOverlays 里。
+    // 实例所有权在 VideoEngine：feed 和全屏页共用这一个。
     val player = remember(context) { VideoEngine.instance(context) }
 
     // 进度条位置：播放中 300ms 刷一次；暂停时也刷，拖完才能立刻对齐
@@ -191,7 +188,7 @@ internal fun VideoPagerList(
 
     val startPosNow = rememberUpdatedState(startPosOf)
     // 第一次组合时 active 就是 true，不能当作「回到页面」，否则会拿历史进度去 seek，
-    // 表现就是「刚打开、探针读完却从上次位置播」——0.13.99 的现成教训
+    // 表现就是「刚打开却从上次位置播」
     var wasActive by remember { mutableStateOf(active) }
     val playerOpenNow = rememberUpdatedState(playerOpen)
     // 这次「不可见」是不是被全屏播放页盖住的；是，才接受它回传的位置
@@ -208,9 +205,8 @@ internal fun VideoPagerList(
         }
         val fromPlayer = coveredByPlayer
         coveredByPlayer = false
-        // 刚在全屏播放页看了一段：那边已经把进度回传了，这里对齐过去再接着放，
-        // 否则回来还是从离开时的旧位置开始，进度白记。
-        // 只在「真的从不可见变可见、而且是被播放页盖住的」才做，新开视频不参与
+        // 刚在全屏播放页看了一段：那边已回传进度，这里对齐过去再接着放，否则回来还是旧位置。
+        // 只在「真的从不可见变可见、且是被播放页盖住的」才做
         val item = currentNow.value
         val saved = item?.let { startPosNow.value(it.id) } ?: 0L
         if (justBack && fromPlayer && item != null && saved > 0 && PlaybackHub.mediaItemCount() > 0 &&
@@ -219,9 +215,8 @@ internal fun VideoPagerList(
             PlaybackHub.seekTo(saved)
             YLog.i("video", "回到视频页，接上播放页回传的位置 ${saved}ms")
         }
-        // 从全屏页回来一律把播放器接回当前这条并起播：
-        // 只判 owner 不够——实测「owner 还是 feed、但片子已经播完/停在 0」时什么都不做，
-        // 表现就是用户说的「退出播放页就不播了」。
+        // 从全屏页回来一律把播放器接回当前这条并起播：只判 owner 不够——
+        // 实测「owner 还是 feed、但片子已播完/停在 0」时什么都不做，用户看到的就是「退出播放页就不播了」
         if (justBack && fromPlayer) {
             val cs = streamNow.value
             val it2 = currentNow.value
@@ -302,8 +297,8 @@ internal fun VideoPagerList(
             }
         }
         player.addListener(listener)
-        // 中枢在 VideoEngine 建实例时就 attach 过了，这里不再 attach/detach：
-        // 谁先销毁就把中枢清空，正是「进全屏后 feed 永远发不出命令」的老病根
+        // 中枢在 VideoEngine 建实例时就 attach 过，这里不再 attach/detach：
+        // 谁先销毁就把中枢清空，会导致「进全屏后 feed 永远发不出命令」
         onDispose {
             player.removeListener(listener)
             // 实例不 release：下一个页面还要接着用它
@@ -333,23 +328,20 @@ internal fun VideoPagerList(
         video.getOrNull(from)?.let(onNeedSocial)
     }
 
-    // 兜底：直链到手但 CDN 拉不动时会一直停在 BUFFERING（日志里 buffered=0）。
-    // 不再干等固定 4 秒，改成「看它到底有没有在进字节」：
-    //   · 1.2 秒内一个字节都没缓冲下来 → 判死节点，立刻换（真死节点 1 秒就能看出来）；
-    //   · 有字节在进但慢 → 每进一点就续命，最多给到 8 秒（慢但活的节点不该被误杀）；
-    //   · 连续 2.5 秒缓冲量不动（stall）也算死，别让「一直 0」拖到 8 秒。
+    // 起播兜底：直链到手但 CDN 拉不动时会一直停在 BUFFERING（buffered=0）。
+    // 不干等固定时长，看有没有在进字节：一直零字节按 emptyBudget 判死；有字节但慢就续命，
+    // 缓冲 4 秒不涨也算死，总上限 10 秒。
     LaunchedEffect(current?.id, currentStream?.videoUrl) {
         val cs = currentStream ?: return@LaunchedEffect
         var waited = 0L
         var lastBuf = -1L
         var stallMs = 0L
         var reason = ""
-        // 慢节点不该被 1.2 秒判死：PCDN（edge.mountaintoys.cn）起播经常要 2–4 秒才出第一个字节，
-        // 线上日志里 1080P 起播后 1.2 秒零字节就切节点，切走的往往正是能用的那一路。
+        // 慢节点不能按 1.2 秒判死：PCDN（edge.mountaintoys.cn）起播常要 2–4 秒才出第一个字节，
+        // 一刀切会把能用的那一路切掉。
         val vHost = runCatching { java.net.URI(cs.videoUrl).host }.getOrNull().orEmpty()
         val slowNode = vHost.contains("mountaintoys") || vHost.contains("edge.")
-        // 探针（Range 2 字节）已经回过 200 的节点，说明它活着、只是起播慢：给它 5 秒。
-        // 线上那条 BV1EUCfzoEmC 就是这种——coso1 探测 952ms 通过，1.2 秒没字节就被换掉了。
+        // 探针（Range 2 字节）已回 200 的节点说明活着、只是起播慢（实测 coso1 探测 952ms 通过），给 5 秒。
         val emptyBudget = when {
             cs.pickedByProbe -> 5_000L
             slowNode -> 4_500L
@@ -397,14 +389,13 @@ internal fun VideoPagerList(
         }
     }
 
-    // 运行中卡死监控：上面那段探针只在「进 READY 之前」看；视频播到一半掉进 BUFFERING、
-    // 位置不动的情况它管不到，节点就这么一直耗着不切（用户反馈「有些流不自动切节点」就是这个）。
-    // 这里每 500ms 对一次账：在播、但 3 秒里播放位置没动、且缓冲只剩不到 1.5 秒 → 换节点。
+    // 运行中卡死监控：上面的探针只管「进 READY 之前」，播到一半掉进 BUFFERING、位置不动它管不到。
+    // 每 500ms 对账：在播、3 秒里位置没动、缓冲剩不到 1.5 秒 → 换节点。
     LaunchedEffect(current?.id) {
         var lastPos = -1L
         var stuckMs = 0L
-        // 只在「这条第一次真的 READY 过」之后才武装：刚 setMediaSource 那几秒本来就在 BUFFERING、
-        // buffered=0，那是正常加载，不算卡死（上一版没这一步，新片刚起就被判死、连续换节点）
+        // 必须先「这条真的 READY 过」才武装：刚 setMediaSource 那几秒本来就在 BUFFERING、
+        // buffered=0，那是正常加载，武装早了新片刚起就被判死、连续换节点
         var armed = false
         while (true) {
             kotlinx.coroutines.delay(500)
@@ -423,13 +414,11 @@ internal fun VideoPagerList(
                 stuckMs = 0L
             }
             lastPos = now
-            // 播到片尾时位置本来就不动、buffer 也正好贴着尾：那不是卡死，是放完了。
-            // 不排掉这段，从全屏回来接上一个「已到最后」的位置就会每 3 秒判一次死、
-            // 连切 4 次节点再把这整条丢掉（0.16.2 实测出现过）
+            // 播到片尾时位置本来就不动、buffer 也贴着尾：那是放完了，不是卡死。
+            // 不排掉这段，从全屏接一个「已到最后」的位置就会每 3 秒判一次死、连切节点。
             val dur = PlaybackHub.duration()
             val atEnd = dur > 0L && now >= dur - 1_000L || PlaybackHub.playbackState() == Player.STATE_ENDED
-            // 「buffer 还落在播放位置后面」= 刚 seek 完正在补数据（state=BUFFERING、pos 钉在目标点上），
-            // 这时候位置不动是正常的，不能算卡死。0.16.2 从全屏接回后就是被这个误判连切了 4 次节点。
+            // 「buffer 落在播放位置后面」= 刚 seek 完正在补数据，位置不动是正常的，不算卡死
             val refilling = buf <= now
             val thin = !refilling && buf - now < 1_500L
             val ready = PlaybackHub.playbackState() == Player.STATE_READY
@@ -443,8 +432,8 @@ internal fun VideoPagerList(
     }
 
     LaunchedEffect(current?.id, currentStream?.videoUrl, currentStream?.audioUrl) {
-        // 不在视频页上（被全屏页盖住）时绝不许碰播放器：合实例以后这里 setSource
-        // 就是直接把用户正在全屏看的那条换掉（0.16.2 实测出现过：全屏在播，底下 feed 连换 3 次）
+        // 不在视频页上（被全屏页盖住）时绝不许碰播放器：合实例后这里 setSource
+        // 就是直接把用户正在全屏看的那条换掉
         if (!activeNow.value) {
             YLog.i("video", "不在视频页上，不抢播放器（当前 owner=${VideoEngine.ownerOf()}）")
             return@LaunchedEffect
@@ -456,9 +445,8 @@ internal fun VideoPagerList(
             val sameVideo = lastStreamId == current?.id
             val prevDur = if (sameVideo) durMs else 0L
             val prevPos = posMs
-            // 只有「同一条视频换节点（URL 变了）」才接着上一处往下放；
-            // 新打开一条一律从 0 开始 —— 以前按历史位置续播，探针读完就跳到上次
-            // 看到的地方，看着像「没从头播」，这里不再读 startPosOf。
+            // 只有「同一条视频换节点（URL 变了）」才接着上一处往下放；新打开一条一律从 0 开始，
+            // 否则探针读完就跳到上次看到的地方，看着像「没从头播」。
             val restore = if (sameVideo) prevPos else 0L
             // 唯一的 setMediaSource 入口：headers 进快照、循环按 feed 的口径（单条循环）
             VideoEngine.setSource(
@@ -473,9 +461,8 @@ internal fun VideoPagerList(
             if (restore > 0) {
                 YLog.i("video", "同一条换节点，接上位置 ${current?.id} -> ${restore}ms")
             }
-            // 换源后自检（只在「同一条视频换了 URL」时才有意义）：
-            // 1) seek 目标有没有真的生效；2) 新源总时长和旧源对不对得上。
-            // 这两件事以前全靠肉眼在进度条上看，日志里看不出来，所以直接打出来。
+            // 换源后自检（仅「同一条换了 URL」时）：1) seek 目标有没有生效；2) 新源总时长是否对得上，
+            // 结果直接打进日志，省得只靠肉眼盯进度条。
             if (prevDur > 0) {
                 val ready = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
                     while (PlaybackHub.playbackState() != Player.STATE_READY) kotlinx.coroutines.delay(150)
@@ -525,7 +512,7 @@ internal fun VideoPagerList(
             },
             update = { view ->
                 // 同一个实例只能挂一个 PlayerView 的 surface：全屏页开着时这边必须摘掉，
-                // 否则两边抢 surface，回视频流是一帧黑（0.16.2 之前两实例时没这问题，是合实例带出来的）
+                // 否则两边抢 surface，回视频流是一帧黑
                 view.setPlayer(if (playerOpen) null else player)
                 // 小窗里没有我们自己的覆盖层，靠 media3 自带控件暂停/播放；回到页面立刻收回
                 view.useController = false
@@ -533,8 +520,8 @@ internal fun VideoPagerList(
             },
         )
 
-        // 面板开着时，翻页和画面手势都要让位：以前遮罩是 clickable(onClose)，只吃点击不吃滑动，
-        // 从面板外起手一甩就落到 pager 上翻了下一条 —— 评论列表自然一动不动（B1 的真因）
+        // 面板开着时翻页与画面手势都要让位：遮罩若只吃点击不吃滑动，
+        // 从面板外起手一甩就翻了下一条，评论列表一动不动
         LaunchedEffect(social.commentsOpen) {
             YLog.i("comments", if (social.commentsOpen) "面板打开：翻页与画面手势让位" else "面板关闭：翻页与画面手势恢复")
         }
@@ -544,8 +531,8 @@ internal fun VideoPagerList(
             userScrollEnabled = !social.commentsOpen,
             modifier = Modifier.fillMaxSize(),
             beyondViewportPageCount = 1,
-            // 默认 flingBehavior 的 snapPositionalThreshold=0.5：要滑过半屏才认，慢扫基本不切。
-            // 真机上「上下滑很难触发下一条」就是这个值太沉。放到 0.18 后，轻扫一小段就翻。
+            // 默认 snapPositionalThreshold=0.5，要滑过半屏才认，慢扫基本不切。
+            // 放到 0.18 后轻扫一小段就翻。
             flingBehavior = PagerDefaults.flingBehavior(
                 state = pagerState,
                 pagerSnapDistance = PagerSnapDistance.atMost(1),
@@ -562,7 +549,7 @@ internal fun VideoPagerList(
                     .background(if (isCurrent && hasStream) Color.Transparent else Color.Black)
                     .onSizeChanged { pageW = it.width.coerceAtLeast(1) }
                     // 单击 / 横向拖动放在同一个 pointerInput 里判（拆两个 modifier 时 tap 会先吃掉 down）。
-                    // 「点」的判定收紧到「按下与抬起在同一位置」：竖向翻页滑出去就不再触发暂停。
+                    // 「点」的判定收紧到「按下与抬起在同一位置」，竖向翻页滑出去就不再触发暂停。
                     // 拖动用和底部进度条同一套相对映射（scrubDeltaMs + 整秒吸附），不是「手指位置=全片时间」。
                     .pointerInput(item.id, item.durationMs, social.commentsOpen) {
                         val slop = viewConfiguration.touchSlop
@@ -584,13 +571,11 @@ internal fun VideoPagerList(
                             var dragged = false
                             var moved = false
                             var dx = 0f
-                            // 长按 2 倍速：和全屏页同一套（独立协程计时，不塞进 awaitPointerEvent 循环）。
-                            // 阈值 320ms 比 Compose 的 500ms 早一点，手指不会先等得不耐烦。
-                            // 取消条件用「2 倍 touchSlop」：真机上完全不动的按住太少，用 slop 会大量被吞。
+                            // 长按 2 倍速：独立协程计时，不塞进 awaitPointerEvent 循环。
+                            // 320ms 比 Compose 的 500ms 早一点；取消条件用 2 倍 touchSlop（完全不动的按住太少）。
                             var longFired = false
                             var longCancelled = false
-                            // 这一手势里「进过 2 倍速」：松手后不能再被当成一次单击，
-                            // 否则表现就是「长按 -> 2x 闪一下 -> 立刻暂停」，用户说「被吞了」就是这个
+                            // 这一手势里「进过 2 倍速」就不能再当单击，否则是「长按 -> 2x 闪一下 -> 立刻暂停」
                             var longDone = false
                             val longSlop = slop * 2f
                             val longJob = launch {
@@ -621,12 +606,11 @@ internal fun VideoPagerList(
                                 // 已经进 2 倍速：吃掉事件，别让翻页器把这一下手势当成换片
                                 if (longFired) ch.consume()
                                 if (!ch.pressed) break
-                                // 判成纵向为主就立刻退出这个手势循环，把后面所有事件让给翻页：
-                                // 以前这里一直读到抬指，虽然没 consume，但和 pager 抢事件判定的时机，
-                                // 体感就是「上下滑半天不翻页」。纵向一确认，这里什么都不做了。
+                                // 判成纵向为主就立刻退出这个手势循环，把后面的事件全让给翻页；
+                                // 一直读到抬指会和 pager 抢事件判定时机，体感是「上下滑半天不翻页」
                                 if (!longFired && kotlin.math.abs(dy) > slop && kotlin.math.abs(dy) >= kotlin.math.abs(dx)) break
-                                // 直播流（durationMs<=0）不接相对拖动；横向要明显大于纵向才算 seek，
-                                // 阈值从 1.2 倍提到 1.6 倍，斜着滑不会被当成拖动进度而吃掉翻页手势
+                                // 直播流（durationMs<=0）不接相对拖动；横向要明显大于纵向才算 seek
+                                // （1.6 倍），斜着滑不会被当成拖动进度而吃掉翻页手势
                                 if (canScrub && kotlin.math.abs(dx) > slop * 1.6f &&
                                     kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.6f
                                 ) {
@@ -656,7 +640,7 @@ internal fun VideoPagerList(
                                 if (isCurrent && hasStream) {
                                     val nowMs = android.os.SystemClock.uptimeMillis()
                                     val gap = nowMs - lastTapAt
-                                    // 阈值不写死 320：读系统双击超时（一般 300ms），跟系统手感一致
+                                    // 不写死 320：读系统双击超时（一般 300ms），跟系统手感一致
                                     val dtMillis = viewConfiguration.doubleTapTimeoutMillis.toLong()
                                     if (lastTapId == item.id && gap in 0..dtMillis) {
                                         lastTapId = null
@@ -749,8 +733,7 @@ internal fun VideoPagerList(
                             .padding(6.dp),
                     )
                 }
-                // 左上角原来是「作者名」小胶囊，现在换成头像 + 名字：头像是有 mid 才能点的入口，
-                // 没有 mid（非 B 站来源）就不给点击，不做假入口
+                // 左上角是「头像 + 作者名」：有 mid 才算可点入口，没有（非 B 站来源）不给点击，不做假入口
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -806,7 +789,7 @@ internal fun VideoPagerList(
                 }
                 Column(
                     // 左右留白要「看起来一致」：左边 16dp、右边 74dp（那 74 是给右下的评论胶囊让位），
-                    // 以前左边 0、右边 74，标题贴死左边缘，跟下面的细进度条一比就歪
+                    // 左边贴死屏幕边缘的话，和下面的细进度条一比就歪
                     Modifier
                         .align(Alignment.BottomStart)
                         .padding(start = 16.dp, end = 74.dp, bottom = bottomPad)
@@ -817,8 +800,8 @@ internal fun VideoPagerList(
                     var titleOverflow by remember(item.id) { mutableStateOf(false) }
                     Text(
                         text = item.title,
-                        // 15sp/20sp：16sp 两行在 360dp 宽的手机上几乎占掉屏幕下四分之一，
-                        // 压得画面只剩中间一条（真机截图 11/12 就是这样）。再小就不好读了，所以只收这一档
+                        // 15sp/20sp：16sp 两行在 360dp 宽的手机上几乎占掉屏下四分之一，
+                        // 压得画面只剩中间一条；再小就不好读了，所以只收这一档
                         fontSize = 15.sp,
                         lineHeight = 20.sp,
                         fontWeight = FontWeight.Bold,
@@ -888,7 +871,7 @@ internal fun VideoPagerList(
         }
 
         // 弹幕：只画当前这条的；评论面板盖在最上面。
-        // 位置由 DanmakuOverlay 自己按帧读，不再跟着 300ms 的进度条时钟一跳一跳。
+        // 位置由 DanmakuOverlay 自己按帧读，不跟 300ms 的进度条时钟跳。
         com.yanchi.music.ui.screens.mv.DanmakuOverlay(
             cues = if (social.danmakuOn) social.danmaku else emptyList(),
             positionProvider = { PlaybackHub.position() },

@@ -30,14 +30,8 @@ import kotlinx.coroutines.withContext
 /**
  * 播放域：队列 / 取流 / ticker / 歌词 / 音质 / 播放模式。
  *
- * 从 MusicViewModel 整块搬出来的第二刀（第一刀是视频域、搜索域）。搬的时候只做四件事：
- * 1. 状态读写走注入的 read() / write()，状态仍然只有 UiState 一份；
- * 2. viewModelScope → 注入的 scope，生命周期仍跟 ViewModel；
- * 3. getApplication() → 注入的 app()，Controller 不持有 Application 本身；
- * 4. 队列补料要的「当前范围的活动源」通过 activeSources() 注入，不自己再算一遍。
- *
- * 这里不允许出现「自己维护一份播放状态」的字段：位置、时长、播放态只有播放器一份，
- * ticker 每 500ms 采一次写回 UiState。
+ * 状态只有 UiState 一份（read() / write()），协程走注入的 scope，不持有 Application。
+ * 不许维护第二份播放状态：位置、时长、播放态只有播放器一份，ticker 每 500ms 采一次写回 UiState。
  */
 class PlaybackController(
     private val scope: CoroutineScope,
@@ -157,11 +151,10 @@ class PlaybackController(
     }
 
     /**
-     * 电台架里的「直播频率」不是频道专辑：点它没有节目单可进，直接开播这一路直播流。
-     * （实测蜻蜓 /ajax 那些频道详情接口对 radioId 全 404，以前就卡在这）
+     * 电台架里的「直播频率」不是频道专辑：点它直接开播这一路直播流
+     * （实测蜻蜓频道详情接口对 radioId 全 404，进不去节目单）。
      *
-     * 哪个源、署名写什么，都从参数进来 —— 以前写死 `sourceId = "qingting"` + `"蜻蜓FM 直播"`，
-     * 界面换一家电台源，播放器还在报蜻蜓。
+     * 源 id 与署名必须从参数进来，不能写死：否则界面换一家电台源，播放器还在报蜻蜓。
      */
     fun playLiveRadio(sourceId: String, radioId: String, name: String, cover: String?) {
         val song = Song(
@@ -177,7 +170,7 @@ class PlaybackController(
         write { it.copy(queueKind = MediaKind.RADIO, notice = null) }
         setQueueMeta(null, null)
         load(listOf(song), 0)
-        // 点电台就该直接进播放页：以前只出声不换页，看着像“没反应”
+        // 点电台直接进播放页，否则只出声不换页，看着像「没反应」
         expandPlayer(true)
     }
 
@@ -282,9 +275,8 @@ class PlaybackController(
     private fun maybeExtendQueue() {
         if (extending) return
         val s = read()
-        // 直播电台是无限长的流，没有“下一首”这回事；补进去的歌只会把队列撑成 50 首。
-        // 必须看「队列里正在放的那一首」，不能看 state.current：load() 是在切歌前
-        // 就把 queue 换掉的，这一刻 current 还是上一首，于是直播照样被补成 50 首。
+        // 直播电台是无限长的流，没有「下一首」，补进去只会把队列撑成 50 首。
+        // 必须看「队列里正在放的那一首」：load() 在切歌前就换掉 queue，这一刻 current 还是上一首。
         val playingNow = s.queue.getOrNull(s.queueIndex)
         if (playingNow?.extra?.startsWith("live:") == true) return
         if (s.current?.extra?.startsWith("live:") == true) return
@@ -305,10 +297,8 @@ class PlaybackController(
     }
 
     /**
-     * 补队列用的候选池。两条腿：
-     *  1. 网易云推荐池（新歌 + 随机榜单），对所有源都当兜底口味池用；
-     *  2. 队列本身是别的源铺的（酷我、咪咕、B 站…）时，再用**同一个源**按当前这首的歌手搜一手，
-     *     补回来的歌和当前这首同源同口味，解析链路也省事。
+     * 补队列用的候选池，两条腿：① 网易云推荐池，对所有源当兜底口味池；
+     * ② 队列是别的源铺的时，再用**同一个源**按当前这首的歌手搜一手（同源同口味，解析也省事）。
      */
     private suspend fun freshSongs(exclude: Set<String>, seed: Song? = null): List<Song> {
         val got = LinkedHashSet<String>()
@@ -378,9 +368,8 @@ class PlaybackController(
         if (s.current != null || s.queue.isNotEmpty()) return
         if (s.hotState == HotState.Failed) return
         hotJob = scope.launch {
-            // 判断依据是「音乐主力源还在不在」，不是「网易云有没有开」。
-            // 网易云已经降级成普通源：用户把它关掉是合法操作，首页该改用主力源出歌，
-            // 而不是弹一张「去打开网易云」的卡片逼人把它开回来。
+            // 判断依据是「音乐主力源还在不在」，不是「网易云有没有开」：
+            // 用户关掉某站是合法操作，不该弹卡逼人开回来。
             val musicSource = com.yanchi.music.data.source.SourceRegistry
                 .primary(com.yanchi.music.core.source.SourceSlot.MUSIC)
             if (musicSource == null) {
@@ -412,9 +401,8 @@ class PlaybackController(
     // ==== 音质 / 播放模式 / 展开 ====
 
     fun setQuality(q: Quality) {
-        // 以前这里只比「用户选的档」：上一次点了无损但源给不出、实际还在标准，
-        // 再点一次「无损」就直接 return，界面一点动静都没有——用户只能以为按钮坏了。
-        // 现在要「选的档就是已选档、并且实际拿到的也是它」才算没必要动。
+        // 「选的档 == 已选档、且实际拿到的也是它」才算没必要动；
+        // 只比用户选的档，会在源给不出目标档时让按钮点了没反应。
         val s0 = read()
         if (q == s0.quality && s0.currentQuality == q) return
         com.yanchi.music.data.local.PlaybackPrefs.setQuality(q)
@@ -423,7 +411,7 @@ class PlaybackController(
         val s = read()
         val cur = s.current ?: return
         // 本地文件没有音质档位，只改设置、不重载。
-        // 「是不是本地」问源自己（`MusicSource.localFile`），播放层不再认 "local" 这个名字。
+        // 「是不是本地」问源自己（`MusicSource.localFile`），播放层不认 "local" 这个名字。
         if (com.yanchi.music.data.source.SourceRegistry.byId(cur.sourceId)?.localFile == true) return
         val durNow = s.durationMs.takeIf { it > 0 } ?: cur.durationMs
         seekAfterReload = if (durNow > 0) s.positionMs.coerceIn(0L, durNow) else s.positionMs
@@ -453,15 +441,14 @@ class PlaybackController(
         val c = controller ?: return
         val dur = c.duration.takeIf { it > 0 } ?: read().durationMs
         if (dur > 0) {
-            // 这里以前写成 coerceIn(0f, 1f)：毫秒值被当成 fraction 截成 1ms，
-            // 于是任何拖动都表现成「从头开始播」—— 就是那个进度条归零的 bug。
-            // 另外不能拖到最尾：贴住 duration 会让播放器立刻 ENDED，顺带把队列推进到下一首
+            // 毫秒值不能当 fraction 再 coerceIn(0f, 1f)，否则每次拖动都变成「从头播」。
+            // 也不能拖到最尾：贴住 duration 会立刻 ENDED，顺带把队列推进到下一首。
             val upper = (dur - 2000L).coerceAtLeast(0L)
             val target = (dur.toDouble() * fraction).toLong().coerceIn(0L, upper)
             seekGraceUntil = System.currentTimeMillis() + 2000L
             YLog.i("player", "seek -> ${target}ms (fraction=${"%.3f".format(fraction)}) c.dur=${c.duration} stateDur=${read().durationMs} songDur=${read().current?.durationMs}")
-            // 先把 UI 的时间与进度条挪到目标点，再去驱动播放器：
-            // 否则要等下一次 500ms ticker 采样，松手瞬间会看到进度条「弹回原位」再跳过去
+            // 先把 UI 位置挪到目标点再驱动播放器，否则要等下一次 500ms ticker，
+            // 松手瞬间会看到进度条弹回原位再跳过去
             write { it.copy(positionMs = target) }
             pendingSeek = target
             pendingSeekAt = System.currentTimeMillis()
@@ -528,8 +515,7 @@ class PlaybackController(
             // 通知卡要的是本地图：网络 URL 它不会自己去下
             val artwork = com.yanchi.music.core.net.ArtworkCache.ensure(ctx, matched.coverUrl)
             PlayerHolder.play(c, info.url, matched.title, matched.artist, matched.coverUrl, info.headers, artwork)
-            // 切音质时保持播放位置，不让用户从头再听。
-            // 这里不再比较 id：跨源命中时 matched 的 id 和原曲不同，一比就把续播吞了
+            // 切音质保持播放位置；不比较 id：跨源命中时 id 与原曲不同，一比就吞掉续播
             val resumeAt = seekAfterReload
             var resumedPosition = 0L
             if (resumeAt > 0) {
@@ -539,7 +525,7 @@ class PlaybackController(
                 val safe = if (realDur > 0) resumeAt.coerceIn(0L, realDur) else resumeAt
                 c.seekTo(safe)
                 // ticker 每 500ms 用播放器真实位置覆盖界面，刚换流时真实位置还是 0，
-                // 光 seek 会被它立刻盖回 0:00，看起来就是「切个音质歌从头开始了」
+                // 光 seek 会被立刻盖回 0:00，看起来就是「切个音质歌从头开始了」
                 pendingSeek = safe
                 pendingSeekAt = System.currentTimeMillis()
                 seekAfterReload = -1L
@@ -558,8 +544,7 @@ class PlaybackController(
                     notice = when {
                         // 直播只有一条流，没有「较高档」这回事，别拿音质降档的文案去糊它
                         song.extra.startsWith("live:") -> null
-                        // 换源成功了顺手给个入口：点「去播放页」直接看封面/进度，
-                        // 不用自己再找一次底部播放条（顶部悬浮提示 + 页面路由）
+                        // 换源成功后给个「去播放页」入口，省得用户自己找底部播放条
                         matched.sourceId != song.sourceId ->
                             Notice(
                                 NoticeKind.Info,
@@ -567,8 +552,7 @@ class PlaybackController(
                                 route = com.yanchi.music.ui.NoticeRoute.Player,
                                 routeLabel = "去播放页",
                             )
-                        // 请求的档位拿不到时必须说话：否则用户点了「无损」、
-                        // 界面还显示「标准」，看起来就是切换没反应
+                        // 请求的档位拿不到时必须说话：否则用户点了「无损」界面还显示「标准」
                         info.quality != read().quality ->
                             Notice(NoticeKind.Info, "《${song.title}》没有${read().quality.label}档，已用${info.quality.label}播放")
                         else -> null
@@ -587,8 +571,7 @@ class PlaybackController(
      */
     private fun loadLyrics(song: Song) {
         lyricJob?.cancel()
-        // 直播流没有歌词；以前还去找“跨源同款”，会把「广东交通之声 蜻蜓FM 直播」这种
-        // 名字丢给二十个源搜一遍，日志里那串 0 条就是这么来的
+        // 直播流没有歌词：别拿「广东交通之声 蜻蜓FM 直播」这种名字去二十个源跨源搜一遍
         if (song.extra.startsWith("live:")) {
             write { it.copy(lyrics = emptyList(), lyricsLoading = false) }
             return
@@ -616,8 +599,7 @@ class PlaybackController(
     }
 
     /**
-     * 歌词：先问曲目自己的源；它没有（酷我、B站都不给）就拿「歌名 + 歌手」
-     * 去别的源找同名曲借歌词——这才是「酷我播的歌也有歌词」的关键。
+     * 歌词：先问曲目自己的源；它没有（酷我、B 站都不给）就拿「歌名 + 歌手」去别的源找同名曲借。
      */
     private suspend fun fetchLyricWithFallback(song: Song): Pair<String, String?>? {
         SourceRegistry.byId(song.sourceId)?.let { src ->
@@ -718,8 +700,8 @@ class PlaybackController(
                 // 每首歌都是独立的 MediaItem，播放器自己不会跨曲目走，播完必须由这里推进队列
                 if (c.playbackState == androidx.media3.common.Player.STATE_ENDED) {
                     val s = read()
-                    // 刚拖过进度条时不要立刻当成「播完」：拖到尾部会瞬间 ENDED,
-                    // 以前这里每 500ms 触发一次 next()，于是拖一下能连跳好几首
+                    // 刚拖过进度条时不要当成「播完」：拖到尾部会瞬间 ENDED，
+                    // 无视 seekGraceUntil 就会一次拖拽连跳好几首
                     if (System.currentTimeMillis() < seekGraceUntil) {
                         delay(500)
                         continue

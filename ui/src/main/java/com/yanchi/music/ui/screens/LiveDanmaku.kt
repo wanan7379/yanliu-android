@@ -68,9 +68,8 @@ import com.yanchi.music.ui.text.EmoteText
 /**
  * 直播弹幕层：左下角从下往上滚。
  *
- * 形态选择（不做成「顶上飘过的独立轨道」）：直播弹幕没有时间轴，一条一条按真实到达顺序来，
- * 做成 B 站移动端那种「底部往上顶」的留言区，读起来最省事 —— 也符合念澄说的
- * 「房间 → 弹幕列表 → 界面上从下往上滚」。
+ * 形态选择（不做成「顶上飘过的独立轨道」）：直播弹幕没有时间轴，按真实到达顺序来，
+ * 做成 B 站移动端那种「底部往上顶」的留言区，读起来最省事。
  *
  * 只留最近 8 条：再多就把画面盖死了。新的一条进来，最上面那条挤出去，看起来就是往上滚。
  */
@@ -215,9 +214,8 @@ internal fun DanmakuComposer(
     Column(
         modifier
             .fillMaxWidth()
-            // 键盘 + 系统手势条取「两者中较高的那个」。
-            // 以前只有 imePadding()：不弹键盘时它给 0，输入条整个贴在手势条上，
-            // 竖屏直播间里最下面那行字正好在小白条位置（真机截图 3/5/7 都是这样）
+            // 键盘 + 系统手势条取「两者中较高的那个」：只用 imePadding() 时，不弹键盘它给 0，
+            // 输入条整个贴在手势条上，最下面那行字正好压着小白条。
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(14.dp))
@@ -228,8 +226,7 @@ internal fun DanmakuComposer(
             Text(err!!, color = Color(0xFFFF9A5A), fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // 表情入口以前是一个「🙂」字符：字号一大就像正文里的表情符号，看不出是按钮；
-            // 现在用图标 + 打开时点亮，跟旁边输入框是一套控件的样子
+            // 表情入口用图标 + 打开时点亮，不用「🙂」这类字符：字号一大就看不出是按钮
             Icon(
                 Icons.Rounded.EmojiEmotions,
                 contentDescription = if (emojiOpen) "收起表情" else "弹幕表情",
@@ -285,14 +282,10 @@ internal fun DanmakuComposer(
                 if (t.codePointCount(0, t.length) <= maxLen) tv = TextFieldValue(t, TextRange(pos))
             }
             if (emotes.isNotEmpty()) {
-                // 平台表情：**全部铺出来并可上下滑**。
-                // 以前是 `chunked(8).take(3)` 最多 24 个 —— B 站实测 82 个，等于四分之三的表情
-                // 用户永远点不到，还以为「就这么点」。
-                //
-                // 每行几个**按可用宽度算**（2026-12-30 念澄：「先把表情留白移除掉」）。
-                // 原来是写死 `chunked(8)`：8 格 × 28dp + 7 × 4dp = 252dp，竖屏 361dp 宽时右边空
-                // 100 多 dp，横屏 800dp 宽时右边空掉一半，面板背景却铺到全宽 —— 看着就是一大片
-                // 半透明空板。现在按 maxWidth 反推列数，铺满为止；格宽也随屏宽略放大，横屏不显得稀。
+                // 平台表情**全部铺出来并可上下滑**：B 站实测 82 个，只取前 24 个等于四分之三
+                // 用户永远点不到。每行几个按可用宽度算（写死 chunked(8)：8×28dp+7×4dp=252dp，
+                // 竖屏 361dp 宽时右边空 100 多 dp、横屏 800dp 空掉一半，面板却铺到全宽，像块空板）；
+                // 格宽也随屏宽略放大，横屏不显稀。
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
                     val cell = if (maxWidth >= 600.dp) 36.dp else 28.dp
                     val gap = 4.dp
@@ -309,8 +302,7 @@ internal fun DanmakuComposer(
                         emotes.chunked(cols).forEach { line ->
                             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                                 line.forEach { e ->
-                                    // 加载/失败都留一个浅底的框：CDN 挂的时候整片空白最容易被当成
-                                    // 「表情面板坏了」，有框至少能看出这里本来有东西，失败的那格显示个点
+                                    // 加载/失败都留浅底框：否则 CDN 挂了整片空白，会被当成「表情面板坏了」
                                     Box(
                                         Modifier
                                             .size(cell)
@@ -341,8 +333,8 @@ internal fun DanmakuComposer(
                     }
                 }
             } else {
-                // 没有平台表情包时退回 Unicode 码表。
-                // 列数同样按可用宽度算 —— 写死 6 个时横屏右边会空掉一大半，跟平台表情一个毛病。
+                // 没有平台表情包时退回 Unicode 码表。列数同样按可用宽度算，
+                // 写死 6 个时横屏右边会空掉一大半。
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
                     val perCell = 34.dp   // 18sp 字 + 左右 4dp 内边距，估一格 34dp
                     val cols = (((maxWidth + 2.dp) / perCell).toInt()).coerceIn(4, 16)

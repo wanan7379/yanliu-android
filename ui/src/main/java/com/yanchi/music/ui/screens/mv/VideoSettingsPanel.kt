@@ -80,9 +80,8 @@ fun VideoSettingsPanel(
     /** 横屏走右侧抽屉 */
     side: Boolean = false,
 ) {
-    // 这是「设置」，不是「弹幕设置」：上面放播放相关的，弹幕参数放下面一节，
-    // 因为不透明度/显示区域/字号还是得对着画面调才看得见。
-    // 弹幕那几项折起来：一页平铺在竖屏会把「移动速度」顶到屏幕外（图3 就是这个样子）
+    // 这是「设置」不是「弹幕设置」：播放相关的在上面，弹幕参数在下面一节，
+    // 且默认折起来——一页平铺在竖屏会把「移动速度」顶到屏幕外。
     var danmakuOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     SheetScaffold(
         title = "设置",
@@ -93,10 +92,9 @@ fun VideoSettingsPanel(
         bottomSpace = if (side) 0.dp else 92.dp,
     ) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            // 横屏时原来面板拉满 2800px，滑块被拉成一条永不匹配的长条；这里限宽居中
-            // 滚动交给 SheetScaffold（scrollable = true 已经包了一层 verticalScroll）。
-            // 这里再包一层会嵌套打架：内层吃掉手势但不移动，外层永远滚不到下面，
-            // 「显示区域」就被裁在屏幕外，点不到等于没做这个功能。
+            // 限宽居中：横屏下不限制会把面板拉满、滑块被拉成一条长条。
+            // 滚动交给 SheetScaffold（scrollable = true 已包了 verticalScroll），
+            // 这里再包一层会嵌套打架：内层吃掉手势但不移动，外层永远滚不到下面。
             Column(Modifier.fillMaxWidth().widthIn(max = 520.dp).heightIn(max = 520.dp)) {
                 SettingLabel("定时关闭")
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -124,8 +122,8 @@ fun VideoSettingsPanel(
                     Spacer(Modifier.weight(1f))
                     Text(if (danmakuOpen) "收起" else "展开", color = Color(0xFF9AA0A6), fontSize = 12.sp)
                 }
-                // 显示区域常显、不塞进折叠：折叠里的项在 540×960 上要滚动才够得着，
-                // 而它是「四条里最该被调的那一项」（轨数由它算），滚不到就等于没做
+                // 显示区域常显、不塞进折叠：它是四条里最该被调的那一项（轨数由它算），
+                // 折叠里要滚动才够得着，滚不到等于没做
                 SettingLabel("显示区域")
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("1/4 屏" to 0.25f, "1/2 屏" to 0.5f, "全屏" to 1f).forEach { (label, v) ->
@@ -167,7 +165,7 @@ fun VideoSettingsPanel(
                 }
                 }
                 Spacer(Modifier.height(10.dp))
-                // 调试入口：总线面板是 B0 验收的一半，放在设置最底部，不占播放操作的位置
+                // 调试入口放在设置最底部，不占播放操作的位置
                 SettingLabel("调试")
                 Row(
                     Modifier

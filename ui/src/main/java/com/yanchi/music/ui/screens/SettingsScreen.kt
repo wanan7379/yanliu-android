@@ -107,7 +107,7 @@ fun SettingsScreen(
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
             .getOrNull() ?: "-"
     }
-    // 这两项直接读写本地偏好：播放页每次进都重读，所以设置页改完立刻生效（B14）
+    // 这两项直接读写本地偏好：播放页每次进都重读，所以设置页改完立刻生效
     var vScale by remember { mutableStateOf(com.yanchi.music.data.local.VideoViewPrefs.scale()) }
     var vSpeed by remember { mutableStateOf(com.yanchi.music.data.local.VideoPlayPrefs.speed()) }
     var vRemember by remember { mutableStateOf(com.yanchi.music.data.local.VideoPlayPrefs.rememberQuality()) }
@@ -125,12 +125,8 @@ fun SettingsScreen(
     var gateInterval by remember { mutableStateOf(com.yanchi.music.core.network.GatePrefs.intervalMs()) }
     var gateSlow by remember { mutableStateOf(com.yanchi.music.core.network.GatePrefs.slowIntervalMs()) }
 
-    // 抖音现签脚本的「编辑 + 手跑」面板已删。
-    //
-    // 它的入口早就被有意收起了（下面那行注释写着「抖音验证窗 / 现签脚本这两个入口先收起：
-    // feed 已经能自己拉」），但面板代码一直留着，`hookOpen` 全库没有一处被置 true ——
-    // 也就是四个 DouyinHook 调用和一个 DouyinWeb.probe 一直躺在一段用户永远走不到的死代码里。
-    // 收口直连时一并清掉；要再开这个台子，入口挂哪儿由你定，别指望它还活着。
+    // 抖音现签脚本的「编辑 + 手跑」面板已删：入口早已收起（feed 能自己拉），
+    // 面板代码一直留在用户走不到的死代码里。要再开这个台子，入口挂哪儿得重新定。
     val scope = rememberCoroutineScope()
 
     // 用 Column 而不是 Box：固定标题条 + 下面可滚内容各自占位，
@@ -312,7 +308,7 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            // 视频播放：定时关闭 / 连播 / 后台 / 自动旋转
+            // 视频播放：定时关闭 / 连播 / 后台 / 自动旋转。
             // 这些不需要对着画面调，放播放页只会把「弹幕设置」挤得看不见；弹幕本身仍留在播放页。
             Column(
                 modifier = Modifier
@@ -394,8 +390,7 @@ fun SettingsScreen(
                         )
                     }
                 }
-                // 画面缩放：默认档决定每条视频进播放页时怎么填屏。
-                // 以前这档只在播放页临时点，退出就靠「上次记住的」猜，设置里根本没有入口。
+                // 画面缩放：默认档决定每条视频进播放页时怎么填屏，设置里得有入口，不能靠「上次记住的」猜
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -494,8 +489,7 @@ fun SettingsScreen(
                     .background(MaterialTheme.colorScheme.surface),
             ) {
                 // 抖音验证窗仍收起（feed 能自己拉，留着只会让人以为还要手动滑一次），
-                // 但 Hook 调试要露出来：直播的 webcast 接口要 a_bogus 现签，
-                // 宿主机拿不到样本，只能在真机上跑一次取证
+                // 但 Hook 调试要露出来：直播的 webcast 接口要 a_bogus 现签，只能在真机跑一次取证
                 SettingRow(Icons.Rounded.Terminal, "抖音 Hook 调试") { showHook = true }
                 SettingDivider()
                 SettingRow(Icons.Rounded.Article, "运行日志", onOpenLogs)

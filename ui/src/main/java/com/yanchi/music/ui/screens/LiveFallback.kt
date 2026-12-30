@@ -148,12 +148,10 @@ internal fun VoiceStage(room: LiveRoom, muted: Boolean, onMute: (Boolean) -> Uni
  * 站方网页兜底。桌面 UA + 把登录态 Cookie 带过去。
  * 它不负责「播得好」——只保证点进直播间看得见东西，不是空白页或报错框。
  *
- * **这个 WebView 和「常驻签名 WebView」是两个完全不同的实例**（念澄 2026-12-28 特意问过）：
- * 签名那边走 `HiddenShell.makeWeb()` 自己建、`HiddenShell.cleanup()` 自己销毁，
- * 这里就地 `WebView(ctx)` 新建、离开时只销毁这一个。`destroy()` 只作用于本实例，
- * 同进程其它 WebView（签名池里正在跑的那个）不受影响 —— 它们共享的只有 cookie 存储和
- * Chromium 进程，实例生命周期各自独立。**所以这里销毁不会把你常驻的签名 WebView 弄死。**
- * 唯一会互相影响的是 `WebView.pauseTimers()`（那是进程级全局开关），所以这里**刻意不用它**。
+ * **这个 WebView 和「常驻签名 WebView」是两个完全不同的实例**：签名那边由 `HiddenShell.makeWeb()`
+ * 建、`HiddenShell.cleanup()` 销毁，这里就地 `WebView(ctx)` 新建、离开时只销毁这一个。
+ * 两者共享的只有 cookie 存储和 Chromium 进程，实例生命周期各自独立，所以销毁它不会弄死签名那个。
+ * 唯一会互相影响的是进程级的 `WebView.pauseTimers()`，所以这里**刻意不用它**。
  */
 @Composable
 internal fun WebFallback(room: LiveRoom) {
@@ -173,8 +171,8 @@ internal fun WebFallback(room: LiveRoom) {
     // 当前这个 WebView 的引用：生命周期暂停、销毁都要它
     var wvRef by remember(room.id) { mutableStateOf<WebView?>(null) }
 
-    // 页面被盖住/App 退后台时把 WebView 的渲染和媒体暂停：
-    // 网页里的 <video> 不会因为「看不见了」自己停，这是「退出后还有声音」的另一半来源
+    // 页面被盖住 / App 退后台时把 WebView 的渲染和媒体暂停：
+    // 网页里的 <video> 不会因为「看不见了」自己停，这是「退出后还有声音」的一半来源
     val life = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(life, room.id) {
         val obs = LifecycleEventObserver { _, e ->
@@ -193,16 +191,15 @@ internal fun WebFallback(room: LiveRoom) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        // key(room.id)：换一个房间必须重建 WebView 实例。
-        // 不加 key 时 AndroidView 会按位置复用上一个实例，新房间的 loadUrl 根本不会执行 ——
-        // 连续点进三四个房间时画面停在第一个、声音却可能有两个在响，就是这么来的。
+        // key(room.id)：换一个房间必须重建 WebView 实例。不加 key 时 AndroidView 按位置复用
+        // 上一个实例，新房间的 loadUrl 根本不会执行——画面停在第一个、声音却可能有两个在响。
         key(room.id) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                // 离开时必须真的停：WebView 里的 <video> 不会因为「看不见了」自己停。
-                // 而且 Android 上 destroy() **不保证**停掉已经起来的 MediaPlayer，
-                // 所以顺序是「让页面自己 pause + 摘 src → about:blank → onPause → destroy」，
-                // 每一步失败都写日志，不再用无声的 runCatching 吞掉（0.24.0 之前吞了，出问题查不到）。
+                // 离开时必须真的停：WebView 里的 <video> 不会因为「看不见了」自己停，
+                // 而 Android 上 destroy() **不保证**停掉已起来的 MediaPlayer。
+                // 顺序是「页面自己 pause + 摘 src → about:blank → onPause → destroy」，
+                // 每一步失败都写日志，不用无声的 runCatching 吞掉。
                 onRelease = { wv ->
                     wvRef = null
                     runCatching {
@@ -240,9 +237,8 @@ internal fun WebFallback(room: LiveRoom) {
                         cm.setAcceptCookie(true)
                         cm.setAcceptThirdPartyCookies(this, true)
                         // 有登录态就带过去：不带只能看低画质，斗鱼连弹幕都发不了。
-                        // **按「可注册域」整站推**，不按精确 host：斗鱼的登录 Cookie 落在
-                        // `passport.douyu.com`，直播间页在 `www.douyu.com`，只按精确 host 写
-                        // 等于一条都没带过去（这就是 L12「网页兜底 Cookie 域传递」）。
+                        // **按「可注册域」整站推**，不按精确 host：登录 Cookie 落在 passport.douyu.com，
+                        // 直播间页在 www.douyu.com，按精确 host 写等于一条都没带过去。
                         val pushed = WebCookieBridge.push(cm, CookieStore.allEntries(), url)
                         if (pushed.isEmpty()) {
                             YLog.i("live", "直播间网页无登录态可带 ${android.net.Uri.parse(url).host}")

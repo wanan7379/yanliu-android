@@ -75,9 +75,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * 直播页。布局照 B 站直播首页：双列卡片，封面左下角人气、右下角「看过」，
  * 卡片下方一行主播头像 + 昵称（+ 分区当副标题），点开进直播间。
  *
- * 它只读 `UiState` 里那几个 live 字段，**不知道底下是哪个源**
- * （念澄 2026-12-27：所有内容源都要经过中间层读）。以后接虎牙/斗鱼，
- * 这个文件一行都不用改 —— 新源注册进 `SourceRegistry.registerLive` 就自动混进来。
+ * 它只读 `UiState` 里那几个 live 字段，**不知道底下是哪个源**（所有内容源都经中间层读）。
+ * 接新源只需 `SourceRegistry.registerLive`，这个文件一行都不用改。
  */
 @Composable
 fun LiveScreen(
@@ -150,7 +149,7 @@ fun LiveScreen(
             "${SourceRegistry.label(it.first).removeSuffix("直播")} ${it.second}"
         }
     }
-    // 搜索态下返回键先关搜索，别直接退出 App（0.24.4 模拟器实测：按返回整个 App 退到桌面）
+    // 搜索态下返回键先关搜索，别直接退出 App
     BackHandler(enabled = searching) {
         searching = false
         input = ""
@@ -311,8 +310,7 @@ fun LiveScreen(
         if (query.isBlank()) {
             val tops = remember(areas) { areas.filter { !it.isChild } }
             // 「推荐」态（parent 空）绝不能出第二排：父分区的 parentId 也是空/0，
-            // 直接 filter 会把一级分区又列一遍（真机截图里推荐下面挂着「全部/网游/手游…」就是这个）。
-            // 只有真点了某个一级分区，才出它的二级。
+            // 直接 filter 会把一级分区又列一遍。只有真点了某个一级分区，才出它的二级。
             val subs = remember(areas, parent, showingFollow) {
                 if (showingFollow || parent.isEmpty()) emptyList() else areas.filter { it.parentId == parent }
             }
@@ -376,8 +374,7 @@ fun LiveScreen(
                     } else {
                         ""
                     }
-                // 以前的说法是「这组分区只有 B站 / 虎牙直播 有，斗鱼 / 抖音 只在『推荐』里出」——
-                // 一句开发者口吻的免责说明。同一个事实按用户的话说：这几个站没分这个类，去推荐里刷
+                // 按用户的话说：这几个站没分这个类，去推荐里刷（不写成开发者口吻的免责说明）
                 Text(
                     "${missing.joinToString("、")}没有这类分区，回「推荐」能看到它们的直播$primaryNote",
                     color = Color(0xFF6F7278), fontSize = 11.sp,
@@ -473,8 +470,7 @@ private fun LiveCard(room: LiveRoom, onClick: () -> Unit) {
                 Modifier.fillMaxWidth().height(26.dp).align(Alignment.BottomCenter)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))),
             )
-            // 两个格都是「站方真给了才画」：以前没数据就画一个 —，一排卡看过去像坏了。
-            // 留白至少还能看出「这家没有这个数」。
+            // 两个格都是「站方真给了才画」：没数据就画一个 —，一排卡看过去像坏了
             if (room.online > 0L) {
                 CardStat(
                     Icons.Rounded.Visibility, compact(room.online), Color.White,

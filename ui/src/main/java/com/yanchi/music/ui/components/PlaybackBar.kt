@@ -144,8 +144,7 @@ fun ThinSeekBar(
     modifier: Modifier = Modifier,
     playedColor: Color = Palette.Amber,
     stepMs: Long = 1000L,
-    // 左右留白：贴着屏幕边的那一两毫米，手指压上去掌心会先碰到系统手势区，
-    // 拖不到真正的 0% / 100%。留出来一段，视觉上也更像汽水那样不顶格。
+    // 左右留白：贴着屏幕边的那一两毫米会被系统手势区先吃掉，拖不到真正的 0% / 100%；视觉上也不该顶格。
     horizontalInset: androidx.compose.ui.unit.Dp = 12.dp,
 ) {
     var dragging by remember { mutableStateOf(false) }
@@ -157,8 +156,7 @@ fun ThinSeekBar(
     val total = durationMs.coerceAtLeast(1L)
     val shown = if (dragging) dragMs else positionMs.coerceIn(0L, total)
     val frac = (shown.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-    // 按下→松手 的张开程度：不是「突然变粗」，是一段 180ms 的过渡，
-    // 轨道加厚 + 时间胶囊出现 + 指头下面垫一圈淡光，松手再收回去
+    // 按下→松手 的张开程度：不是「突然变粗」，是 180ms 的过渡（轨道加厚 + 时间胶囊 + 指下淡光）
     val grow by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (dragging) 1f else 0f,
         animationSpec = androidx.compose.animation.core.tween(180),
@@ -170,7 +168,7 @@ fun ThinSeekBar(
             .fillMaxWidth()
             .height(22.dp)
             // 留白放在 pointerInput 之前：触摸区、画线、拖动映射三处共用同一个内框，
-            // 不会出现「看着拖到底了、实际还差几十毫秒」这种错位。
+            // 否则会出现「看着拖到底了、实际还差几十毫秒」。
             .padding(horizontal = horizontalInset)
             .pointerInput(total, stepMs) {
                 // 手指一按下就进入「张开的」交互态（点一下也张开，看得见自己在按哪），
@@ -207,8 +205,7 @@ fun ThinSeekBar(
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            // 条本身只有 2dp，按下时在它周围垫一层半透明的「抓握区」，
-            // 高度跟着 grow 长起来，手指看得见自己压在多宽的范围里
+            // 条本身只有 2dp，按下时在它周围垫一层半透明的「抓握区」，高度跟着 grow 长起来
             val barH = (2f + 4f * grow).dp.toPx()
             val cy = size.height - barH / 2f
             if (grow > 0.01f) {

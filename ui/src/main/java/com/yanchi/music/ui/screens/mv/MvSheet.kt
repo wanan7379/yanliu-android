@@ -55,11 +55,10 @@ fun SheetScaffold(
     fullHeight: Boolean = false,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    // 之前是 0xF2（95% 不透），视频里白描边的大字会透上评论面板，看着像一块脏斑（0.24.4 真机截图）。
-    // 面板就做死的，一点不透。
+    // 面板底色做死，一点不透：半透明会让视频里白描边的大字透上来，看着像脏斑
     val areaColor = Color(0xFF141416)
-    // 遮罩单独一层放在最底下：原来遮罩和面板是父子关系（遮罩 clickable(onClose) 在外层），
-    // 面板里的列表一拖动就被判定成「点空白关闭」，评论列表因此根本滚不动。
+    // 遮罩单独一层放最底下：遮罩和面板若是父子关系（clickable(onClose) 在外层），
+    // 面板里的列表一拖动就被判定成「点空白关闭」，列表根本滚不动。
     Box(modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -81,13 +80,12 @@ fun SheetScaffold(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            // 可滚动面板给固定高度，内容才滚得起来（以前是 wrap，超出就被底栏吃掉）
+                            // 可滚动面板给固定高度，内容才滚得起来（wrap 会被底栏吃掉）
                             .then(
                                 when {
                                     scrollable -> Modifier.fillMaxHeight(0.84f)
-                                    // 评论面板以前也锁死 84%：评论只有几条时，中间一大片空底，
-                                    // 用户圈了两次「这块多余留白」（0.24.6 真机截图）。改成「最多 84%、
-                                    // 内容少就贴内容」——列表自己 weight(fill=false) 撑到内容高度为止。
+                                    // 评论面板「最多 84%、内容少就贴内容」：锁死 84% 时评论只有几条，
+                                    // 中间一大片空底。列表自己 weight(fill=false) 撑到内容高度为止。
                                     fullHeight -> Modifier.heightIn(
                                         max = (LocalConfiguration.current.screenHeightDp * 0.84f).dp,
                                     )
@@ -99,13 +97,10 @@ fun SheetScaffold(
                 )
                 .background(areaColor)
                 // 键盘弹起时 bottomSpace（默认 92dp，给浮起面板下方的底栏让位）就成了纯空白：
-                // 底栏已经被键盘盖住，键盘自己已经把高度垫在下面了。
+                // 底栏已被键盘盖住，键盘自己垫了高度。
                 .padding(bottom = if (imeOnScreen()) 0.dp else bottomSpace)
-                // 键盘上沿 / 导航栏**取并集，不相加**。原来是 `.imePadding()` +
-                // `.navigationBarsPadding()` 两条各垫一次：键盘和导航栏同时报 bottom inset 时
-                // （vivo 上到手势导航、键盘弹出时导航栏 inset 仍在）输入框下面就会多出一条
-                // 导航栏高的空白 —— 就是念澄圈出来的那块（0.24.25 真机截图）。
-                // 并集只留其中较大的那个，键盘在就贴键盘上沿，键盘收就贴导航栏。
+                // 键盘上沿 / 导航栏**取并集，不相加**：两条 padding 各垫一次时，键盘和导航栏
+                // 同时报 bottom inset（vivo 手势导航 + 键盘弹出）会在输入框下多出一条导航栏高的空白。
                 .windowInsetsPadding(
                     WindowInsets.ime.union(WindowInsets.navigationBars),
                 ),

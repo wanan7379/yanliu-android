@@ -245,7 +245,7 @@ internal fun OverlaySurface(
     background: androidx.compose.ui.graphics.Color? = null,
     content: @Composable () -> Unit,
 ) {
-    // 弹层统一进场：淡入 + 轻微上滑。以前是一下子整页盖上来，视觉上很"跳"
+    // 弹层统一进场：淡入 + 轻微上滑，否则整页一下子盖上来视觉上很跳
     val shown = androidx.compose.runtime.remember {
         androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true }
     }

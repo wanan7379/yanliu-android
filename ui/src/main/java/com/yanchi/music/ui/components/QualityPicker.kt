@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -223,7 +222,3 @@ fun QualityPickerDialog(
 /** 档位标签的兜底文案：还没拿到实际档位时给一个能点的壳，不要干脆不显示入口 */
 fun qualityChipLabel(actual: Quality?, selected: Quality?): String =
     actual?.label ?: selected?.label ?: "音质"
-
-/** 圆点占位（保留给以后要加的多选样式） */
-@Composable
-internal fun DotSpacer() = Box(Modifier.size(18.dp).clip(CircleShape))

@@ -145,8 +145,8 @@ internal fun AppContent(
                     onRetryStream = actions.onRetryVideoStream,
                     onStreamBroken = actions.onVideoStreamBroken,
                     onFailoverStream = actions.onFailoverVideoStream,
-                    // 被全屏播放页或其它覆盖层盖住、或者已经切到别的 tab，这一页都不算「当前页面」。
-                    // 少了最后一个条件就是「切到我的/音乐 tab 视频还在后台继续播」的病根。
+                    // 被全屏播放页 / 覆盖层盖住、或已切到别的 tab，这一页都不算「当前页面」，
+                    // 少了最后一个条件就成了「切到我的/音乐 tab 视频还在后台播」。
                     active = state.playingMv == null && shell.overlays.isEmpty() && shell.tab == AppTab.Video,
                     playerOpen = state.playingMv != null,
                 )
@@ -189,9 +189,8 @@ internal fun AppContent(
                         actions.onOpenMv(mv)
                     },
                     onOpenAlbum = { hit ->
-                        // 电台卡片是「直播频率」还是「节目专辑」，由产出它的源自己申报
-                        // （以前这里写 `hit.sourceId == "qingting"`，换个站就 404）；
-                        // 荔枝主播用的是 host，点进去要的是主播详情页
+                        // 电台卡片是「直播频率」还是「节目专辑」，由产出它的源自己申报；
+                        // 主播用的是 host，点进去要的是主播详情页
                         if (com.yanchi.music.data.discover.ShelfHub.isLiveRadio(hit)) {
                             actions.onPlayLiveRadio(hit.sourceId, hit.id, hit.name, hit.coverUrl)
                         } else {
@@ -284,15 +283,15 @@ internal fun AppContent(
         }
 
         val current = state.current
-        // 音乐 tab 在播时整页已经是播放器（封面/进度/播放列表都在），底下再压一条
-        // 迷你条就是同一个歌重复两遍；搜索态仍要留，那是另一套内容区
+        // 音乐 / 发现 / 我的 / 视频 / 直播各 tab 在播时整页已经是播放器（或另有主内容），
+        // 底下再压一条迷你条就是同一首歌重复两遍；搜索态仍要留，那是另一套内容区
         val showMiniPlayer = current != null &&
             !(shell.tab == AppTab.Music && !shell.searchOpen) &&
             !(shell.tab == AppTab.Discover && !shell.searchOpen) &&
             !(shell.tab == AppTab.Mine && !shell.searchOpen) &&
             !(shell.tab == AppTab.Video && !shell.searchOpen) &&
             !(shell.tab == AppTab.Live && !shell.searchOpen)
-        // 搜索页也留一条迷你播放条：以前搜索态下没有进播放页的路，点了歌只能听不能看
+        // 搜索页也留一条迷你播放条，否则搜索态下没有进播放页的路
         if (showMiniPlayer) {
             MiniPlayer(
                 song = current,
@@ -312,10 +311,10 @@ internal fun AppContent(
             BottomNav(
                 current = shell.tab,
                 onSelect = { selected ->
-                    // 模拟器上长期分不清「点了没反应」和「事件被系统丢了」：留一行日志，点了就有痕
+                    // 留一行日志：分不清「点了没反应」和「事件被系统丢了」时，点了就有痕
                     com.yanchi.music.core.log.YLog.i("ui", "点 tab -> ${selected.label}")
                     shell.tab = selected
-                    // 点「音乐」时如果正在播放，直接进全屏播放页，和汽水一致
+                    // 点「音乐」时如果正在播放，直接进全屏播放页
                     if (selected == AppTab.Music && state.current != null) actions.onExpand()
                 },
             )

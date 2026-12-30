@@ -16,14 +16,8 @@ import kotlinx.coroutines.launch
 /**
  * 视频域（MV / 视频流 / 评论弹幕 / 直链缓存 / 播放进度）。
  *
- * 从 MusicViewModel 里整块搬出来的，搬的时候只做三件事：
- * 1. 状态读写改成注入的 read() / write() —— 状态还是那一个 UiState，不另开快照；
- * 2. viewModelScope 换成注入的 scope（生命周期仍跟 ViewModel 走）；
- * 3. controller?.pause() 换成 pausePlayer()：视频域只负责「我要播视频了，音乐先停」，
- *    不直接伸手去碰播放器实例。
- *
- * 所有对外方法原名保留，MusicViewModel 里留一层薄转发，调用点一个都不用改。
- * 这里不允许再出现「自己维护一份视频状态」的字段：状态只有 UiState 一份。
+ * 状态只有 UiState 一份，经注入的 read() / write() 读写；协程走注入的 scope；
+ * 要停音乐只调 pausePlayer()。不许在这里维护第二份视频状态。
  */
 class VideoController(
     private val scope: CoroutineScope,
@@ -44,7 +38,6 @@ class VideoController(
 
     /** 失败过的视频 id -> 失败时刻，防止在列表里反复重试同一条 */
     private val videoStreamFailedAt = java.util.Collections.synchronizedMap(HashMap<String, Long>())
-
 
     /** 切画质前那一档（quality, videoUrl, audioUrl），新档失败就回退 */
     private var mvLastGood: Triple<String, String, String?>? = null
@@ -117,18 +110,14 @@ class VideoController(
                 )
             }
             mvnodesSet(stream.videoUrl, stream.videoBackups)
-            // 记住的画质档：源给了多档、且用户上次选过，就自动切过去，不用每次手点（B14）
+            // 记住的画质档：源给了多档且用户上次选过，就自动切过去，不用每次手点
             autoPickRememberedQuality(stream)
             YLog.i("mv", "MV 开播：${mv.title} (${stream.label})")
         }
     }
 
     /**
-     * 解析一条 MV 的可播地址。
-     *
-     * 以前这里一半的代码是在替抖音办事：判断 `sourceId == "douyin"`、调 `DouyinWeb.feedJson`、
-     * 维护 `douyinPlays`、拼抖音的 UA/Referer。现在全在 `DouyinSource.stream` 里，
-     * 这里只问「这条视频的源能不能给我一个直链」。
+     * 解析一条 MV 的可播地址：只问源要直链，平台差异（抖音 UA/Referer 等）全在源内部。
      */
     private suspend fun resolveMvStream(mv: MvItem, resign: Boolean = false, cid: Long? = null): com.yanchi.music.data.model.MvStream? {
         return io {
@@ -140,8 +129,7 @@ class VideoController(
                 }
             }
             val src = videoOf(mv.sourceId) ?: run {
-                // 这里以前静默返回 null：卡片 sourceId 与注册 id 对不上时，界面只说「直链播不动」，
-                // 日志里查不到任何线索（0.24.5 抖音播不了就是这么被藏住的）。
+                // 源未认领时必须留日志：否则界面只说「直链播不动」，日志里查不到任何线索
                 YLog.w("mv", "没有源认领这条：sourceId=${mv.sourceId}，注册 id 可能对不上 —— ${mv.title}")
                 return@io null
             }
@@ -159,8 +147,7 @@ class VideoController(
      */
     fun requestVideoStream(mv: MvItem) {
         val st = read()
-        // 下面每个 return 以前都是静默的：用户在真机上点「点这里重试」，
-        // 日志里一个字都不留，根本没法判断是没点上、被挡了、还是又失败了（0.24.4 真机）。
+        // 每个 return 都要留日志：否则分不清是没点上、被挡了还是又失败了
         if (st.videoStreams.containsKey(mv.id)) {
             YLog.i("video", "取流跳过：这条已经有流了 ${mv.title}")
             return
@@ -187,8 +174,8 @@ class VideoController(
             try {
                 val stream = resolveMvStream(mv)
                 if (stream == null) {
-                    // 分因：源压根不存在（卡片记的 id 与注册 id 对不上）和源给了个 null
-                    // 是两回事。以前一律「直链播不动」，看着像网络问题，其实是查表失败（0.24.6 真机 40 次）。
+                    // 区分两种失败：源不存在（卡片 id 与注册 id 对不上）要说明详情，
+                    // 源返回 null 则按网络问题处理
                     val known = videoOf(mv.sourceId)
                     markVideoStreamDead(
                         mv,
@@ -226,15 +213,11 @@ class VideoController(
         openMv(next)
     }
 
-    /** 打开社交面板数据：B 站拉弹幕 + 首屏评论；其他源如实说读不到 */
     /**
      * 当前这条视频的弹幕与评论。
      *
-     * 以前这个方法按 `sourceId` 三分支（douyin 一套、bilibili 一套、其余报错），
-     * 弹幕和评论各写两遍。现在只做一件事：问这条视频的源「你给不给」，给不了就报它自己的文案。
-     *
-     * 两条链路的差异仍在源里（B 站读评论要 aid、抖音要现签复放 `comment/list`），
-     * 但控制器不再需要知道这些。
+     * 不按平台分支：只问这条视频的源「给不给」，给不了就报它自己的文案。
+     * B 站读评论要 aid、抖音要现签复放 `comment/list` 等差异全在源里。
      */
     fun loadVideoSocial(mv: MvItem, cid: Long) {
         // 同一条：弹幕/评论已经装过就别再拉一次（上下滑回来、面板开关都会走到这里）。
@@ -245,8 +228,7 @@ class VideoController(
                 mvCid = if (cid > 0) cid else mv.cid,
                 mvPlatform = mv.sourceId,
                 mvCommentsFor = mv.id,
-                // 换条：先把上一条的评论清空。以前不清，切条后列表里还是上一条的内容，
-                // 标题也还是上一条的「评论 202」——用户看到的就是「切了视频评论没刷新」。
+                // 换条：先把上一条的评论清空，否则用户看到「切了视频评论没刷新」
                 mvComments = if (same) it.mvComments else emptyList(),
                 mvCommentCount = if (same) it.mvCommentCount else 0,
                 mvCommentsNext = 0L,
@@ -279,15 +261,13 @@ class VideoController(
                 YLog.i("mv", "这条的弹幕 ${cues.size} 条（${src.id} ${mv.id}）")
             }
             // 要开页面现签的源（抖音）不在这里拉评论：一条 5–15 秒还独占常驻页，
-            // 切一条拉一次会把签名页打爆（0.24.9 前的日志：6 次现签 5 次超时）。
-            // 这类源等用户真的打开评论面板时再拉一次。
+            // 切一条拉一次会把签名页打爆（6 次现签 5 次超时）。等用户打开面板再拉。
             if (src.commentsNeedPage) {
                 if (!same) YLog.i("mv", "这条的评论要现签，等打开面板再拉（${src.id} ${mv.id}）")
                 return@launch
             }
             if (same) {
-                // 这一条的评论试过了就不再自动拉：成功有列表、失败有文案，两种都别在用户
-                // 上下滑回来时再花一次请求。
+                // 这一条试过就不再自动拉：成功有列表、失败有文案，滑回来时都别再花一次请求。
                 val st = read()
                 if (st.mvComments.isNotEmpty() || st.commentsError != null) {
                     YLog.i("mv", "这条的评论已经装过（${st.mvComments.size} 条），不再重拉")
@@ -299,10 +279,8 @@ class VideoController(
     }
 
     /**
-     * 拉这一条的第一页评论（调用方保证 mv.id == mvCommentsFor，且当前没有列表也还没报错）。
-     *
-     * 从 [loadVideoSocial] 里抽出来，是因为「开页面现签」的源要等用户打开面板才值得花这一次
-     * 5–15 秒 —— 两条链要共用同一段读写状态的代码。
+     * 拉这一条的第一页评论。调用方保证 mv.id == mvCommentsFor，且当前无列表、无错误文案。
+     * 「现签」源要等用户打开面板才值得花这一次 5–15 秒，两条链共用这段读写。
      */
     private suspend fun fetchComments(
         videoId: String,
@@ -333,11 +311,8 @@ class VideoController(
     }
 
     /**
-     * 评论读失败后手动重试。
-     *
-     * 现签源（抖音）失败大多是签名页被别的链路占着、或者页面还没 ready，
-     * 隔几秒重来一次通常就能出 —— 以前只能关面板再打开，那等于又排一次队。
-     * 重试只清错误、保留「这条是谁」，拉到什么都由 [fetchComments] 写回。
+     * 评论读失败后手动重试。现签源（抖音）失败多是签名页被别的链路占着或页面还没 ready，
+     * 隔几秒重来通常就能出。只清错误、保留「这条是谁」，拉到什么都由 [fetchComments] 写回。
      */
     fun retryComments() {
         val st = read()
@@ -360,10 +335,10 @@ class VideoController(
     fun openComments() {
         write { it.copy(commentsOpen = true) }
         refreshCommentAbility()
-        // 要开页面现签的源，评论到这一步才拉：面板已经开着，界面显示的就是这条的 loading。
+        // 现签源到这一步才拉：面板已开着，界面显示的正是这条的 loading。
         val st = read()
-        // 具体是哪一条由 mvCommentsFor 说了算：它由 loadVideoSocial 在切条时写好。
-        // 「这条还没装过」= 列表空、没有错误文案、也没在拉 —— 这时才值得花一次现签。
+        // 哪一条由 mvCommentsFor 说了算（loadVideoSocial 切条时写好）；
+        // 列表空、无错误、没在拉，才值得花一次现签。
         val awemeId = st.mvCommentsFor
         if (awemeId.isNotBlank() && st.mvComments.isEmpty() &&
             st.commentsError == null && !st.mvCommentsLoading
@@ -376,7 +351,7 @@ class VideoController(
         }
         // 打开面板顺手把平台表情包捞一遍：码表和图都落到本机，评论里的 [笑哭] 不再是死码
         scope.launch {
-            // 把注册表里所有站的表情包各备一份（B 站要登录态、抖音 214 个码不要签名），
+            // 各站表情包各备一份（B 站要登录态、抖音 214 个码不要签名）；
             // 哪个站失败只记日志，不影响其它站，也不影响视频本身能播
             com.yanchi.music.data.source.SourceRegistry.warmEmotes(ctx(), scope)
             val r = com.yanchi.music.data.source.SourceRegistry.emoteRev()
@@ -392,8 +367,8 @@ class VideoController(
         if (st.mvCommentsFor.isBlank()) return
         write { it.copy(mvCommentsMore = true) }
         scope.launch {
-            // cursor 传下去就够了：B 站内部有游标走 `commentsCursor`、没游标走页码版第 1 页；
-            // 抖音忽略 aid，只认 aweme_id + cursor。以前这段判断在两个调用点各写一遍。
+            // cursor 传下去就够了：B 站有游标走 `commentsCursor`、无游标走页码版第 1 页；
+            // 抖音忽略 aid，只认 aweme_id + cursor。
             val page = runCatching {
                 src.comments(st.mvCommentsFor, st.mvCommentsAid, st.mvCommentsNext, 20)
             }.getOrNull()
@@ -413,11 +388,8 @@ class VideoController(
     }
 
     /**
-     * 展开一条评论下的回复。
-     *
-     * 以前按平台分两路（B 站 `subReplies(aid, …)`、抖音现签 `comment/list/reply`），
-     * 而且判断靠 `mvCommentsAid = -1` 这个哨兵；哨兵一丢（比如哪次没写进去），
-     * 抖音的「展开 N 条回复」就点了没反应。现在只问源。
+     * 展开一条评论下的回复。平台差异（B 站 `subReplies`、抖音现签 `comment/list/reply`）在源里；
+     * 不要靠 `mvCommentsAid = -1` 之类的哨兵判平台，哨兵一丢就点了没反应。
      */
     fun loadReplies(c: com.yanchi.music.data.model.VideoComment) {
         val st = read()
@@ -664,11 +636,8 @@ class VideoController(
     }
 
     /**
-     * 卡片记的源 id 有没有对应的源。
-     *
-     * 这类错误以前只在用户点重试后才慢慢显形（0.24.5 抖音：卡片写 `douyin`、注册 id 是 `soda`，
-     * 每条都取不到直链，界面上却写着「网络/风控」）。现在一铺完首屏就对着注册表核一遍，
-     * 有对不上的当场报出来，不必等用户一条条点。
+     * 卡片记的源 id 有没有对应的源。首屏一铺完就对着注册表核一遍，
+     * 对不上的当场报出来，不必等用户一条条点重试才发现。
      */
     private fun warnUnknownSources(items: List<MvItem>, where: String) {
         if (items.isEmpty()) return
@@ -686,13 +655,12 @@ class VideoController(
         videoStreamSince.remove(mv.id)
         videoStreamFailedAt[mv.id] = System.currentTimeMillis()
         val tries = videoRetryCount[mv.id] ?: 0
-        // 一次没取到说「播不动」，点了重试还是不行就得换句话——
-        // 原样再写一遍，用户看到的就是「点了没反应」。
-        // [reason] 是调用方已经查明的原因（例如卡片源 id 对不上）：这种就别再写成「网络/风控」，
-        // 不然用户按提示去查网络，永远查不到。
+        // 一次没取到说「播不动」，点了重试还是不行就得换句话，否则用户看到的就是「点了没反应」。
+        // [reason] 是调用方已查明的原因（如卡片源 id 对不上）：这种别写成「网络/风控」，
+        // 否则用户按提示去查网络永远查不到。
         val text = reason ?: if (tries <= 0) "直链播不动" else "重试 $tries 次仍取不到直链"
-        // 界面会把 kind 拼成「（网络/风控）」后缀（NoticeKind.label()）。原因是查表/源侧时
-        // 不能挂 Network——用户会照着「风控」去换网、开关飞行模式，永远修不好。
+        // 界面会把 kind 拼成「（网络/风控）」后缀（NoticeKind.label()），
+        // 查表/源侧原因不能挂 Network，否则会误导用户去换网。
         val kind = if (reason != null) NoticeKind.Info else NoticeKind.Network
         YLog.w("video", "取流失败 ${mv.title}：$text（累计重试 $tries 次）")
         write {
@@ -785,13 +753,10 @@ class VideoController(
         videoPrefs.edit().putInt("__page", videoPage).apply()
     }
 
-    /** 视频流首屏：B 站热门流，抖音开着就再并一路；5 分钟内已有列表就直接复用，不打断在看的那条 */
     /**
-     * 视频流首屏。
-     *
-     * 以前写死「B 站一页 + 抖音一页」，两个名字各调各的接口，`douyinPlays` 还得在这儿补。
-     * 现在问 `SourceRegistry.videos()` 要开着的视频源，谁申报了 [VideoSource.feedIsSlow] 谁后补：
+     * 视频流首屏：问 `SourceRegistry.videos()` 要开着的视频源，谁申报了 [VideoSource.feedIsSlow] 谁后补。
      * 抖音现签要 2.5 秒起，先让 B 站把屏铺满，不然整条流卡在等签名。
+     * 5 分钟内已有列表就直接复用，不打断在看的那条。
      */
     fun loadVideo(refresh: Boolean = false) {
         val st = read()
@@ -848,10 +813,8 @@ class VideoController(
             }
             write { it.copy(discoverLoading = false, discoverRefreshing = false, discoverHasMore = true) }
 
-            // 0.24.9：这里原来会「停 2.5 秒再预热一条评论签名」。真机日志（14:41）显示
-            // 首屏预热、切页拉评论、主页取数三条链各抢一次常驻签名页，互相 loadUrl 打断，
-            // 结果 6 次现签 5 次「页面没发出 comment/list」超时，唯一成功那次 14.4 秒。
-            // 预付的这次预热几乎总是白花，还占着签名页不放 —— 直接取消，评论改为开面板才拉。
+            // 不做评论预热：首屏预热、切页拉评论、主页取数三条链抢同一签名页，
+            // 实测 6 次现签 5 次超时，故评论改为开面板才拉。
         }
     }
 
@@ -865,7 +828,7 @@ class VideoController(
             val videos = com.yanchi.music.data.source.SourceRegistry.videos()
             val fetched = videos.map { v ->
                 // fresh = true 是给「换一批」式源的：签名可以复用，内容不行。
-                // 抖音不带它就是 30 分钟前同一批 12 条，去重后一条都进不来（滚到底不加载）。
+                // 抖音不带它就是 30 分钟前同一批 12 条，去重后一条都进不来。
                 runCatching { v.feed(page, 20, fresh = true) }.getOrElse { e ->
                     YLog.w("discover", "视频流第 $page 页 ${v.id} 失败：${e.message}")
                     emptyList()
