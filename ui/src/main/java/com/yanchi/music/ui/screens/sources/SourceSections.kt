@@ -69,6 +69,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import com.yanchi.music.core.auth.CookieStore
+import com.yanchi.music.core.auth.AuthProbe
+import com.yanchi.music.core.auth.TokenStore
+import com.yanchi.music.core.auth.WebCookieBridge
 import com.yanchi.music.core.auth.AuthPort
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.core.auth.LoginSpecs
@@ -207,8 +210,33 @@ internal fun LoginGroup(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
-                                CookieStore.clear(spec.cookieHost)
-                                CookieStore.clear(spec.loginUrl)
+                                // 退出 = 真清干净，不是只删一条键。
+                                // 1) 先记下键名，再按**整个二级域族**清 CookieStore——
+                                //    cookieFor 有「同级域兜底」，只删 www.douyin.com 时
+                                //    live.douyin.com 那份会顶上来，界面照旧写着「凭据已保存」，
+                                //    用户看到的就正是「点退出没清空」。
+                                val names = CookieStore.namesOf(spec.cookieHost)
+                                CookieStore.clearFamily(spec.cookieHost)
+                                CookieStore.clearFamily(spec.loginUrl)
+                                // 2) 站点存储里的 token / 响应头（Cookie 之外那半边）
+                                TokenStore.clear(spec.sourceId)
+                                // 3) 体检结论缓存：不清就还挂着上次「已登录」那句
+                                AuthProbe.forget(spec.sourceId)
+                                // 4) WebView 自己那份也要过期：不然再打开登录页仍是已登录面貌，
+                                //    点一次保存又原样存回来
+                                val expired = runCatching {
+                                    WebCookieBridge.expire(
+                                        android.webkit.CookieManager.getInstance(),
+                                        spec.cookieHost,
+                                        names,
+                                    )
+                                }.getOrDefault(0)
+                                YLog.i(
+                                    "login",
+                                    "${spec.sourceId} 退出：清 Cookie ${names.size} 键 · " +
+                                        "存储 ${TokenStore.entriesOf(spec.sourceId).size} 项 · WebView 过期 $expired 条",
+                                )
+                                Toast.makeText(ctx, "已退出 ${spec.displayName}", Toast.LENGTH_SHORT).show()
                                 onLogoutTick()
                             }
                             .padding(horizontal = 10.dp, vertical = 6.dp),

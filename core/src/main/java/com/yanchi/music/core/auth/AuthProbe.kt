@@ -73,6 +73,14 @@ object AuthProbe {
         }
     }
 
+    /** 这个源有没有「不用签名就能问」的验真接口——保活时据此选走探针还是走首页接触 */
+    fun canVerify(spec: LoginSpec): Boolean = probeOf(spec) != null
+
+    /** 退出登录时把这一源的体检结论一起作废，否则退回内容源页还挂着旧结论 */
+    fun forget(sourceId: String) {
+        cache.remove(sourceId)
+    }
+
     /** 不联网的即时判断：没凭据就没凭据，其余等 [check] */
     fun quickState(spec: LoginSpec): State = when {
         !hasCredentials(spec) -> State.ABSENT
@@ -252,7 +260,8 @@ object AuthProbe {
         val exp = guard.split('|').getOrNull(1)?.toLongOrNull()
         val now = System.currentTimeMillis() / 1000
         return when {
-            exp == null -> Result(State.UNKNOWN, "sid_guard 读不出来，未核验", System.currentTimeMillis())
+            // 抖音的会话只有 6 小时，按「天」说会全说成「刚刚」。这里精确到小时。
+            exp == null -> Result(State.UNKNOWN, "sid_guard 读不出来，判不了到期", System.currentTimeMillis())
             exp < now -> expired("登录已过期（到期 ${daysAgo(exp, now)}）")
             else -> ok("已登录 · 会话有效至 ${daysLeft(exp, now)}")
         }
@@ -260,11 +269,15 @@ object AuthProbe {
 
     private fun daysAgo(exp: Long, now: Long): String {
         val d = (now - exp) / 86400
-        return if (d <= 0) "刚刚" else "$d 天前"
+        if (d > 0) return "$d 天前"
+        val h = (now - exp) / 3600
+        return if (h > 0) "$h 小时前" else "刚刚"
     }
 
     private fun daysLeft(exp: Long, now: Long): String {
         val d = (exp - now) / 86400
-        return if (d <= 0) "不到一天" else "$d 天"
+        if (d > 0) return "$d 天"
+        val h = (exp - now) / 3600
+        return if (h > 0) "$h 小时" else "不到一小时"
     }
 }

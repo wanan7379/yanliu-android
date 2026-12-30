@@ -92,6 +92,32 @@ object WebCookieBridge {
         return planned
     }
 
+    /**
+     * 退出登录：让 WebView 里同名的那批 Cookie 一起过期。
+     *
+     * 只清 [CookieStore] 是不够的——WebView 有自己的 Cookie 库，条目还在。
+     * 下次打开登录页，站点看到 `sessionid` 还在，页面照旧显示「已登录、空山心雨」，
+     * 用户再点一次保存就又把这份登录态写回来了，等于退出无效。
+     */
+    fun expire(cm: CookieManager, host: String, names: List<String>): Int {
+        if (names.isEmpty()) return 0
+        val h = host.trim().lowercase()
+        val base = baseDomain(h)
+        val urls = buildList {
+            add("https://$h/")
+            if (base.isNotBlank() && base != h) add("https://$base/")
+        }
+        var n = 0
+        cm.setAcceptCookie(true)
+        for (u in urls) {
+            for (name in names) {
+                if (runCatching { cm.setCookie(u, "$name=; Max-Age=0; Path=/") }.isSuccess) n++
+            }
+        }
+        runCatching { cm.flush() }
+        return n
+    }
+
     /** `name=value; name2=value2` 切成单条；属性段（Path/Domain/Expires…）不往 CookieStore 里写 */
     internal fun split(raw: String): List<String> =
         raw.split(';')
