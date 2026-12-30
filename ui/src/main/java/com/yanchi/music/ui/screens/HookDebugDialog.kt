@@ -170,49 +170,118 @@ private fun Box2(label: String, tint: Color, enabled: Boolean, onClick: () -> Un
 }
 
 /**
- * 第二轮取证脚本：**抄页面自己的请求**，不再由我们猜参数。
+ * 第五轮取证脚本：**只问登录这一件事，慢发分片保证不丢**。
  *
- * 上一轮（2026-12-30 04:49 真机）的结果说明了两件事：
- *  - `more_live` 拿到 `status_code: 0`，`data.room: []` —— a_bogus 是页面里 acrawler 补的，签名不是问题；
- *  - `partition/detail/header` 仍是 `10011 Request params error` —— 我们拼的那套参数不是它要的。
- * 所以这一轮改抓：hook 掉 XHR/fetch，滚到底让页面自己发「更多直播 / 分区」请求，
- * 再把真实 URL（带 a_bogus 与全部参数）连同页面上的分区链接、首屏文字一起带回来。
+ * 第四轮真机（2026-12-30）跑出 `注入 "hooked3"` 但 40 秒后走的是 DyProbe 的兜底快照
+ * （`40s 内没截到 feed`），脚本自己那条 15 秒 dump **一片都没回来** —— 一次连发三十多条
+ * `console.log` 被 WebView 丢了。所以这一版把输出压到 5 片以内，并且**每片间隔 90ms**发。
+ *
+ * 只回答一个问题：这份 cookie 到底是「服务端不认」还是「我们参数拼错」。
+ * 做法是同一个 `/webcast/user/me/`、同一份 cookie、打两次，只有指纹不同
+ * （旧：宿主机 Chrome 134 / Linux x86_64；新：从 `navigator.userAgent` 推的真机 138 / Android）。
+ * 顺带把页面**自己**那条 `/aweme/v1/web/query/user/` 与 `webcast/feed` 的真实回包截下来当对照。
  */
 private val DEFAULT_LIVE_PROBE_JS = """
 (function () {
-  var log = window.__yt_reqs = window.__yt_reqs || [];
-  function rec(m, u) { try { log.push('REQ ' + m + ' ' + String(u)); } catch (e) {} }
+  window.__yt_hooked = 1;
+  var notes = [], resps = [];
+
+  function isTarget(u) {
+    u = String(u);
+    return u.indexOf('/webcast/') >= 0 || u.indexOf('/aweme/v1/web/query/user') >= 0
+      || u.indexOf('/aweme/v1/web/feed') >= 0;
+  }
+  function trim(s, n) { return String(s || '').replace(/\s+/g, ' ').slice(0, n || 150); }
+  function path(u) {
+    u = String(u);
+    var i = u.indexOf('?');
+    return i > 0 ? u.slice(0, i) : u;
+  }
+
   var XO = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = function (m, u) { rec(m, u); return XO.apply(this, arguments); };
+  XMLHttpRequest.prototype.open = function (m, u) {
+    try {
+      if (isTarget(u) && resps.length < 12) {
+        var self = this;
+        self.addEventListener('load', function () {
+          var b = '';
+          try { b = (self.responseType === '' || self.responseType === 'text') ? self.responseText : '[非文本]'; } catch (e) { b = '[读不到]'; }
+          resps.push('页面 ' + m + ' ' + path(u) + ' | ' + trim(b, 130));
+        });
+      }
+    } catch (e) {}
+    return XO.apply(this, arguments);
+  };
   var F = window.fetch;
   if (F) {
     window.fetch = function (i, o) {
-      rec((o && o.method) || 'GET', typeof i === 'string' ? i : (i && i.url));
-      return F.apply(this, arguments);
+      var url = typeof i === 'string' ? i : ((i && i.url) || '');
+      var p = F.apply(this, arguments);
+      try {
+        if (isTarget(url) && resps.length < 12) {
+          p.then(function (r) {
+            try {
+              r.clone().text().then(function (t) { resps.push('页面 fetch ' + path(url) + ' | ' + trim(t, 130)); }).catch(function () {});
+            } catch (e) {}
+          }).catch(function () {});
+        }
+      } catch (e) {}
+      return p;
     };
   }
-  var k = 0;
-  var t = setInterval(function () {
-    window.scrollTo(0, document.body ? document.body.scrollHeight : 9999);
-    if (++k >= 4) clearInterval(t);
-  }, 1200);
+
+  var ua = String(navigator.userAgent || '');
+  var bv = (ua.match(/Chrome\/([\d.]+)/) || [])[1] || '';
+  var osv = (ua.match(/Android ([\d.]+)/) || [])[1] || '';
+  notes.push('视口 ' + window.innerWidth + 'x' + window.innerHeight
+    + ' screen ' + (window.screen ? window.screen.width + 'x' + window.screen.height : '?')
+    + ' Chrome ' + bv + ' Android ' + osv);
+
+  var fpOld = {
+    aid: '6383', app_name: 'douyin_web', live_id: '1', device_platform: 'web',
+    language: 'zh-CN', enter_from: 'link_share', cookie_enabled: 'true',
+    screen_width: '1440', screen_height: '900', browser_language: 'zh-CN',
+    browser_platform: 'Linux x86_64', browser_name: 'Chrome',
+    browser_version: '134.0.0.0', os_name: 'Linux', os_version: 'aarch64'
+  };
+  var fpNew = {
+    aid: '6383', app_name: 'douyin_web', live_id: '1', device_platform: 'web',
+    language: 'zh-CN', enter_from: 'link_share', cookie_enabled: 'true',
+    screen_width: String(window.screen ? window.screen.width : window.innerWidth),
+    screen_height: String(window.screen ? window.screen.height : window.innerHeight),
+    browser_language: 'zh-CN', browser_platform: 'Linux aarch64', browser_name: 'Chrome WebView',
+    browser_version: bv, os_name: 'Android', os_version: osv
+  };
+  function qs(fp) {
+    var s = [], k;
+    for (k in fp) s.push(k + '=' + encodeURIComponent(fp[k]));
+    return s.join('&');
+  }
+  function me(name, fp) {
+    var url = 'https://live.douyin.com/webcast/user/me/?' + qs(fp);
+    return fetch(url, { credentials: 'include' })
+      .then(function (r) {
+        return r.text().then(function (t) {
+          notes.push(name + ' HTTP ' + r.status + ' len=' + t.length + ' | ' + trim(t, 160));
+        });
+      })
+      .catch(function (e) { notes.push(name + ' 失败 ' + trim(e && e.message, 60)); });
+  }
+
+  var chain = me('me@旧指纹', fpOld).then(function () { return me('me@真机指纹', fpNew); });
+
   setTimeout(function () {
-    var reqs = (window.__yt_reqs || []).filter(function (x) { return String(x).indexOf('REQ ') === 0; });
-    var links = [], as = document.querySelectorAll('a[href]');
-    for (var i = 0; i < as.length && links.length < 20; i++) {
-      var h = as[i].getAttribute('href') || '';
-      if ((h.indexOf('partition') >= 0 || h.indexOf('category') >= 0 || h.indexOf('live.douyin.com') >= 0)
-          && links.indexOf(h) < 0) links.push(h);
-    }
-    var text = '页面 ' + location.href
-      + '\n\n== 捕获请求 ' + reqs.length + ' 条（末 25）==\n' + reqs.slice(-25).join('\n')
-      + '\n\n== 分区相关链接 ==\n' + (links.join('\n') || '（页面里没有带 partition/category 的链接）');
-    var per = 300, total = Math.ceil(text.length / per);
-    for (var j = 0; j < total; j++) {
-      console.log('YT|' + (j + 1) + '|' + total + '|' + text.slice(j * per, (j + 1) * per));
-    }
-    document.title = 'YT|' + text.slice(0, 600);
-  }, 6500);
-  return 'hooked';
+    var text = '== 诊断 ==\n' + notes.join('\n')
+      + '\n== 页面自己的回包 ' + resps.length + ' 条 ==\n' + (resps.slice(0, 4).join('\n') || '（无）');
+    var per = 300, total = Math.ceil(text.length / per), i = 0;
+    (function next() {
+      if (i >= total) { document.title = 'YT|' + text.slice(0, 500); return; }
+      console.log('YT|' + (i + 1) + '|' + total + '|' + text.slice(i * per, (i + 1) * per));
+      i++;
+      setTimeout(next, 90);
+    })();
+  }, 8000);
+
+  return 'hooked4';
 })()
 """.trimIndent()
