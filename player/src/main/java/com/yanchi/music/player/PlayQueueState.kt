@@ -3,9 +3,9 @@ package com.yanchi.music.player
 import com.yanchi.music.data.model.Song
 
 /**
- * 播放队列的跨层快照。ViewModel 写，PlaybackService 里的播放器包装读。
- * 目的只有一个：让 MediaSession 知道「队列有多长、现在第几首」，
- * 系统通知卡才会出现「下一首」按钮，并且点它走我们自己的换歌逻辑。
+ * 播放队列的跨层快照：ViewModel 写，PlaybackService 里的播放器包装读。
+ * 供 MediaSession 得知「队列多长、现在第几首」，通知卡才有「下一首」，
+ * 点击后走我们自己的换歌逻辑。
  */
 object PlayQueueState {
     @Volatile

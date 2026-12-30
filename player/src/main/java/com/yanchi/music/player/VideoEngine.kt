@@ -14,18 +14,14 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import com.yanchi.music.core.log.YLog
 
 /**
- * 视频域唯一的 ExoPlayer 实例（0.16.2「实例所有权」）。
+ * 视频域唯一的 ExoPlayer 实例。
  *
- * 之前 feed（[com.yanchi.music.ui.screens.VideoScreen]）和全屏
- * （[com.yanchi.music.ui.screens.MvPlayerScreen]）各建一个实例，进全屏就是两套解码器、
- * 两套 `DanmakuLayer` 调度，日志里同一毫秒冒两条「轨道数=5 / 轨道数=7」。
- *
- * 现在所有权定死在这里，规矩只有三条：
+ * 规矩三条：
  * 1. **建和释放**归本对象，页面用 `VideoEngine.instance(context)` 拿，谁也不许自己 `ExoPlayer.Builder`；
  * 2. **谁换片谁报名字**：`setSource(owner = …)` 是唯一能 `setMediaSource + prepare` 的入口，
- *    换完记下 owner，另一个页面回来时凭 `ownerOf()` 判断「片上现在挂的不是我这条」再抢回来；
- * 3. **不按页面销毁就 release**：实例活到进程结束。页面只负责把自己那个 `PlayerView` 摘掉
- *    （`setPlayer(null)`），否则两个 PlayerView 抢同一个 surface，画面会黑。
+ *    另一个页面回来时凭 `ownerOf()` 判断「片上挂的不是我这条」再抢回来；
+ * 3. **不按页面销毁就 release**：实例活到进程结束；页面只负责 `setPlayer(null)` 摘掉 PlayerView，
+ *    否则两个 PlayerView 抢同一个 surface，画面会黑。
  */
 @OptIn(UnstableApi::class)
 object VideoEngine {

@@ -20,11 +20,9 @@ import kotlinx.coroutines.launch
 /**
  * 播放中枢（总线上的 `player` 域一侧）。
  *
- * 页面不再各自对着 ExoPlayer 发命令，只 `attach` 一个实例当「当前主机」，
+ * 页面不直接对着 ExoPlayer 发命令，只 `attach` 一个实例当「当前主机」，
  * 然后 publish `player/command`；中枢执行完把 `player/state` 发回总线。
- *
- * 0.15.0 只收口命令与状态；**实例所有权还在页面手里**，feed 与全屏仍是两个 player，
- * 只有一个处于 attached。真正合成单实例是 0.15.1 的事（清单 B0）。
+ * 同一时刻只有一个 attached 实例，其余页面的实例不入中枢。
  */
 object PlaybackHub {
 
@@ -104,9 +102,8 @@ object PlaybackHub {
     }
 
     fun getSpeed(): Float = speed
-    // ── 只读口（B0）──────────────────────────────────────────────
-    // 页面不再对着 ExoPlayer 读状态：要位置/时长/缓冲/播放态，一律问中枢。
-    // 这些都是即时读 host，不建对象，供手势判定与弹幕按帧调度用；
+    // ── 只读口 ───────────────────────────────────────────────────
+    // 要位置/时长/缓冲/播放态一律问中枢，这些都是即时读 host、不建对象；
     // 需要「一次拿齐」的场合用 snapshot()。
     fun position(): Long = host?.currentPosition?.coerceAtLeast(0L) ?: 0L
 
@@ -122,8 +119,6 @@ object PlaybackHub {
     fun isLoadingNow(): Boolean = host?.isLoading == true
 
     fun mediaItemCount(): Int = host?.mediaItemCount ?: 0
-
-
 
     private fun publishNow() {
         val p = host ?: return
@@ -141,7 +136,4 @@ object PlaybackHub {
         bufferedMs = p.bufferedPosition.coerceAtLeast(0L),
         sourceId = hostId,
     )
-
-    @Suppress("unused")
-    private fun idleState() = Player.STATE_IDLE
 }

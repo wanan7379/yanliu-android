@@ -17,19 +17,12 @@ import okhttp3.Request
 /**
  * 播放期的 HTTP 数据源：**按每个请求自己的主机去取登录态 Cookie**。
  *
- * 为什么不用 `DefaultHttpDataSource`：它的请求头在 `createDataSource()` 时就定死了，
- * 而 Exo 建数据源的时候还不知道要拉哪个 URL（HLS 主清单、子清单、每个分片都会新建一次），
- * 于是「按主机补 Cookie」这件事根本插不进去。
+ * 不用 `DefaultHttpDataSource` 的原因：它的请求头在 `createDataSource()` 时就定死，
+ * 而 Exo 建数据源时还不知道要拉哪个 URL（HLS 主清单、子清单、每个分片各建一次），
+ * 「按主机补 Cookie」插不进去。实测（虎牙直播）：探测走带 Cookie 的 Http 工厂 200，
+ * Exo 裸请求无 Cookie，播放 500ms 即出错；B 站直播 CDN、抖音直链同理。
  *
- * 真机现场（2026-12-28 18:37 虎牙 room=919191）：
- * ```
- * 取流 room=919191 线路 HS(45) 通过          ← 探测走 Http 工厂，按主机注入了 2306 字符 Cookie
- * 原生播放装载 hls https://hs.hls.huya.com/src/…
- * 播放出错，第 1 次自动重取流                ← Exo 裸请求，没有 Cookie
- * ```
- * 探测 200、播放 500 毫秒就错，差别就在 Cookie。B 站直播 CDN、抖音直链同理。
- *
- * 这里用 OkHttp 自己发请求：`open(dataSpec)` 时才知道最终 URL，正好按它的 host 取 Cookie，
+ * 这里用 OkHttp 自己发请求：`open(dataSpec)` 时才拿到最终 URL，正好按它 host 取 Cookie，
  * 跨到分片所在的另一个 CDN 域也照样补得上。
  */
 class CookieHttpDataSource(
@@ -56,8 +49,7 @@ class CookieHttpDataSource(
         defaultHeaders.forEach { (k, v) -> if (v.isNotBlank()) reqBuilder.header(k, v) }
         requestProperties.forEach { (k, v) -> reqBuilder.header(k, v) }
 
-        // Cookie：调用方显式写了的优先，否则按**这个请求自己的主机**去登录态里取。
-        // 这一行就是整个类的存在理由。
+        // Cookie：调用方显式写了的优先，否则按**这个请求自己的主机**去登录态里取
         if (reqBuilder.build().header("Cookie").isNullOrBlank()) {
             val host = spec.uri.host.orEmpty()
             val cookie = CookieStore.cookieFor(host)
@@ -83,9 +75,8 @@ class CookieHttpDataSource(
         responseHeaders = call.headers.toMultimap()
 
         if (responseCode !in 200..299) {
-            // 不抛 InvalidResponseCodeException：那个类的构造签名在 media3 各小版本里变过，
-            // 而播放器只需要知道「这个 URL 拿到了非 2xx」。把真实码写进 message，
-            // 界面红字与日志都能看到是 403 还是 404，也不影响 media3 判成 IO 类错误。
+            // 不抛 InvalidResponseCodeException：其构造签名在 media3 各小版本间变过。
+            // 播放器只需知道「拿到了非 2xx」，真实码写进 message 便于界面与日志定位 403/404。
             val message = call.message
             runCatching { call.close() }
             response = null
@@ -214,8 +205,8 @@ class CookieHttpDataSource(
 
     private companion object {
         /**
-         * 单独一个 client：播放器拉分片是连续的短请求，不能跟源层的限流阀共用，
-         * 但读超时要给够（直播分片偶尔卡一下，15 秒足够跨过去）。
+         * 单独一个 client：播放器拉分片是连续的短请求，不能与源层限流阀共用；
+         * 读超时给到 15 秒，够跨过直播分片偶发卡顿。
          */
         val client: OkHttpClient by lazy {
             OkHttpClient.Builder()

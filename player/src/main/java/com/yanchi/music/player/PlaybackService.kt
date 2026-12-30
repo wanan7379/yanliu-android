@@ -68,8 +68,7 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
-        // 不写死 MainActivity 类名：播放服务现在在独立模块里，不能反向依赖 app 模块。
-        // 用启动 intent 拿回来，App 改入口也不用动这里。
+        // 不写死 MainActivity 类名：本模块不能反向依赖 app，用启动 intent 拿回来。
         val launch = packageManager.getLaunchIntentForPackage(packageName)
             ?: Intent(Intent.ACTION_MAIN).setPackage(packageName)
         val sessionActivity = PendingIntent.getActivity(
@@ -79,8 +78,8 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        // 用队列感知包装器接管 MediaSession：通知卡/蓝牙的「下一首」「上一首」才有按钮，
-        // 且点击后交给 ViewModel 的解析链路，而不是让 ExoPlayer 播占位项
+        // 用队列感知包装器接管 MediaSession：通知卡/蓝牙才有「上一首/下一首」，
+        // 点击后走 ViewModel 的解析链路，而不是让 ExoPlayer 播占位项
         val queueAwarePlayer = QueueAwarePlayer(
             appContext = this,
             player = player,
@@ -93,9 +92,8 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(sessionActivity)
             .build()
 
-        // 通知交给 Media3 的标准实现：Android 13 起媒体通知由 SystemUI 接管渲染，
-        // 自绘的 RemoteViews 会被丢成「普通通知」（结果就是没进度条、也进不了系统媒体卡）。
-        // 用默认 Provider 才会带上 MediaStyle + session token，系统卡片才有 seekbar 和封面。
+        // 通知交给 Media3 标准实现：Android 13 起媒体通知由 SystemUI 统一渲染，
+        // 自绘 RemoteViews 会被降级成普通通知；用默认 Provider 才带 MediaStyle + session token（有 seekbar 与封面）。
         setMediaNotificationProvider(DefaultMediaNotificationProvider(this))
     }
 

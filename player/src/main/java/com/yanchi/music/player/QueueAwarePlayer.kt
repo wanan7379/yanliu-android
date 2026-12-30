@@ -10,15 +10,10 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.yanchi.music.data.model.Song
 
 /**
- * 让播放器对外「看起来有整条队列」。
- *
- * 背景：ExoPlayer 里同一时刻只有一条 MediaItem（每条直链都是实时解析出来的，不可能预取整个队列），
- * 而系统通知卡 / 蓝牙 / 锁屏的「下一首」按钮，取决于 MediaSession 的 availableCommands 与 timeline 里
- * 是否存在下一条。单条 media item 时 next 不可用，通知卡就只剩「上一首」和「暂停」。
- *
- * 做法：用队列的真实歌曲信息构造一份展示用的 playlist（只带元数据，不带真实 URI），
- * 并把 SEEK_TO_NEXT / SEEK_TO_PREVIOUS 命令声明为可用；用户点「下一首」时
- * 拦下这次 seek，转交给 ViewModel 走正常的解析、换源、播放流程，绝不让 ExoPlayer 去播占位项。
+ * 让播放器对外「看起来有整条队列」。ExoPlayer 同时只持一条 MediaItem（直链实时解析，无法预取队列），
+ * 而通知卡/蓝牙/锁屏的「下一首」取决于 timeline 与 availableCommands 里有没有下一条。
+ * 做法：用真实歌曲元数据拼一份展示用 playlist（不带真实 URI），声明 SEEK_TO_NEXT/PREVIOUS 可用；
+ * 点击时拦下 seek 转交 ViewModel 走正常解析、换源流程，绝不让 ExoPlayer 播占位项。
  */
 class QueueAwarePlayer(
     private val appContext: android.content.Context,
