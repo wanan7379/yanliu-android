@@ -3,10 +3,13 @@ package com.yanchi.music.data.source.douyu
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.LiveArea
+import com.yanchi.music.data.model.LiveDanmaku
+import com.yanchi.music.data.model.LivePlay
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.model.LiveSort
 import com.yanchi.music.data.model.LiveState
 import com.yanchi.music.data.source.LiveSource
+import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -26,13 +29,11 @@ import kotlinx.serialization.json.longOrNull
  *    第一段路径是分类 id，这里固定用 `6`（实测返回全站热门池），**它的确切语义没有文档可对，
  *    所以只当「推荐」用，不当分区**——别把它写进 [areas]。
  *
- * 2. 取流 **接不通**：`lapi/live/getH5Play/<房间号>` 缺 `v` 参数一律回
- *    `{"error":-9,"msg":"时间戳错误"}`；`v` 要由 `swf_api/homeH5Enc?rids=` 返回的那段
- *    JS（`var vdwdae325w_64we=...; function reXXXX(){...}`）现算，属页面自算签名。
- *    按既定规矩不在 Kotlin 里复刻，也不在这里假装接通 —— [play] 留默认 null，
- *    界面回落站方网页，行为与现在 B 站那版一致。
- *    `betard/<房间号>` 只给元信息（`room_name` / `nickname` / `second_lvl_name`），
- *    `video_url` 是 null，拿不到直链，别改用它。
+ * 2. 取流 **已接通**（2026-12-30）：`lapi/live/getH5Play/<房间号>`（**无 V1**）一律
+ *    `403 鉴权失败`、`betard/<房间号>` 的 `video_url` 是 `null`（只有元信息）—— 这两条别再试。
+ *    正路是 `POST lapi/live/getH5PlayV1/<rid>`，配 `wgapi/livenc/liveweb/websec/getEncryption?did=`
+ *    下发的 `key / rand_str / enc_time`，按站点自己 `web-encrypt` 包里的 sign 现算 `auth`
+ *    （公式、试错记录全在 [DouyuStream] 类注释）。**纯 HTTP 即可：不依赖登录态、不需要 WebView。**
  *
  * 3. 分区树 **走移动端 `m.douyu.com/api/cate/list`（2026-12-30 实测 code=0）**：
  *    一级 10 个 / 二级 479 个，二级带 `shortName`（LOL、WZRY…）与 `count`。
@@ -51,8 +52,28 @@ class DouyuLiveSource : LiveSource {
     override val id = "douyu"
     override val liveName = "斗鱼直播"
 
-    /** 斗鱼取流没接通（缺 `v` 签名），这个网页地址是它现在唯一的播法 */
+    /** 取流已接通（`getH5PlayV1` + `auth` 现算，见 [DouyuStream]），网页只做兜底 */
     override fun webUrl(roomId: String): String = "https://www.douyu.com/$roomId"
+
+    override val nativePlay = true
+
+    /**
+     * 直播弹幕。斗鱼是**匿名就能收**的（STT 明文 WSS，`danmuproxy` 8506），
+     * 协议与实测样本见 [DouyuDanmaku]。
+     */
+    override fun danmakuFlow(roomId: String): Flow<LiveDanmaku>? =
+        if (roomId.isBlank()) null else DouyuDanmaku.flow(roomId)
+
+    /**
+     * 关注列表 / 关注·取关。接口与「为什么查走 OkHttp、改用页面」见 [DouyuFollow]。
+     *
+     * 登录态靠 App 内 WebView 那份 cookie（`HiddenShell.cookieOf`）；没登录时
+     * [DouyuFollow.list] 回空、[setFollow] 回 false，界面按「未登录」提示，不假装成功。
+     */
+    override suspend fun followed(): List<LiveRoom> = DouyuFollow.list()
+
+    override suspend fun setFollow(roomId: String, on: Boolean): Boolean =
+        DouyuFollow.setFollow(roomId, on)
 
     /** 斗鱼列表接口一页固定 40 条 */
     private companion object {
@@ -163,6 +184,18 @@ class DouyuLiveSource : LiveSource {
         val room = root["room"] as? JsonObject ?: return null
         val st = parseBetardState(room)
         return if (st.liveStatus.isBlank() && st.online <= 0L) null else st
+    }
+
+    /**
+     * 取一个能播的地址。
+     *
+     * [quality] 是 [LiveQuality.key]，斗鱼这边就是 `multirates` 里的 `rate` 值（`0` 原画、`2` 高清…）；
+     * 空串 = 交给服务端挑默认档。切档只换 `rate`，key/`auth` 沿用同一份（`auth` 里不含 rate）。
+     */
+    override suspend fun play(roomId: String, quality: String): LivePlay? {
+        if (roomId.isBlank()) return null
+        val rate = quality.trim().toIntOrNull() ?: -1
+        return DouyuStream.playUrl(id, roomId, rate)
     }
 
     /** `betard` 的 `room` 对象 → [LiveState] */
