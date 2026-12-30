@@ -172,6 +172,8 @@ fun LoginWebViewScreen(
     // sessionid，只有这里能确认「服务端新发的会话到底进没进罐」
     var lastJarLine by remember(spec) { mutableStateOf("") }
     var lastJarKeys by remember(spec) { mutableStateOf<Set<String>>(emptySet()) }
+    // sessionid 归一的目标值：同一个值只写一次，避免每轮都 setCookie + flush
+    var lastNormSid by remember(spec) { mutableStateOf("") }
     // WebView 连不上站点时的兜底：直接跳系统浏览器，或手动粘贴已有 Cookie
     var showPaste by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
@@ -207,6 +209,45 @@ fun LoginWebViewScreen(
         .firstOrNull { it.length > 20 }
         .orEmpty()
 
+    /**
+     * 罐里同名 sessionid 有两份时，把 `getCookie` 看到的那份校准到 `sid_guard` 上的那份。
+     *
+     * 依据：`sid_guard` 的格式是 `sessionid|过期秒|签发秒|日期`，前缀就是这份会话真正的 sessionid，
+     * 而 `sid_guard` 只有一条。真机日志（05:43）里 `sid_guard=427fb8…`（05:42:59 验证码登录签发），
+     * 而 `getCookie` 读出来的是 `fb62f3…`（登录前就在罐里的游客那份）—— 两条同名并存，
+     * 服务端取到游客那条，于是 `profile/self` 一直回 8。这里不等站点自己修，直接把
+     * `sessionid` / `sessionid_ss` / `sid_tt` 覆盖成 `sid_guard` 那份（带 domain 的也写一遍）。
+     */
+    fun normalizeSession() {
+        val jar = readCookie().orEmpty()
+        val sid = sessionId(jar)
+        val guard = jar.split(';').map { it.trim() }
+            .firstOrNull { it.startsWith("sid_guard=") }
+            ?.substringAfter('=')
+            ?.substringBefore('|')
+            ?.trim()
+            .orEmpty()
+        if (guard.length < 20 || guard == sid) return
+        // 同一个目标值只校准一次：万一 setCookie 被更具体的 path 条目压住、读回来还是旧值，
+        // 也不会每 2.5 秒重写一遍罐
+        if (guard == lastNormSid) return
+        lastNormSid = guard
+        val cm = CookieManager.getInstance()
+        val stamp = "Max-Age=15552000; Path=/"
+        listOf("https://www.douyin.com/", "https://douyin.com/").forEach { u ->
+            listOf("", " Domain=.douyin.com;").forEach { dom ->
+                cm.setCookie(u, "sessionid=$guard; $stamp;$dom")
+                cm.setCookie(u, "sessionid_ss=$guard; $stamp;$dom")
+                cm.setCookie(u, "sid_tt=$guard; $stamp;$dom")
+            }
+        }
+        cm.flush()
+        YLog.i(
+            "login",
+            "sessionid 归一到 sid_guard 那份：${sid.take(6)}… → ${guard.take(6)}…（游客那份被覆盖）",
+        )
+    }
+
     fun refreshHit() {
         val cookie = readCookie()
         val names = cookie?.split(';')?.map { it.trim().substringBefore('=').trim() } ?: emptyList()
@@ -225,6 +266,9 @@ fun LoginWebViewScreen(
      */
     fun persistLive() {
         if (savedDone) return
+        // 清身份那一趟页面还在 robots.txt 上，这时候读到的 cookie 是没清完的状态，
+        // 落库只会把上一轮那套存回库里。
+        if (cleanPending[0]) return
         // 抖音：页面还是游客态就别落库。游客会话和真会话长得一模一样（都有 sessionid /
         // sid_guard / login_time，6 小时有效期），落进去只会让「已保存」这句话继续骗人，
         // 还会把上一份真会话顶掉。等页面自己认了（登录按钮消失）再存。
@@ -481,6 +525,7 @@ fun LoginWebViewScreen(
         val sid = sessionId(jar)
         val sidTag = if (sid.isBlank()) "无" else "有 ${sid.take(6)}…${sid.length}位"
         val line = "$label：罐 ${jar.length} 字符 ${keys.size} 键 sessionid=$sidTag"
+        normalizeSession()
         if (line != lastJarLine) {
             lastJarLine = line
             val added = keys - lastJarKeys
@@ -862,6 +907,22 @@ fun LoginWebViewScreen(
                                         val msg = r?.removeSurrounding("\"") ?: "?"
                                         YLog.i("login", "抖音身份键清理（$CLEAN_PAGE）：$msg")
                                     }
+                                    // 光清 localStorage 不够：cookie 罐里也留着上一轮的会话簇
+                                    // （sessionid / sid_guard / uid_tt…），站点登录时会再写一份，
+                                    // 于是罐里出现两条同名 sessionid，getCookie 只返回一条、
+                                    // 服务端拿到的却是另一条 —— 真会话就是这么被判成游客的。
+                                    // 只清会话簇，ttwid / s_v_web_id / __ac_nonce 这些设备标识留着。
+                                    val killed = runCatching {
+                                        com.yanchi.music.core.auth.WebCookieBridge.expire(
+                                            CookieManager.getInstance(),
+                                            spec.cookieHost,
+                                            DOUYIN_SESSION_KEYS,
+                                        )
+                                    }.getOrDefault(0)
+                                    YLog.i(
+                                        "login",
+                                        "抖音会话 cookie 清理：${DOUYIN_SESSION_KEYS.size} 个名字 × 两套域，动作 $killed 次（设备标识保留）",
+                                    )
                                     view?.loadUrl(spec.loginUrl)
                                     return
                                 }

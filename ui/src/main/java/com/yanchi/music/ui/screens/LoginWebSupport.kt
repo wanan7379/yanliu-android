@@ -28,6 +28,22 @@ internal const val MOBILE_UA =
  */
 internal const val CLEAN_PAGE = "https://www.douyin.com/robots.txt"
 
+/**
+ * 抖音「会话簇」：进登录页时清掉，设备标识（ttwid / s_v_web_id / __ac_nonce / UIFID /
+ * bd_ticket_guard_*）一个都不动。
+ *
+ * 为什么要清：这些键在上一轮登录里写过一份，站点这次登录会再写一份。同名两条不同值并存时
+ * `CookieManager.getCookie` 只返回其中一条，而真正发出去的请求可能带另一条 —— 真机 05:43
+ * 那份日志就是 `sid_guard` 是刚签发的 427fb8、`getCookie` 读到的却是登录前的游客会话 fb62f3。
+ */
+internal val DOUYIN_SESSION_KEYS = listOf(
+    "sessionid", "sessionid_ss", "sid_tt", "sid_guard", "sid_ucp_v1", "ssid_ucp_v1",
+    "uid_tt", "uid_tt_ss", "login_time", "session_tlb_tag",
+    "passport_auth_status", "passport_auth_status_ss", "passport_auth_mix_state",
+    "passport_assist_user", "passport_csrf_token", "passport_csrf_token_default",
+    "passport_mfa_token", "x_tt_token", "web_sign_token", "n_mh", "d_ticket",
+)
+
 
 /**
  * 网页控制台里不值得占日志行的模式。
