@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  单色层：Android 13「主题图标」用，系统会按壁纸取色重新上色，
+  所以这里只留形状、全部纯白，不能有 alpha 层级（层级会被抹平成一块）。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M54,26.5 a27.5,27.5 0 1 0 0,55 a27.5,27.5 0 1 0 0,-55"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="6.5" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36.5,50 A4.5,4.5 0 0 1 45.5,50 V58 A4.5,4.5 0 0 1 36.5,58 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M49.5,40 A4.5,4.5 0 0 1 58.5,40 V68 A4.5,4.5 0 0 1 49.5,68 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M62.5,45.5 A4.5,4.5 0 0 1 71.5,45.5 V62.5 A4.5,4.5 0 0 1 62.5,62.5 Z" />
+</vector>

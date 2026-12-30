@@ -1,8 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  砚流图标前景：左侧一个橙点（「源」），向右涌出三道渐弱的内容流。
-  一个符号同时说清三件事：多源、汇流、流动的东西（音乐/视频/直播）。
-  全部画在 108 画布的中央安全区（18~90）里，launcher 裁圆/裁方都不会切到内容。
+  砚流图标前景。
+
+  一个圆环 + 环里三根不等高的竖条：
+  - 圆环是「砚池」，也是架构里的统一中间层 —— 所有来源都收进这一个池子；
+  - 三根条是进池的流（音乐 / 视频 / 直播，六类内容都可归到这三类形态），
+    高低不同说明它们本来就不同源，收进来之后由同一个池子调度。
+  比上一版（左侧一点 + 三道横条）多了一层「收进池里」的含义，且整块是圆的，
+  任何 launcher 遮罩（圆 / 方 / 水滴）裁下来都不会切到内容。
+
+  尺寸全部落在 108 画布的安全区（直径 66 的圆）内：圆环外沿半径 30.75。
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
@@ -10,25 +17,20 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- 源点 -->
+    <!-- 砚池外沿 -->
+    <path
+        android:pathData="M54,26.5 a27.5,27.5 0 1 0 0,55 a27.5,27.5 0 1 0 0,-55"
+        android:strokeColor="#F4EFE6"
+        android:strokeWidth="6.5" />
+
+    <!-- 三根流条：中间最高最亮，两侧略矮略淡 -->
+    <path
+        android:fillColor="#FF8F52"
+        android:pathData="M36.5,50 A4.5,4.5 0 0 1 45.5,50 V58 A4.5,4.5 0 0 1 36.5,58 Z" />
     <path
         android:fillColor="#FF6A1A"
-        android:pathData="M25,54 a7,7 0 1 0 14,0 a7,7 0 1 0 -14,0 z" />
-
-    <!-- 第一道流：最长、最亮 -->
+        android:pathData="M49.5,40 A4.5,4.5 0 0 1 58.5,40 V68 A4.5,4.5 0 0 1 49.5,68 Z" />
     <path
-        android:fillColor="#FFFFFF"
-        android:fillAlpha="0.92"
-        android:pathData="M52,30 h26 a5,5 0 0 1 0,10 h-26 a5,5 0 0 1 0,-10 z" />
-
-    <!-- 第二道流：与源点同色，重心压在中间 -->
-    <path
-        android:fillColor="#FF6A1A"
-        android:pathData="M52,49 h20 a5,5 0 0 1 0,10 h-20 a5,5 0 0 1 0,-10 z" />
-
-    <!-- 第三道流：最短、最暗，收尾 -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:fillAlpha="0.38"
-        android:pathData="M52,68 h14 a5,5 0 0 1 0,10 h-14 a5,5 0 0 1 0,-10 z" />
+        android:fillColor="#FF8F52"
+        android:pathData="M62.5,45.5 A4.5,4.5 0 0 1 71.5,45.5 V62.5 A4.5,4.5 0 0 1 62.5,62.5 Z" />
 </vector>
