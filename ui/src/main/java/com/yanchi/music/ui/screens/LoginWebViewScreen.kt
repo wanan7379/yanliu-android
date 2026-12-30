@@ -114,6 +114,9 @@ fun LoginWebViewScreen(
         }
     }
 
+    // 抖音进登录页前那一趟「清身份键」是否还没干（用数组承载：factory 与回调跨重组共享）
+    val cleanPending = remember { booleanArrayOf(false) }
+
     var webView by remember { mutableStateOf<WebView?>(null) }
     var hitKeys by remember { mutableStateOf<List<String>>(emptyList()) }
     var savedHint by remember { mutableStateOf<String?>(null) }
@@ -145,6 +148,17 @@ fun LoginWebViewScreen(
     // 「Linux aarch64」，两套身份叠在一条请求里。别的站本就自洽，别去动。
     // 开关默认关：关 = 真实设备身份，开 = 伪造桌面身份（见 [FpPrefs]）。
     val isDouyinLogin = remember(spec) { spec.loginUrl.contains("douyin.com") }
+
+    // 抖音登录期间让常驻签名页退场：它和这一页共用同一个 douyin.com 存储
+    // （localStorage 按 origin 共享、cookie 罐是进程级单例），两边同时开着就是两条身份
+    // 往同一份 s_v_web_id / msToken 上写，登录页等于带着别人的设备身份去登。
+    // 退场用销毁而不是冻结：`pauseTimers()` 是进程级的，会把这一页一起冻住。
+    DisposableEffect(Unit) {
+        if (isDouyinLogin) com.yanchi.music.data.source.douyin.DyWarm.hold("login")
+        onDispose {
+            if (isDouyinLogin) com.yanchi.music.data.source.douyin.DyWarm.release("login")
+        }
+    }
     remember(spec, context) { FpPrefs.init(context) }
     var fpAligned by remember(spec) { mutableStateOf(FpPrefs.isAligned(spec.sourceId)) }
     // 抖音「真登录了吗」：不看 Cookie（游客也有一整套），只看页面自己——右上角还有没有「登录」按钮。
@@ -185,6 +199,14 @@ fun LoginWebViewScreen(
         CookieManager.getInstance().getCookie(spec.cookieHost)
     }.getOrNull()
 
+    /** 从一串 cookie 里取 sessionid 的值（同名多份时取第一个够长的，短的是空占位） */
+    fun sessionId(raw: String): String = raw.split(';')
+        .map { it.trim() }
+        .filter { it.startsWith("sessionid=") }
+        .map { it.substringAfter('=') }
+        .firstOrNull { it.length > 20 }
+        .orEmpty()
+
     fun refreshHit() {
         val cookie = readCookie()
         val names = cookie?.split(';')?.map { it.trim().substringBefore('=').trim() } ?: emptyList()
@@ -207,8 +229,20 @@ fun LoginWebViewScreen(
         // sid_guard / login_time，6 小时有效期），落进去只会让「已保存」这句话继续骗人，
         // 还会把上一份真会话顶掉。等页面自己认了（登录按钮消失）再存。
         if (isDouyinLogin && !dyLogged) {
-            if (savedHint == null) savedHint = "页面还是游客态（右上角仍有登录按钮）· 暂不落库"
-            return
+            // 页面自述游客态，但罐里可能已经换了一份**新签发的** sessionid（服务端发了、页面还没认）。
+            // 以前这种一律不落库，于是库里永远是旧那份；而旧那份正是以前建页时被
+            // injectCookies 灌回罐里的东西 —— 服务端取到旧的判游客、判游客又不落库，闭环。
+            // 现在只要值和库里那份不同就落：变了的只可能是站点新签发。
+            val live = sessionId(readCookie().orEmpty())
+            val old = sessionId(com.yanchi.music.core.auth.CookieStore.cookieFor(spec.cookieHost).orEmpty())
+            if (live.isBlank() || live == old) {
+                if (savedHint == null) savedHint = "页面还是游客态（右上角仍有登录按钮）· 暂不落库"
+                return
+            }
+            YLog.i(
+                "login",
+                "抖音 sessionid 已换新（库里 ${old.take(6)}…${old.length} 位 → 罐里 ${live.take(6)}…${live.length} 位），先落库再等页面认",
+            )
         }
         val full = readCookie().orEmpty()
         if (full.isBlank() && liveCookie.isEmpty()) return
@@ -444,7 +478,9 @@ fun LoginWebViewScreen(
         val jar = readCookie().orEmpty()
         val keys = jar.split(';').map { it.trim().substringBefore('=').trim() }
             .filter { it.isNotEmpty() }.toSet()
-        val line = "$label：罐 ${jar.length} 字符 ${keys.size} 键 sessionid=${if ("sessionid" in keys) "有" else "无"}"
+        val sid = sessionId(jar)
+        val sidTag = if (sid.isBlank()) "无" else "有 ${sid.take(6)}…${sid.length}位"
+        val line = "$label：罐 ${jar.length} 字符 ${keys.size} 键 sessionid=$sidTag"
         if (line != lastJarLine) {
             lastJarLine = line
             val added = keys - lastJarKeys
@@ -819,6 +855,16 @@ fun LoginWebViewScreen(
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
+                                // 清身份那一趟：干完就进真正的登录页，不跑后面的抖音探针/自动点面板
+                                if (cleanPending[0] && url.orEmpty().startsWith(CLEAN_PAGE)) {
+                                    cleanPending[0] = false
+                                    view?.evaluateJavascript(LoginPageJs.CLEAN_IDENTITY) { r ->
+                                        val msg = r?.removeSurrounding("\"") ?: "?"
+                                        YLog.i("login", "抖音身份键清理（$CLEAN_PAGE）：$msg")
+                                    }
+                                    view?.loadUrl(spec.loginUrl)
+                                    return
+                                }
                                 // 每页加载完再挂一次：SPA 重写脚本会让钩子丢
                                 view?.evaluateJavascript(LoginPageJs.WRITE_THROUGH) { _ -> }
                                 // 抖音在解析完再补一次：onPageStarted 那次可能被导航丢掉，
@@ -981,7 +1027,14 @@ fun LoginWebViewScreen(
                             ),
                             "YanHook",
                         )
-                        loadUrl(spec.loginUrl)
+                        // 抖音先过一趟同源的纯文本页（不跑站点脚本），在那里把上一批身份键抹掉，
+                        // 再进真正的登录页 —— 否则登录页开局读到的是常驻页留下的移动设备身份。
+                        if (isDouyinLogin) {
+                            cleanPending[0] = true
+                            loadUrl(CLEAN_PAGE)
+                        } else {
+                            loadUrl(spec.loginUrl)
+                        }
                         webView = this
                     }
                 },

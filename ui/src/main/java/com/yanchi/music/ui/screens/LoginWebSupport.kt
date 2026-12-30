@@ -20,6 +20,16 @@ internal const val MOBILE_UA =
         "Chrome/120.0.0.0 Mobile Safari/537.36"
 
 /**
+ * 抖音进登录页前先过一趟的同源纯文本页。
+ *
+ * 要抹 localStorage 只能在**同 origin** 的文档里跑 JS，而 `about:blank` 不算同源。
+ * robots.txt 是纯文本、不跑站点脚本，正好当一次性「清场纸」：在这里删完身份键再进登录页，
+ * 登录页开局就不会带着常驻签名页留下的移动设备身份。
+ */
+internal const val CLEAN_PAGE = "https://www.douyin.com/robots.txt"
+
+
+/**
  * 网页控制台里不值得占日志行的模式。
  *
  * 只有「WebView 里必然失败、且与登录无关」的才收进来：
