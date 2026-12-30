@@ -72,6 +72,19 @@ class CookieJarTest {
     }
 
     @Test
+    fun `同名两份会话拿到手时 只留最后一条`() {
+        // 真实形状：退出只过期了 path=/ 那条，/passport 下面那条老 sessionid 还活着，
+        // CookieManager.getCookie 会把两个 sessionid 一起吐出来。原样存、原样发，
+        // 服务端按第一条取值 = 上一轮已过期的会话，接口回 20003。
+        val raw = "sessionid=old; sid_guard=old%7C1798632909%7C21600; " +
+            "sessionid=new; sid_guard=new%7C1798654254%7C21600; uid_tt=U"
+        val jar = CookieJar.parse(raw)
+        assertEquals("new", jar["sessionid"])
+        assertEquals("new%7C1798654254%7C21600", jar["sid_guard"])
+        assertEquals(3, jar.size)
+    }
+
+    @Test
     fun `抖音 sid_guard 续期换 hash 与到期秒`() {
         val old = "sessionid=abc; sid_guard=abc%7C1798632909%7C21600%7CWed%2C+30-Dec-2026+18%3A15%3A09+GMT; uid_tt=U"
         val fresh = "abc%7C1798654509%7C21600%7CWed%2C+30-Dec-2026+22%3A15%3A09+GMT"

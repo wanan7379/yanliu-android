@@ -36,7 +36,25 @@ object CookieStore {
     fun put(urlOrHost: String, cookie: String) {
         val host = hostOf(urlOrHost)
         if (host.isBlank() || cookie.isBlank()) return
-        prefs?.edit()?.putString(host, cookie)?.apply()
+        // 落库前先按名去重，同名留最后一条（与浏览器行为一致，也是 [CookieJar.parse] 的口径）。
+        //
+        // 这一步不是洁癖：`CookieManager.getCookie()` 会把**同名但路径不同**的 Cookie 一起吐出来。
+        // 抖音就是活例——退出登录时只把 `https://www.douyin.com/` 这一路上的过期掉，
+        // `/passport` 下面那条老 `sessionid` 还在，于是抓取时拿到的是一串
+        // `sessionid=<旧>; …; sessionid=<新>`。原样存下来、原样拼进 `Cookie` 头发出去，
+        // 服务端按第一条取值，拿到的是**上一轮已经过期的会话**，接口就回 20003，
+        // 界面上一会儿「已保存」一会儿「没登上」，其实本地存的和发出去的都不是同一个会话。
+        val jar = CookieJar.parse(cookie)
+        if (jar.isEmpty()) return
+        val parts = cookie.split(';').count { it.trim().contains('=') }
+        if (parts > jar.size) {
+            com.yanchi.music.core.log.YLog.w(
+                "auth",
+                "$host 登录态去重：$parts 项 -> ${jar.size} 键（同名保留最后一条）",
+            )
+        }
+        val plain = jar.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        prefs?.edit()?.putString(host, plain)?.apply()
         // 新登录态写进来，Http 那边的 Cookie 缓存立刻作废，别的源下一个请求就用上
         com.yanchi.music.core.network.Http.invalidateCookieCache()
     }
