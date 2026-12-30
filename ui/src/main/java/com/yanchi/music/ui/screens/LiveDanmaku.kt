@@ -28,6 +28,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -284,65 +285,82 @@ internal fun DanmakuComposer(
                 if (t.codePointCount(0, t.length) <= maxLen) tv = TextFieldValue(t, TextRange(pos))
             }
             if (emotes.isNotEmpty()) {
-                // 平台表情：一排 8 个、**全部铺出来并可上下滑**。
+                // 平台表情：**全部铺出来并可上下滑**。
                 // 以前是 `chunked(8).take(3)` 最多 24 个 —— B 站实测 82 个，等于四分之三的表情
-                // 用户永远点不到，还以为「就这么点」。高度限 128dp ≈ 四排，再多就滑。
-                Column(
-                    Modifier.fillMaxWidth().padding(top = 6.dp)
-                        .heightIn(max = 128.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    emotes.chunked(8).forEach { line ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            line.forEach { e ->
-                                // 加载/失败都留一个浅底的框：CDN 挂的时候整片空白最容易被当成
-                                // 「表情面板坏了」，有框至少能看出这里本来有东西，失败的那格显示个点
-                                Box(
-                                    Modifier
-                                        .size(28.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0x1FFFFFFF))
-                                        .clickable { pick(e.code) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    coil3.compose.SubcomposeAsyncImage(
-                                        model = e.url,
-                                        contentDescription = e.code,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxSize().padding(2.dp),
-                                        loading = {
-                                            Box(
-                                                Modifier.fillMaxSize()
-                                                    .background(Color(0x0FFFFFFF)),
-                                            )
-                                        },
-                                        error = {
-                                            Text("·", color = Color(0x66FFFFFF), fontSize = 14.sp)
-                                        },
-                                    )
+                // 用户永远点不到，还以为「就这么点」。
+                //
+                // 每行几个**按可用宽度算**（2026-12-30 念澄：「先把表情留白移除掉」）。
+                // 原来是写死 `chunked(8)`：8 格 × 28dp + 7 × 4dp = 252dp，竖屏 361dp 宽时右边空
+                // 100 多 dp，横屏 800dp 宽时右边空掉一半，面板背景却铺到全宽 —— 看着就是一大片
+                // 半透明空板。现在按 maxWidth 反推列数，铺满为止；格宽也随屏宽略放大，横屏不显得稀。
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    val cell = if (maxWidth >= 600.dp) 36.dp else 28.dp
+                    val gap = 4.dp
+                    // 能放下几格：(宽 + 间距) / (格 + 间距) 向下取整
+                    val cols = (((maxWidth + gap) / (cell + gap)).toInt()).coerceIn(4, 16)
+                    // 高度也按屏宽放宽：横屏一屏多铺两排，少滚一次
+                    val maxRows = if (maxHeight >= 512.dp) 6 else 4
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .heightIn(max = (cell + gap) * maxRows)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        emotes.chunked(cols).forEach { line ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                line.forEach { e ->
+                                    // 加载/失败都留一个浅底的框：CDN 挂的时候整片空白最容易被当成
+                                    // 「表情面板坏了」，有框至少能看出这里本来有东西，失败的那格显示个点
+                                    Box(
+                                        Modifier
+                                            .size(cell)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0x1FFFFFFF))
+                                            .clickable { pick(e.code) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        coil3.compose.SubcomposeAsyncImage(
+                                            model = e.url,
+                                            contentDescription = e.code,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize().padding(2.dp),
+                                            loading = {
+                                                Box(
+                                                    Modifier.fillMaxSize()
+                                                        .background(Color(0x0FFFFFFF)),
+                                                )
+                                            },
+                                            error = {
+                                                Text("·", color = Color(0x66FFFFFF), fontSize = 14.sp)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             } else {
-                // 没有平台表情包时退回 Unicode：6 个一行铺两行。
-                // 以前 12 个挤一行，小屏上最后两三个会被右边缘切掉（1024dp 以下都见过）
-                Column(
-                    Modifier.fillMaxWidth().padding(top = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    for (line in DANMAKU_EMOJI.chunked(6)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            for (e in line) {
-                                Text(
-                                    e, fontSize = 18.sp,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { pick(e) }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                                )
+                // 没有平台表情包时退回 Unicode 码表。
+                // 列数同样按可用宽度算 —— 写死 6 个时横屏右边会空掉一大半，跟平台表情一个毛病。
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    val perCell = 34.dp   // 18sp 字 + 左右 4dp 内边距，估一格 34dp
+                    val cols = (((maxWidth + 2.dp) / perCell).toInt()).coerceIn(4, 16)
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        for (line in DANMAKU_EMOJI.chunked(cols)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                for (e in line) {
+                                    Text(
+                                        e, fontSize = 18.sp,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { pick(e) }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    )
+                                }
                             }
                         }
                     }
