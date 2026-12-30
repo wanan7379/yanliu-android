@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -153,6 +154,13 @@ fun LoginWebViewScreen(
     val isDouyinLogin = remember(spec) { spec.loginUrl.contains("douyin.com") }
     remember(spec, context) { FpPrefs.init(context) }
     var fpAligned by remember(spec) { mutableStateOf(FpPrefs.isAligned(spec.sourceId)) }
+    // 抖音「真登录了吗」：不看 Cookie（游客也有一整套），只看页面自己——右上角还有没有「登录」按钮。
+    // dyState 是原始自述串，写进日志与界面；dyLogged 才是判定结果。
+    var dyLogged by remember(spec) { mutableStateOf(false) }
+    var dyState by remember(spec) { mutableStateOf("") }
+    var lastDyLine by remember(spec) { mutableStateOf("") }
+    // 服务端返回的昵称：登上去就显示，比"已保存"三个字可信
+    var dyNick by remember(spec) { mutableStateOf("") }
     // WebView 连不上站点时的兜底：直接跳系统浏览器，或手动粘贴已有 Cookie
     var showPaste by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
@@ -200,6 +208,13 @@ fun LoginWebViewScreen(
      */
     fun persistLive() {
         if (savedDone) return
+        // 抖音：页面还是游客态就别落库。游客会话和真会话长得一模一样（都有 sessionid /
+        // sid_guard / login_time，6 小时有效期），落进去只会让「已保存」这句话继续骗人，
+        // 还会把上一份真会话顶掉。等页面自己认了（登录按钮消失）再存。
+        if (isDouyinLogin && !dyLogged) {
+            if (savedHint == null) savedHint = "页面还是游客态（右上角仍有登录按钮）· 暂不落库"
+            return
+        }
         val full = readCookie().orEmpty()
         if (full.isBlank() && liveCookie.isEmpty()) return
         val merged = run {
@@ -239,6 +254,9 @@ fun LoginWebViewScreen(
 
     /** 三路里任意一路真的拿到关键凭据，才算登录成功；游客也有 storage，不能算 */
     fun signedIn(): Boolean =
+        // 抖音单列：它的 requiredKeys 对游客恒真（游客也有 sessionid），只能信页面
+        if (isDouyinLogin) dyLogged
+        else
         hitKeys.isNotEmpty() || storageHits.isNotEmpty() || seenHeaders.isNotEmpty() ||
             // 还没摸到键名的源（懒人听书）：只要这一域下有 Cookie 就允许落地，不装作检测到了什么
             (spec.requiredKeys.isEmpty() && !readCookie().isNullOrBlank())
@@ -383,6 +401,66 @@ fun LoginWebViewScreen(
         }
     }
 
+    /**
+     * 抖音到底登上没有——问页面，不问 Cookie。
+     *
+     * 判定只看「右上角还有没有登录按钮」：游客态那个红按钮一定在，登进去它就消失。
+     * 顺带把头像、登录面板、二维码图片的状态一起记下来（`qr=512x512` 是真出码了，
+     * `qr=no-img`/`broken` 才是没码），这样下一次不用再靠截图猜二维码有没有渲染。
+     * 状态一变就翻 dyLogged，并把此前攒下的写穿数据补落一次库——登录落地那一瞬
+     * 页面只会写 cookie、不会替我们触发保存。
+     */
+    fun probeDouyin(view: WebView?, label: String) {
+        val target = view ?: return
+        target.evaluateJavascript(LoginPageJs.DY_STATE) { raw ->
+            val s = raw?.removeSurrounding("\"")?.replace("\\\"", "\"") ?: return@evaluateJavascript
+            if (s.startsWith("ERR") || s.isBlank()) return@evaluateJavascript
+            dyState = s
+            val btn = Regex("btn=(\\d+)").find(s)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+            val bodyLen = Regex("body=(\\d+)").find(s)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            // 同源身份接口的结论：p=profile/self 的 status_code，w=webcast/user/me 的 status_code
+            val p = Regex("p=(-?\\d+)").find(s)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+            val w = Regex("w=(-?\\d+)").find(s)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+            val nick = Regex("nick=([^|]*)").find(s)?.groupValues?.get(1).orEmpty()
+            val meKnown = p >= 0 || w >= 0
+            val meLogged = p == 0 || w == 0
+            // 页面还没画出来时按钮也是 0，那种情况不算登录，别抢跑
+            val uiLogged = btn == 0 && bodyLen > 200
+            // 服务端说登录了才算；接口还没回话时退一步信页面（否则用户永远存不上）
+            val logged = meLogged || (!meKnown && uiLogged)
+            val note = when {
+                meLogged -> "服务端认了这份会话"
+                meKnown -> "服务端说未登录(p=$p w=$w)"
+                else -> "身份接口还没回话，先看页面"
+            }
+            dyNick = runCatching { java.net.URLDecoder.decode(nick, "UTF-8") }.getOrDefault("")
+            val line = "$label：$s → ${if (logged) "已登录" else "仍是游客态"}（$note）"
+            if (line != lastDyLine) {
+                lastDyLine = line
+                YLog.i("login", "抖音登录态 $line")
+            }
+            if (logged && !dyLogged) {
+                dyLogged = true
+                YLog.i("login", "抖音登录落地：$note，补落一次登录态")
+                persistLive()
+            } else if (!logged && dyLogged) {
+                dyLogged = false
+                YLog.w("login", "抖音登录态掉了：$note")
+            }
+        }
+    }
+
+    /** 首页不点「登录」不出码，替用户点一下；点完等码出来再自检 */
+    fun openDouyinPanel(view: WebView?, delayProbeMs: Long = 3000) {
+        val target = view ?: return
+        target.evaluateJavascript(LoginPageJs.DY_OPEN) { raw ->
+            val msg = raw?.removeSurrounding("\"")
+            YLog.i("login", "抖音登录面板：${msg ?: "?"}")
+            if (msg == null || !msg.startsWith("clicked")) return@evaluateJavascript
+            target.postDelayed({ probeDouyin(target, "出码后") }, delayProbeMs)
+        }
+    }
+
     fun scanStorage(view: WebView?) {
         val target = view ?: return
         val before = seenStorage.size
@@ -455,6 +533,7 @@ fun LoginWebViewScreen(
             refreshHit()
             headerCount = seenHeaders.size
             if (tick % 6 == 0) scanStorage(webView)
+            if (isDouyinLogin) probeDouyin(webView, "轮询")
             probePage(webView)
             probeLayers(webView)
             tick++
@@ -506,6 +585,18 @@ fun LoginWebViewScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
+                    if (isDouyinLogin && dyState.isNotBlank()) {
+                        // 页面自述：有没有登录按钮、二维码是几乘几。出问题看这一行就够了
+                        val qr = Regex("qr=([^|]+)").find(dyState)?.groupValues?.get(1) ?: "?"
+                        Text(
+                            (if (dyLogged) "已登入" + (if (dyNick.isBlank()) "" else " · $dyNick")
+                            else "服务端说未登录") + " · 码 $qr",
+                            fontSize = 11.sp,
+                            color = if (dyLogged) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
                     loadError?.let {
                         Text(
                             it,
@@ -548,7 +639,9 @@ fun LoginWebViewScreen(
                 }
                 Spacer(Modifier.size(8.dp))
                 // 指纹对齐开关：只对抖音出示。关 = 真实设备身份（默认），开 = 改写成 Windows 桌面。
-                // 做成可切而不是写死，是因为"哪套身份能被抖音认"只能靠两次真扫码对比日志定论。
+                // 做成可切而不是写死，是因为"哪套身份能被抖音认"只能靠两次真登录对比日志定论。
+                // 图标用矢量 Icons.Rounded.Fingerprint（extended 本来就在依赖里），
+                // 不拿「指纹」两个字当图标；开着橙底白图、关着灰底浅图。
                 if (isDouyinLogin) {
                     Box(
                         Modifier.size(40.dp).clip(CircleShape).background(
@@ -557,12 +650,9 @@ fun LoginWebViewScreen(
                         ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            "指纹",
-                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                            color = if (fpAligned) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.clip(CircleShape).clickable {
+                        Icon(
+                            Icons.Rounded.Fingerprint, "指纹对齐",
+                            modifier = Modifier.size(22.dp).clip(CircleShape).clickable {
                                 fpAligned = !fpAligned
                                 FpPrefs.put(spec.sourceId, fpAligned)
                                 loadError = null
@@ -576,7 +666,9 @@ fun LoginWebViewScreen(
                                         (if (fpAligned) "开：navigator 改写成 Windows 桌面"
                                         else "关：保留真实设备指纹") + "，重载 ${spec.loginUrl}",
                                 )
-                            }.padding(8.dp),
+                            }.padding(9.dp),
+                            tint = if (fpAligned) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurface,
                         )
                     }
                     Spacer(Modifier.size(8.dp))
@@ -739,6 +831,20 @@ fun LoginWebViewScreen(
                                 } else if (isDouyinLogin) {
                                     // 关着也打一行：两次扫码的日志能直接对上"哪次用哪种身份"
                                     DesktopFingerprint.probe(view, "login", "抖音页已就绪（指纹对齐关闭）")
+                                }
+                                // 抖音：等页面把首屏画稳再问一次「登没登」，没登就替用户点开登录面板出码。
+                                // 点了之后 3 秒再自检一次，把二维码图片的真实状态（有码/没码/尺寸）写进日志。
+                                if (isDouyinLogin) {
+                                    // 同源身份探针要在页面里常驻轮询：登录成功那一刻页面 UI 不会刷新，
+                                    // 只有这个 fetch 能在同一个 WebView 里问出服务端到底认不认
+                                    view?.evaluateJavascript(LoginPageJs.DY_ME_WATCH) { r ->
+                                        val m = r?.removeSurrounding("\"")
+                                        if (m != "on") YLog.w("login", "抖音身份探针未挂上：$m")
+                                    }
+                                    view?.postDelayed({
+                                        probeDouyin(view, "首屏")
+                                        openDouyinPanel(view)
+                                    }, 2600)
                                 }
                         // 主文档已经在 shouldInterceptRequest 里把 viewport meta 删掉了，
                         // 这里只对没走改写的站点兜一次，且绝不 reload——
@@ -1011,7 +1117,13 @@ fun LoginWebViewScreen(
                             }
                             YLog.i("login", "点击抓取 ${spec.sourceId}")
                             val cookie = readCookie()
-                            if (!signedIn()) {
+                            if (isDouyinLogin && !dyLogged) {
+                                // 抖音：页面还挂着登录按钮，说明服务器根本没收这份会话。
+                                // 以前这里只要看到 sessionid 就喊「已保存」，界面上一直显示成功，
+                                // 而实际请求全被回 20003 —— 现在直接挡住并说清原因。
+                                YLog.w("login", "抖音服务端未认这份会话，拒绝落库：$dyState")
+                                savedHint = "服务端说这份会话没登录（p/w 见日志）· 先把短信验证码或扫码登录走完，再抓"
+                            } else if (!signedIn()) {
                                 YLog.w("login", "${spec.sourceId} 未检出登录态，Cookie=${cookie?.length ?: 0} 存储=${seenStorage.size} 头=${seenHeaders.size}")
                                 savedHint = if (spec.requiredKeys.isEmpty())
                                     "这一域下还没 Cookie，先把登录页走完"
