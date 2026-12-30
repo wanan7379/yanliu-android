@@ -104,15 +104,15 @@ object LoginSpecs {
         LoginSpec(
             sourceId = DOUYIN_ID,
             displayName = "抖音",
-            // 起始页从首页改成 `/follow`（2026-12-30 念澄：「不要进入抖音精选然后登陆，
-            // 直接就是普通的抖音页面登陆就好了」）。
+            // 起始页：`https://www.douyin.com/`（2026-12-31 念澄：「不要 /follow 这个登录页，
+            // 直接 www.douyin.com 或者抖音精选页面」）。
             //
-            // 为什么不是首页：`https://www.douyin.com/` 在未登录时会被抖音自己 302 到
-            // `/jingxuan`（精选），真机日志 `页面加载完成: https://www.douyin.com/jingxuan` 就是它干的。
-            // `/follow` 实测（宿主 Chromium 138，未登录）不加跳转，canonical 仍是 `www.douyin.com`，
-            // 页面自带标准登录框，可见文字依次是「登录后即可关注 / 扫码登录 / 验证码登录 / 密码登录」——
-            // 停在普通抖音页面上，而且**三种登录方式都能选**，扫码卡刷脸时还有验证码/密码两条路。
-            loginUrl = "https://www.douyin.com/follow",
+            // 补一句实测：改之前我用宿主 Chromium 138 比过首页 / `/follow` / `/hot` 三个入口，
+            // 点「登录」弹出来的面板是**同一个**（`douyin_login_comp_flat_panel` +
+            // `douyin_login_comp_scan_code_qrcode` + 扫码/验证码/密码三条路都在），
+            // 所以「登录方式变少」不是 `/follow` 造成的，换回首页不会丢登录入口。
+            // 首页在未登录时抖音自己会 302 到 `/jingxuan`（精选），这是站点行为，App 没有拦。
+            loginUrl = "https://www.douyin.com/",
             cookieHost = "https://www.douyin.com",
             requiredKeys = listOf("sessionid", "sessionid_ss", "sid_tt"),
             note = "这是抖音网页版登录，不是汽水：登进来是为了「发现页视频流 / 搜索视频」——" +
