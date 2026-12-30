@@ -174,6 +174,9 @@ fun LoginWebViewScreen(
     var lastJarKeys by remember(spec) { mutableStateOf<Set<String>>(emptySet()) }
     // sessionid 归一的目标值：同一个值只写一次，避免每轮都 setCookie + flush
     var lastNormSid by remember(spec) { mutableStateOf("") }
+    // 已收起过的 sessionid、上次打印的段原貌（都在防抖，别每 2.5 秒刷一遍罐和日志）
+    var pinnedSid by remember(spec) { mutableStateOf("") }
+    var lastSidParts by remember(spec) { mutableStateOf("") }
     // WebView 连不上站点时的兜底：直接跳系统浏览器，或手动粘贴已有 Cookie
     var showPaste by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
@@ -201,13 +204,68 @@ fun LoginWebViewScreen(
         CookieManager.getInstance().getCookie(spec.cookieHost)
     }.getOrNull()
 
-    /** 从一串 cookie 里取 sessionid 的值（同名多份时取第一个够长的，短的是空占位） */
+    /**
+     * 从一串 cookie 里取 sessionid 的值。
+     *
+     * 只认 **32 位十六进制**：同名多份并存时 `CookieManager.getCookie` 会把它们挤成一段，
+     * 长度能到 91 位（06:04 / 06:08 两份真机日志都是 `sessionid=有 fb62f3…91位`）。
+     * 以前只判 `length > 20`，把拼接串当成了真值，还拿它做过归一和落库。
+     */
     fun sessionId(raw: String): String = raw.split(';')
         .map { it.trim() }
         .filter { it.startsWith("sessionid=") }
-        .map { it.substringAfter('=') }
-        .firstOrNull { it.length > 20 }
+        .map { it.substringAfter('=').trim() }
+        .firstOrNull { com.yanchi.music.core.auth.WebCookieBridge.isSid(it) }
         .orEmpty()
+
+    /** 罐里 sessionid 那几段的原貌（长度 + 首尾），用来定位「拼接串」到底拼了什么 */
+    fun sidParts(raw: String): String = raw.split(';')
+        .map { it.trim() }
+        .filter {
+            it.startsWith("sessionid=") || it.startsWith("sid_tt=") || it.startsWith("sid_guard=")
+        }
+        .joinToString(" | ") { seg ->
+            val name = seg.substringBefore('=').trim()
+            val v = seg.substringAfter('=', "").trim()
+            if (v.length > 16) "$name=${v.take(8)}…${v.takeLast(6)}(${v.length})" else "$name=$v(${v.length})"
+        }
+
+    /**
+     * 把罐里的 sessionid 收敛成唯一一条：按「常见 path × 两套域」删干净，再写目标那条。
+     *
+     * 不用 [com.yanchi.music.core.auth.WebCookieBridge.expire] 了事：那个只删 `Path=/`，
+     * 而 Android 删 cookie 只作用于完全相同的 (domain, path) —— 站点在 `/jingxuan`、`/follow`
+     * 上留过副本就删不掉，`getCookie` 继续拼出 91 位那种串。
+     */
+    fun pinSession(sid: String, why: String) {
+        if (!com.yanchi.music.core.auth.WebCookieBridge.isSid(sid)) return
+        if (sid == pinnedSid) return
+        pinnedSid = sid
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        val ban = listOf("sessionid", "sessionid_ss", "sid_tt")
+        var hit = 0
+        for (u in listOf("https://www.douyin.com/", "https://douyin.com/")) {
+            for (path in SID_PATHS) {
+                for (name in ban) {
+                    if (runCatching { cm.setCookie(u, "$name=; Max-Age=0; Path=$path") }.isSuccess) hit++
+                    if (runCatching { cm.setCookie(u, "$name=; Max-Age=0; Path=$path; Domain=.douyin.com") }.isSuccess) hit++
+                }
+            }
+        }
+        val stamp = "Max-Age=15552000; Path=/; Secure"
+        for (u in listOf("https://www.douyin.com/", "https://douyin.com/")) {
+            cm.setCookie(u, "sessionid=$sid; $stamp; Domain=.douyin.com")
+            cm.setCookie(u, "sessionid_ss=$sid; $stamp; Domain=.douyin.com")
+            cm.setCookie(u, "sid_tt=$sid; $stamp; Domain=.douyin.com")
+            cm.setCookie(u, "sessionid=$sid; $stamp")
+        }
+        cm.flush()
+        YLog.i(
+            "login",
+            "sessionid 收成一条（$why）：目标 ${sid.take(6)}…32位，删 $hit 次，读回 ${sidParts(readCookie().orEmpty())}",
+        )
+    }
 
     /**
      * 罐里同名 sessionid 有两份时，把 `getCookie` 看到的那份校准到 `sid_guard` 上的那份。
@@ -221,31 +279,11 @@ fun LoginWebViewScreen(
     fun normalizeSession() {
         val jar = readCookie().orEmpty()
         val sid = sessionId(jar)
-        val guard = jar.split(';').map { it.trim() }
-            .firstOrNull { it.startsWith("sid_guard=") }
-            ?.substringAfter('=')
-            ?.substringBefore('|')
-            ?.trim()
-            .orEmpty()
-        if (guard.length < 20 || guard == sid) return
-        // 同一个目标值只校准一次：万一 setCookie 被更具体的 path 条目压住、读回来还是旧值，
-        // 也不会每 2.5 秒重写一遍罐
-        if (guard == lastNormSid) return
-        lastNormSid = guard
-        val cm = CookieManager.getInstance()
-        val stamp = "Max-Age=15552000; Path=/"
-        listOf("https://www.douyin.com/", "https://douyin.com/").forEach { u ->
-            listOf("", " Domain=.douyin.com;").forEach { dom ->
-                cm.setCookie(u, "sessionid=$guard; $stamp;$dom")
-                cm.setCookie(u, "sessionid_ss=$guard; $stamp;$dom")
-                cm.setCookie(u, "sid_tt=$guard; $stamp;$dom")
-            }
-        }
-        cm.flush()
-        YLog.i(
-            "login",
-            "sessionid 归一到 sid_guard 那份：${sid.take(6)}… → ${guard.take(6)}…（游客那份被覆盖）",
-        )
+        // 锚点用「库里落库的那份」，不用 sid_guard：游客也有一份 sid_guard，前缀就是它自己的
+        // sessionid —— 06:04:08 那次实际打出的是 `fb62f3… → fb62f3…`，等于把游客值又写了一遍。
+        val anchor = sessionId(com.yanchi.music.core.auth.CookieStore.cookieFor(spec.cookieHost).orEmpty())
+        if (anchor.isBlank() || anchor == sid) return
+        pinSession(anchor, "罐里 ${sid.ifBlank { "空" }} 与库里 ${anchor.take(6)}… 不一致")
     }
 
     fun refreshHit() {
@@ -525,7 +563,14 @@ fun LoginWebViewScreen(
         val sid = sessionId(jar)
         val sidTag = if (sid.isBlank()) "无" else "有 ${sid.take(6)}…${sid.length}位"
         val line = "$label：罐 ${jar.length} 字符 ${keys.size} 键 sessionid=$sidTag"
-        normalizeSession()
+        // 罐里 sessionid 那几段的原貌，一变就打一条：91 位那个拼接串拼了什么，只能这么看
+        val parts = sidParts(readCookie().orEmpty())
+        if (parts != lastSidParts) {
+            lastSidParts = parts
+            YLog.i("login", "sessionid 段原貌：$parts")
+        }
+        // 登录页对罐只读：不再做 sessionid 归一/收条。0.18.25 能登进去就是因为它什么都不写，
+        // 站点自己一条会话原地替换；我们代它挑选哪条该留，反而把它挑成了游客那条。
         if (line != lastJarLine) {
             lastJarLine = line
             val added = keys - lastJarKeys
@@ -658,7 +703,7 @@ fun LoginWebViewScreen(
                     )
                     Text(
                         "${if (usingDesktop) "桌面 UA" else "移动 UA"}" +
-                            (if (isDouyinLogin) " · ${if (fpAligned) "指纹对齐开(伪造桌面)" else "指纹对齐关(真实设备)"}" else "") +
+                            (if (isDouyinLogin) " · 真实设备指纹" else "") +
                             " · $pageInfo$webViewVer",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -717,10 +762,10 @@ fun LoginWebViewScreen(
                     )
                 }
                 Spacer(Modifier.size(8.dp))
-                // 指纹对齐开关：只对抖音出示。关 = 真实设备身份（默认），开 = 改写成 Windows 桌面。
-                // 做成可切而不是写死：哪套身份能被认出得靠两次真登录对比日志。
-                // 图标用矢量 Icons.Rounded.Fingerprint，开着橙底白图、关着灰底浅图。
-                if (isDouyinLogin) {
+                // 指纹对齐开关：抖音不再出示。0.18.25 能登进去的配置是「桌面 UA + 真实设备指纹」，
+                // 伪造出来的 Windows 指纹与真机 Linux aarch64 自相矛盾，用它只会多一个可疑项。
+                // 其他站点仍可切；图标用矢量 Icons.Rounded.Fingerprint。
+                if (!isDouyinLogin) {
                     Box(
                         Modifier.size(40.dp).clip(CircleShape).background(
                             if (fpAligned) MaterialTheme.colorScheme.primary
@@ -890,7 +935,10 @@ fun LoginWebViewScreen(
                             // 页面一开就对齐（只对抖音）。
                             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                                 super.onPageStarted(view, url, favicon)
-                                if (isDouyinLogin && fpAligned) DesktopFingerprint.inject(view, "login")
+                                // 抖音不伪造指纹：0.18.25 能登进去的配置就是
+                                // 桌面 UA + 真实设备指纹（Linux aarch64）。伪造的 Windows
+                                // 指纹与真机自相矛盾（自检里长期 `env=矛盾`），只会多一个可疑项。
+                                if (!isDouyinLogin && fpAligned) DesktopFingerprint.inject(view, "login")
                                 // 写穿钩子尽量早挂：站点脚本一跑起来就会写 cookie，挂晚了只能等对账
                                 view?.evaluateJavascript(LoginPageJs.WRITE_THROUGH) { r ->
                                     if (r != null && !r.contains("on")) {
@@ -900,42 +948,13 @@ fun LoginWebViewScreen(
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                // 清身份那一趟：干完就进真正的登录页，不跑后面的抖音探针/自动点面板
-                                if (cleanPending[0] && url.orEmpty().startsWith(CLEAN_PAGE)) {
-                                    cleanPending[0] = false
-                                    view?.evaluateJavascript(LoginPageJs.CLEAN_IDENTITY) { r ->
-                                        val msg = r?.removeSurrounding("\"") ?: "?"
-                                        YLog.i("login", "抖音身份键清理（$CLEAN_PAGE）：$msg")
-                                    }
-                                    // 光清 localStorage 不够：cookie 罐里也留着上一轮的会话簇
-                                    // （sessionid / sid_guard / uid_tt…），站点登录时会再写一份，
-                                    // 于是罐里出现两条同名 sessionid，getCookie 只返回一条、
-                                    // 服务端拿到的却是另一条 —— 真会话就是这么被判成游客的。
-                                    // 只清会话簇，ttwid / s_v_web_id / __ac_nonce 这些设备标识留着。
-                                    val killed = runCatching {
-                                        com.yanchi.music.core.auth.WebCookieBridge.expire(
-                                            CookieManager.getInstance(),
-                                            spec.cookieHost,
-                                            DOUYIN_SESSION_KEYS,
-                                        )
-                                    }.getOrDefault(0)
-                                    YLog.i(
-                                        "login",
-                                        "抖音会话 cookie 清理：${DOUYIN_SESSION_KEYS.size} 个名字 × 两套域，动作 $killed 次（设备标识保留）",
-                                    )
-                                    view?.loadUrl(spec.loginUrl)
-                                    return
-                                }
                                 // 每页加载完再挂一次：SPA 重写脚本会让钩子丢
                                 view?.evaluateJavascript(LoginPageJs.WRITE_THROUGH) { _ -> }
                                 // 抖音在解析完再补一次：onPageStarted 那次可能被导航丢掉，
                                 // 而签名 SDK 是发请求那一刻才读 navigator。只有开着指纹对齐才补。
-                                if (isDouyinLogin && fpAligned) {
-                                    DesktopFingerprint.inject(view, "login")
-                                    DesktopFingerprint.probe(view, "login", "抖音页已就绪")
-                                } else if (isDouyinLogin) {
-                                    // 关着也打一行：两次扫码的日志能对上「哪次用哪种身份」
-                                    DesktopFingerprint.probe(view, "login", "抖音页已就绪（指纹对齐关闭）")
+                                if (isDouyinLogin) {
+                                    // 抖音保持真实设备身份，只记一行环境自检便于对照
+                                    DesktopFingerprint.probe(view, "login", "抖音页已就绪（不伪装指纹）")
                                 }
                                 // 抖音：等页面把首屏画稳再问一次「登没登」，没登就替用户点开登录面板出码。
                                 if (isDouyinLogin) {
@@ -1088,14 +1107,15 @@ fun LoginWebViewScreen(
                             ),
                             "YanHook",
                         )
-                        // 抖音先过一趟同源的纯文本页（不跑站点脚本），在那里把上一批身份键抹掉，
-                        // 再进真正的登录页 —— 否则登录页开局读到的是常驻页留下的移动设备身份。
-                        if (isDouyinLogin) {
-                            cleanPending[0] = true
-                            loadUrl(CLEAN_PAGE)
-                        } else {
-                            loadUrl(spec.loginUrl)
-                        }
+                        // 抖音不装写穿钩子：它会 patch document.cookie 的 setter，
+                        // 属于页面级可见的干预，而 0.18.25 是干净的。不装也能落库 ——
+                        // scanStorage() 每轮读一次 localStorage 就够。
+                        // 抖音也直接进登录页。对照 0.18.25（确认能登进去的那版）的登录页源码,
+                        // 它只做 loadUrl + 只读探针：不跳中间页、不清身份键、不清会话 cookie。
+                        // 之前那趟 robots.txt 清理是我们自己加的手：清掉游客会话后站点会重发
+                        // 一条新的游客 sessionid，与登录后签发的真会话落在不同 path 并存，
+                        // 服务端取到游客那条就判未登录 —— 手加得越多，越登不进去。
+                        loadUrl(spec.loginUrl)
                         webView = this
                     }
                 },

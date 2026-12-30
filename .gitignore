@@ -35,3 +35,7 @@ docs/*.html
 
 # JVM 堆转储（编译 OOM 时自动生成，动辄几百 MB，绝不进库）
 *.hprof
+
+# 交付物与本地取证：不进仓库（dist 里有含真会话的登录态导出）
+dist/
+.probe/

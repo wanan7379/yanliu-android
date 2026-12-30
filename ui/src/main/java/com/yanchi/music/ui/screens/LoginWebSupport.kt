@@ -29,6 +29,15 @@ internal const val MOBILE_UA =
 internal const val CLEAN_PAGE = "https://www.douyin.com/robots.txt"
 
 /**
+ * 抖音会话 cookie 可能出现的 path。删 cookie 只作用于完全相同的 (domain, path)，
+ * 不知道 path 就只能按常见值挨个删，光删 `Path=/` 会漏。
+ */
+internal val SID_PATHS = listOf(
+    "/", "/jingxuan", "/follow", "/discover", "/hot", "/search", "/video",
+    "/user", "/live", "/share", "/recommend",
+)
+
+/**
  * 抖音「会话簇」：进登录页时清掉，设备标识（ttwid / s_v_web_id / __ac_nonce / UIFID /
  * bd_ticket_guard_*）一个都不动。
  *
