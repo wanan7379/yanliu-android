@@ -56,6 +56,26 @@ fun DouyinVerifyScreen(onClose: () -> Unit) {
     var status by remember { mutableStateOf("正在打开抖音 · 滑过验证后点右上角「存 Cookie」") }
     var stored by remember { mutableStateOf(-1) }
 
+    /**
+     * 写穿落库。抖音这个验证窗是**独立的一份 WebView**（不是通用登录页），
+     * 以前只有右上角那个手动按钮会存 cookie；页面自己写完 `sessionid` 那一刻没人接，
+     * 用户一疏忽就白登一遍。这里和登录页走同一套：页面上写 cookie 就当场接住。
+     */
+    fun flushCookie(reason: String) {
+        CookieManager.getInstance().flush()
+        val raw = runCatching {
+            CookieManager.getInstance().getCookie("https://www.douyin.com/")
+        }.getOrNull().orEmpty()
+        if (raw.isBlank()) return
+        if (raw == CookieStore.cookieFor("www.douyin.com")) return
+        CookieStore.put("www.douyin.com", raw)
+        // 新会话进来，之前「已过期」的体检结论作废
+        com.yanchi.music.core.auth.AuthProbe.invalidate("soda")
+        stored = raw.length
+        status = "已自动落库 · cookie $stored 字符（$reason）"
+        YLog.i("verify", "写穿落库 $stored 字符 · $reason")
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -76,15 +96,21 @@ fun DouyinVerifyScreen(onClose: () -> Unit) {
                         if (kv.contains('=')) cm.setCookie("https://www.douyin.com/", kv)
                     }
                     cm.flush()
+                    // 写穿：页面写 cookie 的瞬间就落库（与通用登录页同一套钩子）
+                    addJavascriptInterface(
+                        VerifyWriteThrough { post { flushCookie("页面写 cookie") } },
+                        "YanHook",
+                    )
                     webViewClient = object : WebViewClient() {
                         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                             YLog.i("verify", "打开 $url")
+                            view.evaluateJavascript(com.yanchi.music.ui.screens.login.LoginPageJs.WRITE_THROUGH) { }
                         }
 
                         override fun onPageFinished(view: WebView, url: String?) {
-                            val n = runCatching {
-                                CookieManager.getInstance().getCookie("https://www.douyin.com/")?.length ?: 0
-                            }.getOrDefault(0)
+                            view.evaluateJavascript(com.yanchi.music.ui.screens.login.LoginPageJs.WRITE_THROUGH) { }
+                            flushCookie("页面加载完对账")
+                            val n = stored.coerceAtLeast(0)
                             status = "页面已加载 · cookie $n 字符 · 滑过验证后点右上角"
                             YLog.i("verify", "完成 $url cookie=$n")
                         }
@@ -140,17 +166,11 @@ fun DouyinVerifyScreen(onClose: () -> Unit) {
                 )
             }
             TextButton(onClick = {
-                CookieManager.getInstance().flush()
-                val raw = runCatching {
-                    CookieManager.getInstance().getCookie("https://www.douyin.com/")
-                }.getOrNull().orEmpty()
-                if (raw.isBlank()) {
+                flushCookie("手动确认")
+                if (stored <= 0) {
                     Toast.makeText(context, "还没读到 cookie，再等页面一会", Toast.LENGTH_SHORT).show()
                 } else {
-                    CookieStore.put("www.douyin.com", raw)
-                    stored = raw.length
-                    YLog.i("verify", "存回 cookie ${raw.length} 字符")
-                    Toast.makeText(context, "已存 ${raw.length} 字符", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "已存 $stored 字符", Toast.LENGTH_SHORT).show()
                 }
             }) {
                 Text("存 Cookie", color = Palette.Amber, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -168,4 +188,24 @@ fun DouyinVerifyScreen(onClose: () -> Unit) {
                 .padding(horizontal = 20.dp, vertical = 12.dp),
         )
     }
+}
+
+/**
+ * 抖音验证窗的写穿桥。只要「页面写了东西」这一个信号，值不从这里走——
+ * 抖音的会话是 HttpOnly，桥本来就看不见，真正落库统一读 CookieManager 的整串。
+ * storage/storageGone/header 三个空实现是为了让登录页那段 JS 在这里也能跑通。
+ */
+private class VerifyWriteThrough(private val onWrite: () -> Unit) {
+
+    @android.webkit.JavascriptInterface
+    fun cookie(raw: String) = runCatching { onWrite() }.let { }
+
+    @android.webkit.JavascriptInterface
+    fun storage(prefix: String, key: String, value: String) = Unit
+
+    @android.webkit.JavascriptInterface
+    fun storageGone(prefix: String, key: String) = Unit
+
+    @android.webkit.JavascriptInterface
+    fun header(name: String, value: String) = Unit
 }
