@@ -3,10 +3,12 @@ package com.yanchi.music.data.source.huya
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.LiveArea
+import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LivePlay
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.model.LiveState
 import com.yanchi.music.data.source.LiveSource
+import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -52,6 +54,14 @@ class HuyaLiveSource : LiveSource {
     override val id = "huya"
     override val liveName = "虎牙直播"
     override val nativePlay = true
+
+    /**
+     * 直播弹幕。虎牙是**匿名就能收**的：房间页 HTML 明文里有 `sFlvAntiCode`，
+     * 拿 `wsSecret`/`wsTime` 纯 HTTP 连 `wsapi.huya.com`，订阅 `live:<主播uid>` 就能收。
+     * 协议与实测样本见 [HuyaDanmaku]（含 `live:` 频道、`0x16` 弹幕帧）。
+     */
+    override fun danmakuFlow(roomId: String): Flow<LiveDanmaku>? =
+        if (roomId.isBlank()) null else HuyaDanmaku.flow(roomId)
 
     override fun webUrl(roomId: String): String = "https://www.huya.com/$roomId"
 
