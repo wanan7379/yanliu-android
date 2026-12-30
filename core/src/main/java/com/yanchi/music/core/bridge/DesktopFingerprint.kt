@@ -31,7 +31,28 @@ import com.yanchi.music.core.log.YLog
  */
 object DesktopFingerprint {
 
-    /** 覆盖脚本。幂等：同一页面重复注入直接返回 'on'，不重复定义 getter */
+    /**
+     * 覆盖脚本。幂等：同一页面重复注入直接返回 'on'，不重复定义 getter。
+     *
+     * 2026-12-30 真机日志暴露三处**自相矛盾**，页面上的 `rmc-nocaptcha`（抖音风控）
+     * 读的就是这套值，矛盾设备会被判高风险 → 登录一律转二次验证（扫码/刷脸）：
+     *
+     * ```
+     * platform=Win32 cores=8 screen=1920x1080 dpr=3.5 touch=5 uaData=Android
+     * ```
+     *
+     * 1. `uaData=Android`：`platform` 的 getter 在 `NavigatorUAData.prototype` 上，
+     *    以前往**实例**上 defineProperty，不抛异常但读出来还是原值 —— 自检因此是**假绿**
+     *    （日志里 `uaData=Android` 与 `uaDataPlatform=ok` 同时出现，就是这个 bug）。
+     *    现在改覆盖原型，并补 `brands`/`getHighEntropyValues`。
+     * 2. `dpr=3.5`：1920x1080 的桌面不可能有 3.5 的像素比（那是手机屏）。改成 1。
+     *    `devicePixelRatio` 只影响绘制密度，CSS 坐标（点击命中）不变。
+     * 3. `touch=5`：Windows 桌面 Chrome 是 0。桌面 UA 报 5 个触点，是另一处明显矛盾。
+     *
+     * 自检同步改成**读回真实值逐项比对**（[PROBE]），不再「defineProperty 没抛就算 ok」。
+     * 这是对照实验：改完再登一次，若页面还是拉扫码/刷脸，那说明不再是指纹矛盾，
+     * 得往「账号/设备被抖音判定风险」方向查 —— 那时关掉「桌面指纹对齐」开关也是一条对照。
+     */
     val JS: String = """
         (function(){
           if (window.__ytFpAligned) return 'on';
@@ -47,36 +68,94 @@ object DesktopFingerprint {
             def(Navigator.prototype, 'platform', 'Win32', 'platform');
             def(Navigator.prototype, 'hardwareConcurrency', 8, 'cores');
             def(Navigator.prototype, 'deviceMemory', 8, 'mem');
+            def(Navigator.prototype, 'maxTouchPoints', 0, 'touch');
             try {
-              if (navigator.userAgentData) {
-                def(navigator.userAgentData, 'platform', 'Windows', 'uaDataPlatform');
-              }
-            } catch (e) {}
+              var ua = navigator.userAgentData;
+              var U = ua ? Object.getPrototypeOf(ua) : null;
+              if (U) {
+                def(U, 'platform', 'Windows', 'uaDataPlatform');
+                def(U, 'mobile', false, 'uaDataMobile');
+                def(U, 'brands', [
+                  { brand: 'Chromium', version: '134' },
+                  { brand: 'Google Chrome', version: '134' },
+                  { brand: 'Not?A_Brand', version: '24' }
+                ], 'uaDataBrands');
+                try {
+                  var ghev = U.getHighEntropyValues;
+                  U.getHighEntropyValues = function(hints){
+                    return ghev.call(this, hints).then(function(r){
+                      r.platform = 'Windows';
+                      r.platformVersion = '10.0.0';
+                      r.architecture = 'x86';
+                      r.bitness = '64';
+                      r.model = '';
+                      r.uaFullVersion = '134.0.0.0';
+                      r.fullVersionList = [
+                        { brand: 'Chromium', version: '134.0.0.0' },
+                        { brand: 'Google Chrome', version: '134.0.0.0' },
+                        { brand: 'Not?A_Brand', version: '24.0.0.0' }
+                      ];
+                      return r;
+                    });
+                  };
+                  out.push('uaDataHigh=ok');
+                } catch (e) { out.push('uaDataHigh=ERR'); }
+              } else { out.push('uaDataPlatform=NO-API'); }
+            } catch (e) { out.push('uaDataPlatform=ERR'); }
             def(Screen.prototype, 'width', 1920, 'sw');
             def(Screen.prototype, 'availWidth', 1920, 'saw');
             def(Screen.prototype, 'height', 1080, 'sh');
             def(Screen.prototype, 'availHeight', 1040, 'sah');
             def(Screen.prototype, 'colorDepth', 24, 'depth');
             def(Screen.prototype, 'pixelDepth', 24, 'pdepth');
+            try {
+              Object.defineProperty(window, 'devicePixelRatio', {
+                get: function(){ return 1; }, configurable: true
+              });
+              out.push('dpr=ok');
+            } catch (e) { out.push('dpr=ERR'); }
             try { delete Object.getPrototypeOf(navigator).webdriver; out.push('webdriver=ok'); } catch (e) {}
           } catch (e) { out.push('ERR ' + e); }
           return out.join(' ');
         })()
     """.trimIndent()
 
-    /** 自检：把页面此刻真报出来的值读回来看（判「注入有没有生效、403 还怨不怨指纹」用） */
+    /**
+     * 自检：**读回真实值并逐项比对期望**，不符的字段名直接列出来。
+     *
+     * 以前只看 `defineProperty` 抛没抛，于是 `uaData=Android` 还能带一个 `uaDataPlatform=ok`，
+     * 等于自检在替页面说谎 —— 这种情况必须能从日志里一眼看出来。
+     */
     val PROBE: String = """
         (function(){
           try {
             var s = window.screen || {};
-            return 'platform=' + navigator.platform
-              + ' cores=' + navigator.hardwareConcurrency
-              + ' screen=' + s.width + 'x' + s.height
-              + ' dpr=' + (window.devicePixelRatio || 1)
-              + ' touch=' + (navigator.maxTouchPoints || 0)
-              + ' uaData=' + ((navigator.userAgentData && navigator.userAgentData.platform) || '-')
+            var ua = navigator.userAgentData || {};
+            var v = {
+              platform: String(navigator.platform),
+              cores: Number(navigator.hardwareConcurrency),
+              screen: s.width + 'x' + s.height,
+              dpr: Number(window.devicePixelRatio || 1),
+              touch: Number(navigator.maxTouchPoints || 0),
+              uaData: String(ua.platform || '-'),
+              aligned: window.__ytFpAligned ? 1 : 0
+            };
+            var bad = [];
+            if (v.platform !== 'Win32') bad.push('platform');
+            if (v.cores !== 8) bad.push('cores');
+            if (v.screen !== '1920x1080') bad.push('screen');
+            if (v.dpr !== 1) bad.push('dpr');
+            if (v.touch !== 0) bad.push('touch');
+            if (v.uaData !== 'Windows') bad.push('uaData');
+            return 'platform=' + v.platform
+              + ' cores=' + v.cores
+              + ' screen=' + v.screen
+              + ' dpr=' + v.dpr
+              + ' touch=' + v.touch
+              + ' uaData=' + v.uaData
               + ' uaTail=' + String(navigator.userAgent || '').slice(-42)
-              + ' aligned=' + (window.__ytFpAligned ? 1 : 0);
+              + ' aligned=' + v.aligned
+              + ' 不符=' + (bad.length ? bad.join(',') : '无');
           } catch (e) { return 'ERR ' + e; }
         })()
     """.trimIndent()
