@@ -149,8 +149,9 @@ fun LoginWebViewScreen(
     // 开关默认关：关 = 真实设备身份，开 = 伪造桌面身份（见 [FpPrefs]）。
     val isDouyinLogin = remember(spec) { spec.loginUrl.contains("douyin.com") }
 
-    // 抖音登录期间让常驻签名页退场：两边共用同一个 douyin.com 存储（localStorage 按 origin 共享、
-    // cookie 罐是进程级单例），同时开着就是两条身份往同一份 s_v_web_id / msToken 上写。
+    // 抖音登录期间让常驻签名页退场：它和这一页共用同一个 douyin.com 存储
+    // （localStorage 按 origin 共享、cookie 罐是进程级单例），两边同时开着就是两条身份
+    // 往同一份 s_v_web_id / msToken 上写，登录页等于带着别人的设备身份去登。
     // 退场用销毁而不是冻结：`pauseTimers()` 是进程级的，会把这一页一起冻住。
     DisposableEffect(Unit) {
         if (isDouyinLogin) com.yanchi.music.data.source.douyin.DyWarm.hold("login")
@@ -270,8 +271,10 @@ fun LoginWebViewScreen(
      * 罐里同名 sessionid 有两份时，把 `getCookie` 看到的那份校准到 `sid_guard` 上的那份。
      *
      * 依据：`sid_guard` 的格式是 `sessionid|过期秒|签发秒|日期`，前缀就是这份会话真正的 sessionid，
-     * 而 `sid_guard` 只有一条。两条同名并存时服务端会取到游客那份，`profile/self` 一直回 8。
-     * 所以直接把 `sessionid` / `sessionid_ss` / `sid_tt` 覆盖成 `sid_guard` 那份（带 domain 的也写一遍）。
+     * 而 `sid_guard` 只有一条。真机日志（05:43）里 `sid_guard=427fb8…`（05:42:59 验证码登录签发），
+     * 而 `getCookie` 读出来的是 `fb62f3…`（登录前就在罐里的游客那份）—— 两条同名并存，
+     * 服务端取到游客那条，于是 `profile/self` 一直回 8。这里不等站点自己修，直接把
+     * `sessionid` / `sessionid_ss` / `sid_tt` 覆盖成 `sid_guard` 那份（带 domain 的也写一遍）。
      */
     fun normalizeSession() {
         val jar = readCookie().orEmpty()
@@ -288,7 +291,7 @@ fun LoginWebViewScreen(
         val names = cookie?.split(';')?.map { it.trim().substringBefore('=').trim() } ?: emptyList()
         hitKeys = spec.requiredKeys.filter { it in names }
         // 存储里命中关键键名才算数（qobuz 这类 token 只放 localStorage）。
-        // 必须精确比对键名：contains 会把 app-session-id 这类含 sid 的键误判成已登录。
+        // 必须精确比对键名：contains 会把 app-session-id、migu-utoken-sessionid 这类含 sid 的键误判成已登录。
         storageHits = spec.requiredKeys.filter { key ->
             seenStorage.keys.any { it.removePrefix("sess:").trim() == key }
         }
@@ -296,6 +299,7 @@ fun LoginWebViewScreen(
 
     /**
      * 写穿落库：页面写什么立刻存什么，不等点「保存」、也不等 2.5 秒一轮的扫描。
+     *
      * 站点把 `sessionid` 写进 cookie 那一瞬没人接，用户不点保存界面上就一直是「未登录」。
      */
     fun persistLive() {
@@ -308,7 +312,9 @@ fun LoginWebViewScreen(
         // 还会把上一份真会话顶掉。等页面自己认了（登录按钮消失）再存。
         if (isDouyinLogin && !dyLogged) {
             // 页面自述游客态，但罐里可能已经换了一份**新签发的** sessionid（服务端发了、页面还没认）。
-            // 只要值和库里那份不同就落：变了的只可能是站点新签发，不落库就永远停在旧那份。
+            // 以前这种一律不落库，于是库里永远是旧那份；而旧那份正是以前建页时被
+            // injectCookies 灌回罐里的东西 —— 服务端取到旧的判游客、判游客又不落库，闭环。
+            // 现在只要值和库里那份不同就落：变了的只可能是站点新签发。
             val live = sessionId(readCookie().orEmpty())
             val old = sessionId(com.yanchi.music.core.auth.CookieStore.cookieFor(spec.cookieHost).orEmpty())
             if (live.isBlank() || live == old) {
@@ -371,8 +377,8 @@ fun LoginWebViewScreen(
      *
      * 站点授权中转页只把 token postMessage 给 window.parent，自己不写 Cookie 也不跳转；
      * 整页打开时 window.parent === window，token 丢给自己没人接，永远停在 loading。
-     * iframe 被压在 #login-content 里（实测 37px 高）看不见，所以这里不改 src、不重载、不碰 UA，
-     * 只把 iframe 挪到 body 顶层居中摆成 420x480；postMessage 父窗口仍是主站。
+     * iframe 被压在 #login-content 里（实测 37px 高）看不见，所以这里不改 src、不重载、
+     * 不碰 UA，只把 iframe 挪到 body 顶层居中摆成 420x480；postMessage 父窗口仍是主站。
      */
     fun promoteLoginIframe(view: WebView?) {
         val target = view ?: return
@@ -437,8 +443,10 @@ fun LoginWebViewScreen(
     }
 
     /**
-     * 直接在页面里点「登录」：按钮是 div.login + onClick，由站点自己的 auth SDK 在 #login-content
-     * 挂浮层；整页按 PC 版排版后按钮只剩二十来像素，手指踩不准，所以不走触摸，直接调 click()。
+     * 直接在页面里点「登录」。
+     *
+     * 登录按钮是 div.login + onClick，由站点自己的 auth SDK 在 #login-content 挂浮层。
+     * 整页按 PC 版排版后按钮只剩二十来像素，手指踩不准，所以这里不走触摸，直接调 click()。
      */
     fun tapPageLogin(view: WebView?) {
         val target = view ?: return
@@ -465,8 +473,8 @@ fun LoginWebViewScreen(
 
     /**
      * 全黑但 DOM 有内容时，唯一有用的信息是「屏幕中央那个像素属于谁」。
-     * elementFromPoint 带回命中元素及其 opacity/visibility/背景色，能分清「容器被 0 高 flex 撑不住」
-     * 还是「被一层透明遮罩盖住」。
+     * elementFromPoint 带回命中的元素及其 opacity/visibility/背景色，能分清
+     * 「容器被 0 高 flex 撑不住」还是「被一层透明遮罩盖住」。
      */
     fun probeLayers(view: WebView?) {
         val target = view ?: return
@@ -485,8 +493,10 @@ fun LoginWebViewScreen(
      * 抖音到底登上没有——问页面，不问 Cookie。
      *
      * 判定只看「右上角还有没有登录按钮」：游客态那个红按钮一定在，登进去它就消失。
-     * 顺带记下二维码状态（`qr=512x512` 是真出码，`qr=no-img`/`broken` 才是没码），不用再靠截图猜。
-     * 状态一变就翻 dyLogged，并把此前攒下的写穿数据补落一次库——页面只会写 cookie、不会替我们触发保存。
+     * 顺带把头像、登录面板、二维码图片的状态一起记下来（`qr=512x512` 是真出码了，
+     * `qr=no-img`/`broken` 才是没码），这样下一次不用再靠截图猜二维码有没有渲染。
+     * 状态一变就翻 dyLogged，并把此前攒下的写穿数据补落一次库——登录落地那一瞬
+     * 页面只会写 cookie、不会替我们触发保存。
      */
     fun probeDouyin(view: WebView?, label: String) {
         val target = view ?: return
@@ -541,8 +551,10 @@ fun LoginWebViewScreen(
 
     /**
      * Cookie 罐体检：页面 `document.cookie` 看不到 HttpOnly 的 `sessionid`，
-     * 只有 `CookieManager.getCookie()` 能看见。「新会话没进罐」和「进了罐又被服务端否掉」
-     * 只能靠罐侧的键名变化来分。
+     * 只有 `CookieManager.getCookie()` 能看见。真机日志里出现过这个组合——
+     * 服务端「登录设备」记着 04:27:37 验证码登录成功，页面里 Cookie 也从 14849 涨到 16688，
+     * 可同源身份接口仍回 p=8，紧接着一次刷新后 Cookie 又缩回游客的那一套。
+     * 到底是「新会话没进罐」还是「进了罐又被服务端否掉」，只能靠罐侧的键名变化来分。
      */
     fun probeJar(label: String) {
         val jar = readCookie().orEmpty()
@@ -750,8 +762,9 @@ fun LoginWebViewScreen(
                     )
                 }
                 Spacer(Modifier.size(8.dp))
-                // 指纹对齐开关：抖音不出示。能登进去的配置是「桌面 UA + 真实设备指纹」，
-                // 伪造的 Windows 指纹与真机 Linux aarch64 自相矛盾，只会多一个可疑项。
+                // 指纹对齐开关：抖音不再出示。0.18.25 能登进去的配置是「桌面 UA + 真实设备指纹」，
+                // 伪造出来的 Windows 指纹与真机 Linux aarch64 自相矛盾，用它只会多一个可疑项。
+                // 其他站点仍可切；图标用矢量 Icons.Rounded.Fingerprint。
                 if (!isDouyinLogin) {
                     Box(
                         Modifier.size(40.dp).clip(CircleShape).background(
@@ -882,9 +895,10 @@ fun LoginWebViewScreen(
                                     else -> "加载失败：$desc"
                                 }
                                 YLog.w("login", "WebView onReceivedError ${request?.url} code=${error?.errorCode} $desc")
-                                // 只对「根本连不上」重试。ERR_CONNECTION_ABORTED / ERR_FAILED 是请求被主动掐断：
-                                // 站点登录成功后自己换页、或前一次导航被新导航接管都会报这两个，
-                                // reload 等于把刚接上的登录后续硬拆一次，页面于是又回游客态。
+                                // 只对「根本连不上」重试。ERR_CONNECTION_ABORTED / ERR_FAILED 不一样：
+                                // 那是请求被主动掐断——站点登录成功后自己换页、或前一次导航被新导航接管，
+                                // 都会报这两个；以前一律 reload，等于把刚接上的登录后续硬拆一次，
+                                // 页面于是又回游客态。
                                 val cancelled = desc.contains("ERR_CONNECTION_ABORTED") ||
                                     desc.contains("ERR_FAILED") ||
                                     desc.contains("ERR_ABORTED")
@@ -900,8 +914,8 @@ fun LoginWebViewScreen(
                                 view: WebView?, request: WebResourceRequest?, response: WebResourceResponse?,
                             ) {
                                 super.onReceivedHttpError(view, request, response)
-                                // 子资源 4xx/5xx（抖音首页每屏都有几条失败请求）不算「页面加载失败」，
-                                // 只看主框架，否则界面上会挂一条误导性的红字
+                                // 子资源 4xx/5xx（抖音首页每屏都有几条失败请求）不该算「页面加载失败」，
+                                // 以前不筛主框架，界面上就会挂一条误导性的红字
                                 if (request?.isForMainFrame != true) return
                                 loadError = "HTTP ${response?.statusCode} · ${request?.url?.path}"
                                 YLog.w("login", "WebView onReceivedHttpError ${response?.statusCode} ${request?.url}")
@@ -955,8 +969,9 @@ fun LoginWebViewScreen(
                                         openDouyinPanel(view)
                                     }, 2600)
                                 }
-                                // 主文档的 viewport meta 已在 shouldInterceptRequest 里删掉，这里只兜没走改写的站点，
-                                // 且绝不 reload——reload 会让 meta 回来、视口变回 360。
+                                // 主文档的 viewport meta 已在 shouldInterceptRequest 里删掉，
+                                // 这里只兜没走改写的站点，且绝不 reload——reload 会让 meta 回来、视口变回 360。
+                                // 主站重新加载（含登录后回跳）就把跳转标记复位，下次再挂 iframe 还能跳
                         val isMiguMain = url?.contains("music.migu.cn") == true
                         // 站内页面接一次 postMessage，把 __AUTH_LOGIN__ 的 token 打进日志：
                         // 有这行就说明登录链路真的跑通了
@@ -975,10 +990,11 @@ fun LoginWebViewScreen(
                                 "(function(){try{" +
                                     "var ns=document.querySelectorAll('meta[name=\"viewport\"]');" +
                                     "for(var i=0;i<ns.length;i++){ns[i].parentNode.removeChild(ns[i]);}" +
-                                    // 实测咪咕 PC 版 html/body/#app 的 height 都是 0，内部用 height:100% 和 flex:1
-                                    // 认父元素 height、不认 min-height，链条断在 0 → 白底全空；直接给 height 接上。
-                                    // 一律用实测像素：删掉 viewport meta 后 vh 基准退化成个位数像素，
-                                    // calc(100vh-96px) 算出来是 0。
+                                    // 实测咪咕 PC 版 html/body/#app 的 height 都是 0，内部用 height:100%
+                                    // 和 flex:1 认父元素 height、不认 min-height，链条断在 0 → 白底全空。
+                                    // 直接给 height（不是 min-height）接上链条。
+                                    // 一律用实测像素：这套 WebView 里 vh 不可靠（删掉 viewport meta 后
+                                    // 基准退化成个位数像素，calc(100vh-96px) 算出来是 0，整页塌成 0 高）。
                                     "var H=(window.innerHeight||600);" +
                                     "document.documentElement.style.height=H+'px';" +
                                     "document.body.style.height=H+'px';" +
@@ -1016,11 +1032,14 @@ fun LoginWebViewScreen(
                             override fun shouldInterceptRequest(
                                 view: WebView?, request: WebResourceRequest?,
                             ): WebResourceResponse? {
-                                // 桌面版式的站点自带 width=device-width 的 viewport meta，会让 1200px 的 PC 版式
-                                // 按 360 排版、主容器高度塌成 0 整屏全黑；onPageFinished 里摘太晚（布局已算完）、
-                                // reload 又会带回来，只能在响应源头删。本回调跑在 WebView 的 IO 线程，
-                                // WebSettings 不是线程安全的，一律用常量 UA、不读 view.settings，整段自己兜异常；
-                                // 只对主站删，passport 登录页靠自己的 viewport 排版，删了会按 980 宽重排。
+                                // 桌面版式的站点自带 <meta name=viewport content="width=device-width">，
+                                // 这一行让 WebView 把 1200px 的 PC 版式按 360 排版，主容器高度塌成 0 整屏全黑。
+                                // onPageFinished 里摘 meta 太晚（布局已按 360 算完），reload 又会带回来，
+                                // 只能在响应源头删这一行。
+                                // 约束：本回调跑在 WebView 的 IO 线程，WebSettings 不是线程安全的，
+                                // 一律用常量 UA，绝不读 view.settings，且整段自己兜异常。
+                                // 只对主站删 viewport：passport 登录页靠自己的 viewport 排版，
+                                // 删了会按 980 宽重排、整页缩成一团
                                 val vpHost = spec.rewriteViewportHost
                                 val hitVpHost = vpHost != null && request?.url?.toString()?.contains(vpHost) == true
                                 if (spec.scaleToFit && request != null && request.isForMainFrame && hitVpHost) {
@@ -1220,8 +1239,9 @@ fun LoginWebViewScreen(
                             YLog.i("login", "点击抓取 ${spec.sourceId}")
                             val cookie = readCookie()
                             if (isDouyinLogin && !dyLogged) {
-                                // 抖音：页面还挂着登录按钮，说明服务器根本没收这份会话，直接挡住并说清原因
-                                // （以前只要看到 sessionid 就报「已保存」，实际请求全被回 20003）。
+                                // 抖音：页面还挂着登录按钮，说明服务器根本没收这份会话。
+                                // 以前这里只要看到 sessionid 就喊「已保存」，界面上一直显示成功，
+                                // 而实际请求全被回 20003 —— 现在直接挡住并说清原因。
                                 YLog.w("login", "抖音服务端未认这份会话，拒绝落库：$dyState")
                                 savedHint = "服务端说这份会话没登录（p/w 见日志）· 先把短信验证码或扫码登录走完，再抓"
                             } else if (!signedIn()) {
@@ -1335,7 +1355,8 @@ fun LoginWebViewScreen(
  * 写穿桥：页面里三个写入点（`document.cookie`、`Storage.setItem`、`fetch` 头）
  * 一转手就把「这一条」交给原生。
  *
- * 只做搬运不做判断（判断在 [persistLive]）：它跑在 JavaBridge 线程上，任何阻塞都会拖慢页面脚本。
+ * 只做搬运不做判断（判断在 [persistLive]）：它跑在 JavaBridge 线程上，
+ * 任何阻塞都会直接拖慢页面自己的脚本。
  */
 private class LoginWriteThrough(
     private val onCookie: (String) -> Unit,
