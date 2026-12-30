@@ -3,6 +3,7 @@ package com.yanchi.music.data.source.douyu
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.LiveArea
+import com.yanchi.music.data.model.DanmakuSendResult
 import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LivePlay
 import com.yanchi.music.data.model.LiveRoom
@@ -74,6 +75,21 @@ class DouyuLiveSource : LiveSource {
 
     override suspend fun setFollow(roomId: String, on: Boolean): Boolean =
         DouyuFollow.setFollow(roomId, on)
+
+    /**
+     * 发弹幕。**收和发是两台服务器**（`danmuproxy` 只收、`wsproxy` 才发），
+     * 协议与「`vk` 只能由页面现造」的结论见 [DouyuChat]。
+     *
+     * 和 B 站一样给 `true`：输入条代表「这个源有发送能力」，而**登录态是发送那一刻才校验的**
+     * （`DanmakuSendResult.Failed` 会把「去斗鱼页面登录」这种人话显示在输入条上方）。
+     * 没登录就先把输入条藏掉的话，用户永远没机会触发一次去登录。
+     */
+    override val danmakuSendable: Boolean get() = true
+
+    override val danmakuMaxLen: Int get() = DouyuDanmaku.MAX_LEN
+
+    override suspend fun sendDanmaku(roomId: String, text: String): DanmakuSendResult =
+        DouyuChat.send(roomId, text)
 
     /** 斗鱼列表接口一页固定 40 条 */
     private companion object {
