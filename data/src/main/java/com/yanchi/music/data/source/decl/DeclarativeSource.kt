@@ -197,8 +197,6 @@ class DeclarativeSource(private val cfg: SourceConfig) : HttpSource() {
         }
     }
 
-    private suspend fun ensureBoot() = v.ensure()
-
     private fun vars(): Map<String, String> = v.vars()
 
     private fun cookieVarOf(rule: CookieVar): String = v.cookieVarOf(rule)
