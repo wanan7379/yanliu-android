@@ -62,6 +62,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import android.content.Intent
 import android.net.Uri
 import com.yanchi.music.core.auth.CookieStore
+import com.yanchi.music.core.auth.FpPrefs
 import com.yanchi.music.core.bridge.DesktopFingerprint
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.core.auth.LrtsProbe
@@ -146,7 +147,12 @@ fun LoginWebViewScreen(
     }
     // 只有抖音需要指纹对齐：它用桌面 UA 跑桌面站，而 WebView 的 navigator.platform 是
     // 「Linux aarch64」—— 两套身份叠在一条请求里。别的站不做这件事，别把它们的登录页也改了。
+    //
+    // 但"对齐"= 把真实安卓指纹改写成 Windows，整套都是假的（见 [FpPrefs] 注释）。
+    // 所以改成现场可切、默认关：关着 = 真实设备身份，开着 = 伪造桌面身份，登两次对比日志。
     val isDouyinLogin = remember(spec) { spec.loginUrl.contains("douyin.com") }
+    remember(spec, context) { FpPrefs.init(context) }
+    var fpAligned by remember(spec) { mutableStateOf(FpPrefs.isAligned(spec.sourceId)) }
     // WebView 连不上站点时的兜底：直接跳系统浏览器，或手动粘贴已有 Cookie
     var showPaste by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
@@ -493,7 +499,9 @@ fun LoginWebViewScreen(
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        "${if (usingDesktop) "桌面 UA" else "移动 UA"} · $pageInfo$webViewVer",
+                        "${if (usingDesktop) "桌面 UA" else "移动 UA"}" +
+                            (if (isDouyinLogin) " · ${if (fpAligned) "指纹对齐开(伪造桌面)" else "指纹对齐关(真实设备)"}" else "") +
+                            " · $pageInfo$webViewVer",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -539,6 +547,40 @@ fun LoginWebViewScreen(
                     )
                 }
                 Spacer(Modifier.size(8.dp))
+                // 指纹对齐开关：只对抖音出示。关 = 真实设备身份（默认），开 = 改写成 Windows 桌面。
+                // 做成可切而不是写死，是因为"哪套身份能被抖音认"只能靠两次真扫码对比日志定论。
+                if (isDouyinLogin) {
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape).background(
+                            if (fpAligned) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "指纹",
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            color = if (fpAligned) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.clip(CircleShape).clickable {
+                                fpAligned = !fpAligned
+                                FpPrefs.put(spec.sourceId, fpAligned)
+                                loadError = null
+                                retried = false
+                                bypassCache = true
+                                webView?.settings?.cacheMode = WebSettings.LOAD_NO_CACHE
+                                webView?.loadUrl(spec.loginUrl)
+                                YLog.i(
+                                    "login",
+                                    "${spec.sourceId} 指纹对齐 -> " +
+                                        (if (fpAligned) "开：navigator 改写成 Windows 桌面"
+                                        else "关：保留真实设备指纹") + "，重载 ${spec.loginUrl}",
+                                )
+                            }.padding(8.dp),
+                        )
+                    }
+                    Spacer(Modifier.size(8.dp))
+                }
                 Box(
                     Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
@@ -676,7 +718,7 @@ fun LoginWebViewScreen(
                             // 页面一开就把它对齐成桌面（只对抖音，别的站本来就是自洽的，别去动）。
                             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                                 super.onPageStarted(view, url, favicon)
-                                if (isDouyinLogin) DesktopFingerprint.inject(view, "login")
+                                if (isDouyinLogin && fpAligned) DesktopFingerprint.inject(view, "login")
                                 // 写穿钩子尽量早挂：站点脚本一跑起来就会写 cookie，挂晚了只能等对账
                                 view?.evaluateJavascript(LoginPageJs.WRITE_THROUGH) { r ->
                                     if (r != null && !r.contains("on")) {
@@ -690,9 +732,13 @@ fun LoginWebViewScreen(
                                 view?.evaluateJavascript(LoginPageJs.WRITE_THROUGH) { _ -> }
                                 // 抖音在页面解析完再补一次：onPageStarted 那次可能被导航丢掉，
                                 // 而签名 SDK 是发请求那一刻才读 navigator 的。
-                                if (isDouyinLogin) {
+                                // 只有开着"指纹对齐"才补；关着就走真实设备身份，一个字都不改。
+                                if (isDouyinLogin && fpAligned) {
                                     DesktopFingerprint.inject(view, "login")
                                     DesktopFingerprint.probe(view, "login", "抖音页已就绪")
+                                } else if (isDouyinLogin) {
+                                    // 关着也打一行：两次扫码的日志能直接对上"哪次用哪种身份"
+                                    DesktopFingerprint.probe(view, "login", "抖音页已就绪（指纹对齐关闭）")
                                 }
                         // 主文档已经在 shouldInterceptRequest 里把 viewport meta 删掉了，
                         // 这里只对没走改写的站点兜一次，且绝不 reload——
