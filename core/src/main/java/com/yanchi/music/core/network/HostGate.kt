@@ -10,33 +10,22 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * 按域名限速 + 被风控后按「接口族」冷却。
  *
- * 为什么要有：
- * 一轮搜索会同时向 26 个源发请求；一首歌取不到流时，`resolveWithFallback` 还会拿「歌名+歌手」
- * 挨个源再搜一遍（每个源 = 一次 search + 一次 resolve）。用户快速点下一首、来回换源时，
- * 同一个站点几秒内能被点十几次——B站 412、网易云 -462、荔枝 403 这类就是被这么触发的。
+ * 一轮搜索会向 26 个源并发请求，取流失败还会拿「歌名+歌手」挨个源重搜；
+ * 用户连点下一首时同一站点几秒内被打十几次，B站 412、网易云 -462、荔枝 403 就是这么触发的。
  *
- * 2026-12-15 真机日志改了三处（原来「整域名冷却」是错的）：
- * - 原来一个 412 就让 `api.bilibili.com` 整个冷却 20s，于是弹幕、评论、搜索、UP 主页、
- *   连 `x/frontend/finger/spi`（取 buvid3/4 的那条）一起被挡；spi 被挡 → buvid 拿不到 →
- *   后续请求更容易 412 → 自锁到 10 分钟。真机日志就是 `[rate] api.bilibili.com 被风控…冷却 20s`
- *   紧跟两条 `[bilibili] spi 请求失败，buvid 用缓存 null`、`[space] 账号信息与投稿都为空`。
- *   所以冷却粒度改成 **host + 接口族**（路径前两段，`x/web-interface`、`x/player`、`x/space`…）：
- *   一个接口被踩，只锁它自己那一族，别族照常。
- * - 身份类请求（`/x/frontend/finger/`）**不受冷却约束**，只排队限速：它是解 412 的钥匙，
- *   锁掉它就等于永久自锁。
- * - B 站单独降速到 3 次/秒（[SLOW_HOST_INTERVAL_MS]）。120ms≈8 次/秒对 web 接口太激进，
- *   正常浏览远低于这个频率。
+ * 冷却粒度**不是整域名**而是「host + 接口族」：一个 412 锁掉整个 `api.bilibili.com` 会把
+ * 取 buvid 的 `x/frontend/finger/spi` 一起挡，buvid 拿不到又更容易 412，自锁到 10 分钟。
+ * 身份类请求（[IDENTITY_PATH]）只排队不限速不进冷却——它是解 412 的钥匙。
  *
  * 规则：
- * - 同一域名两次请求之间至少间隔 [MIN_INTERVAL_MS]（B 站 300ms），第一次不等待；
+ * - 同一域名两次请求之间至少间隔（B 站更慢，见 [slowIntervalMs]），第一次不等待；
  * - 收到 403/412/418/429 让「该域名的这一族接口」进入冷却：20s 起，连续踩到就翻倍，最长 10 分钟；
  * - 冷却期内该族请求直接失败（当成风控失败往上抛），不再打站点；
- * - 2xx/3xx 一次就把那一族的 strike 清零；
+ * - 2xx/3xx 一次就把那一族的 strike 清零（冷却期内的成功不算，见 [note]）；
  * - 命中风控码时额外发一次 [RiskSignal]，给上层做自愈（B 站那边是丢掉 buvid 缓存重取）。
  *
- * 为什么放在 OkHttp 拦截器里：源层 31 个实现各自手写 Request，逐个加限速一定会漏；
- * 拦截器是唯一的必经之路。播放音频不走这里（ExoPlayer 用 media3 的 HttpDataSource），
- * 所以限速不会拖慢听歌，只作用在搜索/取流/歌词这些会触发风控的接口上。
+ * 放在 OkHttp 拦截器里：源层几十个实现各自手写 Request，逐个加限速一定会漏。
+ * 播放音频不走这里（ExoPlayer 用 media3 的 HttpDataSource），所以限速不拖慢听歌。
  */
 object HostGate {
 
@@ -77,19 +66,16 @@ object HostGate {
         if (host == SLOW_HOST) slowIntervalMs else baseIntervalMs
 
     /**
-     * 接口族：取到第三段 —— `/x/web-interface/search/type` -> `x/web-interface/search`，
-     * `/x/web-interface/ranking/v2` -> `x/web-interface/ranking`，`/x/frontend/finger/spi` -> `x/frontend/finger`。
-     * 只取到第二段的话，一次搜索 412 会把同前缀的排行榜（视频流首屏）一起锁掉；
-     * 到第三段刚好是「一个具体接口」，不影响别的接口。
+     * 接口族：路径前三段。`/x/web-interface/search/type` -> `x/web-interface/search`。
+     * 只取到第二段的话，一次搜索 412 会把同前缀的排行榜（视频流首屏）一起锁掉。
      */
     private fun familyOf(path: String): String {
         val parts = path.trim('/').split('/').filter { it.isNotEmpty() }
         return when {
             parts.size >= 3 && parts[0] == "x" -> "x/${parts[1]}/${parts[2]}"
             parts.size >= 2 && parts[0] == "x" -> "x/${parts[1]}"
-            // 非 B 站：取前两段。原来只取第一段，于是荔枝的 `/vodapi/search`、`/vodapi/voice/info`、
-            // `/vodapi/user` 全归成 `vodapi` 一族——取流一次 403 就把搜索、主播页一起锁 20s。
-            // 荔枝本来就是按接口分别风控的（搜索放行、取流才拒），粒度到第二段才对得上。
+            // 非 B 站取前两段：只取第一段会把荔枝的 /vodapi/search 与 /vodapi/voice/info
+            // 归成同一族，取流一次 403 就把搜索一起锁 20s（荔枝本来就分接口风控）
             parts.size >= 2 -> "${parts[0]}/${parts[1]}"
             parts.isNotEmpty() -> parts[0]
             else -> ""
@@ -188,10 +174,8 @@ object HostGate {
             in 200..399 -> synchronized(c) {
                 val nowMs = System.currentTimeMillis()
                 if (nowMs < c.until) {
-                    // 冷却期里的成功不能给整族减刑。`x/space/wbi` 一族里 `acc/info` 和 `arc/search`
-                    // 是两个请求：2026-12-27 21:17 真机日志就是 info 通了、search 412，
-                    // 而 info 那次 2xx 把冷却和连踩计数一起清零，于是 search 再 412 又按「第 1 次」
-                    // 重新开 20s —— 本该 20 秒好的东西，硬生生拖到 49 秒。
+                    // 冷却期里的成功不能给整族减刑：同一族里 acc/info 通了、arc/search 仍 412 时，
+                    // 若被 info 那次 2xx 清零，search 会按「第 1 次」重开 20s，本该 20 秒好的拖到 49 秒
                     YLog.i(
                         "rate",
                         "$host ${key.substringAfter('|')} 同族另一条路径成功，冷却继续（还剩 ${(c.until - nowMs) / 1000 + 1}s）",
@@ -208,9 +192,7 @@ object HostGate {
 
 /**
  * 风控信号：某个域名收到 403/412/418/429 时广播一次。
- *
- * `:core` 不能反向依赖 `:data`（Buvid 在 data 里），所以只给一个注册口：
- * 谁需要自愈谁自己挂上去。现在挂的是 B 站的身份缓存（被打就丢掉 buvid、下次重取）。
+ * `:core` 不能反向依赖 `:data`（Buvid 在 data 里），所以只给注册口，谁需要自愈谁自己挂。
  */
 object RiskSignal {
 
@@ -226,9 +208,8 @@ object RiskSignal {
 }
 
 /**
- * 真正接进 OkHttp 的那一层。放在最前面，保证默认头、Cookie 注入之前就已经排好队。
- * Range 探测（NodeProbe 的 1.2 秒预算）跳过限速：它是拿死节点开刀用的，晚 120ms 就白探了，
- * 而且一次只对每条候选打 2 字节，本身不构成压力。
+ * 真正接进 OkHttp 的那一层，放最前面。
+ * Range 探测（NodeProbe，一次只打 2 字节）跳过限速：它要尽快淘汰死节点，本身也不构成压力。
  */
 object PacingInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {

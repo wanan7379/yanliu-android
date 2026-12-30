@@ -1,21 +1,18 @@
 package com.yanchi.music.core.bridge
 
 /**
- * 分片收集器：**不管分片从哪条通道来**，都往里喂，齐了回调一次。
+ * 分片收集器：不管分片从哪条通道来都往里喂，齐了回调一次。
  *
- * 现在有两条通道：
- * 1. `@JavascriptInterface` 桥（`window.__vgNative.chunk`）——**首选**。走 WebView 自己的 Java↔JS 通道，
- *    不经过 `console.log`，因此页面对 console 的任何劫持（SPA 装日志采集是常事）都碰不到它，
- *    也没有「单条 console 消息太长被截」这回事。
- * 2. `console.log`（`JSB|` + `JS|`）——**兜底**。桥注入失败或被页面摘掉时用。
+ * 两条通道：
+ * 1. `@JavascriptInterface` 桥（`window.__vgNative.chunk`）—— 首选，走 WebView 自己的
+ *    Java↔JS 通道，页面对 console 的劫持碰不到它，也不会「单条消息太长被截」。
+ * 2. `console.log`（`JSB|` + `JS|`）—— 兜底，桥被页面摘掉时用。
  *
- * 为什么不用本地 TCP / WebSocket：WebView 会继承系统代理，页面里 `fetch('http://127.0.0.1:xxx')`
- * 会被代理走（真机日志里那一串 `ERR_CONNECTION_REFUSED http://127.0.0.1:35000/` 就是这个现象）；
- * 而且开端口还得分生命周期、处理和代理/指纹浏览器抢端口、把端口暴露在网卡上。
- * 一句话：**哨子已经从墙里穿出去了，不用再在墙上凿个洞**。
+ * 不用本地 TCP/WebSocket：WebView 继承系统代理，页面的 `fetch('http://127.0.0.1:xxx')`
+ * 会被代理走，还要处理和代理/指纹浏览器抢端口。
  *
- * 线程：两条通道的线程不同（桥在 WebView 的 JavaBridge 线程，console 在主线程），
- * 所以这里全程 `synchronized`，回调由调用方保证切回主线程。
+ * 两条通道线程不同（桥在 JavaBridge 线程，console 在主线程），所以这里全程 `synchronized`，
+ * 回调由调用方保证切回主线程。
  */
 class ChunkSink(private val onDone: (String) -> Unit) {
 
@@ -31,10 +28,8 @@ class ChunkSink(private val onDone: (String) -> Unit) {
     }
 
     /**
-     * 收到一片。
-     *
-     * 越界序号、总片数对不上、已经完成过——一律丢，**不拼半截、不改结论**。
-     * 页面自己的 `console.log` 混进来时就是靠这里被挡住的。
+     * 收到一片。越界序号、总片数对不上、已完成过一律丢，不拼半截。
+     * 页面自己的 `console.log` 混进来时就是靠这里挡住的。
      */
     @Synchronized
     fun accept(seq: Int, total: Int, payload: String) {

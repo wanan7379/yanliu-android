@@ -8,17 +8,12 @@ import java.util.zip.GZIPOutputStream
 /**
  * 登录态的压缩与还原。
  *
- * 为什么需要：一份登录态其实很肥——31 个源的 Cookie 加上抖音那一堆 localStorage
- * （bd_ticket_guard_pubKey / x_tt_token / s_v_web_id / 三份 sid_guard），
- * 导出的 JSON 到过 2.6 MB。而**剪贴板是一次 Binder 事务**，上限 1 MB 且文本按 UTF-16 算，
- * 直接 `setPrimaryClip(2.6MB)` 必然抛 `TransactionTooLargeException` 把 App 打死
- * （用户这轮就是点「复制全部登录态」闪退，日志里躺着 `data parcel size 2625744 bytes`）。
+ * 一份登录态很肥（31 个源的 Cookie 加抖音那堆 localStorage，导出 JSON 到过 2.6 MB），
+ * 而剪贴板是一次 Binder 事务、上限 1 MB 且文本按 UTF-16 算，直接塞会抛
+ * `TransactionTooLargeException` 把 App 打死。
  *
- * 两条路一起走：
- *  1) 能先把冗余砍掉就砍——同名 Cookie 只留一条（见 [CookieStore.put]），抖音那一份
- *     16670 字符直接降到 8487。
- *  2) 还超就 gzip + base64 压一层，带 [PREFIX] 前缀。粘贴回来时 [AuthPort.importText]
- *     见到前缀自己解压，用户不用管压缩包里是什么。
+ * 先砍冗余（同名 Cookie 只留一条），还超就 gzip + base64 压一层带 [PREFIX] 前缀，
+ * 粘贴回来时 [AuthPort.importText] 见到前缀自己解压。
  *
  * 只压不加密：里面本来就是 Cookie，加密只会让「贴给谁都得先有钥匙」，反而更容易丢。
  */

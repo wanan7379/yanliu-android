@@ -36,14 +36,9 @@ object CookieStore {
     fun put(urlOrHost: String, cookie: String) {
         val host = hostOf(urlOrHost)
         if (host.isBlank() || cookie.isBlank()) return
-        // 落库前先按名去重，同名留最后一条（与浏览器行为一致，也是 [CookieJar.parse] 的口径）。
-        //
-        // 这一步不是洁癖：`CookieManager.getCookie()` 会把**同名但路径不同**的 Cookie 一起吐出来。
-        // 抖音就是活例——退出登录时只把 `https://www.douyin.com/` 这一路上的过期掉，
-        // `/passport` 下面那条老 `sessionid` 还在，于是抓取时拿到的是一串
-        // `sessionid=<旧>; …; sessionid=<新>`。原样存下来、原样拼进 `Cookie` 头发出去，
-        // 服务端按第一条取值，拿到的是**上一轮已经过期的会话**，接口就回 20003，
-        // 界面上一会儿「已保存」一会儿「没登上」，其实本地存的和发出去的都不是同一个会话。
+        // 落库前按名去重，同名留最后一条（与浏览器行为一致）。
+        // `CookieManager.getCookie()` 会把同名但路径不同的 Cookie 一起吐出来（抖音退出后
+        // `/passport` 下那条旧 sessionid 还在），原样拼进请求头会让服务端取到已过期的会话。
         val jar = CookieJar.parse(cookie)
         if (jar.isEmpty()) return
         val parts = cookie.split(';').count { it.trim().contains('=') }
@@ -60,9 +55,8 @@ object CookieStore {
     }
 
     /**
-     * 把响应里的 `Set-Cookie` 并进已存的那条。**这是登录态续期的唯一正路**：
-     * 站点在有效期内会重新下发新的会话 Cookie，接住它，登录态就能一直延续；
-     * 接不住，本地这份永远是登录那一刻的快照，到期即死。
+     * 把响应里的 `Set-Cookie` 并进已存的那条 —— 登录态续期的唯一正路：
+     * 站点在有效期内会重新下发会话 Cookie，接不住的话本地这份永远是登录那一刻的快照。
      *
      * 返回 true = 真的变了并已写盘。
      */
@@ -130,11 +124,9 @@ object CookieStore {
     }
 
     /**
-     * 退出登录要清的是**整个域族**，不是一条精确键。
-     *
-     * 之前只 `clear("www.douyin.com")`，而 [cookieFor] 有「同二级域兜底」，
-     * 结果 `live.douyin.com` / `douyin.com` 那几条还在，界面照旧显示「凭据已保存」，
-     * 点退出等于没点。这里把同一二级域的所有记录一起摘掉。
+     * 退出登录要清整个域族，不是一条精确键。
+     * 只 `clear("www.douyin.com")` 的话，[cookieFor] 的「同二级域兜底」会让
+     * `live.douyin.com` / `douyin.com` 那几条继续生效，界面照旧显示「凭据已保存」。
      */
     fun clearFamily(urlOrHost: String) {
         val p = prefs ?: return

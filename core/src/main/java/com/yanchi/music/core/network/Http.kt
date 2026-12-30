@@ -61,10 +61,8 @@ object Http {
     fun invalidateCookieCache() = cookieCache.clear()
 
     /**
-     * 把内嵌浏览器登录抓来的 Cookie 按域名自动带进请求。
-     *
-     * 之前登录只把 Cookie 存进 [CookieStore]，没有任何源去读它——登录等于白登。
-     * 这里统一注入：请求自己没写 Cookie 时补上该域名的登录态，源不需要逐个改。
+     * 把内嵌浏览器登录抓来的 Cookie 按域名自动带进请求：请求自己没写 Cookie 时补上该域名的登录态，
+     * 源不需要逐个改。
      */
     private object CookieInjector : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
@@ -75,13 +73,13 @@ object Http {
             val cookie = hit ?: CookieStore.cookieFor(host)
             if (cookie.isNullOrBlank()) return chain.proceed(req)
             if (hit == null) {
-                // 只在真正去 prefs 里取的那一次打日志：以前每个请求都打，一秒能刷 8 条
+                // 只在真正去 prefs 里取的那一次打日志（以前每个请求都打，一秒刷 8 条）
                 putCachedCookie(host, cookie)
                 YLog.i("http", "注入 Cookie -> $host (${cookie.length} 字符)")
             }
             val resp = chain.proceed(req.newBuilder().header("Cookie", cookie).build())
-            // 续期就在这一步：站点在有效期内会重新下发会话 Cookie（抖音 sid_guard、
-            // B站 SESSDATA 都是这么续的）。接住它并回写，本地这份才不会「登录那一刻冻结」。
+            // 续期就在这一步：站点在有效期内会重新下发会话 Cookie（抖音 sid_guard、B站 SESSDATA），
+            // 接住并回写，本地这份才不会「冻结在登录那一刻」。
             val fresh = resp.headers("Set-Cookie")
             if (fresh.isNotEmpty() && CookieStore.merge(host, fresh)) {
                 val names = fresh.joinToString(",") { it.substringBefore('=') }
@@ -104,9 +102,9 @@ object Http {
         }
     }
 
-    // ── 统一调用出口（B9）──────────────────────────────────────────
-    // 从 0.17.3 起业务代码里不再出现 `Request.Builder()`：
-    // 源内走 HttpSource.text/post/fetch，C 档（Range / 响应头 / 302 / 流式）走这里的 call()。
+    // ── 统一调用出口 ──────────────────────────────────────────────
+    // 业务代码里不出现 `Request.Builder()`：源内走 HttpSource.text/post/fetch，
+    // C 档（Range / 响应头 / 302 / 流式）走这里的 call()。
 
     private val variants = java.util.concurrent.ConcurrentHashMap<String, OkHttpClient>()
 
@@ -142,10 +140,7 @@ object Http {
         return c.newCall(b.build())
     }
 
-    /**
-     * 节点探活专用 client：探测要给「能不能播」让路，所以超时压到 1.5s。
-     * 原来定义在 `NodeProbe` 里、用 `client.newBuilder()` 克隆，fire-and-forget 场景够用。
-     */
+    /** 节点探活专用 client：探测要给「能不能播」让路，超时压到 1.5s */
     val probeClient: OkHttpClient by lazy {
         client.newBuilder()
             .connectTimeout(1_500, TimeUnit.MILLISECONDS)
@@ -154,7 +149,7 @@ object Http {
             .build()
     }
 
-    /** 网页抓取（热搜词、页面解析）用：读超时 15s。原来 HotWords 每次抓都 newBuilder 克隆一份，白建连接池 */
+    /** 网页抓取（热搜词、页面解析）用：读超时 15s */
     val looseClient: OkHttpClient by lazy {
         client.newBuilder().readTimeout(15, TimeUnit.SECONDS).build()
     }

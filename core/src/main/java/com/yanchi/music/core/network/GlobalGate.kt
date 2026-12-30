@@ -8,29 +8,24 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 
 /**
- * 全局并发闸：不管打哪个域名，同时在飞的请求最多 [MAX_CONCURRENT] 个。
+ * 全局并发闸：不管打哪个域名，同时在飞的请求最多 [limit] 个。
  *
- * `HostGate` 只按域名串行，挡不住「26 个源同时开火」这种跨域名一起冲的场景：
- * 一台手机在 1 秒里向 26 个站点各打一发，看着每个站点都没超速，但整体流量曲线
- * 很扎眼，风控那边照样能把你当成爬虫。取流回退（一首歌最多试 6 个源）更狠，
- * 每源一次 search + 一次 resolve。
+ * [HostGate] 只按域名串行，挡不住「26 个源同时开火」——每个站点都没超速，
+ * 整体流量曲线却像爬虫。取流回退（一首歌最多试 6 个源）更狠。
  *
  * 规则：
- * - 同时最多 [MAX_CONCURRENT] 个在飞，多出来的排队；
+ * - 同时最多 [limit] 个在飞，多出来的排队；
  * - 排队最多等 [MAX_WAIT_MS]，等不到就直接放行 —— 宁可偶发多一个请求，
- *   也不能因为闸门把整条搜索链路堵死（那会表现为「一直转圈」）；
- * - 排队超过 300ms 才打日志，正常情况下一行都不刷。
+ *   也不能因为闸门把搜索链路堵死（表现为「一直转圈」）；
+ * - 排队超过 300ms 才打日志。
  *
  * 放在 [PacingInterceptor] 外层：先进闸，再按域名限速，最后才发请求。
- * 播放音频/视频不走 OkHttp（media3 的 HttpDataSource），所以不会因为闸门卡住听歌看片。
  */
 object GlobalGate {
 
     /**
-     * 同时在飞上限，运行时可改（设置页 → 网络节奏）。
-     * 32 是「兜住极端堆积」的安全网，不是日常节流——26 源搜索本身不排队，
-     * 真正的防风控靠 [HostGate] 的按域名间隔；设 8/16 时一轮搜索要排 4–6 波（模拟器实测 20s+），体验代价太大。
-     * 现在由 [GatePrefs] 在启动时推入，默认 48。
+     * 同时在飞上限，运行时可改（设置页 → 网络节奏），启动时由 [GatePrefs] 推入，默认 48。
+     * 这是兜住极端堆积的安全网而非日常节流：设 8/16 时一轮搜索要排 4–6 波（实测 20s+）。
      */
     @Volatile
     var limit: Int = GatePrefs.DEFAULT_CONCURRENCY
@@ -38,9 +33,8 @@ object GlobalGate {
     private const val MAX_WAIT_MS = 6_000L
 
     /**
-     * 为什么不再用 `Semaphore(MAX_CONCURRENT)`：信号量的容量是构造时定死的，
-     * 想改上限就得重建，而重建瞬间在飞的 permit 会错乱（release 到新实例上，计数就飘了）。
-     * 这里用「计数 + 条件变量」，上限是个普通字段，改它下一轮 acquire 立刻按新值判。
+     * 不用 `Semaphore` 的原因：它的容量构造时定死，改上限要重建，而重建瞬间在飞的 permit
+     * 会 release 到新实例上、计数飘掉。这里用「计数 + 条件变量」，改上限下一轮就生效。
      */
     private val lock = ReentrantLock()
     private val cond = lock.newCondition()

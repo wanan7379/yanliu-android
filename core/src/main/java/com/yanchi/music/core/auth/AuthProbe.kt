@@ -5,21 +5,17 @@ import com.yanchi.music.core.network.Http
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 「这个账号现在还能不能用」——联网问站点，而不是看本地有没有 Cookie。
+ * 「这个账号现在还能不能用」—— 联网问站点，而不是看本地有没有 Cookie。
  *
- * 起因是真实的坑：B 站的 SESSDATA 时间戳写着 2027 年才过期，服务端却回 `-101 账号未登录`；
- * 抖音的 `sid_guard` 早就过期半个月。旧实现 [AuthHeaders.loggedIn] 只判断
- * 「本地 Cookie 非空」，于是内容源页给这两个源都打了绿点「已登录」，用户搜不出东西，
- * 回头只能怀疑是 App 坏了。
+ * Cookie 在本地非空不代表服务端认（B 站 SESSDATA 写着 2027 年过期，服务端仍回 -101）。
  *
- * 现在的口径：
- *  - [State.LOGGED_IN]  服务端明确认了（探针通过），才允许说「已登录」
- *  - [State.EXPIRED]    本地有凭据，服务端不认了 —— 必须直说「登录已过期，点这里重登」
+ * 口径：
+ *  - [State.LOGGED_IN]  服务端明确认了，才允许说「已登录」
+ *  - [State.EXPIRED]    本地有凭据，服务端不认 —— 直说「登录已过期」
  *  - [State.ABSENT]     本地压根没有登录态
- *  - [State.UNKNOWN]    有凭据，但这站没有免签名的「当前用户」接口，**不猜**，只说「未核验」
+ *  - [State.UNKNOWN]    有凭据，但这站没有免签名的「当前用户」接口，不猜
  *
- * 只用 [Http.client] 发请求：走同一套节流阀与 Cookie 注入，不会因为一个体检把站点惹毛；
- * 结果缓存 10 分钟，进页面刷一次就够，不反复打。
+ * 只用 [Http.client] 发请求（同一套节流阀与 Cookie 注入）；结果缓存 10 分钟。
  */
 object AuthProbe {
 
@@ -102,8 +98,8 @@ object AuthProbe {
             }
         }
 
-        // 抖音没有免签名的「当前用户」接口（要 a_bogus 现签），但 `sid_guard` 是站点自己下发的
-        // 会话有效期，形如 `hash|过期秒|下发秒|…`。按它判，不猜别的。
+        // 抖音没有免签名的「当前用户」接口，但 `sid_guard` 是站点自己下发的会话有效期，
+        // 形如 `hash|过期秒|下发秒|…`。按它判，不猜别的。
         if (spec.sourceId == LoginSpecs.DOUYIN_ID) {
             return douyinLocal().also { cache[spec.sourceId] = it }
         }
@@ -122,8 +118,8 @@ object AuthProbe {
                 if (resp.code >= 400) "" else resp.body.string()
             }
         }.getOrElse { e ->
-            // 页面销毁会取消探针协程，那不是「体检失败」，也不能把 UNKNOWN 写进缓存。
-            // 取消必须原样往上抛：吞掉它等于让 withContext 里的后续代码继续跑在被销毁的页面上。
+            // 页面销毁会取消探针协程，那不是体检失败，也不能把 UNKNOWN 写进缓存；
+            // 取消必须原样往上抛，否则后续代码会跑在被销毁的页面上。
             if (e is kotlinx.coroutines.CancellationException) throw e
             YLog.w(LOG, "${spec.sourceId} 体检失败：${e.message}")
             return Result(State.UNKNOWN, "核验失败：网络不通", System.currentTimeMillis())
@@ -138,9 +134,8 @@ object AuthProbe {
 
     // ── 各站的「当前用户」探针 ─────────────────────────────────────────
     //
-    // 只收**不需要签名**、能直接用登录 Cookie 打的接口。要 a_bogus / reqid+Secret / appid
-    // 才能调的（酷我、千千、酷狗、咪咕、蜻蜓）一律不给探针——与其瞎试路径得出一个
-    // 假结论，不如老实显示 UNKNOWN。
+    // 只收不需要签名、能直接用登录 Cookie 打的接口。要 a_bogus / appid 才能调的
+    // （酷我、千千、酷狗、咪咕、蜻蜓）一律不给探针，含糊给 UNKNOWN 好过假结论。
 
     private class Probe(
         val url: () -> String?,

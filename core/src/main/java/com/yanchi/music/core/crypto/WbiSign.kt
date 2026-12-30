@@ -12,20 +12,18 @@ import java.security.MessageDigest
 /**
  * B 站 wbi 签名。
  *
- * 从 `bilibili/Wbi.kt` 提到 core：手写源和声明式配置的 `sign.kind = "wbi"` 必须用**同一份**实现，
- * 两份拷贝迟早会有一份跟不上 key 规则的变化，而签名算错的症状只是「0 条 / 412」，很难查。
+ * 放在 :core 是因为手写源和声明式配置的 `sign.kind = "wbi"` 必须用同一份实现：
+ * 两份拷贝迟早漂移，而签名算错的症状只是「0 条 / 412」，很难查。
  *
- * 规则三件事（2026-12-26 用真实 nav 回包验过，见 [SELF_TEST_RAW] / [SELF_TEST_MIXIN]）：
- * 1. `x/web-interface/nav` 取 `data.wbi_img.img_url` / `sub_url` 的文件名，拼成 64 位，
+ * 规则：
+ * 1. `x/web-interface/nav` 取 `data.wbi_img.img_url` / `sub_url` 的文件名拼成 64 位，
  *    按 [TAB] 取前 32 位 → mixinKey；
  * 2. 参数值去掉 `!'()*`、按 key 排序、URL 编码拼 query；
  * 3. `w_rid = md5(query + mixinKey)`，`wts`（秒级时间戳）一并带上。
  *
- * **能力边界（实测，别当它能包打天下）**：w_rid 只是 B 站空间/详情类接口的第一重门。
- * 2026-12-26 在本机实测：`x/space/wbi/arc/search` 裸打 412 → 补 w_rid 后变 **code -352（风控）**，
- * 再补上 `spi` 下发的 buvid3/buvid4 仍是 -352。也就是说 -352 那层要的是浏览器指纹 cookie
- * （`_uuid` / `b_lsid` / `buvid_fp` 这类前端 JS 生成的），不是签名能解决的。
- * 真机上 `Buvid` 拿到的 b_3/b_4 曾被接受（0.18.7 记录），所以这层依赖出口身份，不能在本机断言。
+ * 能力边界：w_rid 只是空间/详情类接口的第一重门。裸打 412 补上 w_rid 后变 -352，
+ * 再补 spi 下发的 buvid3/4 仍是 -352 —— -352 那层要的是浏览器指纹 cookie
+ * （`_uuid` / `b_lsid` / `buvid_fp`），签名解决不了。
  */
 object WbiSign {
 
@@ -40,7 +38,7 @@ object WbiSign {
     private const val NAV = "https://api.bilibili.com/x/web-interface/nav"
     private const val KEY_TTL_MS = 30L * 60 * 1000
 
-    /** 真实 nav 抓到的一对图名（2026-12-26），作离线单测向量 */
+    /** 真实 nav 抓到的一对图名，作离线单测向量 */
     const val SELF_TEST_RAW = "7cd084941338484aae1ad9425b84077c4932caff0ff746eab6f01bf08b70ac45"
     const val SELF_TEST_MIXIN = "ea1db124af3c7062474693fa704f4ff8"
 
@@ -56,8 +54,8 @@ object WbiSign {
     /**
      * 从 nav 返回体里挑出 mixinKey；没有 `wbi_img` 就 null。
      *
-     * **不看 `code`**：未登录时 nav 回 `code=-101` 但 `data.wbi_img` 照样在。
-     * 0.18.7 在模拟器上按 code 判失败，结果 key 永远 null、签名全裸、空间接口一路 -403。
+     * 不看 `code`：未登录时 nav 回 `code=-101` 但 `data.wbi_img` 照样在，按 code 判会拿不到 key、
+     * 签名全裸、空间接口一路 -403。
      */
     fun mixinFromNav(json: String): String? {
         val root = runCatching { AppJson.parseToJsonElement(json).jsonObject }.getOrNull() ?: return null

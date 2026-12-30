@@ -5,15 +5,11 @@ import android.webkit.CookieManager
 /**
  * 把 [CookieStore] 里的登录态推给一个临时 WebView（直播网页兜底、登录页回填都用它）。
  *
- * **为什么不能只按精确 host 写一遍**：斗鱼的登录 Cookie 落在 `passport.douyu.com`，
- * 而直播间页在 `www.douyu.com`、播放器与接口在其它子域。按精确 host 逐条
- * `cm.setCookie("https://www.douyu.com/", …)` 时，等于**只把和 host 完全同名的那份**带过去，
- * 子域拿不到，网页里就是未登录态（发不了弹幕、只能看低清）。
- * 所以这里按「可注册域」（`douyu.com`）把整站 Cookie 收齐，并给非同名 host 的条目补
- * `Domain=.可注册域`，一次写进去，子域自动继承。
+ * 不能只按精确 host 写：斗鱼登录 Cookie 落在 `passport.douyu.com`，直播间在 `www.douyu.com`，
+ * 按精确 host 写过去子域拿不到，网页里就是未登录态。所以按「可注册域」收齐整站 Cookie，
+ * 并给非同名 host 的条目补 `Domain=.可注册域`，一次写进去。
  *
- * 纯逻辑（[baseDomain] / [sameSite] / [plan]）不碰 Android，单测直接跑；
- * [push] 只做 `setCookie` 循环，不判断站点。
+ * 纯逻辑（[baseDomain] / [sameSite] / [plan]）不碰 Android，单测直接跑。
  */
 object WebCookieBridge {
 
@@ -94,10 +90,8 @@ object WebCookieBridge {
 
     /**
      * 退出登录：让 WebView 里同名的那批 Cookie 一起过期。
-     *
-     * 只清 [CookieStore] 是不够的——WebView 有自己的 Cookie 库，条目还在。
-     * 下次打开登录页，站点看到 `sessionid` 还在，页面照旧显示「已登录、空山心雨」，
-     * 用户再点一次保存就又把这份登录态写回来了，等于退出无效。
+     * 只清 [CookieStore] 不够——WebView 有自己的 Cookie 库，条目还在，
+     * 下次打开登录页站点照旧显示「已登录」，再点一次保存又把登录态写回来了。
      */
     fun expire(cm: CookieManager, host: String, names: List<String>): Int {
         if (names.isEmpty()) return 0

@@ -8,12 +8,9 @@ import java.net.UnknownHostException
 /**
  * 搜索/列表层失败的最小分类。
  *
- * 取流那边已经有 ResolveFailReason 了，问题在更前面：`src.search()` 一直用
- * `runCatching{}.getOrElse{ emptyList() }` 把「HTTP 403」「-462 风控」「JSON 结构变了」
- * 和「真的没搜到」压成同一个空列表，界面只能说「所有源都请求失败了」。
- *
- * 这里只做一件事：让失败带着原因往上走。为了不破坏老调用方（很多地方 catch IOException），
- * SourceFail 继承 IOException —— 老代码照旧能 catch，新代码能读 kind。
+ * `src.search()` 以前用 `runCatching{}.getOrElse{ emptyList() }` 把「HTTP 403」「-462 风控」
+ * 「JSON 结构变了」和「真的没搜到」压成同一个空列表，界面只能说「所有源都请求失败了」。
+ * 这里让失败带着原因往上走；继承 IOException 是为了不破坏老调用方。
  */
 enum class FailKind {
     /** 该源有账号体系，本机没登录 / 登录过期 */
@@ -59,9 +56,7 @@ class SourceFail(
 object Fails {
 
     /**
-     * 包住一次「请求 + 解析」，把任何异常换成带 kind 的 SourceFail 再往上抛。
-     * 这是给 31 个源统一用的入口：以前每个源都写 `runCatching{}.getOrElse{ emptyList() }`，
-     * 失败被吞成「0 条」，界面只能说「所有源都请求失败了」。
+     * 包住一次「请求 + 解析」，把异常换成带 kind 的 SourceFail 再往上抛。
      *
      * @param fallback 认不出异常类型时按哪一类算（纯解析场景传 Schema）
      */
@@ -107,8 +102,8 @@ object Fails {
             root is kotlinx.serialization.SerializationException ->
                 schema("JSON 结构和预期不一样", root)
             root is org.json.JSONException -> schema("JSON 解析失败", root)
-            // kotlinx.serialization 的「这个字段不是 JsonArray」会抛 IllegalArgumentException/IllegalStateException，
-            // 它不是序列化异常，但性质一样：接口结构变了
+            // kotlinx.serialization 的「这个字段不是 JsonArray」抛的是 IllegalArgumentException/
+            // IllegalStateException，不是序列化异常，但性质一样：接口结构变了
             root is IllegalArgumentException && (root.message ?: "").contains("is not a Json") ->
                 schema("结构不对：${root.message?.take(60)}", root)
             root is IllegalStateException && (root.message ?: "").contains("is not a Json") ->

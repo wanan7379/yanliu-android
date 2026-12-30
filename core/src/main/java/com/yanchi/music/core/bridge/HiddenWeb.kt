@@ -17,19 +17,12 @@ import kotlin.coroutines.resume
 /**
  * 通用「借页面身份」：`via = web` 的执行端。
  *
- * 有一类站点，纯 HTTP 无论怎么复刻签名都过不去：它要的不是某个参数，而是**这台浏览器本身**
- * —— _uuid / b_lsid / buvid_fp 这类由页面 JS 现算、还绑 navigator/canvas 的东西。
- * 复刻它们等于自研浏览器指纹，根本没有维护底。
+ * 有些站点要的不是某个参数，而是这台浏览器本身（_uuid / buvid_fp 这类由页面 JS 现算、
+ * 还绑 navigator/canvas）。这里只做最通用的一件事：在目标页面上下文里把页面自己发出的
+ * 那条请求复放一次 —— 页面的 fetch 天然带齐 cookie / referer / UA 和它自己算的签名。
  *
- * 这里只做最通用的一件事：在目标页面的上下文里，把页面自己发出的那条请求复放一次，拿响应体。
- * 页面里的 fetch 天然带齐 cookie / referer / UA 和它自己算的签名，body 和浏览器里一模一样。
- *
- * 站点专用逻辑不在这里（抖音在 `:data` 的 `source/douyin`，懒人听书在 `source/lrts`）：
- * `:core` 只提供容器（[HiddenShell]）和这条通用通道。
- *
- * 代价（2026-12-26 宿主机真 Chrome 实测，不是推断）：打开喜马拉雅搜索页 DOM 就绪 1.16s、
- * 页面自己发出请求在 1.54s；手机上（SPA 渲染 + 首屏资源）通常 2~6s。所以**这条路只在
- * 别的手段都过不去时才用**，一次拿到的结果按 [GRAB_TTL_MS] 复用，不要每次请求都开页面。
+ * 站点专用逻辑不在这里（抖音在 `:data` 的 `source/douyin`）。
+ * 代价是开页面要秒级，所以只在别的手段都过不去时用，结果按 [GRAB_TTL_MS] 复用。
  */
 object HiddenWeb {
 
@@ -203,35 +196,4 @@ object HiddenWeb {
         }
     }
 
-    /**
-     * evaluateJavascript 回来的是带转义的 JSON 字符串字面量。
-     * 这里做一遍反转义：\" -> " 、\\n -> 换行、\\\\ -> \。
-     * （WebView 拼的转义规则就这几条，转完交给 kotlinx.json 解）
-     */
-    private fun decodeNative(s: String): String {
-        val sb = StringBuilder(s.length)
-        var i = 0
-        while (i < s.length) {
-            val c = s[i]
-            if (c == '\\' && i + 1 < s.length) {
-                when (val n = s[i + 1]) {
-                    '"' -> { sb.append('"'); i += 2; continue }
-                    '\\' -> { sb.append('\\'); i += 2; continue }
-                    'n' -> { sb.append('\n'); i += 2; continue }
-                    'r' -> { sb.append('\r'); i += 2; continue }
-                    't' -> { sb.append('\t'); i += 2; continue }
-                    'u' -> {
-                        if (i + 5 < s.length) {
-                            runCatching { sb.append(s.substring(i + 2, i + 6).toInt(16).toChar()) }
-                            i += 6; continue
-                        }
-                        sb.append(n); i += 2; continue
-                    }
-                    else -> { sb.append(c); i += 1; continue }
-                }
-            }
-            sb.append(c); i += 1
-        }
-        return sb.toString()
-    }
 }

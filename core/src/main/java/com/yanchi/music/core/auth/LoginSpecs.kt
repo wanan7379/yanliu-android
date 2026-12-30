@@ -3,12 +3,9 @@ package com.yanchi.music.core.auth
 /**
  * 「需登录才能用 / 登录能解锁更多」的源清单。
  *
- * 依据 musicdl 各源源码里 hard assert 的字段整理：网易云认 MUSIC_U、酷我认 kw_token、
- * 咪咕认会话 sid、B站认 SESSDATA、千千认 access_token、抖音认 sessionid、夸克认 __puus。
+ * 依据各源源码里 hard assert 的字段整理：网易云认 MUSIC_U、酷我认 kw_token、
+ * 咪咕认 mg_auth_sid、B站认 SESSDATA、千千认 access_token、抖音认 sessionid、夸克认 __puus。
  * 登录走 App 内 WebView，登录完从 CookieManager 取对应域名 Cookie 存进 [CookieStore]。
- *
- * 境外源（Deezer / Spotify / TIDAL / Qobuz / SoundCloud / JOOX / MOOV / Suno）已整体移除，
- * 这里不再保留它们的登录项——取不到流的登录入口只会骗人。
  */
 data class LoginSpec(
     val sourceId: String,
@@ -22,7 +19,7 @@ data class LoginSpec(
     /** 界面上提示用户要注意的地方 */
     val note: String = "",
     /**
-     * true = 用桌面 UA。抖音/汽水这类「移动 UA 会被导去下载 App」的页必须用桌面，
+     * true = 用桌面 UA。抖音这类「移动 UA 会被导去下载 App」的页必须用桌面，
      * 否则 Android WebView 拿到的是空壳导流页。
      */
     val desktopUa: Boolean = true,
@@ -37,8 +34,7 @@ data class LoginSpec(
     val scaleToFit: Boolean = false,
     /**
      * 已登录时要打开的页（通常是首页）。配合 [probePath] 使用：
-     * 懒人这类站的登录页不会自己检测登录态，永远停在那儿不跳转，
-     * 所以由 App 先用 Cookie 打一次探针，登录了就开首页，没登录才开登录页。
+     * 有些站的登录页不会自己检测登录态，永远停在那儿不跳转。
      */
     val homeUrl: String? = null,
     /** 登录态探针的相对路径（GET [cookieHost] + 这个路径，响应里出现 nickname/userId 即视为已登录） */
@@ -51,13 +47,12 @@ data class LoginSpec(
     /** 已登录那行字想说得更具体时填它（不填就按通用文案） */
     val loggedHint: String? = null,
 
-    // ==== 站点特例开关（B8：这些原来是写在屏幕里的 `if (sourceId == "…")`，现在全部进 spec）====
+    // ==== 站点特例开关（不让屏幕里出现 `if (sourceId == "…")`）====
 
     /**
-     * 登录表单被站点塞进一个看不见的跨域 iframe 时（咪咕 `.login-container #login-content`，
-     * 实测容器只有 37px 高），把 iframe 提到 body 顶层居中摆好。
-     * 不能改成整页打开：那个 iframe 靠 window.parent.postMessage 把 token 交回来，
-     * 整页打开时 parent === self，token 没人接。
+     * 登录表单被站点塞进一个看不见的跨域 iframe 时（咪咕容器实测只有 37px 高），
+     * 把 iframe 提到 body 顶层居中摆好。不能改成整页打开：那个 iframe 靠
+     * `window.parent.postMessage` 把 token 交回来，整页打开时 parent === self，token 没人接。
      */
     val promoteIframe: Boolean = false,
 
@@ -69,20 +64,20 @@ data class LoginSpec(
 
     /**
      * 主文档请求的域名命中这个子串才删 `viewport` meta。
-     * 桌面版式站点自带 `width=device-width`，WebView 会按 360 排版、把 1200px 的版式压成 0 高，
-     * 整屏全黑；在 onPageFinished 里摘太晚，只能改响应体。只对主站删，passport 页要留自己的 viewport。
+     * 桌面版式站点自带 `width=device-width`，WebView 会按 360 排版、把 1200px 的版式压成 0 高；
+     * 在 onPageFinished 里摘太晚，只能改响应体。只对主站删，passport 页要留自己的 viewport。
      */
     val rewriteViewportHost: String? = null,
 
     /**
      * 命中这些子串的请求 URL 就是「页面运行时拼出来的媒体直链」，记下来供解析器用
-     * （懒人听书的 m4a/mp3/audiostream 都在页面 bundle 里现拼，HTML 里查不到）。
+     * （懒人听书的 m4a/mp3 都在页面 bundle 里现拼，HTML 里查不到）。
      */
     val mediaUrlPatterns: List<String> = emptyList(),
 
     /**
-     * 保存后要不要顺便验一次账号（懒人：getUserInfo 回昵称才算真登录，再顺手验搜索）。
-     * 探针实现放在 `core/auth/LrtsProbe.kt`，屏幕只按这个开关调用。
+     * 保存后要不要顺便验一次账号（懒人：getUserInfo 回昵称才算真登录）。
+     * 探针实现放在 `core/auth/LrtsProbe.kt`。
      */
     val postSaveAccountProbe: Boolean = false,
 )
@@ -97,29 +92,21 @@ object LoginSpecs {
             loginUrl = "https://pan.quark.cn/",
             cookieHost = "https://pan.quark.cn",
             requiredKeys = listOf("__puus", "__uid", "b-user-id"),
-            note = "扫码或手机号登录。Cookie 存在 quark.cn，解析接口 drive-pc.quark.cn 会共用这份登录态；" +
-                "实测未登录时 path_list 返回 401 require login [guest]",
+            note = "扫码或手机号登录。Cookie 存在 quark.cn，解析接口 drive-pc.quark.cn 共用这份登录态；" +
+                "未登录时 path_list 返回 401 require login [guest]",
             standalone = true,
         ),
         LoginSpec(
             sourceId = DOUYIN_ID,
             displayName = "抖音",
-            // 起始页：`https://www.douyin.com/`（2026-12-31 念澄：「不要 /follow 这个登录页，
-            // 直接 www.douyin.com 或者抖音精选页面」）。
-            //
-            // 补一句实测：改之前我用宿主 Chromium 138 比过首页 / `/follow` / `/hot` 三个入口，
-            // 点「登录」弹出来的面板是**同一个**（`douyin_login_comp_flat_panel` +
-            // `douyin_login_comp_scan_code_qrcode` + 扫码/验证码/密码三条路都在），
-            // 所以「登录方式变少」不是 `/follow` 造成的，换回首页不会丢登录入口。
-            // 首页在未登录时抖音自己会 302 到 `/jingxuan`（精选），这是站点行为，App 没有拦。
+            // 起始页用首页；未登录时抖音会自己 302 到 /jingxuan（站点行为，App 不拦），
+            // 点「登录」弹出的面板与 /follow 入口是同一个，扫码/验证码/密码三条路都在。
             loginUrl = "https://www.douyin.com/",
             cookieHost = "https://www.douyin.com",
             requiredKeys = listOf("sessionid", "sessionid_ss", "sid_tt"),
             note = "这是抖音网页版登录，不是汽水：登进来是为了「发现页视频流 / 搜索视频」——" +
-                "抖音接口要 a_bogus 签名，App 靠隐藏 WebView 在页面内现签（实测 tab/feed 返回 200、20 条 aweme）。" +
+                "抖音接口要 a_bogus 签名，App 靠隐藏 WebView 在页面内现签。" +
                 "扫码或短信都行，取 sessionid/sessionid_ss/sid_tt",
-            // 0.14.10 起抖音有真正的源对象（`douyin/DouyinSource`，只出视频流），
-            // 不再是「只有登录口、解析器未接」的 standalone
             standalone = false,
             optional = true,
             loggedHint = "已登录 · 抖音视频流用这份 Cookie（页面内现签）",
@@ -127,23 +114,19 @@ object LoginSpecs {
         LoginSpec(
             sourceId = "lrts",
             displayName = "懒人听书",
-            // m.lrts.me/login 实测 200，标题「登录 - 懒人听书官网」，手机号验证码登录
             loginUrl = "https://m.lrts.me/login",
             cookieHost = "https://m.lrts.me",
-            // 站点那边登录页永远不跳转（没有"已登录就回首页"的逻辑），所以这里自己判断：
-            // getUserInfo 回 nickname 就开首页，否则开登录页
+            // 站点登录页永远不跳转，所以自己判断：getUserInfo 回 nickname 就开首页
             homeUrl = "https://m.lrts.me/",
             probePath = "ajax/getUserInfo",
-            // 0.13.28 真机登录后落地的真实键名：Cookie 273 字符 3 个键 —— TDC_itoken / token / token.sig
-            // 判登录只认 token + token.sig（TDC_itoken 是腾讯验证码的 itoken，游客态也可能有）
+            // 真机登录后落地的键名：TDC_itoken / token / token.sig。
+            // 只认 token + token.sig（TDC_itoken 是腾讯验证码的 itoken，游客态也可能有）
             requiredKeys = listOf("token", "token.sig"),
             mediaUrlPatterns = listOf(".m4a", ".mp3", "audio.lrts", "audiostream"),
             postSaveAccountProbe = true,
             note = "账号先登、解析器后接。/ajax/search 未登录一律 485「你好，需要登录才能继续使用此功能」；" +
-                "搜索参数名是 keyWord（大写 W），实测登录后能返回书名/作者/集数。" +
+                "搜索参数名是 keyWord（大写 W），登录后能返回书名/作者/集数。" +
                 "这个入口打开的就是登录页，不代表掉线 —— 点保存后看「账号探针」那行，有昵称就是真登录",
-            // 0.14.10：懒人听书的解析器已经接了（搜索/章节/直链都在 LrtsSource），
-            // 不再是「账号先登、解析器后接」的 standalone
             standalone = false,
             optional = true,
             loggedHint = "已登录 · 有声书搜索 / 章节 / 直链可用（芒果验证码只影响全集目录）",
@@ -182,18 +165,14 @@ object LoginSpecs {
         LoginSpec(
             sourceId = "migu",
             displayName = "咪咕音乐",
-            // 咪咕 v5 是 Vue3 + ES module 的单页应用：桌面 UA 下给 PC 版壳，
-            // 在 WebView 里 DOM 有内容（标题、登录字样都在）但整屏画不出来，
-            // 同一台机器系统浏览器用移动 UA 打开移动版乐库完全正常。
-            // 所以这个源单独走移动 UA，破坏「默认桌面」的规则是有实测依据的。
-            // 移动站 m.music.migu.cn 实测只给「打开 App 登录」的导流页，拿不到网页登录表单，
-            // 所以必须回 PC 版 /v5。PC 版是 1200px 宽屏布局，用整页缩放才能整块塞进屏幕。
+            // 咪咕 v5 是 Vue3 单页应用：桌面 UA 下 DOM 有内容但整屏画不出来，同一台机器
+            // 用移动 UA 打开移动版乐库正常；而移动站只给「打开 App 登录」导流页，拿不到表单。
+            // 所以这个源单独走移动 UA + 回 PC 版 /v5，靠整页缩放把 1200px 版式塞进屏幕。
             loginUrl = "https://music.migu.cn/v5/",
             cookieHost = "https://music.migu.cn",
-            // 实测（0.13.22 打出真实键名）：咪咕 v5 的登录态根本不存在
-            // migu_music_sid / sid / UID 这三个键，那是照老接口写的假设值。
-            // 真实凭据是：Cookie 里的 mg_auth_sid / migu-utoken-sessionid / pacmtoken，
+            // 真实凭据：Cookie 里的 mg_auth_sid / migu-utoken-sessionid / pacmtoken，
             // localStorage 里的 mg_auth_utoken / mg_auth_uid / mg_auth_pid。
+            // 老接口那个 migu_music_sid / sid / UID 是照文档写的假设值，v5 并不存在。
             requiredKeys = listOf("mg_auth_sid", "mg_auth_utoken", "migu-utoken-sessionid", "pacmtoken"),
             promoteIframe = true,
             tapLoginInPage = true,
@@ -225,7 +204,7 @@ object LoginSpecs {
         LoginSpec(
             sourceId = "gequbao",
             displayName = "歌曲宝",
-            // 首页右上「登录」直接进这个会员登录页（实测 200，账号/邮箱+密码）
+            // 首页右上「登录」直接进这个会员登录页（账号/邮箱+密码）
             loginUrl = "https://www.gequbao.com/member/auth/login",
             cookieHost = "https://www.gequbao.com",
             requiredKeys = listOf("remember_web_*"),
@@ -271,12 +250,11 @@ object LoginSpecs {
         LoginSpec(
             sourceId = "kugou",
             displayName = "酷狗音乐",
-            // /login 实测 404（会弹回首页），酷狗的登录入口是首页右上角那个「登录」弹层
+            // /login 已 404（会弹回首页），登录入口是首页右上角那个「登录」弹层
             loginUrl = "https://www.kugou.com/",
             homeUrl = "https://www.kugou.com/",
             cookieHost = "https://www.kugou.com",
-            // 不做严格键名校验：酷狗网页登录写下的键名不固定，
-            // 先按「整串落地、非空即登录」，别用一个猜出来的键名把人挡在门外
+            // 不严格校验键名：酷狗网页登录写下的键名不固定，先按「整串落地、非空即登录」处理
             requiredKeys = listOf("kg_login", "KuGoo", "KugooID"),
             note = "点页面右上角「登录」，在网页里扫码/手机号登一次。" +
                 "注意 WebView 和手机浏览器不共享 Cookie——浏览器里登过这里不算，要在这一页里登",
@@ -286,7 +264,7 @@ object LoginSpecs {
             sourceId = "ximalaya",
             displayName = "喜马拉雅",
             // 实测能用的入口是主页：右上角「未登录」点开就是二维码登录层。
-            // passport 子域那页在部分环境下只剩底图，别再用它
+            // passport 子域那页在部分环境下只剩底图，别用
             loginUrl = "https://www.ximalaya.com/",
             cookieHost = "https://www.ximalaya.com",
             requiredKeys = listOf("1&_token"),
@@ -294,17 +272,17 @@ object LoginSpecs {
                 "源码里 ret=50 就是「未登录」——付费/会员音频必须带账号 Cookie 才给",
             optional = true,
         ),
-        // ---- 直播源（0.23.2）----
-        // 这两家登录**换不来取流**：虎牙 profileRoom 与斗鱼的列表都能裸取（斗鱼取流缺的是 `v` 签名，
-        // 不是登录态）。登录只影响发言、高清档位与关注列表，所以放 optional。
+        // ---- 直播源 ----
+        // 这两家登录换不来取流（虎牙 profileRoom 与斗鱼列表都能裸取），
+        // 登录只影响发言、高清档位与关注列表，所以放 optional。
         LoginSpec(
             sourceId = "huya",
             displayName = "虎牙直播",
-            // 首页在桌面 UA 下会把登录做成弹层，WebView 里弹层经常被拦；/login 是独立整页，表单能输
+            // 首页在桌面 UA 下把登录做成弹层，WebView 里常被拦；/login 是独立整页，表单能输
             loginUrl = "https://www.huya.com/login",
             cookieHost = "https://www.huya.com",
-            // 虎牙的登录态键名没拿到官方口径，这里给几个常见的做「尽量识别」；
-            // 一个都没命中也不会挡保存：登录页底部有「保存」按钮，会把这域下的 Cookie 全量落地
+            // 虎牙登录态键名没有官方口径，这几个做「尽量识别」；
+            // 一个都没命中也不挡保存：登录页底部「保存」会把该域 Cookie 全量落地
             requiredKeys = listOf("udb_uid", "udb_nick", "udb_passport", "yyuid", "hy_auth"),
             note = "手机号/QQ/微信都能登。不登录也能看直播，登录只解锁发言与部分高清档位",
             optional = true,
@@ -325,17 +303,10 @@ object LoginSpecs {
         ?: optionalSpecs.firstOrNull { it.sourceId == id }
 
     /**
-     * 没配登录 spec 的源，为什么没有。每条都是 2026-12-11 抓首页/登录页实测的结果，
+     * 没配登录 spec 的源，为什么没有。每条都是抓首页/登录页实测的结论，
      * 不用一句「免登录」把「站里真没账号」和「站点打不开」混成一回事。
      */
     private val noLoginNotes = mapOf(
-        // 2026-12-21 实测：Search API 的 trackTimeMillis 一直是完整时长（青花瓷 245880ms），
-        // 但 previewUrl 下回来的文件 ffprobe 只有 30.024s —— 元数据是全长、音频永远是 30 秒试听。
-        // 想拿完整曲目要走 amp-api，它无 developer token 直接 401，而 token 只能由 Apple
-        // Developer 私钥签发；即便签了，音频也是 FairPlay 加密的 skd:// 流，第三方解不开。
-        // 所以这里不给登录入口：登录换不来一秒音频，只会把进度条改成 3:21 然后 30 秒停。
-        // 0.18.53：按你的要求整源移除（境外），这条留作结论存档：登录换不来一秒音频。
-
         "buguyy" to "免登录 · 纯下载站，站内无账号",
         "fivesong_quark" to "站内无账号 · 取流要登录夸克网盘（分享链接要转存到自己盘才能拿直链）",
         "kkws" to "站内无账号 · 取流要登录夸克网盘（分享链接要转存到自己盘才能拿直链）",

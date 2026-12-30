@@ -17,15 +17,13 @@ import kotlin.coroutines.resume
 /**
  * 在目标站点自己的页面里跑一段 JS，拿它 return 的结果。
  *
- * 为什么不是「随便找个地方跑 JS」：JS 里的 `fetch` 受同源策略约束。抖音、喜马拉雅那些接口
- * 要么校验 `Referer`/`Origin`，要么要页面 JS 现算的签名头（`a_bogus`、`xm-sign`、`wbi`）。
- * 只有在**该站自己的 origin** 里发请求，这些东西天然成立——这也是 0.18.50 定下的「借页面身份」。
+ * 必须借页面：`fetch` 受同源策略约束，抖音/喜马拉雅那些接口要么校验 `Referer`/`Origin`，
+ * 要么要页面 JS 现算的签名头（`a_bogus`、`xm-sign`）。
  *
- * 回传为什么走 console：`evaluateJavascript` 的返回值在几十 KB 上会回 null（HiddenWeb 里
- * 踩过一次），所以和那边用同一套分片协议（`JSB|总片数` + `JS|序号|总片数|内容`）。
+ * 回传走 [NativeBridge]，桥不在才退回 `console.log` 分片协议（`evaluateJavascript` 的返回值
+ * 在几十 KB 上会回 null）。
  *
- * 安全边界：脚本是**可执行代码**，谁写谁负责。厂内脚本随包走；外置那份只能由用户自己导入，
- * 导入入口就等于「安装一个源插件」，不做任何联网拉取。
+ * 安全边界：脚本是可执行代码，随包走的只有厂内脚本；外置那份只能用户自己导入，不做联网拉取。
  */
 object JsRunner {
 
@@ -38,15 +36,11 @@ object JsRunner {
     private val JSG = Regex("""^JS\|(\d{1,4})\|(\d{1,4})\|""")
 
     /**
-     * 回传**优先走桥**（`window.__vgNative`，见 [NativeBridge]），桥不在才退回 `console.log` 协议。
+     * 回传优先走桥（`window.__vgNative`，见 [NativeBridge]）。console 是页面自己的东西，
+     * 站点重写 `console.log` 就把回传吞了，桥是 WebView 自己的通道，页面改不动。
+     * 不用本地 TCP/WebSocket：WebView 继承系统代理，`fetch('http://127.0.0.1:…')` 会被代理走。
      *
-     * 为什么以桥为主：console 是页面自己的东西，SPA 装个日志采集、或重写 `console.log` 就把回传吞了；
-     * 而且单条消息太长会被截。桥是 WebView 自己的 Java↔JS 通道，页面改不动它。
-     * 为什么不用本地 TCP / WebSocket：WebView 继承系统代理，`fetch('http://127.0.0.1:…')` 会被代理走
-     * （真机日志里那串 `ERR_CONNECTION_REFUSED http://127.0.0.1:35000/` 就是这个），开端口还得抢端口、管生命周期。
-     *
-     * 分片大小取 [JsChunks.CHUNK]（4KB），不在这里再写一个 4000——两处硬编码迟早会漂，
-     * 漂了就是「片数对不上、永远拼不齐」。
+     * 分片大小取 [JsChunks.CHUNK]，不在这里另写数字——两处硬编码迟早会漂。
      */
     private val SEND_JS = """
         window.__vgSend=function(v){var s=(v===null||v===undefined)?'null':String(v);
@@ -91,7 +85,7 @@ object JsRunner {
                 val t0 = System.currentTimeMillis()
 
                 // 桥回调在 WebView 的 JavaBridge 线程，console 回调在主线程——统一 post 回主线程再收尾。
-                // 先从 sink 里把「谁负责收尾」抽成变量，避免 sink 与 finish 互相引用造成声明顺序死结。
+                // deliver 与 finish 互相引用，所以先把「谁负责收尾」抽成变量。
                 var deliver: ((String?, String) -> Unit)? = null
                 val sink = ChunkSink { v ->
                     HiddenShell.main.post { deliver?.invoke(v, "拿到结果") }
@@ -163,7 +157,7 @@ object JsRunner {
                             append(").then(function(r){__vgDone(r)}).catch(function(e){__vgFail(e)})")
                             append("}catch(e){__vgFail(e)}})();")
                         }
-                        // 回调拿到的 "null" 是**正常**的：注入的是一段异步 IIFE，同步返回 undefined。
+                        // 回调拿到的 "null" 是正常的：注入的是异步 IIFE，同步返回 undefined。
                         // 真失败会由 __vgFail 或超时体现，这里记 W 只会制造假警报。
                         view.evaluateJavascript(js) { }
                     }
@@ -178,8 +172,7 @@ object JsRunner {
                     }
                 }
 
-                // 桥以 `window.__vgNative` 出现在页面里。桥注入对已加载页面才可见（API 17+），
-                // 而且它只收分片、不带任何能力，页面拿到它也做不了别的。
+                // 桥以 `window.__vgNative` 出现在页面里，只收分片、不带任何能力。
                 @SuppressLint("JavascriptInterface")
                 web.addJavascriptInterface(NativeBridge(sink), "__vgNative")
 
@@ -196,9 +189,8 @@ object JsRunner {
     }
 
     /**
-     * 页面自己去探测宿主机的端口（127.0.0.1:35000 / localhost:50213 / local.adspower.net:50325
-     * 这些是代理和指纹浏览器的服务端口），WebView 会继承系统代理设置，于是打一串
-     * ERR_CONNECTION_REFUSED。跟取数完全无关，记下来只会淹没真错误。
+     * 页面自己去探测宿主机端口（127.0.0.1:35000 / adspower 这些是代理和指纹浏览器的服务端口），
+     * WebView 继承系统代理于是打一串 ERR_CONNECTION_REFUSED。与取数无关，记下来只会淹没真错误。
      */
     private fun isHostNoise(url: android.net.Uri): Boolean {
         val h = url.host?.lowercase() ?: return false
@@ -206,10 +198,8 @@ object JsRunner {
     }
 
     /**
-     * 页面侧的回传入口：`window.__vgNative.declare(n)` + `window.__vgNative.chunk(i, n, 片段)`。
-     *
-     * 只有两个方法、只往 [ChunkSink] 里塞数据，不暴露任何读取能力。
-     * 回调不在主线程（WebView 的 JavaBridge 线程），所以统一 post 回 [HiddenShell.main]。
+     * 页面侧的回传入口：`declare(n)` + `chunk(i, n, 片段)`，只往 [ChunkSink] 里塞数据。
+     * 回调不在主线程（JavaBridge 线程），所以统一 post 回 [HiddenShell.main]。
      */
     private class NativeBridge(private val sink: ChunkSink) {
 

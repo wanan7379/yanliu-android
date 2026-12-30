@@ -4,14 +4,10 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * 五个内容槽位，每一类都可以单独指定「主力源」。
+ * 六个内容槽位，每一类都可以单独指定「主力源」。
  *
- * 以前这件事是写死的：搜索、取流、热歌都先问网易云（`priority("netease") = 0`），
- * 听书只认喜马拉雅、电台只认荔枝、视频只认 B 站。用户说得很明确——**网易云降级，不当主力**，
- * 并且允许「音乐 / 视频 / MV / 有声书 / 电台」各自换一个站当头。
- *
- * 槽位和 [MediaKind] 不是一一对应：MV 和视频在数据层都是视频类源，但对用户是两件事
- * （MV 是「按歌名搜 MV」，视频是「刷普通视频」），所以配置层分开存。
+ * 槽位和 [MediaKind] 不是一一对应：MV 和视频在数据层都是视频类源，但对用户是两件事，
+ * 所以配置层分开存。
  */
 enum class SourceSlot(val key: String, val label: String, val fallback: String) {
     /** 音乐：搜索、取流解析顺序、热歌/推荐池 */
@@ -53,9 +49,8 @@ object PrimarySource {
     /**
      * 内存镜像：key = [SourceSlot.key]。
      *
-     * 读写都先走它、再落盘，有两个原因：
-     * 1. 设置页点一下要**立刻**生效，不能等 `apply()` 的异步回写；
-     * 2. 取源发生在 IO 线程和 Compose 组合里，重复读 `SharedPreferences` 可能拿到「刚写还没落盘」的旧值。
+     * 读写先走它再落盘：设置页点一下要立刻生效；取源发生在 IO 线程与 Compose 组合里，
+     * 直接读 `SharedPreferences` 可能拿到「刚写还没落盘」的旧值。
      */
     private val cache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
