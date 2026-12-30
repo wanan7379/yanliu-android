@@ -164,6 +164,11 @@ fun LoginWebViewScreen(
 
     val seenHeaders = remember { ConcurrentHashMap<String, String>() }
     val seenStorage = remember { ConcurrentHashMap<String, String>() }
+    // 写穿专用：页面上每次写 cookie 都会把「这一条」推过来。桥看不见 HttpOnly 的会话 Cookie，
+    // 所以它只作补充，落库时和 CookieManager 的完整串合并
+    val liveCookie = remember { ConcurrentHashMap<String, String>() }
+    // 已落库过的键，避免每次 setItem 都重写一遍 SharedPreferences
+    val flushedKeys = remember { java.util.Collections.synchronizedSet(HashSet<String>()) }
 
     fun readCookie(): String? = runCatching {
         CookieManager.getInstance().getCookie(spec.cookieHost)
@@ -179,6 +184,51 @@ fun LoginWebViewScreen(
         storageHits = spec.requiredKeys.filter { key ->
             seenStorage.keys.any { it.removePrefix("sess:").trim() == key }
         }
+    }
+
+    /**
+     * 写穿落库：页面写什么，这里立刻存什么，不等用户点「保存」、也不等 2.5 秒一轮的扫描。
+     *
+     * 以前的问题是「登录其实成功了，但 App 不知道」——站点把 `sessionid` 写进 cookie
+     * 那一瞬没人接，只有用户手动点保存才读一次；抓取窗口一错过，界面上就还是「未登录」。
+     */
+    fun persistLive() {
+        if (savedDone) return
+        val full = readCookie().orEmpty()
+        if (full.isBlank() && liveCookie.isEmpty()) return
+        val merged = run {
+            val map = LinkedHashMap<String, String>()
+            fun eat(raw: String) {
+                raw.split(';').forEach { part ->
+                    val t = part.trim()
+                    if (t.isEmpty() || !t.contains('=')) return@forEach
+                    map[t.substringBefore('=').trim()] = t.substringAfter('=', "").trim()
+                }
+            }
+            eat(full)
+            liveCookie.forEach { (k, v) -> if (k.isNotBlank() && v.isNotEmpty()) map[k] = v }
+            map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        }
+        val changed = merged.isNotBlank() && merged != CookieStore.cookieFor(spec.cookieHost)
+        if (changed) {
+            CookieStore.put(spec.cookieHost, merged)
+            // 新登录态进来，上次「已过期」的结论作废，否则内容源页还挂旧红字
+            com.yanchi.music.core.auth.AuthProbe.invalidate(spec.sourceId)
+        }
+        // 存储与请求头也当场落库：这两个不经过 CookieManager，只能靠桥
+        seenStorage.forEach { (k, v) ->
+            val key = "s:${spec.sourceId}:$k"
+            if (flushedKeys.add(key)) TokenStore.put(spec.sourceId, "storage", k.removePrefix("sess:"), v)
+        }
+        seenHeaders.forEach { (k, v) ->
+            val key = "h:${spec.sourceId}:$k"
+            if (flushedKeys.add(key)) TokenStore.put(spec.sourceId, "header", k, v)
+        }
+        if (changed || savedHint == null) {
+            savedHint = "已自动落库 · Cookie ${merged.length} 字符 · 存储 ${seenStorage.size} 项 · 头 ${seenHeaders.size} 项"
+            YLog.i("login", "${spec.sourceId} 写穿落库: cookie=${merged.length} storage=${seenStorage.size} headers=${seenHeaders.size}")
+        }
+        refreshHit()
     }
 
     /** 三路里任意一路真的拿到关键凭据，才算登录成功；游客也有 storage，不能算 */
@@ -329,6 +379,7 @@ fun LoginWebViewScreen(
 
     fun scanStorage(view: WebView?) {
         val target = view ?: return
+        val before = seenStorage.size
         target.evaluateJavascript(LoginPageJs.SCAN_STORAGE) { raw ->
             val clean = raw
                 ?.removePrefix("\"")?.removeSuffix("\"")
@@ -343,6 +394,8 @@ fun LoginWebViewScreen(
                 if (v.length >= 8) seenStorage[k] = v
             }
             storageCount = seenStorage.size
+            // 对账时发现了新的存储项，也立刻落库：跨域 iframe 的写入桥看不到，只能靠这里补
+            if (seenStorage.size != before && !savedDone) persistLive()
         }
     }
 
@@ -386,14 +439,19 @@ fun LoginWebViewScreen(
         }, 900)
     }
 
-    // 页面会不断跳，登录态可能在任意时刻写进存储，所以周期性扫
+    // 页面会不断跳，登录态可能在任意时刻写进存储。
+    // 现在 cookie/存储/请求头是**写穿**的（LoginWriteThrough 直接推过来），
+    // 所以这里只留「对账」：页面自检 2.5 秒一拍，存储全量扫 15 秒一次
+    // （跨域 iframe 里的写入和 HttpOnly Cookie 桥看不到，只能靠它兜）。
     LaunchedEffect(webView, spec) {
+        var tick = 0
         while (webView != null) {
             refreshHit()
             headerCount = seenHeaders.size
-            scanStorage(webView)
+            if (tick % 6 == 0) scanStorage(webView)
             probePage(webView)
             probeLayers(webView)
+            tick++
             delay(2500)
         }
     }
@@ -619,9 +677,17 @@ fun LoginWebViewScreen(
                             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                                 super.onPageStarted(view, url, favicon)
                                 if (isDouyinLogin) DesktopFingerprint.inject(view, "login")
+                                // 写穿钩子尽量早挂：站点脚本一跑起来就会写 cookie，挂晚了只能等对账
+                                view?.evaluateJavascript(LoginPageJs.WRITE_THROUGH) { r ->
+                                    if (r != null && !r.contains("on")) {
+                                        YLog.w("login", "写穿钩子未挂上：$r")
+                                    }
+                                }
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
+                                // 每页加载完再挂一次斗鱼/抖音这类 SPF/SPA 站，脚本重写会让钩子丢
+                                view?.evaluateJavascript(LoginPageJs.WRITE_THROUGH) { _ -> }
                                 // 抖音在页面解析完再补一次：onPageStarted 那次可能被导航丢掉，
                                 // 而签名 SDK 是发请求那一刻才读 navigator 的。
                                 if (isDouyinLogin) {
@@ -743,6 +809,38 @@ fun LoginWebViewScreen(
                                 return null
                             }
                         }
+                        // 写穿：页面每次写 cookie / 存储 / 请求头都当场接住，不再靠「用户点保存」那一下
+                        addJavascriptInterface(
+                            LoginWriteThrough(
+                                onCookie = { raw ->
+                                    val kv = raw.substringBefore(';').trim()
+                                    if (kv.contains('=')) {
+                                        liveCookie[kv.substringBefore('=').trim()] =
+                                            kv.substringAfter('=', "").trim()
+                                    }
+                                    post { persistLive() }
+                                },
+                                onStorage = { key, value ->
+                                    if (key.isNotBlank() && value.length >= 8) seenStorage[key] = value
+                                    post { persistLive() }
+                                },
+                                onStorageGone = { key ->
+                                    seenStorage.remove(key)
+                                    post { persistLive() }
+                                },
+                                onHeader = { name, value ->
+                                    val lk = name.lowercase()
+                                    if (lk == "authorization" || lk == "x-auth-token" ||
+                                        lk == "x-csrf-token" || lk == "x-xsrf-token" ||
+                                        lk == "token" || lk == "x-access-token"
+                                    ) {
+                                        if (value.isNotBlank()) seenHeaders[lk] = value
+                                    }
+                                    post { persistLive() }
+                                },
+                            ),
+                            "YanHook",
+                        )
                         loadUrl(spec.loginUrl)
                         webView = this
                     }
@@ -974,4 +1072,34 @@ fun LoginWebViewScreen(
             )
         }
     }
+}
+
+/**
+ * 写穿桥：页面里那三个写入点（`document.cookie`、`Storage.setItem`、`fetch` 头）
+ * 一转手就把「这一条」交给原生。
+ *
+ * 只做搬运，不做判断——判断全在 [persistLive] 那边，桥必须极轻：
+ * 它跑在 WebView 的 JavaBridge 线程上，任何阻塞都会直接拖慢页面自己的脚本。
+ */
+private class LoginWriteThrough(
+    private val onCookie: (String) -> Unit,
+    private val onStorage: (String, String) -> Unit,
+    private val onStorageGone: (String) -> Unit,
+    private val onHeader: (String, String) -> Unit,
+) {
+
+    @android.webkit.JavascriptInterface
+    fun cookie(raw: String) = runCatching { onCookie(raw) }.let { }
+
+    @android.webkit.JavascriptInterface
+    fun storage(prefix: String, key: String, value: String) =
+        runCatching { onStorage(prefix + key, value) }.let { }
+
+    @android.webkit.JavascriptInterface
+    fun storageGone(prefix: String, key: String) =
+        runCatching { onStorageGone(prefix + key) }.let { }
+
+    @android.webkit.JavascriptInterface
+    fun header(name: String, value: String) =
+        runCatching { onHeader(name, value) }.let { }
 }

@@ -18,4 +18,31 @@ internal object LoginPageJs {
     const val PROBE_LAYERS = """(function(){try{if(!document.body||!document.documentElement)return 'not-ready';var pts=[[180,60],[180,277],[180,450],[40,277],[320,277]];var out=[];pts.forEach(function(p){var e=document.elementFromPoint(p[0],p[1]);if(!e){out.push('null');return;}var s=getComputedStyle(e);out.push((e.tagName||'')+'#'+(e.id||'-')+' op='+s.opacity+' vis='+s.visibility+' bg='+s.backgroundColor+' z='+s.zIndex+' h='+Math.round(e.getBoundingClientRect().height));});var app=document.querySelector('#app');var k='';if(app){var n=Math.min(app.children.length,4);for(var i=0;i<n;i++){var c=app.children[i];var s2=getComputedStyle(c);var r=c.getBoundingClientRect();k+=c.tagName+' h='+Math.round(r.height)+' w='+Math.round(r.width)+' op='+s2.opacity+' dis='+s2.display+' pos='+s2.position+' ov='+s2.overflow+' | ';}}var htmlS=getComputedStyle(document.documentElement);var bodyS=getComputedStyle(document.body);return 'html[hov='+htmlS.overflow+' hh='+htmlS.height+'] body[ov='+bodyS.overflow+' h='+bodyS.height+'] pts['+out.join(' ;; ')+'] kids['+k+']';}catch(e){return 'ERR '+e;}})()"""
 
     const val SCAN_STORAGE = """(function(){try{var out=[];for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);out.push(k+'='+localStorage.getItem(k));}for(var i=0;i<sessionStorage.length;i++){var k=sessionStorage.key(i);out.push('sess:'+k+'='+sessionStorage.getItem(k));}return out.join('\n');}catch(e){return '';}})()"""
+
+    /**
+     * 写穿：页面上每一次「写登录态」都当场交给原生，而不是等 App 每 2.5 秒扫一遍。
+     *
+     * 三处写入点是站点写登录态的实际路径（不是我们猜的）：
+     *  - `document.cookie` 的 setter —— 站点下发/更新会话 cookie 就走这里；
+     *  - `Storage.prototype.setItem` —— localStorage 与 sessionStorage 都继承它，覆盖原型一次管两个；
+     *  - `fetch` 的 `init.headers` —— 抖音/汽水这类把 csrf token 放请求头。
+     *
+     * 只做「顺手通知」：不阻断、不改值，站点该写什么还是写什么，出错也绝不能影响页面
+     * （整段包在 try 里，桥不在就静默跳过）。
+     */
+    const val WRITE_THROUGH = """(function(){try{if(window.__ytWrite)return 'on';window.__ytWrite=1;var B=window.YanHook;
+try{var d=Object.getOwnPropertyDescriptor(Document.prototype,'cookie')||Object.getOwnPropertyDescriptor(document,'cookie');
+if(d&&d.set){Object.defineProperty(document,'cookie',{configurable:true,get:function(){return d.get.call(document)},set:function(v){d.set.call(document,v);try{B&&B.cookie(String(v))}catch(e){}}});}}catch(e){}
+try{var s=Storage.prototype.setItem;if(s){Storage.prototype.setItem=function(k,v){var r=s.call(this,k,v);try{B&&B.storage(this===window.sessionStorage?'sess:':'',String(k),String(v))}catch(e){}return r;};}}
+catch(e){}
+try{var sr=Storage.prototype.removeItem;if(sr){Storage.prototype.removeItem=function(k){var r=sr.call(this,k);try{B&&B.storageGone(this===window.sessionStorage?'sess:':'',String(k))}catch(e){}return r;};}}
+catch(e){}
+try{var f=window.fetch;if(f){window.fetch=function(input,init){try{var h=init&&init.headers;if(h){if(typeof h.forEach==='function'){h.forEach(function(v,k){try{B&&B.header(String(k),String(v))}catch(e){}});}else if(typeof h==='object'){Object.keys(h).forEach(function(k){try{B&&B.header(k,String(h[k]))}catch(e){}});}}}catch(e){}return f.apply(this,arguments);};}}
+catch(e){}
+try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);B&&B.storage('',k,localStorage.getItem(k)||'');}}
+catch(e){}
+try{for(var i=0;i<sessionStorage.length;i++){var k=sessionStorage.key(i);B&&B.storage('sess:',k,sessionStorage.getItem(k)||'');}}
+catch(e){}
+return 'on';}catch(e){return 'ERR '+e;}})()"""
+
 }
