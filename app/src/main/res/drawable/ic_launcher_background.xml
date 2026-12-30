@@ -13,9 +13,9 @@
             <gradient
                 android:type="radial"
                 android:centerX="54"
-                android:centerY="46"
-                android:gradientRadius="68">
-                <item android:color="#FF171922" android:offset="0" />
+                android:centerY="56"
+                android:gradientRadius="62">
+                <item android:color="#FF191B24" android:offset="0" />
                 <item android:color="#FF0A0B10" android:offset="1" />
             </gradient>
         </aapt:attr>

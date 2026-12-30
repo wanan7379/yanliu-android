@@ -1,15 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  砚流图标前景。
+  砚流图标前景：一滴墨落进砚池。
 
-  一个圆环 + 环里三根不等高的竖条：
-  - 圆环是「砚池」，也是架构里的统一中间层 —— 所有来源都收进这一个池子；
-  - 三根条是进池的流（音乐 / 视频 / 直播，六类内容都可归到这三类形态），
-    高低不同说明它们本来就不同源，收进来之后由同一个池子调度。
-  比上一版（左侧一点 + 三道横条）多了一层「收进池里」的含义，且整块是圆的，
-  任何 launcher 遮罩（圆 / 方 / 水滴）裁下来都不会切到内容。
+  - 俯视的椭圆池沿 = 砚池，也是架构里的统一中间层（所有来源都收进这一个池子）；
+  - 池里两层涟漪 = 被接住的那一下，同时给出「流」的方向感；
+  - 墨滴压进池口、盖住远侧池沿 = 落进去，不是摆在旁边。
 
-  尺寸全部落在 108 画布的安全区（直径 66 的圆）内：圆环外沿半径 30.75。
+  比例是照 48dp / 24dp 实机尺寸调过的：滴做得短而圆（高 36.5、宽 25），
+  再瘦一点在 24dp 下就只剩一根尖刺；池沿 ry 加到 12.5 才有「池」的纵深，
+  更扁会读成托盘。
+
+  全部内容落在 108 画布的安全区（中心直径 66）内：
+  池沿外沿 x 23~85、y 46.5~77.5，墨滴尖端 y=29。
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
@@ -17,20 +19,26 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- 砚池外沿 -->
+    <!-- 池沿 -->
     <path
-        android:pathData="M54,26.5 a27.5,27.5 0 1 0 0,55 a27.5,27.5 0 1 0 0,-55"
+        android:pathData="M26,62 A28,12.5 0 1 1 82,62 A28,12.5 0 1 1 26,62 Z"
         android:strokeColor="#F4EFE6"
-        android:strokeWidth="6.5" />
+        android:strokeWidth="6" />
 
-    <!-- 三根流条：中间最高最亮，两侧略矮略淡 -->
+    <!-- 涟漪：内深外淡，只两层，再多在 48dp 下就糊成一片 -->
     <path
-        android:fillColor="#FF8F52"
-        android:pathData="M36.5,50 A4.5,4.5 0 0 1 45.5,50 V58 A4.5,4.5 0 0 1 36.5,58 Z" />
+        android:pathData="M39,63.5 A15,5.2 0 1 1 69,63.5 A15,5.2 0 1 1 39,63.5 Z"
+        android:strokeColor="#F4EFE6"
+        android:strokeAlpha="0.85"
+        android:strokeWidth="2.6" />
+    <path
+        android:pathData="M33.5,63.5 A20.5,7.4 0 1 1 74.5,63.5 A20.5,7.4 0 1 1 33.5,63.5 Z"
+        android:strokeColor="#F4EFE6"
+        android:strokeAlpha="0.40"
+        android:strokeWidth="2.2" />
+
+    <!-- 墨滴：底部圆 + 两侧收到尖端，尖端朝上 -->
     <path
         android:fillColor="#FF6A1A"
-        android:pathData="M49.5,40 A4.5,4.5 0 0 1 58.5,40 V68 A4.5,4.5 0 0 1 49.5,68 Z" />
-    <path
-        android:fillColor="#FF8F52"
-        android:pathData="M62.5,45.5 A4.5,4.5 0 0 1 71.5,45.5 V62.5 A4.5,4.5 0 0 1 62.5,62.5 Z" />
+        android:pathData="M54,29 C57.5,37 66.5,45 66.5,53 A12.5,12.5 0 0 1 41.5,53 C41.5,45 50.5,37 54,29 Z" />
 </vector>
