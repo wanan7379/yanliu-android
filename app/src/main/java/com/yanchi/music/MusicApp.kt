@@ -40,6 +40,9 @@ class MusicApp : Application(), SingletonImageLoader.Factory {
         // 夸克转存：目录记忆 + 启动清空上一次残留（没登录就直接跳过）
         com.yanchi.music.core.quark.QuarkStaging.init(this)
         com.yanchi.music.core.quark.QuarkStaging.clearOnLaunch()
+        // 登录态保活：站点只在「有效期内收到请求」时才续期，所以每 3 小时打一遍。
+        // 服务重启后闹钟会丢，这里每次启动都补排一次（已排过则不动，见 LoginKeepAlarm）
+        com.yanchi.music.LoginKeepAlarm.schedule(this)
     }
 
     /**

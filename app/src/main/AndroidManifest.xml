@@ -63,6 +63,11 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <!-- 登录态保活：每 3 小时一轮，把已保存的登录态打一遍续期（不导出，只由自家闹钟叫） -->
+        <receiver
+            android:name=".LoginKeepReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>
