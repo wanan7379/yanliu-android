@@ -56,7 +56,10 @@ internal fun MvTopBar(
     onPickNode: (String) -> Unit,
     onRotate: () -> Unit,
     onToggleImmersive: () -> Unit,
-    onPip: (() -> Unit)? = null,
+    /** 小窗开关的页内入口：点了只翻状态，不直接进小窗（进小窗由按 Home 触发） */
+    onTogglePip: (() -> Unit)? = null,
+    /** 小窗当前状态；关着时这颗按钮置灰 */
+    pipOn: Boolean = false,
     onTouch: () -> Unit,
 ) {
     var nodeSheet by remember { mutableStateOf(false) }
@@ -127,19 +130,20 @@ internal fun MvTopBar(
             }
             Spacer(Modifier.width(6.dp))
         }
-        if (onPip != null) {
+        if (onTogglePip != null) {
             IconButton(
-                // 手动进系统小窗：给「不想按 Home，只想一边刷别的」的人一条路
+                // 这颗是**状态**，不是「快进小窗」：点一下只把开关翻一面。
+                // 关掉时置灰，表示按 Home 不会缩成小窗（片子照常后台出声、实例不销毁）。
                 onClick = {
                     onTouch()
-                    onPip()
+                    onTogglePip()
                 },
                 modifier = Modifier.size(36.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PictureInPictureAlt,
-                    contentDescription = "进入画中画小窗",
-                    tint = Color.White,
+                    contentDescription = if (pipOn) "关闭画中画小窗" else "打开画中画小窗",
+                    tint = if (pipOn) Color.White else Color(0x66FFFFFF),
                     modifier = Modifier.size(20.dp),
                 )
             }

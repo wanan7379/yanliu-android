@@ -166,6 +166,8 @@ fun MvPlayerScreen(
     onNeedSocial: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    // 小窗状态：与设置页同一个开关。这颗按钮只翻状态，点它不会立刻缩成小窗
+    var pipOn by remember { mutableStateOf(com.yanchi.music.data.local.PipPrefs.videoAuto()) }
     LaunchedEffect(mv.id) {
         // 以前判的是「弹幕和评论都空才拉」：切到新的一条时，表里是**上一条**的数据（非空），
         // 于是永远不拉 —— 用户看到的就是「切了视频，评论还是上一条的」。
@@ -887,10 +889,16 @@ fun MvPlayerScreen(
                     controlsVisible = !immersive
                     lastAction = System.currentTimeMillis()
                 },
-                onPip = {
-                    activity?.let { a ->
-                        com.yanchi.music.ui.pip.PipEntry.enter(a, com.yanchi.music.ui.pip.PipEntry.Kind.Video)
-                    }
+                pipOn = pipOn,
+                onTogglePip = {
+                    pipOn = !pipOn
+                    com.yanchi.music.data.local.PipPrefs.setVideoAuto(pipOn)
+                    com.yanchi.music.core.log.YLog.i("pip", "视频小窗状态 -> ${if (pipOn) "开" else "关"}")
+                    android.widget.Toast.makeText(
+                        context,
+                        if (pipOn) "小窗已开 · 切到别的应用会缩成小窗" else "小窗已关 · 切应用只在后台出声",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
                 },
                 onTouch = { lastAction = System.currentTimeMillis() },
             )

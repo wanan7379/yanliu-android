@@ -174,8 +174,13 @@ internal fun LiveActionRail(
     onToggleDanmaku: () -> Unit,
     onQuality: () -> Unit,
     onToggleFullscreen: () -> Unit,
-    /** 手动进系统小窗；null = 这个源/这台机不支持（比如网页兜底、语音房） */
-    onPip: (() -> Unit)? = null,
+    /**
+     * 小窗**状态**：null = 这个源/这台机不支持（网页兜底、语音房不画这颗）。
+     * 不是「点一下进小窗」的动作——点了只是把这个开关翻一面，按钮本身显示的就是当前状态。
+     */
+    onTogglePip: (() -> Unit)? = null,
+    /** 当前小窗开关状态；关着时按钮置灰，按 Home 也不会进小窗（直播仍然后台出声） */
+    pipOn: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -199,12 +204,18 @@ internal fun LiveActionRail(
                 onClick = onQuality,
             )
         }
-        if (hasPicture && onPip != null) {
+        if (hasPicture && onTogglePip != null) {
             RailButton(
-                icon = { Icon(Icons.Rounded.PictureInPictureAlt, null, tint = Color.White, modifier = Modifier.size(20.dp)) },
-                label = "小窗",
-                dim = false,
-                onClick = onPip,
+                icon = {
+                    Icon(
+                        Icons.Rounded.PictureInPictureAlt, null,
+                        tint = if (pipOn) Color.White else Color(0x66FFFFFF),
+                        modifier = Modifier.size(20.dp),
+                    )
+                },
+                label = if (pipOn) "小窗开" else "小窗关",
+                dim = !pipOn,
+                onClick = onTogglePip,
             )
         }
         if (hasPicture) {

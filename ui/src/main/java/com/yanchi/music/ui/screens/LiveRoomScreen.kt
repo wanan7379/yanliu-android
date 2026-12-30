@@ -181,6 +181,10 @@ fun LiveRoomScreen(
     // 弹幕流只问一次：LiveHub.danmaku() 每次都会打一行日志，放进组合会被反复调用
     val danmakuFeed = remember(shownRoom.sourceId, shownRoom.id) { LiveHub.danmaku(shownRoom) }
 
+    // 小窗状态：与设置页同一个开关，页内这颗按钮只翻状态，不负责「现在立刻进小窗」。
+    // 关着的时候按 Home 不进小窗，但直播继续在后台出声、视频实例不销毁（离开房间才 release）。
+    var pipOn by remember { mutableStateOf(com.yanchi.music.data.local.PipPrefs.liveAuto()) }
+
     // 有原生画面才允许按 Home 进画中画；网页兜底 / 语音房不进（PiP 抓不到 WebView 画面）
     DisposableEffect(hasPicture) {
         com.yanchi.music.ui.pip.PipEntry.setReady(com.yanchi.music.ui.pip.PipEntry.Kind.Live, hasPicture)
@@ -387,16 +391,18 @@ fun LiveRoomScreen(
                         qualitySheet = true
                         lastAction = System.currentTimeMillis()
                     },
-                    onPip = if (hasPicture) {
+                    pipOn = pipOn,
+                    onTogglePip = if (hasPicture) {
                         {
                             lastAction = System.currentTimeMillis()
-                            // 小窗是 16:9：横屏状态进去会先锁在横屏，这里先放开方向再进
-                            activity?.let { a ->
-                                com.yanchi.music.ui.pip.PipEntry.enter(
-                                    a,
-                                    com.yanchi.music.ui.pip.PipEntry.Kind.Live,
-                                )
-                            }
+                            pipOn = !pipOn
+                            com.yanchi.music.data.local.PipPrefs.setLiveAuto(pipOn)
+                            YLog.i("live", "小窗状态 -> ${if (pipOn) "开" else "关"}（按 Home 才进小窗）")
+                            android.widget.Toast.makeText(
+                                ctx,
+                                if (pipOn) "小窗已开 · 切到别的应用会缩成小窗" else "小窗已关 · 切应用只在后台出声",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
                         }
                     } else null,
                     onToggleFullscreen = {
