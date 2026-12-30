@@ -3,6 +3,7 @@ package com.yanchi.music.data.source.douyin
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
+import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LivePlay
 import com.yanchi.music.data.model.LiveQuality
 import com.yanchi.music.data.model.LiveRoom
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -36,9 +38,17 @@ import kotlinx.serialization.json.longOrNull
  *    m3u8 直接可达（`http`/`https` 都 200）。**探测 m3u8 时不能带整条登录 Cookie**
  *    （10 KB 的 Cookie 会被 CDN 回 `400 Request Header Or Cookie Too Large`），
  *    [LivePlay.headers] 里只放 UA + Referer，播放器按 host 注入 Cookie 时 CDN 域名不同也不会带。
+ *    2026-12-30 真机补证：登录态有效时 `enter` 回 649 KB、`status=2`、`hls_pull_url_map` 齐全；
+ *    登录态失效时回 200 空字节 —— 所以「进房空字节」要归因成登录态，不要说成房间不存在。
+ * 4. 分区（[areas] / [areaRooms]）：走 `categorynew` 分区页的 SSR，不走进不去的
+ *    `webcast/web/partition/detail/header/`（页面自己也回 10011），细节见 [DouyinCategory]。
+ * 5. 搜索（[search]）：`/aweme/v1/web/live/search/` **只能由页面自己的 XHR 发**——
+ *    页面外裸放只回 543 字节 `verify_check`（2026-12-30 双域实测）。走 [DyXhr] 借
+ *    `live.douyin.com/category/4_101` 的页面现签，宿主实测 200 + 648 KB 真实直播间。
  *
- * 不做：搜索、关注、分区、弹幕 —— 都没探到（弹幕是签名 WSS + protobuf + 风控，
- * 交接口径是「保持 null」）。这里保持父接口默认，不硬造。
+ * 不做：关注、弹幕收发。关注接口 `/aweme/v1/web/commit/follow/user/` 在 live 域能被页面签名，
+ * 但 aweme 体系认的是 www 域登录态（宿主里 `status_code: 8 用户未登录`，真机另说）；
+ * 弹幕是 WSS + protobuf。两者都还没有真机证据，保持父接口默认，不硬造按钮。
  */
 class DouyinLiveSource : LiveSource {
 
@@ -48,6 +58,12 @@ class DouyinLiveSource : LiveSource {
     override val liveName = "抖音直播"
 
     override val nativePlay = true
+
+    /** 一级 8 个分区（走 `categorynew` 页面 SSR）；二级拿不到，见 [DouyinCategory] 的注释 */
+    override val hasAreas = true
+
+    /** 2026-12-30 起可搜：借 `live.douyin.com/category/4_101` 的页面现签打 `live/search` */
+    override val searchable = true
 
     override fun webUrl(roomId: String): String = "https://live.douyin.com/$roomId"
 
@@ -82,6 +98,107 @@ class DouyinLiveSource : LiveSource {
             "SD1" to "标清",
             "SD2" to "流畅",
         )
+
+        /**
+         * 抓分区页用的 UA：桌面 Chrome。**不要换成 App 内核的 WebView UA** ——
+         * 分区页的 SSR 是按 UA 分支渲染的，宿主机用桌面 Chrome 拿到的是整页（1.6 MB、含 roomsData），
+         * 换成移动端 UA 拿到的是壳页，`roomsData` 直接没有。
+         */
+        const val PAGE_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+        /** 分区树 / 分区首屏的缓存时长。分区结构一天也变不了一次，6 小时够保守 */
+        const val AREA_TTL = 6 * 3600_000L
+
+        /**
+         * 搜索撑签名的宿主页。
+         *
+         * **不能用 `www.douyin.com/search/<kw>`**：那个页面一律撞验证码
+         * （8542 字节中间页 + 1 个 iframe，桌面 UA / 移动 UA / 关 webdriver 都一样）。
+         * `live.douyin.com/category/4_101` 是这个站少数「整页放行」的入口，
+         * 页面自身的 `sdk-glue` 在那儿也会包 XHR，借它发 live/search 才有签名。
+         */
+        const val SEARCH_PAGE = "https://live.douyin.com/category/4_101"
+    }
+
+    // ---------------- 分区 ----------------
+
+    /** 一级分区树缓存（`时间戳 to 树`） */
+    private var topCache: Pair<Long, List<LiveArea>>? = null
+
+    /** 各一级分区首屏房间缓存：`4_103 -> (时间戳, 15 条)` */
+    private val areaCache = LinkedHashMap<String, Pair<Long, List<LiveRoom>>>()
+
+    override suspend fun areas(): List<LiveArea> {
+        topCache?.let { (at, list) ->
+            if (System.currentTimeMillis() - at < AREA_TTL) return list
+        }
+        val html = categoryPage("${DouyinCategory.BASE}/")
+        if (html.isBlank()) {
+            YLog.w(id, "分区树：首页 HTML 没拿到，沿用缓存 ${topCache?.second?.size ?: 0} 个")
+            return topCache?.second.orEmpty()
+        }
+        val tops = DouyinCategory.tops(html)
+        if (tops.isEmpty()) {
+            YLog.w(id, "分区树解析为空（HTML ${html.length} 字节，可能拿到壳页）")
+            return topCache?.second.orEmpty()
+        }
+        topCache = System.currentTimeMillis() to tops
+        YLog.i(id, "分区树 ${tops.size} 个：${tops.joinToString("/") { it.name }}")
+        return tops
+    }
+
+    /**
+     * 分区首屏。**只支持第 0 页**：分区页 SSR 固定给 15 条，`more_live` 的翻页参数还没摸对
+     * （带 `partition/partition_type/offset/count` 回 `status_code:0` + `data.room:[]`，
+     * 签名没问题、是参数不对）。所以 `page > 0` 直接回空，中间层当「到底」，不重复推同一批。
+     */
+    override suspend fun areaRooms(
+        parentId: String,
+        areaId: String,
+        page: Int,
+        size: Int,
+        sort: String,
+    ): List<LiveRoom> {
+        if (page > 0) {
+            YLog.i(id, "分区 $parentId 第 $page 页跳过：抖音分区页只给首屏 15 条，翻页参数未解")
+            return emptyList()
+        }
+        val key = DouyinCategory.pathOf(parentId.ifBlank { areaId })
+        if (key.isBlank()) return emptyList()
+        areaCache[key]?.let { (at, list) ->
+            if (System.currentTimeMillis() - at < AREA_TTL) return list
+        }
+        val html = categoryPage(DouyinCategory.pageUrl(key))
+        if (html.isBlank()) {
+            YLog.w(id, "分区 $key：页面没拿到，沿用缓存 ${areaCache[key]?.second?.size ?: 0} 条")
+            return areaCache[key]?.second.orEmpty()
+        }
+        val rooms = DouyinCategory.rooms(html, id)
+        if (rooms.isEmpty()) {
+            YLog.w(id, "分区 $key 解析为空（HTML ${html.length} 字节）")
+            return areaCache[key]?.second.orEmpty()
+        }
+        areaCache[key] = System.currentTimeMillis() to rooms
+        YLog.i(id, "分区 $key -> ${rooms.size} 条（${rooms.take(2).joinToString("、") { it.anchor }}…）")
+        return rooms
+    }
+
+    /** 拉一页分区 HTML。空 = 失败（不比页面大小，正常 1.6 MB，壳页只有几十 KB，交给解析判空） */
+    private suspend fun categoryPage(url: String): String = runCatching {
+        Http.call(
+            url,
+            mapOf(
+                "User-Agent" to PAGE_UA,
+                "Referer" to "https://live.douyin.com/",
+                "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language" to "zh-CN,zh;q=0.9",
+            ),
+            raw = true,
+        ) { it.body.string().orEmpty() }
+    }.getOrElse { e ->
+        YLog.w(id, "分区页请求失败 $url ${e.javaClass.simpleName} ${e.message}")
+        ""
     }
 
     // ---------------- 推荐流 ----------------
@@ -127,6 +244,64 @@ class DouyinLiveSource : LiveSource {
 
     /** 一次调用最多打几次 feed：全是被过滤过的（窗口内大批重复）时再要一批 */
     private val feedTries = 3
+
+    // ---------------- 搜索 ----------------
+
+    /**
+     * 搜直播间。
+     *
+     * 2026-12-30 宿主实测（真 cookie、桌面 UA、chromium）：
+     * `/aweme/v1/web/live/search/` 由 `live.douyin.com/category/4_101` 页面自己的 XHR 发出时
+     * 回 **200 + 648 KB 真实直播间**（`data[].lives`）；同一条 URL 页面外裸放只回 543 字节
+     * `verify_check`。所以走 [DyXhr] 借页面现签，不做纯算 a_bogus。
+     *
+     * 抖音没有「翻页上文」，`offset = page * size` 直接给。
+     */
+    override suspend fun search(keyword: String, page: Int, size: Int): List<LiveRoom> {
+        if (keyword.isBlank()) return emptyList()
+        val json = DyXhr.fetch(
+            pageUrl = SEARCH_PAGE,
+            reqUrl = searchApi(keyword, page, size),
+            host = "live.douyin.com",
+        ) ?: return emptyList()
+        val rooms = parseSearch(json)
+        YLog.i(id, "搜索「$keyword」p$page -> ${rooms.size} 个直播间")
+        return rooms
+    }
+
+    private fun searchApi(keyword: String, page: Int, size: Int): String {
+        val enc = java.net.URLEncoder.encode(keyword, "UTF-8")
+        return "https://live.douyin.com/aweme/v1/web/live/search/?device_platform=webapp&aid=6383" +
+            "&channel=channel_pc_web&search_channel=aweme_live&keyword=$enc" +
+            "&search_source=switch_tab&offset=${page * size}&count=$size" +
+            "&pc_client_type=1&version_code=170400&version_name=17.4.0" +
+            "&cookie_enabled=true&platform=PC&browser_language=zh-CN&browser_platform=Win32" +
+            "&browser_name=Chrome&browser_version=138.0.0.0&browser_online=true"
+    }
+
+    /** [DyXhr] 回的是精简 JSON 数组（抽取在页面里做），这里只摊成 [LiveRoom] */
+    private fun parseSearch(json: String): List<LiveRoom> = runCatching {
+        AppJson.parseToJsonElement(json).jsonArray.mapNotNull { el ->
+            val o = el.jsonObject
+            val rid = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (rid.isBlank()) return@mapNotNull null
+            LiveRoom(
+                id = rid,
+                uid = o["uid"]?.jsonPrimitive?.longOrNull ?: 0L,
+                title = o["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                anchor = o["anchor"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                avatar = o["avatar"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                cover = o["cover"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                online = o["online"]?.jsonPrimitive?.longOrNull ?: 0L,
+                area = o["area"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                sourceId = id,
+                liveStatus = LiveRoom.STATUS_ON,
+            )
+        }
+    }.getOrElse {
+        YLog.w(id, "搜索结果解析失败：${json.take(80)}")
+        emptyList()
+    }
 
     override suspend fun recommend(page: Int, size: Int): List<LiveRoom> {
         val want = size.coerceIn(1, 40)
