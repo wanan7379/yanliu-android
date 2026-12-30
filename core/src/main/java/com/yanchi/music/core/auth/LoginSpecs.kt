@@ -104,7 +104,15 @@ object LoginSpecs {
         LoginSpec(
             sourceId = DOUYIN_ID,
             displayName = "抖音",
-            loginUrl = "https://www.douyin.com/",
+            // 起始页从首页改成 `/follow`（2026-12-30 念澄：「不要进入抖音精选然后登陆，
+            // 直接就是普通的抖音页面登陆就好了」）。
+            //
+            // 为什么不是首页：`https://www.douyin.com/` 在未登录时会被抖音自己 302 到
+            // `/jingxuan`（精选），真机日志 `页面加载完成: https://www.douyin.com/jingxuan` 就是它干的。
+            // `/follow` 实测（宿主 Chromium 138，未登录）不加跳转，canonical 仍是 `www.douyin.com`，
+            // 页面自带标准登录框，可见文字依次是「登录后即可关注 / 扫码登录 / 验证码登录 / 密码登录」——
+            // 停在普通抖音页面上，而且**三种登录方式都能选**，扫码卡刷脸时还有验证码/密码两条路。
+            loginUrl = "https://www.douyin.com/follow",
             cookieHost = "https://www.douyin.com",
             requiredKeys = listOf("sessionid", "sessionid_ss", "sid_tt"),
             note = "这是抖音网页版登录，不是汽水：登进来是为了「发现页视频流 / 搜索视频」——" +
