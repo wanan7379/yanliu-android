@@ -71,6 +71,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import com.yanchi.music.core.auth.CookieStore
 import com.yanchi.music.core.auth.AuthPort
+import com.yanchi.music.core.auth.AuthPacker
 import com.yanchi.music.core.auth.LoginSpec
 import com.yanchi.music.core.auth.LoginSpecs
 import com.yanchi.music.core.source.PrimarySource
@@ -137,6 +138,56 @@ fun SourcesScreen(
         authChecking = false
     }
 
+    // 剪贴板放不下时要转成「存文件」，用状态过渡一下：copyAuth 里拿不到还没声明的 launcher
+    var pendingExport by remember { mutableStateOf<String?>(null) }
+
+    /**
+     * 把登录态送进剪贴板：放得下原样给，放不下压一层，压完还放不下就引导存文件。
+     *
+     * 剪贴板是一次 Binder 事务，上限 1 MB，文本还按 UTF-16 算——2.6 MB 的登录态
+     * 直接 `setPrimaryClip` 必抛 `TransactionTooLargeException`，点一下就闪退。
+     */
+    fun copyAuth(json: String, label: String, quiet: Boolean = false) {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (cm == null) {
+            if (!quiet) Toast.makeText(ctx, "这台设备没有剪贴板服务", Toast.LENGTH_SHORT).show()
+            return
+        }
+        var text = json
+        var packed = false
+        if (text.length > AuthPacker.CLIP_LIMIT) {
+            text = AuthPacker.pack(json)
+            packed = true
+        }
+        if (text.length > AuthPacker.CLIP_LIMIT) {
+            YLog.w("auth", "$label 太大：原文 ${json.length} 字符，压完 ${text.length}，剪贴板放不下")
+            Toast.makeText(
+                ctx,
+                "$label 有 ${json.length / 1000} 千字符，剪贴板放不下，请用「导出登录态」存成文件",
+                Toast.LENGTH_LONG,
+            ).show()
+            if (!quiet) pendingExport = "yanting-auth.json"
+            return
+        }
+        runCatching { cm.setPrimaryClip(ClipData.newPlainText("yanting-auth", text)) }
+            .onSuccess {
+                YLog.i(
+                    "auth",
+                    "$label 已复制 ${text.length} 字符${if (packed) "（压缩版 ${AuthPacker.ratio(json.length, text.length)}，粘贴回来自动还原）" else ""}",
+                )
+                if (!quiet) Toast.makeText(
+                    ctx,
+                    if (packed) "已复制压缩版（${text.length} 字符，粘回 App 会自动还原）"
+                    else "已复制 ${CookieStore.loggedHosts().size} 份登录态（${text.length} 字符）",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            .onFailure {
+                YLog.w("auth", "$label 复制失败：${it.message}")
+                Toast.makeText(ctx, "复制失败：${it.message}，可改用导出文件", Toast.LENGTH_LONG).show()
+            }
+    }
+
     fun doExport(uri: android.net.Uri?) {
         // 导出前先看一眼体检结论：过期的那几个，导出去的就是一份「本地有、服务端不认」的旧快照。
         // 不说这一句，换台机器导进去还是登不上，用户只能再猜一轮。
@@ -159,14 +210,19 @@ fun SourcesScreen(
                 Toast.makeText(ctx, "写入失败：${it.message}", Toast.LENGTH_LONG).show()
             }
         }
-        // 文件之外再放一份到剪贴板：没法存文件时也能直接贴给对方
-        (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
-            ?.setPrimaryClip(ClipData.newPlainText("yanting-auth", json))
+        // 文件之外再放一份到剪贴板：没法存文件时也能直接贴给对方。静默——文件已经是主交付
+        copyAuth(json, "导出登录态", quiet = true)
     }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri -> doExport(uri) }
+
+    androidx.compose.runtime.LaunchedEffect(pendingExport) {
+        val name = pendingExport ?: return@LaunchedEffect
+        pendingExport = null
+        exportLauncher.launch(name)
+    }
 
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -262,14 +318,7 @@ fun SourcesScreen(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .clickable {
-                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        val json = AuthPort.exportJson()
-                        if (cm != null) {
-                            cm.setPrimaryClip(ClipData.newPlainText("yanting-auth", json))
-                            Toast.makeText(ctx, "已复制 ${CookieStore.loggedHosts().size} 份登录态（JSON）", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(ctx, "没有已保存的登录态", Toast.LENGTH_SHORT).show()
-                        }
+                        copyAuth(AuthPort.exportJson(), "复制全部登录态")
                     }
                     .padding(horizontal = 10.dp, vertical = 7.dp),
             )

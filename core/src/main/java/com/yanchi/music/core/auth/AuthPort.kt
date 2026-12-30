@@ -63,8 +63,16 @@ object AuthPort {
 
     /** 导入。返回导入了多少，解析不了就明确说解析不了，不做部分猜测 */
     fun importText(text: String, fallbackHost: String? = null): Result {
-        val body = text.trim()
+        var body = text.trim()
         if (body.isEmpty()) return Result(false, message = "内容是空的")
+
+        // 0) 压缩串（导出/复制时放不下剪贴板，[AuthPacker] 压了一层）：先还原再照常解析
+        if (AuthPacker.isPacked(body)) {
+            val plain = AuthPacker.unpack(body)
+                ?: return Result(false, message = "这段是压缩过的登录态，但解不开（可能复制时被截断了）")
+            YLog.i("authport", "登录态解压：${body.length} -> ${plain.length} 字符")
+            body = plain.trim()
+        }
 
         // 1) JSON
         if (body.startsWith("{")) {
