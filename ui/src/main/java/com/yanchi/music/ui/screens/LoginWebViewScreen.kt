@@ -832,11 +832,13 @@ fun LoginWebViewScreen(
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
                         // 页面自带 viewport meta 就尊重它。
-                        // scaleToFit：桌面版式按整页缩放塞进屏幕并放开双指放大，否则表单被挤扁、输入框溢出容器。
+                        // scaleToFit：初始按整页缩放塞进屏幕（只有桌面版式站点开，否则表单被挤扁、输入框溢出）。
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = spec.scaleToFit
-                        settings.setSupportZoom(spec.scaleToFit)
-                        settings.builtInZoomControls = spec.scaleToFit
+                        // 双指缩放对全部登录页放开：桌面 UA 下页面按 980px 排版硬塞进手机屏，
+                        // 字小到点不中验证码框，得让用户现场捏合放大。纯手势，不写存储、不改 UA、不碰 cookie。
+                        settings.setSupportZoom(true)
+                        settings.builtInZoomControls = true
                         settings.displayZoomControls = false
                         settings.textZoom = 100
                         // 部分登录页会混用 http 资源，混用就白屏/停摆
