@@ -41,6 +41,35 @@ object CookieStore {
         com.yanchi.music.core.network.Http.invalidateCookieCache()
     }
 
+    /**
+     * 把响应里的 `Set-Cookie` 并进已存的那条。**这是登录态续期的唯一正路**：
+     * 站点在有效期内会重新下发新的会话 Cookie，接住它，登录态就能一直延续；
+     * 接不住，本地这份永远是登录那一刻的快照，到期即死。
+     *
+     * 返回 true = 真的变了并已写盘。
+     */
+    fun merge(urlOrHost: String, setCookies: List<String>): Boolean {
+        if (setCookies.isEmpty()) return false
+        val p = prefs ?: return false
+        val host = hostOf(urlOrHost)
+        // 取的必须是这条 Cookie 实际所在的那个键，否则合并结果会写到另一个域名下、把别的站覆盖掉
+        val key = exactKey(host) ?: return false
+        val merged = CookieJar.merge(p.getString(key, null), setCookies) ?: return false
+        p.edit().putString(key, merged).apply()
+        com.yanchi.music.core.network.Http.invalidateCookieCache()
+        return true
+    }
+
+    /** host 本身有没有一条记录（不走上层/同级域兜底） */
+    private fun exactKey(host: String): String? {
+        val all = prefs?.all ?: return null
+        if (all.containsKey(host)) return host
+        val tail2 = host.split('.').takeLast(2).joinToString(".")
+        return all.keys.firstOrNull { k ->
+            k.isNotBlank() && (host.endsWith(".$k") || (k.contains('.') && k.split('.').takeLast(2).joinToString(".") == tail2))
+        }
+    }
+
     fun cookieFor(urlOrHost: String): String? {
         val host = hostOf(urlOrHost)
         val exact = prefs?.getString(host, null)
@@ -79,7 +108,33 @@ object CookieStore {
 
     fun clear(urlOrHost: String) {
         prefs?.edit()?.remove(hostOf(urlOrHost))?.apply()
+        com.yanchi.music.core.network.Http.invalidateCookieCache()
     }
+
+    /**
+     * 退出登录要清的是**整个域族**，不是一条精确键。
+     *
+     * 之前只 `clear("www.douyin.com")`，而 [cookieFor] 有「同二级域兜底」，
+     * 结果 `live.douyin.com` / `douyin.com` 那几条还在，界面照旧显示「凭据已保存」，
+     * 点退出等于没点。这里把同一二级域的所有记录一起摘掉。
+     */
+    fun clearFamily(urlOrHost: String) {
+        val p = prefs ?: return
+        val host = hostOf(urlOrHost)
+        val tail = host.split('.').takeLast(2).joinToString(".")
+        val ed = p.edit()
+        p.all.keys.forEach { k ->
+            val same = k == host ||
+                (tail.contains('.') && k.contains('.') && k.split('.').takeLast(2).joinToString(".") == tail)
+            if (same) ed.remove(k)
+        }
+        ed.apply()
+        com.yanchi.music.core.network.Http.invalidateCookieCache()
+    }
+
+    /** 该域族的 Cookie 键名（不含值）：退出时让 WebView 那边同名 Cookie 也一起过期 */
+    fun namesOf(urlOrHost: String): List<String> =
+        CookieJar.parse(cookieFor(urlOrHost)).keys.toList()
 
     fun clearAll() {
         prefs?.edit()?.clear()?.apply()

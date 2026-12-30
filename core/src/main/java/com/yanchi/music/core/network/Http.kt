@@ -79,7 +79,15 @@ object Http {
                 putCachedCookie(host, cookie)
                 YLog.i("http", "注入 Cookie -> $host (${cookie.length} 字符)")
             }
-            return chain.proceed(req.newBuilder().header("Cookie", cookie).build())
+            val resp = chain.proceed(req.newBuilder().header("Cookie", cookie).build())
+            // 续期就在这一步：站点在有效期内会重新下发会话 Cookie（抖音 sid_guard、
+            // B站 SESSDATA 都是这么续的）。接住它并回写，本地这份才不会「登录那一刻冻结」。
+            val fresh = resp.headers("Set-Cookie")
+            if (fresh.isNotEmpty() && CookieStore.merge(host, fresh)) {
+                val names = fresh.joinToString(",") { it.substringBefore('=') }
+                YLog.i("http", "Set-Cookie 已续期 -> $host ($names)")
+            }
+            return resp
         }
     }
 
