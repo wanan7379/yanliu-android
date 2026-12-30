@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 直播页的编排。**只跟 [LiveHub] 说话**，不认 `BilibiliLiveSource`
- * （念澄 2026-12-27：所有内容源都要经过中间层，UI 不指定源）。
+ * ——所有内容源都要经过中间层，UI 不指定源。
  *
  * 三种动作：首屏 / 换一批+翻页 / 搜索。搜索结果与推荐流共用同一个列表槽
  * （`liveQuery` 区分是谁），这样「搜完清空关键词就回到推荐」不用存两份。
@@ -77,8 +77,7 @@ class LiveController(
                     liveRefreshing = false,
                     liveError = when {
                         feed == null -> "直播列表没读到（网络或源被关掉了）"
-                        // 全空时别再写「这个源」：模拟器上三个源都空，文案还指着一个源（0.24.4）
-                        // 有 source 根本没这项能力时点名，别把「它没接口」说成「它也没有」
+                        // 全空时别再说「这个源」：把「它有这个能力、问过都没有」和「它没接口」分开说
                         feed.rooms.isEmpty() && feed.mute.isNotEmpty() && q.isNotBlank() ->
                             "${feed.mute.joinToString("、") { SourceRegistry.label(it) }}没有搜索接口，" +
                                 "只搜了 ${feed.answered.joinToString("、") { SourceRegistry.label(it) }.ifBlank { "别的源" }}" +
@@ -159,8 +158,7 @@ class LiveController(
     /**
      * 分区树 6 小时过期。
      *
-     * 以前只看 `liveAreas` 空不空，非空就 return —— 进程内永不过期，等于新分区
-     * （某个新游戏上线、站方加一个二级）要等重启 App 才看得到。
+     * 只看 `liveAreas` 空不空会让它进程内永不过期，新分区要重启才看得到；
      * 分区树一次请求拿到全部（B 站 141 KB / 虎牙四页），6 小时重拉一次代价可以忽略。
      */
     private val AREA_TTL_MS = 6 * 60 * 60 * 1000L
@@ -197,8 +195,7 @@ class LiveController(
      * 三件事必须一起做，少一件就是「切了跟没切一样」或者「切了反而更乱」：
      * 1. 写 [PrimarySource]：`SourceRegistry.lives()` 按它排序，推荐流/搜索/分区都跟着变；
      * 2. **分区树作废重拉**：分区 id 是站方自己的一套编号，B 站的「网游」和虎牙的「网游」
-     *    是两棵不同的树、id 也对不上。不重拉就会出现「拿 B 站的 areaId 去问虎牙」，
-     *    结果是空列表 —— 这也是念澄说的「切换主力源之后分区树要更新」；
+     *    是两棵不同的树、id 也对不上。不重拉就会「拿 B 站的 areaId 去问虎牙」，结果是空列表；
      * 3. 清掉当前分区选择、列表回到第 0 页，别让上一家的筛选条件留在界面上。
      */
     fun switchPrimary(id: String) {
@@ -224,9 +221,7 @@ class LiveController(
     /**
      * 进直播页时核对一次：这棵分区树还是不是当前主力源拉的。
      *
-     * 补的是「在内容源页把直播主力源改了，回到直播页还挂着上一家的分区」这个洞 ——
-     * 内容源页写的是 `PrimarySource`，直播页的 `liveAreas` 不会自己知道。
-     * 对不上就把树作废重拉，跟页内切换走同一条路。
+     * 内容源页改的是 `PrimarySource`，直播页的 `liveAreas` 不会自己知道；对不上就作废重拉。
      */
     fun ensurePrimary(current: String) {
         if (current.isBlank()) return
@@ -402,8 +397,8 @@ class LiveController(
         val previous = LiveFollows.liveFlags()
         val current = LinkedHashMap<String, Boolean>()
         val states = LinkedHashMap<String, LiveState>()
-        // 一次批量问（按源分组，B 站 30 一批）。以前是逐个 state()：
-        // 101 个关注房间 × 240ms 限速 ≈ 24s，切页面还会整批 cancelled、刷 100 行日志。
+        // 一次批量问（按源分组，B 站 30 一批）。逐个 state() 是 101 间 × 240ms 限速 ≈ 24s，
+        // 切页面还会整批 cancelled、刷 100 行日志。
         val t0 = System.currentTimeMillis()
         val got = runCatching { LiveHub.states(follows) }.getOrElse { e ->
             // 切页面/退后台是正常取消，不是失败：静默退出，下一轮再来

@@ -13,11 +13,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/**
- * 0.9.1 起整体走「暗黑 + 橙」，对齐汽水音乐：近黑底、暖橙作唯一强调色。
- * 原来的琥珀黄（#F5C84C）与米白底（#FAF7EF）全部退役；
- * 字段名保留，是为了不用去改上百处引用点，值已经换掉。
- */
+/** 整体走「暗黑 + 橙」：近黑底、暖橙作唯一强调色；字段名沿用旧命名，只换值 */
 object Palette {
     /** 主强调色：汽水那种偏暖的橙 */
     val Amber = Color(0xFFFF6A1A)
@@ -36,7 +32,7 @@ object Palette {
     val TextMain = Color(0xFFFFFFFF)
     val TextSub = Color(0xFF9C9CA4)
 
-    // 原来浅色主题那套米白，现在也压成暗色 —— App 只走暗黑风
+    // Mist* 是旧浅色命名，值已压成暗色
     val Mist = Color(0xFF09090A)
     val MistCard = Color(0xFF17171A)
     val MistTextMain = Color(0xFFFFFFFF)
@@ -98,13 +94,9 @@ private val AppTypography = Typography(
 /**
  * 全局默认字色。
  *
- * `MaterialTheme` **只提供 `colorScheme`，不提供 `LocalContentColor`** —— 后者只有 `Surface` 会给。
- * 所以任何直接放在 `Column` / `LazyColumn` / `Box` 里的 `Text` 若没显式写 `color`，
- * 拿到的是 Compose 的兜底值 `Color.Black`：深色底上就是一行看不见的黑字
- * （0.23.1「直播源 · 2 个」那一块就是这么糊掉的，念澄 2026-12-28 的截图）。
- *
- * 这里补一层 `onBackground` 兜底，深色主题给白、浅色主题给深色，两种模式下都读得清。
- * 页面里那些**写死黑底**又依赖兜底字色的地方仍需自己给色 —— 这一层只负责「别默认给黑」。
+ * `MaterialTheme` 只给 `colorScheme`，不给 `LocalContentColor`（只有 `Surface` 给）：直接放进
+ * `Column` / `LazyColumn` / `Box` 且没写 `color` 的 `Text` 会拿到 `Color.Black`，深色底上看不见。
+ * 这里按 `onBackground` 兜底；写死黑底又要靠兜底字色的地方仍需自己给色。
  */
 @Composable
 fun YanTingTheme(darkTheme: Boolean = true, content: @Composable () -> Unit) {

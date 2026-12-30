@@ -23,9 +23,7 @@ import kotlinx.coroutines.launch
 /**
  * 搜索域：一次搜索 + 翻页 + 补时长 + 失败原因归拢。
  *
- * 从 MusicViewModel 搬出来时只改了三处接线：状态读写换成 read()/write()、
- * viewModelScope 换成注入的 scope、「取哪几个源」由 ViewModel 交进来
- * （源的开关与分类判断还留在 ViewModel，这里不重复一份）。
+ * 「取哪几个源」由 ViewModel 交进来 —— 源的开关与分类判断留在 ViewModel，这里不重复一份。
  */
 class SearchController(
     private val scope: CoroutineScope,
@@ -33,9 +31,8 @@ class SearchController(
     private val write: ((UiState) -> UiState) -> Unit,
     private val sourcesFor: (UiState) -> List<MusicSource>,
     /**
-     * 记一次搜索词。默认落 [SearchHistory]（要 Context 初始化），
-     * 单独留一个口子是为了让搜索流程能在纯 JVM 里用假源跑通——
-     * 搜索本身跟「历史存哪」无关，不该被一个 SharedPreferences 绑住测不了。
+     * 记一次搜索词。默认落 [SearchHistory]（要 Context 初始化）；
+     * 单独留一个口子是为了搜索流程能在纯 JVM 里用假源跑通，不被 SharedPreferences 绑住。
      */
     private val rememberSearch: (String) -> Unit = { SearchHistory.add(it) },
 ) {
@@ -43,9 +40,7 @@ class SearchController(
     /**
      * 视频 / MV 搜索翻页。
      *
-     * 以前这里自己并发问 B 站与抖音、自己 `filter { none { it.id == m.id } }`、
-     * 自己算 `hasMore = more.isNotEmpty()`——两个 tab 各抄一份，且「抖音开着、B 站关掉」时
-     * 翻页直接停住（续页只问 B 站）。现在页码交给中间层：谁还能给、给到第几页，都是它的事。
+     * 页码交给中间层：谁还能给、给到第几页都是它的事，这里不自己并发问源、不自己算 hasMore。
      */
     fun loadMoreSearchMv() {
         val st = read()
@@ -107,9 +102,7 @@ class SearchController(
             )
         }
         scope.launch {
-            // 内容源里被关掉的源不参与搜索。听书模式只让听书站出手，
-            // 否则「鬼吹灯」这种词会把一堆同名歌搜出来，结果里全是歌不是书。
-            //
+            // 被关掉的源不参与搜索；听书模式只让听书站出手，否则「鬼吹灯」会搜出一堆同名歌。
             // 合并、去重、主力优先、备用补量、分页状态全部交给 ContentHub：
             // 这里只负责「要第 0 页、多少条」和把结果写进状态。
             val mode = read().searchMode
@@ -140,8 +133,7 @@ class SearchController(
                     hasMore = paged?.hasMore ?: false,
                     notice = when {
                         merged.isNotEmpty() -> null
-                        // 有源是真失败了就按失败原因说，别退回「没有搜到结果」——
-                        // 以前只要还有一个源「成功但 0 条」，整句话就变成没搜到，原因全丢了
+                        // 有源是真失败了就按失败原因说，别退回「没有搜到结果」
                         !paged?.issues.isNullOrEmpty() -> hubFailNotice(paged!!.issues)
                         else -> Notice(NoticeKind.Info, "没有搜到结果")
                     },
@@ -199,7 +191,7 @@ class SearchController(
                 YLog.i("search", "听书专辑: ${cards.size} 张（${cards.map { it.sourceId }.distinct().joinToString("/")}）: $q")
             } else {
                 // 综合分区：音频类源各交歌手卡/专辑卡，视频站交 MV —— 三块都问中间层，
-                // 界面不认识任何具体源类，也不再自己 flatMap / 按注册顺序排队
+                // 界面不认识任何具体源类
                 coroutineScope {
                     val artistsJob = async(Dispatchers.IO) {
                         ContentHub.artists(q, page = 0, size = 6).items
@@ -309,8 +301,8 @@ class SearchController(
     /**
      * 视频 / MV 一栏为空时说什么。
      *
-     * 三种情况要分开：视频站全被关掉（去内容源打开）、源是真的失败了（带原因和重试）、
-     * 就是没有这个词的视频。以前只剩最后一种，前两种都长得像「关键词有问题」。
+     * 三种情况分开：视频站全被关掉（去内容源打开）、源真失败了（带原因和重试）、
+     * 就是没有这个词的视频。
      */
     private fun videoEmptyNotice(issues: List<SourceIssue>, noun: String): Notice {
         if (SourceRegistry.enabled(MediaKind.VIDEO).isEmpty()) {
@@ -325,7 +317,6 @@ class SearchController(
 
     /**
      * 搜索全失败时的提示：按 kind 分组说清「是登录、是风控、还是接口变了」。
-     * 以前所有失败都写「网络或接口异常」，403 要登录和 412 风控看起来一模一样。
      */
     private fun searchFailNotice(
         fails: List<Pair<String, com.yanchi.music.core.source.SourceFail>>,
@@ -338,8 +329,7 @@ class SearchController(
         val groups = fails.groupBy { it.second.kind }.toList()
             .sortedByDescending { it.second.size }
         val head = groups.first().first
-        // 名字最多列 3 个，剩下的用「等 N 个」—— 26 个源全列出来会把提示条挤爆，
-        // 真正要读的是「哪一类失败、有几个」，具体名单留给日志
+        // 名字最多列 3 个，剩下的用「等 N 个」—— 26 个源全列出来会把提示条挤爆
         val body = groups.take(3).joinToString("；") { (kind, list) ->
             val top = list.take(3).joinToString("、") { names[it.first] ?: it.first }
             val more = if (list.size > 3) " 等 ${list.size} 个" else ""
@@ -369,7 +359,7 @@ class SearchController(
     /**
      * 中间层给的失败清单 → 一句人话。
      *
-     * 和 [searchFailNotice] 的区别不是写法，是来源：那边要 `SourceFail` 异常对象，
+     * 和 [searchFailNotice] 的区别在来源：那边要 `SourceFail` 异常对象，
      * 这边只要 `ContentHub` 收敛过的 `SourceIssue`（源 id + 名字 + 分类 + 原文），
      * 界面这一侧再也不用 catch 各源的异常类型。
      */

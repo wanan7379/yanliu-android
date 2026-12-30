@@ -28,17 +28,10 @@ import com.yanchi.music.ui.theme.Palette
 import kotlin.math.abs
 
 /**
- * MV 播放页用的小控件。
- *
- * 从 `MvPlayerScreen` 挪出来的：这些跟「这一页怎么摆」无关，是到处能用的零件。
- * 原来都在主文件尾部，占了 85 行，而主文件真正该被读的只有那个 Composable。
- */
-
-/**
  * 两侧的亮度/音量控件：图标和百分比常驻，在它身上上下滑就调值。
  *
- * 以前整屏有一层 MediaGestureLayer，左右边缘竖滑改亮度/音量；那样会跟「点画面暂停、
- * 上下滑翻页、横向拖动 seek」抢手势。现在只让这两个图标自己接手势，屏幕中间保持干净。
+ * 只让这两个图标自己接手势，屏幕中间保持干净 —— 否则会跟「点画面暂停、
+ * 上下滑翻页、横向拖动 seek」抢手势。
  */
 @Composable
 internal fun EdgeDrag(

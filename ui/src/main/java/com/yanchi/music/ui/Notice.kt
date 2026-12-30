@@ -1,10 +1,6 @@
 package com.yanchi.music.ui
 
-/**
- * 一条给用户看的话，带「为什么」和「接下来能做什么」。
- * 以前全 App 只有一个 `message: String?`（15 处赋值、5 处硬编码文案），
- * 失败了不能分级、不能带动作、关掉就再也找不回来。
- */
+/** 一条给用户看的话，带「为什么」和「接下来能做什么」：可分级、可带动作、可带跳转 */
 enum class NoticeKind { Info, Login, Network, Paid, Schema, SourceOff }
 
 /** 给用户看的分类名：视频页把失败原因带上，才知道该换节点还是该登录 */

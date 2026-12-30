@@ -37,10 +37,10 @@ import androidx.compose.ui.unit.dp
 /** 底部导航只留图标：选中态给主色底 + 实心图标，未选中灰色 */
 enum class AppTab(val label: String, val icon: ImageVector) {
     Discover("发现", Icons.Rounded.Explore),
-    /** 视频流单独一栏：以前塞在发现页导航条里，点进去还得先切分类，不如直接给个入口 */
+    /** 视频流单独一栏：直接给入口，不用先进发现页再切分类 */
     Video("视频", Icons.Rounded.SmartDisplay),
     Music("音乐", Icons.Rounded.LibraryMusic),
-    /** 直播单独一栏：念澄要求加在音乐后面，页面自带搜索 */
+    /** 直播单独一栏，页面自带搜索 */
     Live("直播", Icons.Rounded.LiveTv),
     Mine("我的", Icons.Rounded.Person),
 }

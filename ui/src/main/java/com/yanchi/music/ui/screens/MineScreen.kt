@@ -468,8 +468,8 @@ fun MineScreen(
 
             Spacer(Modifier.height(20.dp))
             Text(
-                // 别写死「网易云、酷我、咪咕」：用户可能已经把其中一个关掉了，
-                // 那句版权式的文案就变成「说有个你关掉的源」。按实际开着的源取前三个名字。
+                // 别写死源名：用户可能已经把其中一个关掉了，文案会变成「说有个你关掉的源」；
+                // 按实际开着的源取前三个名字
                 text = "砚流 ${versionName.substringBefore('-')} · 曲库来自" +
                     libSourceNames() + " ${libSourceCount()} 个源，直链实时解析。",
                 fontSize = 11.sp,

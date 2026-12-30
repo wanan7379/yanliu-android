@@ -30,8 +30,6 @@ import androidx.compose.ui.unit.sp
  *  4. trailing  —— 右侧（时长 / 更多按钮）
  *  5. onClick   —— 整行点击
  *
- * 为什么抽这个：`QueueRow`、`HistorySongRow`、`VideoHistoryRow`、`AlbumRow` 四个
- * 文件里各写了一遍同样的「序号+封面+两行字+时长」，改一下间距要改四处，还容易只改到两处。
  * 视觉细节用参数留口子（字号、加粗、左右边距、副标题颜色），不靠调用方自己再包一层 Row。
  */
 @Composable

@@ -79,7 +79,7 @@ fun MusicScreen(
     /** 实际拿到的档位；[selectedQuality] 是用户选的那一档，两者可能不同 */
     quality: com.yanchi.music.data.model.Quality? = null,
     selectedQuality: com.yanchi.music.data.model.Quality? = null,
-    /** 音乐页这块标签以前是纯文字、点了没反应，现在点它就能选档 */
+    /** 音乐页这块标签点了能选档 */
     onSelectQuality: (com.yanchi.music.data.model.Quality) -> Unit = {},
     isPlaying: Boolean,
     positionMs: Long,
@@ -218,7 +218,7 @@ fun MusicScreen(
     val coverModel = queueCover?.takeIf { it.startsWith("http") } ?: current.coverUrl
 
     // 照汽水那版排：上面标题行 + 听歌模式，中间一整幅方图，下面歌词两行、歌名、歌手，
-    // 再往下是极细进度条和控制行。播放列表收到「列表」按钮弹出的面板里，不再常驻半屏。
+    // 再往下是极细进度条和控制行。播放列表收在「列表」按钮弹出的面板里，不常驻半屏。
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val bg = MaterialTheme.colorScheme.background
         Box {

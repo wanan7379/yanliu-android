@@ -5,8 +5,7 @@ import com.yanchi.music.data.model.Song
 import com.yanchi.music.ui.UiState
 
 /**
- * 专辑详情页。点搜索页里的专辑卡不再回搜索框重搜，而是整屏进这里，
- * 直接列出这张专辑的曲目；听书专辑是同一个版式，只是列表换成单集。
+ * 专辑详情页：整屏列出这张专辑的曲目；听书专辑是同一个版式，只是列表换成单集。
  */
 @Composable
 fun AlbumDetailScreen(
@@ -18,7 +17,7 @@ fun AlbumDetailScreen(
     onBack: () -> Unit,
 ) {
     val detail = state.albumDetail
-    // 源名统一从注册表取，别再这里维护第二份名单（新增源时这里最容易漏）
+    // 源名统一从注册表取，别在这里维护第二份名单（新增源时这里最容易漏）
     val sourceName = detail?.sourceId?.let { com.yanchi.music.ui.sourceLabel(it) }.orEmpty()
     CollectionScreen(
         headerLabel = when (detail?.kind) {

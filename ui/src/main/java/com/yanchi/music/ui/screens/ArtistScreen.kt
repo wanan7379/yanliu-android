@@ -51,12 +51,10 @@ import com.yanchi.music.ui.components.SongRow
 import com.yanchi.music.ui.theme.Palette
 
 /**
- * 音乐人页，版式对齐汽水（用户给的截图）：顶部大封面头图压暗、名字大字、
- * 名字下方一行「热门 N 首 · M 张专辑」+ 别名、可展开的简介，
- * 再接「播放全部 / 随机播放」两键、歌曲列表、专辑横向栅格。
+ * 音乐人页：顶部大封面头图压暗、名字大字、名字下方一行「热门 N 首 · M 张专辑」+ 别名、
+ * 可展开的简介，再接「播放全部 / 随机播放」两键、歌曲列表、专辑横向栅格。
  *
- * 数据全来自网易云真实接口（artist + artist/albums），没登录时会拉不到东西——
- * 这种情况直接显示接口的实话，不拿搜索结果拼一个假页。
+ * 数据来自真实接口（按主力源顺序问一圈），没登录 / 被风控时直接显示实话，不拿搜索结果拼假页。
  */
 @Composable
 fun ArtistScreen(
@@ -89,8 +87,7 @@ fun ArtistScreen(
                 Text("拉不到这个音乐人的资料", fontSize = 16.sp, color = MaterialTheme.colorScheme.onBackground)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    // 这一页现在会按主力顺序问一圈，不再是「只有网易云能给」：
-                    // 写死一句「登录网易云」会把「酷狗没开」「全网都在风控」都说成登录问题
+                    // 别再写死「登录网易云」：那会把「酷狗没开」「全网都在风控」都说成登录问题
                     "已按主力源顺序问过所有能给的源。可能是未登录、被风控，或这个 id 属于别的站——" +
                         "去「内容源」看一眼登录态和开关，具体原因在运行日志里",
                     fontSize = 12.sp,
@@ -102,9 +99,8 @@ fun ArtistScreen(
                 modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
                 contentPadding = PaddingValues(bottom = 96.dp),
             ) {
-                // 头图必须是列表的第一项，不能当固定背景层：
-                // 固定层会原地不动，列表往上滚时内容压在图上、图片从行缝里透出来，
-                // 标题还会在半透明的图上留一层残影（用户截图里就是这个）。
+                // 头图必须是列表的第一项，不能当固定背景层：固定层会原地不动，列表滚上来时
+                // 内容压在图上、图片从行缝里透出来，标题还会留一层残影
                 item(key = "__head") {
                     Box(Modifier.fillMaxWidth().height(380.dp)) {
                         if (detail.coverUrl != null) {
@@ -117,8 +113,7 @@ fun ArtistScreen(
                         } else {
                             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant))
                         }
-                        // 压暗到底，名字才敢用白字；原来用 onBackground 的深色字压在图上，
-                        // 深色对深色等于看不见
+                        // 压暗到底，名字才敢用白字（深色字压在图上等于看不见）
                         Box(
                             Modifier.fillMaxSize().background(
                                 Brush.verticalGradient(
@@ -254,8 +249,7 @@ fun ArtistScreen(
                                     modifier = Modifier
                                         .width(120.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        // 0.23.3：以前这里写死 "netease"。专辑卡来自音乐人页，
-                                        // 但「哪个源」是数据里带的（AlbumHit.sourceId），界面不该替它决定
+                                        // 「哪个源」由数据里带的 AlbumHit.sourceId 决定，界面不替它选定
                                         .clickable { onOpenAlbum(album.id, album.sourceId) },
                                 ) {
                                     AsyncImage(

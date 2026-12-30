@@ -58,19 +58,10 @@ import com.yanchi.music.ui.theme.Palette
 import kotlinx.coroutines.delay
 
 /**
- * UP 主主页（0.18.6 起走真接口，不再是 WebView）。
+ * UP 主主页。
  *
- * 上一版是 WebView 打开 `space.bilibili.com/{mid}`：一个页面几十个请求、几百 KB 脚本，
- * 在 WebView 83 内核的机器上基本是白屏（而且等于把「查数据」这件事外包给网页）。
- * 现在只打两个接口：
- *  - `x/space/wbi/acc/info` → 头像 / 昵称 / 签名 / 粉丝数
- *  - `x/space/wbi/arc/search` → 投稿列表（封面 / 标题 / 播放量 / 时长）
- * 两个都要 wbi 签名（见 `Wbi`），拿不到就如实显示失败原因 + 重试，不编数据。
- *
- * **0.21.5 起这个页面不再认识任何具体的源**：数据全部从 `AuthorHub`（作者数据中间层）拿，
- * B 站与抖音在那一层就统一成了 `AuthorSpace`。老写法是自己去注册表里翻 `BilibiliSource`、
- * 自己处理风控、自己拼失败文案，抖音那条再抄一遍 —— 同一套逻辑两处维护，
- * 以后每加一个「点头像进主页」的入口就多一份风控处理。现在只有中间层一个出口。
+ * 数据全部从 `AuthorHub`（作者数据中间层）拿：B 站按 mid、抖音按 sec_uid，中间层统一成
+ * `AuthorSpace`。页面不认识任何具体源，也不自己处理风控 —— 拿不到就如实显示失败原因 + 重试。
  */
 @Composable
 fun AuthorSpaceScreen(
@@ -82,8 +73,8 @@ fun AuthorSpaceScreen(
     onOpenMv: (MvItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    // 页面不再自己去注册表里翻源：B 站按 mid、抖音按 sec_uid，交给中间层分派。
-    // 源被关掉 / 视频主力换成别的站，由 AuthorHub 去问注册表，这里不用跟着改。
+    // 这里不用自己翻注册表：B 站按 mid、抖音按 sec_uid，都由 AuthorHub 分派。
+    // 源被关掉 / 视频主力换成别的站，由中间层去问注册表，这里不用跟着改。
     val dy = douyinSecUid?.takeIf { it.isNotBlank() }
     val authorKey: AuthorKey = if (dy != null) AuthorKey.Douyin(dy, name) else AuthorKey.Bili(mid, name)
     val key = authorKey.cacheId
@@ -128,9 +119,8 @@ fun AuthorSpaceScreen(
             if (space.nextCursor != 0L) cursor = space.nextCursor
         }
         loading = false
-        // 向上取整：`coolLeftMs / 1000` 截断会让 19.6s 显示成 19s，倒计时到 0 时真实还剩
-        // 最多 999ms，而 HostGate.await 会把不足 1s 的剩余报成「还剩 1s」直接抛错 ——
-        // 真机日志里两次「冷却结束，自动重试一次」全都撞在这 1 秒上，等于白试一次。
+        // 向上取整：截断会让 19.6s 显示成 19s，倒计时到 0 时真实还剩最多 999ms，
+        // 而 HostGate.await 会把不足 1s 的剩余报成「还剩 1s」直接抛错，自动重试就白丢了。
         coolLeft = ((space.coolLeftMs + 999L) / 1000L).toInt()
         issues = space.issues
         YLog.i(
@@ -151,7 +141,7 @@ fun AuthorSpaceScreen(
         if (!autoRetried && !loading && (issues.isNotEmpty() || videos.isEmpty())) {
             autoRetried = true
             // 再等 400ms 才真重试：倒计时按秒走，秒边界和真冷却到期之间总有一点余量，
-            // 撞上去就又是一条「风控冷却中，还剩 1s」，白耗掉这唯一一次自动重试。
+            // 撞上去又是一条「风控冷却中，还剩 1s」，白耗掉这唯一一次自动重试。
             delay(400)
             YLog.i("space", "风控冷却结束，自动重试一次 mid=$mid")
             reloadTick++
@@ -160,8 +150,7 @@ fun AuthorSpaceScreen(
 
     /**
      * 续一页。滚动到底和「再来一次」按钮共用这一段，别写两遍。
-     *
-     * 失败要说出来：原来这里静默停住，看起来像「这个 UP 就这么多作品」。
+     * 失败要说出来：静默停住看起来像「这个 UP 就这么多作品」。
      */
     suspend fun pullNextPage() {
         if (videos.isEmpty() || loading || loadingMore) return
@@ -198,11 +187,9 @@ fun AuthorSpaceScreen(
 
     // 滚到接近底部就续一页。
     //
-    // 这里必须用 snapshotFlow 盯滚动位置。以前写的是 `LaunchedEffect(listState, page, videos.size, moreTick)`
-    // 里面读一次 `listState.layoutInfo` —— LaunchedEffect 只在 key 变化时重跑，**用户滚动不会改 key**，
-    // 所以它只会在首屏刚铺好那一刻评估一次「到底了没有」，那时才 7 个 item 可见、离底还远，
-    // 之后就再也不看了。真机上就是「滑到底部不加载第二页」，重进页面也一样：
-    // 只要首屏 ≥ 20 条、一屏装不下，续页永远不会被触发。
+    // 必须用 snapshotFlow 盯滚动位置：LaunchedEffect 只在 key 变化时重跑，而用户滚动不改 key，
+    // 所以里面读一次 `listState.layoutInfo` 只在首屏刚铺好时评估一次（那时才 7 个 item 可见、
+    // 离底还远），之后就再也不看 —— 首屏 ≥ 20 条且一屏装不下时，续页永远不会被触发。
     LaunchedEffect(listState) {
         snapshotFlow {
             val info = listState.layoutInfo
@@ -252,9 +239,8 @@ fun AuthorSpaceScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    // 这里是**总数**（B 站 data.page.count），不是「已加载几条」。
-                    // 以前写 `${videos.size}${if (hasMore) "+" else ""}`，第一页 20 条就显示「投稿 20+」，
-                    // 看起来像这个 UP 只发了 20 多个视频。抖音接口不给总数，才回退成「已加载 N+」。
+                    // 这里是**总数**（B 站 data.page.count），不是「已加载几条」：
+                    // 抖音接口不给总数，才回退成「已加载 N+」。
                     text = if (dy != null) {
                         "抖音 ${dy.take(14)}… · 投稿 ${total ?: "${videos.size}+"}"
                     } else {
@@ -268,8 +254,7 @@ fun AuthorSpaceScreen(
             // 手点重载：解除「只自动重试一次」的封印，允许再来一轮
             IconButton(
                 onClick = {
-                    // 打一行日志：真机上「第二次打开还是 0 条」分不清是手点还是 effect 自己重跑，
-                    // 这条能直接在日志里把来源分开。
+                    // 打一行日志：区分是手点重载还是 effect 自己重跑
                     YLog.i("space", "手点重载 mid=$mid（冷却剩 ${coolLeft}s）")
                     autoRetried = false
                     reloadTick++
@@ -297,8 +282,8 @@ fun AuthorSpaceScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             CircularProgressIndicator(Modifier.size(22.dp), color = Palette.Amber, strokeWidth = 2.dp)
-                            // 抖音主页要开页面现签（实测首拉 5 秒，复用页也可能十几秒）。
-                            // 以前这里只有一个圈，用户看到的就是「一直转圈、什么都没发生」。
+                            // 抖音主页要开页面现签（实测首拉 5 秒，复用页也可能十几秒），
+                            // 只放一个圈用户看到的就是「一直转圈、什么都没发生」。
                             if (dy != null) {
                                 Text(
                                     "抖音主页要借浏览器内核现算一次签名，通常 5–15 秒",

@@ -41,8 +41,7 @@ import com.yanchi.music.ui.theme.Palette
 /**
  * 音质小标签：**看得小、点得大**。
  *
- * 以前它是裸的一行 10sp 文字（加上下 padding 也就十几 dp 高），手指根本点不中，
- * 用户的实际感受就是「音质点击没反应」。视觉保持原样，热区撑到 44dp（Material 的最小触摸目标）。
+ * 视觉保持 10sp 一行文字，热区撑到 44dp（Material 的最小触摸目标），否则手指点不中。
  * 点击不画水波纹：热区比可见区域大一圈，波纹会溢到旁边的字上，看着像点错地方。
  */
 @Composable
@@ -81,8 +80,8 @@ fun QualityChip(
 /**
  * 音质档位选择：音乐页和播放页共用这一个弹层。
  *
- * 三条是与上次那次「点了没反应」直接相关的：
- * 1. **只列这个源真能给出的档位**。以前不支持的档也排出来还打勾，菜单和实际播放自相矛盾。
+ * 三条硬约束：
+ * 1. **只列这个源真能给出的档位**，不支持的档也排出来还打勾，菜单和实际播放就自相矛盾；
  * 2. **勾打在「实际正在放」的那一档上**，不是用户点过的那一档——点了无损、源只给标准时，
  *    勾必须停在标准，否则界面就是在撒谎。
  * 3. 顶部把「已选」和「实际」的差值直接说出来，不让用户自己去猜为什么点了没变化。
@@ -118,7 +117,7 @@ fun QualityPickerDialog(
                     .fillMaxWidth(0.78f)
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    // 吃掉点击：以前这里写的是 clickable(enabled=false)，那等于不参与命中测试，
+                    // 吃掉点击：clickable(enabled=false) 等于不参与命中测试，
                     // 点行与行之间的空隙会穿透到遮罩上，把弹层关掉
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
