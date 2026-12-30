@@ -2,6 +2,7 @@ package com.yanchi.music.data.source.huya
 
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
+import com.yanchi.music.data.model.DanmakuSendResult
 import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LivePlay
@@ -64,6 +65,20 @@ class HuyaLiveSource : LiveSource {
         if (roomId.isBlank()) null else HuyaDanmaku.flow(roomId)
 
     override fun webUrl(roomId: String): String = "https://www.huya.com/$roomId"
+
+    /**
+     * 发弹幕：**页面代发**（自己拼 Tars 包要重写 JCE 编码器，见 [HuyaChat] 类注释）。
+     *
+     * 可发性给 `true`：能力是有的，登录态在发的那一刻由页面校验，
+     * 失败原因通过 [DanmakuSendResult.Failed] 显示在输入条上，不假装成功。
+     */
+    override val danmakuSendable: Boolean get() = true
+
+    /** 站点输入框没测出硬上限，先按本站弹幕单包上限 60 收，别让超长正文把帧撑坏 */
+    override val danmakuMaxLen: Int get() = 60
+
+    override suspend fun sendDanmaku(roomId: String, text: String): DanmakuSendResult =
+        HuyaChat.send(roomId, text)
 
     /** 接口一页固定 120 条，这里按 size 切片，别把 120 条一次性塞给界面 */
     private companion object {
