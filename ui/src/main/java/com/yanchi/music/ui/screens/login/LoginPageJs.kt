@@ -123,17 +123,26 @@ internal object LoginPageJs {
      * （整段包在 try 里，桥不在就静默跳过）。
      */
     const val WRITE_THROUGH = """(function(){try{if(window.__ytWrite)return 'on';window.__ytWrite=1;var B=window.YanHook;
+function push(prefix,k,v){try{
+  if(!B||v==null)return;
+  var t=String(v);
+  // 只推小值：抖音的 localStorage 里躺着整段私钥、SDK 配置这类几十 KB 的串，
+  // 逐项过 JNI 同步推给原生会把渲染线程按住（表现是主框架请求 ERR_CONNECTION_ABORTED /
+  // ERR_FAILED、登录后续被掐断），而且这些串对登录毫无用处。
+  if(t.length>8192)return;
+  B.storage(prefix,String(k),t);
+}catch(e){}}
 try{var d=Object.getOwnPropertyDescriptor(Document.prototype,'cookie')||Object.getOwnPropertyDescriptor(document,'cookie');
 if(d&&d.set){Object.defineProperty(document,'cookie',{configurable:true,get:function(){return d.get.call(document)},set:function(v){d.set.call(document,v);try{B&&B.cookie(String(v))}catch(e){}}});}}catch(e){}
-try{var s=Storage.prototype.setItem;if(s){Storage.prototype.setItem=function(k,v){var r=s.call(this,k,v);try{B&&B.storage(this===window.sessionStorage?'sess:':'',String(k),String(v))}catch(e){}return r;};}}
+try{var s=Storage.prototype.setItem;if(s){Storage.prototype.setItem=function(k,v){var r=s.call(this,k,v);push(this===window.sessionStorage?'sess:':'',k,v);return r;};}}
 catch(e){}
 try{var sr=Storage.prototype.removeItem;if(sr){Storage.prototype.removeItem=function(k){var r=sr.call(this,k);try{B&&B.storageGone(this===window.sessionStorage?'sess:':'',String(k))}catch(e){}return r;};}}
 catch(e){}
 try{var f=window.fetch;if(f){window.fetch=function(input,init){try{var h=init&&init.headers;if(h){if(typeof h.forEach==='function'){h.forEach(function(v,k){try{B&&B.header(String(k),String(v))}catch(e){}});}else if(typeof h==='object'){Object.keys(h).forEach(function(k){try{B&&B.header(k,String(h[k]))}catch(e){}});}}}catch(e){}return f.apply(this,arguments);};}}
 catch(e){}
-try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);B&&B.storage('',k,localStorage.getItem(k)||'');}}
+try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);push('',k,localStorage.getItem(k)||'');}}
 catch(e){}
-try{for(var i=0;i<sessionStorage.length;i++){var k=sessionStorage.key(i);B&&B.storage('sess:',k,sessionStorage.getItem(k)||'');}}
+try{for(var i=0;i<sessionStorage.length;i++){var k=sessionStorage.key(i);push('sess:',k,sessionStorage.getItem(k)||'');}}
 catch(e){}
 return 'on';}catch(e){return 'ERR '+e;}})()"""
 

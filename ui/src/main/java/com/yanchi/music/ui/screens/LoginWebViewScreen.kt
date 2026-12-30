@@ -154,6 +154,10 @@ fun LoginWebViewScreen(
     var lastDyLine by remember(spec) { mutableStateOf("") }
     // 服务端返回的昵称：登上去就显示，比"已保存"三个字可信
     var dyNick by remember(spec) { mutableStateOf("") }
+    // Cookie 罐（CookieManager）侧的键快照：页面里的 document.cookie 看不见 HttpOnly 的
+    // sessionid，只有这里能确认「服务端新发的会话到底进没进罐」
+    var lastJarLine by remember(spec) { mutableStateOf("") }
+    var lastJarKeys by remember(spec) { mutableStateOf<Set<String>>(emptySet()) }
     // WebView 连不上站点时的兜底：直接跳系统浏览器，或手动粘贴已有 Cookie
     var showPaste by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
@@ -429,6 +433,32 @@ fun LoginWebViewScreen(
         }
     }
 
+    /**
+     * Cookie 罐体检：页面 `document.cookie` 看不到 HttpOnly 的 `sessionid`，
+     * 只有 `CookieManager.getCookie()` 能看见。真机日志里出现过这个组合——
+     * 服务端「登录设备」记着 04:27:37 验证码登录成功，页面里 Cookie 也从 14849 涨到 16688，
+     * 可同源身份接口仍回 p=8，紧接着一次刷新后 Cookie 又缩回游客的那一套。
+     * 到底是「新会话没进罐」还是「进了罐又被服务端否掉」，只能靠罐侧的键名变化来分。
+     */
+    fun probeJar(label: String) {
+        val jar = readCookie().orEmpty()
+        val keys = jar.split(';').map { it.trim().substringBefore('=').trim() }
+            .filter { it.isNotEmpty() }.toSet()
+        val line = "$label：罐 ${jar.length} 字符 ${keys.size} 键 sessionid=${if ("sessionid" in keys) "有" else "无"}"
+        if (line != lastJarLine) {
+            lastJarLine = line
+            val added = keys - lastJarKeys
+            val gone = lastJarKeys - keys
+            YLog.i(
+                "login",
+                "抖音 Cookie 罐 $line" +
+                    (if (added.isEmpty()) "" else " 新增=${added.take(8).joinToString(",")}") +
+                    (if (gone.isEmpty()) "" else " 消失=${gone.take(8).joinToString(",")}"),
+            )
+            lastJarKeys = keys
+        }
+    }
+
     fun scanStorage(view: WebView?) {
         val target = view ?: return
         val before = seenStorage.size
@@ -498,7 +528,10 @@ fun LoginWebViewScreen(
             refreshHit()
             headerCount = seenHeaders.size
             if (tick % 6 == 0) scanStorage(webView)
-            if (isDouyinLogin) probeDouyin(webView, "轮询")
+            if (isDouyinLogin) {
+                probeDouyin(webView, "轮询")
+                probeJar("轮询")
+            }
             probePage(webView)
             probeLayers(webView)
             tick++
@@ -616,7 +649,7 @@ fun LoginWebViewScreen(
                     ) {
                         Icon(
                             Icons.Rounded.Fingerprint, "指纹对齐",
-                            modifier = Modifier.size(22.dp).clip(CircleShape).clickable {
+                            modifier = Modifier.size(26.dp).clip(CircleShape).clickable {
                                 fpAligned = !fpAligned
                                 FpPrefs.put(spec.sourceId, fpAligned)
                                 loadError = null
@@ -630,7 +663,7 @@ fun LoginWebViewScreen(
                                         (if (fpAligned) "开：navigator 改写成 Windows 桌面"
                                         else "关：保留真实设备指纹") + "，重载 ${spec.loginUrl}",
                                 )
-                            }.padding(9.dp),
+                            }.padding(7.dp),
                             tint = if (fpAligned) MaterialTheme.colorScheme.onPrimary
                             else MaterialTheme.colorScheme.onSurface,
                         )
@@ -736,8 +769,16 @@ fun LoginWebViewScreen(
                                     else -> "加载失败：$desc"
                                 }
                                 YLog.w("login", "WebView onReceivedError ${request?.url} code=${error?.errorCode} $desc")
-                                // 偶发瞬时失败自动重载一次；再失败交给系统浏览器/粘贴 Cookie 两个手动入口
-                                if (!retried) {
+                                // 只对「根本连不上」重试。ERR_CONNECTION_ABORTED / ERR_FAILED 不一样：
+                                // 那是请求被主动掐断——站点登录成功后自己换页、或前一次导航被新导航接管，
+                                // 都会报这两个；以前一律 reload，等于把刚接上的登录后续硬拆一次，
+                                // 页面于是又回游客态。
+                                val cancelled = desc.contains("ERR_CONNECTION_ABORTED") ||
+                                    desc.contains("ERR_FAILED") ||
+                                    desc.contains("ERR_ABORTED")
+                                if (cancelled) {
+                                    YLog.i("login", "主框架请求被取消（站点自己换页/抢占），不重载")
+                                } else if (!retried) {
                                     retried = true
                                     view?.postDelayed({ view.reload() }, 1200)
                                 }
@@ -747,6 +788,9 @@ fun LoginWebViewScreen(
                                 view: WebView?, request: WebResourceRequest?, response: WebResourceResponse?,
                             ) {
                                 super.onReceivedHttpError(view, request, response)
+                                // 子资源 4xx/5xx（抖音首页每屏都有几条失败请求）不该算「页面加载失败」，
+                                // 以前不筛主框架，界面上就会挂一条误导性的红字
+                                if (request?.isForMainFrame != true) return
                                 loadError = "HTTP ${response?.statusCode} · ${request?.url?.path}"
                                 YLog.w("login", "WebView onReceivedHttpError ${response?.statusCode} ${request?.url}")
                             }
