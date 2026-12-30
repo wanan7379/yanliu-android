@@ -1,11 +1,10 @@
 package com.yanchi.music.ui.screens.login
 
 /**
- * 登录页里那几段注入脚本（B8 从 LoginWebViewScreen 里搬出来）。
+ * 登录页里那几段注入脚本。
  *
- * 搬走的原因：这四百来行是「跨域 iframe 怎么摆」「页面到底画出来没有」的现场经验，
- * 跟 WebView 生命周期、Compose 状态混在一个文件里时，屏幕每加一处站点特例就得重读一次全文。
- * JS 本身一个字没改 —— 只把 Kotlin 的 '+' 拼接换成 raw string，参数化部分留在调用方。
+ * 全是「跨域 iframe 怎么摆」「页面到底画出来没有」的现场经验；JS 本身一个字没改，
+ * 只把 Kotlin 的 '+' 拼接换成 raw string，参数化部分留在调用方。
  */
 internal object LoginPageJs {
 
@@ -20,15 +19,10 @@ internal object LoginPageJs {
     /**
      * 抖音登录到底成没成，只有页面自己说了算。
      *
-     * 为什么不信 Cookie：实测游客开一次 www.douyin.com 就会被发一条 `sessionid` +
-     * `sid_guard` + `login_time`，跟真登录长得一模一样（6 小时有效期、字段齐全），
-     * 所以「requiredKeys 命中 sessionid」永远为真——这就是界面上一直喊「已保存」
-     * 而服务器回 20003 的来源。把这份 Cookie 灌进干净浏览器打开首页，右上角照样
-     * 是红色「登录」按钮，服务端 `profile/self` 回 status_code=8。
-     *
-     * 页面自身的表现是唯一的真话：未登录时右上角必然挂着一个「登录」按钮，
-     * 登进去之后那个按钮就没了、头像出现。这里把这两件事一起数出来，
-     * 顺带把二维码元素的状态带回来（有码/没码/尺寸），下次不用靠截图猜。
+     * 为什么不信 Cookie：游客开一次 www.douyin.com 也会被发 `sessionid` + `sid_guard` + `login_time`，
+     * 跟真登录长得一模一样（6 小时有效期、字段齐全），所以「requiredKeys 命中 sessionid」永远为真。
+     * 页面自身的表现是唯一的真话：未登录时右上角必然挂着「登录」按钮，登进去就没了、头像出现。
+     * 这里把这两件事一起数出来，顺带带回二维码元素状态（有码 / 没码 / 尺寸）。
      */
     const val DY_STATE = """(function(){try{
       var btn=0,avatar='none',avatarSrc='',nick='';
@@ -57,16 +51,12 @@ internal object LoginPageJs {
     /**
      * 抖音到底收不收这份会话——在**页面里同源**问一次身份接口。
      *
-     * 为什么必须在这里问：登录在服务端是成功的（抖音 App「登录设备」里能看到
-     * `Chrome / 抖音Web / 验证码登录 / 03:39:07`），但页面 UI 停在游客态没刷新。
-     * 拿 Cookie 灌进别的浏览器、或者用 curl 问，只会得到"未登录"——抖音的会话和
-     * `ttwid`、`s_v_web_id`、设备指纹绑在一起，换环境必然被判游客，那个结论不成立。
-     * 同源 fetch 走的是同一个 WebView：同样的 TLS、同样的指纹、同样的 ttwid，
-     * 服务端怎么判就是怎么判。
+     * 为什么必须在这里问：登录在服务端是成功的，但页面 UI 停在游客态没刷新；拿 Cookie 灌进别的
+     * 浏览器或者用 curl 问只会得到「未登录」——抖音的会话绑着 `ttwid`、`s_v_web_id`、设备指纹，
+     * 换环境必然被判游客。同源 fetch 走的是同一个 WebView，服务端怎么判就是怎么判。
      *
-     * 两个接口都试：`profile/self` 回 status_code=8 表示未登录、0 表示登录并带回
-     * user（昵称/头像）；`webcast/user/me` 回 20003 表示未登录。两条都放行无签名请求
-     * （宿主 Chromium 实测 status_code 原样返回，不是 verify_check）。
+     * 两个接口都试：`profile/self` 回 status_code=8 是未登录、0 是登录并带回 user；
+     * `webcast/user/me` 回 20003 是未登录。两条都放行无签名请求。
      * 结果只写进 `window.__ytMe`，原生每 2.5 秒读一次，不靠 console 回传。
      */
     const val DY_ME_WATCH = """(function(){try{
@@ -112,14 +102,11 @@ internal object LoginPageJs {
     /**
      * 抹掉站点写在 localStorage 里的**设备身份**，只留配置类。
      *
-     * 为什么需要：localStorage 按 origin 共享，与是哪个 WebView 写的无关。常驻签名页
-     * 长期用移动 UA 刷 `www.douyin.com`，写下的 `s_v_web_id` / `msToken` 登录页读到的是同一份 ——
-     * 于是「桌面 Chrome 的 UA + 移动 WebView 生成的设备 id」一起去登录，服务端发得出会话
-     * （设备详情记着「验证码登录」）却始终判游客（`profile/self` 回 8、`webcast/user/me` 回 20003）。
-     * 登录页开工前先清一次，让它用自己这套身份重新生成，罐里就只有一条身份。
+     * localStorage 按 origin 共享，与是哪个 WebView 写的无关：常驻签名页写下的 `s_v_web_id` /
+     * `msToken` 登录页读到的是同一份，于是「桌面 UA + 移动设备 id」一起登录，服务端发得出会话
+     * 却始终判游客（`profile/self` 回 8、`webcast/user/me` 回 20003）。
      *
-     * 只按名字匹配删身份相关键，不 clear()：抖音的 localStorage 里还有 SLARDAR 配置、
-     * 播放开关这类与身份无关的东西，全清等于把页面每次重置成首次访问。
+     * 只按名字匹配删，不 clear()：抖音的 localStorage 里还有 SLARDAR 配置、播放开关这类东西。
      */
     const val CLEAN_IDENTITY = """(function(){try{var pat=['s_v_web_id','msToken','webid','__ac_','passport','sid_','uid_tt','sessionid','login_time','userInfo','user_info','odin_tt','sid_guard'];var out=[];var keys=[];for(var i=0;i<localStorage.length;i++){keys.push(localStorage.key(i));}for(var i=0;i<keys.length;i++){var k=keys[i]||'';for(var j=0;j<pat.length;j++){if(k.indexOf(pat[j])>=0){localStorage.removeItem(k);out.push(k);break;}}}var sk=[];for(var i=0;i<sessionStorage.length;i++){sk.push(sessionStorage.key(i));}for(var i=0;i<sk.length;i++){var k=sk[i]||'';for(var j=0;j<pat.length;j++){if(k.indexOf(pat[j])>=0){sessionStorage.removeItem(k);out.push('sess:'+k);break;}}}return (out.length?out.slice(0,10).join(','):'none')+' | 共清 '+out.length+' 项，剩 '+localStorage.length+' 项';}catch(e){return 'ERR '+e;}})()"""
 
@@ -128,10 +115,8 @@ internal object LoginPageJs {
     /**
      * 写穿：页面上每一次「写登录态」都当场交给原生，而不是等 App 每 2.5 秒扫一遍。
      *
-     * 三处写入点是站点写登录态的实际路径（不是我们猜的）：
-     *  - `document.cookie` 的 setter —— 站点下发/更新会话 cookie 就走这里；
-     *  - `Storage.prototype.setItem` —— localStorage 与 sessionStorage 都继承它，覆盖原型一次管两个；
-     *  - `fetch` 的 `init.headers` —— 抖音/汽水这类把 csrf token 放请求头。
+     * 三处写入点是站点写登录态的实际路径：`document.cookie` 的 setter、`Storage.prototype.setItem`
+     * （localStorage 与 sessionStorage 都继承它）、`fetch` 的 `init.headers`（csrf token 走头）。
      *
      * 只做「顺手通知」：不阻断、不改值，站点该写什么还是写什么，出错也绝不能影响页面
      * （整段包在 try 里，桥不在就静默跳过）。

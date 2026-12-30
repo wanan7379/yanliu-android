@@ -22,21 +22,19 @@ import kotlin.coroutines.resume
 /**
  * 抖音「签名 URL 截取 + 原生复放」，给需要页面上下文的接口用（评论、某人主页、某条作品）。
  *
- * 抖音 web 每条接口要 `a_bogus`（214 字符，随 query 算，在页面自己的 webmssdk 里），Kotlin 侧不复刻；
- * 但页面发出的那条 URL 可以被 OkHttp 原样复放（同 cookie / UA / Referer），只绑 path 与部分参数，
- * `cursor` / `count` 改了照样过。
+ * 每条接口要 `a_bogus`（214 字符，随 query 算，在页面自己的 webmssdk 里），Kotlin 侧不复刻；
+ * 页面发出的那条 URL 可以被 OkHttp 原样复放（同 cookie / UA / Referer），只绑 path 与部分参数，
+ * `cursor` / `count` 改了照样过（`comment/list` 改 `cursor=5&count=20` 仍 200 / 20 条）。
  *
- * 实测：`comment/list` → 200 / total=10196 / 5 条，改成 `cursor=5&count=20` 仍 200 / 20 条；
- * `aweme/post` → 21 条 / has_more=1；`user/profile/other` → 粉丝 7,921,542。
- * 无签名对照：`tab/feed`、`hot/search/list` 有数据（只需 cookie）；`comment/list` 200 + **0 字节**；
- * `aweme/detail` **403 `Uifid Not Found`** —— 挡的是缺身份（UIFID），不是缺 a_bogus，现签仍必需。
+ * 无签名对照：`tab/feed`、`hot/search/list` 有数据（只需 cookie）；`comment/list` 200 + 0 字节；
+ * `aweme/detail` 403 `Uifid Not Found` —— 挡的是缺身份（UIFID），不是缺 a_bogus，现签仍必需。
  *
  * 走的顺序（[signed]）：常驻签名页（[DyWarm]）优先，冷路径新建 WebView 兜底。
  */
 internal object DyPage {
 
     /**
-     * 截获轮询间隔。250ms 是一次 webmssdk 请求的正常最短回声，再密就是空转，
+     * 截获轮询间隔。250ms 是 webmssdk 请求的最短回声，再密就是空转，
      * 主线程 post 也会开始抢渲染线程的活。
      */
     private const val POLL_MS = 250L
@@ -86,8 +84,7 @@ internal object DyPage {
         ua: String? = null,
         /**
          * 走「Linux 桌面 UA 的冷页面」，**不碰常驻页**。
-         *
-         * 给评论/回复这条链用：真机 WebView 的真实 UA 是移动的，抖音会 302 到 `m.douyin.com/share/video`，
+         * 真机 WebView 的真实 UA 是移动的，抖音会 302 到 `m.douyin.com/share/video`，
          * 那页纯 SSR、一条接口都不发（还自己拉 `snssdk1128://` 把页面砸成错误页）。
          */
         desktop: Boolean = false,
@@ -179,9 +176,8 @@ internal object DyPage {
         clickJs: String?,
         destroyOnFinish: Boolean,
         /**
-         * 抓到的签名要不要进全局签名池。
-         * 桌面 UA 截到的签名不能进池：池里的 [DySignPool.anySign] 会被评论「借签」拿去用移动 UA 复放，
-         * 同一份 a_bogus 换 UA 就是 0 字节。
+         * 抓到的签名要不要进全局签名池。桌面 UA 截到的不能进池：池里的 [DySignPool.anySign]
+         * 会被评论「借签」拿去用移动 UA 复放，同一份 a_bogus 换 UA 就是 0 字节。
          */
         putPool: Boolean = true,
         onPages: (Int) -> Unit = {},
@@ -234,7 +230,7 @@ internal object DyPage {
 
             /**
              * 超时的时候把「页面到底是什么样」记下来再收工：
-             * 页面内嵌了数据 / 被验证墙拦住 / 页面正常但接口不触发，这三种下一轮该做的事完全不同。
+             * 内嵌了数据 / 被验证墙拦住 / 页面正常但接口不触发，三种下一轮该做的事完全不同。
              */
             fun dumpPage(view: WebView, then: () -> Unit) {
                 var settled = false
@@ -286,11 +282,9 @@ internal object DyPage {
                 }
 
                 /**
-                 * 拦掉页面自己发起的 App 深链（`snssdk1128://aweme/detail/…`）。
-                 *
-                 * 不拦的话：Android WebView 处理不了未知 scheme → `ERR_UNKNOWN_URL_SCHEME`，
-                 * 当前文档被换成「网页无法打开」，之后 acrawler 挂不上、任何接口都不再发。
-                 * 返回 true 只是取消这次导航，页面本身留着。
+                 * 拦掉页面自己发起的 App 深链（`snssdk1128://aweme/detail/…`）：WebView 处理不了未知
+                 * scheme 会报 ERR_UNKNOWN_URL_SCHEME，当前文档被换成「网页无法打开」，之后任何接口都不再发。
+                 * 返回 true 只取消这次导航，页面本身留着。
                  */
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
@@ -312,18 +306,16 @@ internal object DyPage {
                 override fun onPageFinished(view: WebView, url: String) {
                     YLog.i("douyin", "页面完成 $url（第 $pages 次）标题=${view.title?.take(40)}")
                     // 靠「滚到底」才发请求的页面（作者主页投稿、搜索下一页）没有可点的地方，
-                    // 所以页面完成后统一起一个催请求滚动定时器，冷热路径都覆盖。
-                    // 只在 clickJs 为空时滚：评论面板是 toggle，页面主体一滚可能把它关掉。
+                    // 页面完成后统一起一个催请求滚动定时器；clickJs 为空才滚——评论面板是 toggle，主体一滚会被关掉。
                     if (clickJs == null) startNudge(view)
-                    // 自检签名 SDK：这一页加载完，签名要么已算好要么永远不会算了，是「现签行不行」的现场证据。
-                    // 缓 1.5s 再查：首页引导脚本要等 JSVMP 字节码慢热完才把 frontierSign 挂上，当场查是假阴性。
+                    // 自检签名 SDK：这一页加载完，签名要么已算好要么永远不会算了。
+                    // 缓 1.5s 再查：首页引导脚本要等 JSVMP 字节码慢热完才挂 frontierSign，当场查是假阴性。
                     CoroutineScope(Dispatchers.Main).launch {
                         delay(1_500)
                         DySelfCheck.check(view, "现签")
                     }
-                    // 补点击：传进来的 JS 本身就是「每 1500ms 点一次、连点 9 次」的循环，
-                    // 装得越早覆盖窗口越完整，所以 onPageFinished 当场装。
-                    // 不能再补装第二次：两段 interval 会同时点，toggle 反复开合反而可能一直不发请求。
+                    // 补点击：传进来的 JS 本身就是循环，装得越早覆盖窗口越完整，所以当场装；
+                    // 不能装第二次：两段 interval 会同时点，toggle 反复开合反而一直不发请求。
                     if (clickJs != null) {
                         view.evaluateJavascript(clickJs) { r ->
                             YLog.i("douyin", "补点击 -> ${(r ?: "null").take(60)}")
@@ -411,7 +403,7 @@ internal object DyPage {
                             // 连续几条都复放不出数据，多半是风控或登录态失效：别硬等满 waitMs
                             if (fails >= 3) {
                                 YLog.w("douyin", "连续 $fails 条复放都没数据，提前结束（不等满 ${waitMs}ms）")
-                                // 也 dump：有请求但复放不出 vs 一条请求都没有，是两码事，现场必须一起留下。
+                                // 也 dump：有请求但复放不出 vs 一条请求都没有，是两码事
                                 dumpPage(web) { finish(null) }
                             } else {
                                 YLog.w("douyin", "这条复放没数据（${body?.length ?: -1} 字节），第 $fails 次，换下一条")

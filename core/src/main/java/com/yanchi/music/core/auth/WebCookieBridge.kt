@@ -8,8 +8,6 @@ import android.webkit.CookieManager
  * 不能只按精确 host 写：斗鱼登录 Cookie 落在 `passport.douyu.com`，直播间在 `www.douyu.com`，
  * 按精确 host 写过去子域拿不到，网页里就是未登录态。所以按「可注册域」收齐整站 Cookie，
  * 并给非同名 host 的条目补 `Domain=.可注册域`，一次写进去。
- *
- * 纯逻辑（[baseDomain] / [sameSite] / [plan]）不碰 Android，单测直接跑。
  */
 object WebCookieBridge {
 
@@ -106,10 +104,8 @@ object WebCookieBridge {
         for (u in urls) {
             for (name in names) {
                 if (runCatching { cm.setCookie(u, "$name=; Max-Age=0; Path=/") }.isSuccess) n++
-                // 删除只作用于完全相同的 (domain, path) 组合：站点在 `.douyin.com` 与 host-only
-                // 各存过一份同名 cookie 时，只删 host-only 那条，带 domain 的那条还在 ——
-                // 抖音登录后 sessionid 出现「两条同名不同值」正是这么来的（getCookie 只返回一条，
-                // 服务端拿到的却是另一条）。所以带 domain 的也要各删一次。
+                // 删除只作用于完全相同的 (domain, path)：站点在 `.douyin.com` 与 host-only 各存过一份
+                // 同名 cookie 时，只删 host-only 那条不够，带 domain 的也要各删一次。
                 if (base.isNotBlank() && base != h) {
                     runCatching { cm.setCookie(u, "$name=; Max-Age=0; Path=/; Domain=.$base") }
                 }

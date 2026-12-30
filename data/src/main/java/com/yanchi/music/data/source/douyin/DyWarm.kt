@@ -18,32 +18,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 
 /**
- * 抖音「常驻签名页」。
+ * 抖音「常驻签名页」：App 启动后常驻一个已打开过抖音首页的 WebView 当签名引擎。
  *
- * 为什么：现签每次都要 `makeWeb` + `loadUrl` + 等 webmssdk 初始化，抖音首页几 MB JS，
- * 这一套固定成本 3–8 秒，比签名本身还贵。真正需要每次重来的只有「进到那条视频页」，
- * 而 WebView 的引擎、webmssdk 的全局、cookie 都不需要重建。
- *
- * 所以：App 启动后常驻一个已经打开过抖音首页的 WebView，把它当作签名引擎。
- *   - 签到要评论/主页时，直接在这上面 `loadUrl(pageUrl)`，省掉建页 + 首次初始化；
- *   - 同一条视频连续刷新时更省，页面已经在那儿，连 loadUrl 都不用。
+ * 现签的固定成本是建页 + webmssdk 初始化（抖音首页几 MB JS，3–8 秒），比签名本身还贵；
+ * 只有「进到那条视频页」需要每次重来，引擎、webmssdk 全局、cookie 都能复用。
  *
  * 四条约束：
  *  1. 一次只服务一个任务（[mutex]），并发时后到的走冷路径 —— 两个任务抢一个页面会互相打断；
  *  2. renderer 崩了 / 抓取失败就销毁重建，不带着坏状态硬撑；
- *  3. 内存是常态占用（用户明确说过真机内存够）；
- *  4. **身份与登录页必须同一套**，且登录/退出/Hook 期间让位（[hold] / [release]）。
+ *  3. 内存是常态占用；
+ *  4. **身份与登录页必须同一套**（[UaPrefs] / [FpPrefs]），登录/退出/Hook 期间让位（[hold] / [release]）。
  *
- * 第 4 条是 2026-12-31 查真机日志查出来的：登录页用（Windows）桌面 UA 去登，常驻页用
- * 移动 Android UA 刷同一个 `douyin.com`，两条身份往**同一份 localStorage / cookie 罐**写
- * `s_v_web_id`、`msToken` 这类设备标识。登录页读到的就是移动身份那份，等于「桌面 UA 带着
- * 移动设备 id」去登录 —— 服务端发得出会话（设备详情里记着「验证码登录」）却始终认游客
- * （`profile/self` 回 8、`webcast/user/me` 回 20003），登录后 Cookie 涨到 16688、一次导航
- * 又缩回游客那 148 键。
- *
- * 所以：UA 与指纹一律跟随登录页的选择（[UaPrefs] / [FpPrefs]），不再自己固定一套；
- * 建页时也不再 `injectCookies` 回灌 CookieStore 里那份旧串 —— 那会把旧 sessionid 写回罐，
- * 与页面新签发的并存，服务端取到旧的就一直判游客，而判游客又不落库，闭环永久。
+ * 第 4 条的依据：两边写的是同一份 `douyin.com` localStorage / cookie 罐，混写 `s_v_web_id`、
+ * `msToken` 后服务端发得出会话却始终判游客（`profile/self` 回 8、`webcast/user/me` 回 20003）。
+ * 同理建页时不回灌 CookieStore 的旧串，免得旧 sessionid 与页面新签发的并存。
  */
 object DyWarm {
 
@@ -62,8 +50,7 @@ object DyWarm {
 
     /**
      * 让位计数。登录页 / 退出清理 / Hook 各 hold 一次，减到 0 才允许重建。
-     *
-     * 为什么是计数不是布尔：用户可能从登录页直接退到设置页退出登录，两段会重叠。
+     * 用计数不用布尔：登录页直接退到设置页退出登录时，两段会重叠。
      */
     @Volatile
     private var holds = 0
@@ -95,7 +82,7 @@ object DyWarm {
             YLog.i("douyin", "常驻签名页复位：罐里有 sessionid，立刻重建")
             CoroutineScope(Dispatchers.Main).launch { prewarm() }
         } else {
-            // 用户明确要求：没有抖音登录态就别养着它。等真要用（评论/弹幕现签）再按需建。
+            // 无登录态不养常驻页，等真要用（评论/弹幕现签）再按需建
             drop()
             YLog.i("douyin", "常驻签名页不复位：罐里没有 sessionid（无登录态），需要现签时再按需建")
         }
@@ -139,9 +126,8 @@ object DyWarm {
     /**
      * 拿常驻页；UA 与登录页不一致或已被销毁就重建。返回 null 表示建不出来（含让位中）。
      *
-     * 这里**不灌 CookieStore**：罐里那份由页面自己维护，我们只在用户主动导入登录态时写。
-     * 以前每次 ensure 都 `injectCookies("www.douyin.com")`，把旧 sessionid 回灌进罐，
-     * 与页面新签发的那份并存 —— 服务端取到旧的就判游客，而判游客又不落库，闭环。
+     * 这里不灌 CookieStore：罐里那份由页面自己维护，只在用户主动导入登录态时写。
+     * 回灌旧 sessionid 会与页面新签发的并存，服务端取到旧的就判游客，而判游客又不落库。
      */
     suspend fun ensure(ctx: Context): WebView? {
         if (isHeld()) {
@@ -190,14 +176,11 @@ object DyWarm {
         }
 
         /**
-         * 预热顺手截一条签名入池。
+         * 预热顺手截一条签名入池：池里有签名，评论才能走借签（几百毫秒），
+         * 否则只能开页面等 15 秒。
          *
-         * 为什么值得：打开评论时若池里一条签名都没有，「借签」那级就没有任何东西可借，
-         * 只能老老实实开页面等 15 秒。而抖音首页一加载就会自己发一堆带 `a_bogus` 的 XHR ——
-         * 顺手记一条，App 启动后评论就能走借签（几百毫秒），不必每次开页。
-         *
-         * 只截 `/aweme/v1/web/` 下的接口请求，静态资源和埋点不管；20 分钟最多截一条
-         * （签名 TTL 30 分钟，留 10 分钟余量），避免每条请求都写一遍。
+         * 只截 `/aweme/v1/web/` 下带 `a_bogus` 的请求，静态资源和埋点不管；
+         * 20 分钟最多截一条（签名 TTL 30 分钟，留 10 分钟余量）。
          */
         override fun shouldInterceptRequest(
             view: WebView,
@@ -231,8 +214,8 @@ object DyWarm {
                 DesktopFingerprint.inject(view, "douyin")
                 DesktopFingerprint.probe(view, "douyin", "常驻页已就绪")
             }
-            // 顺手跑一次签名 SDK 自检。延迟 2.5s 是有原因的：首页脚本算完 __ac_signature
-            // 会自己 `location.reload()` 一次，立刻查必然是「SDK 在、签名没有」的假阴性。
+            // 延迟 2.5s 再自检：首页脚本算完 __ac_signature 会自己 reload 一次，
+            // 立刻查必然是「SDK 在、签名没有」的假阴性。
             CoroutineScope(Dispatchers.Main).launch {
                 delay(2_500)
                 DySelfCheck.check(view, "常驻页")

@@ -85,16 +85,13 @@ import com.yanchi.music.data.source.SourceRegistry
 /*
  * 内容源页的几段独立区块：登录分组 / 分类主力源 / 主力源单选弹窗。
  *
- * 从 `SourcesScreen.kt`（那一版 1,248 行）搬出来的第一刀：这三块只依赖
- * 「登录态状态表 + 源注册表 + 主力源偏好」，与页面自身的折叠、搜索、探测状态无关，
- * 搬走之后主文件只留页面骨架与探测逻辑，改哪一块不必再翻整屏。
+ * 这三块只依赖「登录态状态表 + 源注册表 + 主力源偏好」，与页面自身的折叠、搜索、探测状态无关。
  */
 
 @OptIn(ExperimentalLayoutApi::class)
 /**
- * 本地有没有该带的凭据。**这是事实，不是有效性**——以前界面把这一步当成「已登录」，
- * 于是 B 站/抖音这种服务端早已作废的 Cookie 也照样打绿点。
- * 现在判「能不能用」一律走 [AuthProbe]（问站点），这里只回答「有没有」。
+ * 本地有没有该带的凭据。**这是事实，不是有效性**——判「能不能用」一律走 [AuthProbe]（问站点），
+ * 这里只回答「有没有」，否则 B 站/抖音这种服务端早已作废的 Cookie 也会照样打绿点。
  */
 internal fun loggedIn(spec: com.yanchi.music.core.auth.LoginSpec): Boolean =
     com.yanchi.music.core.auth.AuthProbe.hasCredentials(spec)
@@ -209,9 +206,8 @@ internal fun LoginGroup(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
-                                // 0) 抖音：先让常驻签名页退场再清。它活着的时候页面脚本还在写
-                                //    ttwid / s_v_web_id，刚清完就被它补回来，退出等于没退。
-                                //    清完 release 一次：罐里已经没有 sessionid，会继续销毁、不重建。
+                                // 0) 抖音：先让常驻签名页退场再清。它活着时页面脚本还在写 ttwid / s_v_web_id，
+                                //    刚清完就被补回来，退出等于没退；清完 release 一次，罐里没 sessionid 会继续销毁。
                                 if (spec.sourceId == "douyin") {
                                     com.yanchi.music.data.source.douyin.DyWarm.hold("logout")
                                 }
@@ -264,23 +260,17 @@ internal fun LoginGroup(
 /**
  * 主力源选择弹窗里的一个候选项。
  *
- * 抽这一层是因为**直播源不是 [com.yanchi.music.data.source.MusicSource]**：
- * 音乐/视频/听书/电台的候选是 MusicSource，直播的是 LiveSource，两套类型但界面长得一样。
- * 把它们都削成 (id, 名字, 开关) 三元组，弹窗只认这个，不用为直播再抄一遍列表。
+ * 直播源不是 [com.yanchi.music.data.source.MusicSource]：音乐/视频/听书/电台的候选是 MusicSource，
+ * 直播的是 LiveSource，两套类型但界面长得一样，于是都削成 (id, 名字, 开关) 三元组。
  */
 internal data class SlotPick(val id: String, val name: String, val enabled: Boolean)
 
 /**
  * 分类主力源：音乐 / 视频 / MV / 有声书 / 电台 / 直播，各指定一个站当头。
  *
- * 候选来自 `SourceRegistry.candidates(slot)`（直播走 `allLives()`）——只列真正属于这一类的源，
- * 选不到「这站根本没有这类内容」。
- *
- * 交互换过一版：以前是「点一行 → 就地展开一排胶囊」。音乐一类二十多个候选，展开能把整张卡顶掉半屏，
- * 而且选完还得自己在胶囊里找哪个是当前那个。现在点一行弹一个居中的单选框，一行一个站、右边一个圈。
- * 关掉的站照样列出来但标「已关闭」——得让人看得见自己关了什么，
- * 不然只会觉得「我明明开过这家，列表里怎么没有」。
- * 选完立刻落盘，不设保存按钮：这类偏好改完就该马上生效。
+ * 候选来自 `SourceRegistry.candidates(slot)`（直播走 `allLives()`）——只列真正属于这一类的源。
+ * 点一行弹居中单选框而不是就地展开一排胶囊：音乐一类二十多个候选，展开能把整张卡顶掉半屏。
+ * 关掉的站照样列出来并标「已关闭」，得让人看得见自己关了什么。选完立刻落盘，不设保存按钮。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -345,8 +335,8 @@ internal fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
                         when {
                             !fellBack -> ""
                             wantUsable -> "（指定的「$wantName」没开）"
-                            // 典型：旧版本把 B 站设成了音乐主力。B 站能搜到歌但主业是视频，
-                            // 现在不再接受它当音乐主力，得把原因写清楚，不然像设置被吞了
+                            // 典型：旧配置把 B 站设成了音乐主力。它能搜到歌但主业是视频，现在不接受它当音乐主力，
+                            // 得把原因写清楚，不然像设置被吞了
                             else -> "（「$wantName」不是${slot.label}站，已改用它）"
                         },
                     fontSize = 11.sp,
@@ -375,10 +365,9 @@ internal fun PrimarySlots(tick: Int, onChanged: () -> Unit) {
 }
 
 /**
- * 选一个站当某一类的主力源。居中的单选框，跟系统设置里那种「选一项 → 关掉」的弹层一个手感。
+ * 选一个站当某一类的主力源。居中的单选框，跟系统设置里「选一项 → 关掉」那种弹层一个手感。
  *
- * 候选多的类（音乐二十多个）在框内滚动，框本身限高，不让一次铺满整屏；
- * 关着的站不藏，标「已关闭」，选中它也算数——开关在下面列表里，选谁是另一件事。
+ * 候选多的类（音乐二十多个）在框内滚动、框本身限高；关着的站不藏，标「已关闭」，选中它也算数。
  */
 @Composable
 internal fun SlotPickerDialog(

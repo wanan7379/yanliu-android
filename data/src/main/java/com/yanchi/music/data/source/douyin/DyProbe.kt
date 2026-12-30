@@ -17,8 +17,7 @@ import kotlin.coroutines.resume
  * 手动跑一份现签脚本：打开抖音首页 → 注入这段 JS → 每 3.5 秒轻推一次。
  *
  * 结果不靠 evaluateJavascript 回调带回来（页面忙时它会回 null），而是让页面把整段报告
- * 写进 `document.title`，这里读 WebView 的 title；同时走 console 分片兜底。
- * 这是设置页的「自定义 hook 调试」按钮用的，属于诊断工具，不是业务链路。
+ * 写进 `document.title`，同时走 console 分片兜底。设置页「自定义 hook 调试」用的诊断工具。
  */
 internal object DyProbe {
 
@@ -35,9 +34,8 @@ internal object DyProbe {
         withContext(Dispatchers.Main) {
             val box = HiddenShell.host()
             val ctx = box.context.applicationContext
-            // Hook 取证期间让常驻签名页退场：取证页同样打开 douyin.com，它往同一个 localStorage
-            // 写 ttwid / s_v_web_id，两条身份同时写等于给取证页面塞一份别人的设备身份。
-            // finally 保证超时/取消也能复位，不然计数漏减会让常驻页永久不再建。
+            // 取证页也打开 douyin.com，会往同一个 localStorage 写 ttwid / s_v_web_id，
+            // 期间必须让常驻签名页退场；finally 保证超时/取消也能复位，漏减计数会让常驻页永久不再建。
             DyWarm.hold("hook")
             try {
             withTimeoutOrNull(seconds * 1000L + 20_000L) {
@@ -50,8 +48,7 @@ internal object DyProbe {
                     var push = 0
                     var ckInfo = "Cookie 未取到"
                     var head = ""
-                    // 报告走 console 通道（onConsoleMessage），分片发、收齐再拼。
-                    // 不靠 evaluateJavascript 的返回值：页面主线程忙或正在跳转时那边会回 null。
+                    // 报告走 console 通道（onConsoleMessage），分片发、收齐再拼
                     val parts = LinkedHashMap<Int, String>()
                     var wantParts = 0
                     fun finish(msg: String) {
@@ -161,8 +158,8 @@ internal object DyProbe {
                         if (hit.isEmpty()) "" else "（${hit.joinToString("/")}）"
                     YLog.i("hook", "注入后 $ckInfo，UA=${web.settings.userAgentString}")
                     HiddenShell.attach(box, web)
-                    // head 提前填上：注入脚本若自己带回了结果（console 分片先到），
-                    // 那时 snap 还没跑，head 空着就看不到「Cookie 有没有灌进去」这条关键诊断
+                    // head 提前填上：console 分片可能先到，那时 snap 还没跑，
+                    // 空 head 就丢掉「Cookie 有没有灌进去」这条关键诊断
                     head = "$ckInfo｜"
                     web.loadUrl(pageUrl)
                     HiddenShell.main.postDelayed({

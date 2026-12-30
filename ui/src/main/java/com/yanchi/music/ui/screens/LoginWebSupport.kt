@@ -22,19 +22,17 @@ internal const val MOBILE_UA =
 /**
  * 抖音进登录页前先过一趟的同源纯文本页。
  *
- * 要抹 localStorage 只能在**同 origin** 的文档里跑 JS，而 `about:blank` 不算同源。
- * robots.txt 是纯文本、不跑站点脚本，正好当一次性「清场纸」：在这里删完身份键再进登录页，
- * 登录页开局就不会带着常驻签名页留下的移动设备身份。
+ * 抹 localStorage 只能在**同 origin** 的文档里跑 JS，`about:blank` 不算同源。robots.txt 是纯文本、
+ * 不跑站点脚本，正好当一次性「清场纸」：在这里删完身份键再进登录页。
  */
 internal const val CLEAN_PAGE = "https://www.douyin.com/robots.txt"
 
 /**
- * 抖音「会话簇」：进登录页时清掉，设备标识（ttwid / s_v_web_id / __ac_nonce / UIFID /
+ * 抖音「会话簇」：进登录页时清掉；设备标识（ttwid / s_v_web_id / __ac_nonce / UIFID /
  * bd_ticket_guard_*）一个都不动。
  *
- * 为什么要清：这些键在上一轮登录里写过一份，站点这次登录会再写一份。同名两条不同值并存时
- * `CookieManager.getCookie` 只返回其中一条，而真正发出去的请求可能带另一条 —— 真机 05:43
- * 那份日志就是 `sid_guard` 是刚签发的 427fb8、`getCookie` 读到的却是登录前的游客会话 fb62f3。
+ * 理由：这些键上一轮登录写过一份、站点这次会再写一份。同名两条不同值并存时 `getCookie` 只返回一条，
+ * 真正发出去的请求可能带另一条。
  */
 internal val DOUYIN_SESSION_KEYS = listOf(
     "sessionid", "sessionid_ss", "sid_tt", "sid_guard", "sid_ucp_v1", "ssid_ucp_v1",
@@ -48,9 +46,8 @@ internal val DOUYIN_SESSION_KEYS = listOf(
 /**
  * 网页控制台里不值得占日志行的模式。
  *
- * 只有「WebView 里必然失败、且与登录无关」的才收进来：
- *  - chrome-extension:// —— 页面脚本在探浏览器扩展，内嵌 WebView 没有扩展，必然报
- *  - net::ERR_UNKNOWN_URL_SCHEME —— 同一批探测的另一半表现
+ * 只收「WebView 里必然失败、且与登录无关」的：chrome-extension:// —— 页面脚本在探浏览器扩展，
+ * 内嵌 WebView 没有扩展；net::ERR_UNKNOWN_URL_SCHEME —— 同一批探测的另一半表现。
  * 真错误一个都不滤：CSP 拦截、MIME 拒绝、脚本异常照旧打进日志。
  */
 private val CONSOLE_NOISE = listOf(
@@ -65,9 +62,9 @@ internal fun isConsoleNoise(msg: String): Boolean =
 /**
  * 把主文档里的 viewport meta 删掉再交给 WebView。
  *
- * 只为一件事：`width=device-width` 会让 1200px 宽的桌面版式按手机宽排版，
- * 主容器高度算成 0，屏幕整片黑（咪咕 v5 实测：主容器 1050x0、页高=视口高）。
- * 删掉这一行，WebView 回到「默认宽视口 + 整页缩放」，也就是系统浏览器打开 PC 版的样子。
+ * 只为一件事：`width=device-width` 会让 1200px 宽的桌面版式按手机宽排版，主容器高度算成 0，
+ * 屏幕整片黑（咪咕 v5 实测：主容器 1050x0、页高=视口高）。删掉这一行，WebView 回到
+ * 「默认宽视口 + 整页缩放」，也就是系统浏览器打开 PC 版的样子。
  *
  * 任何一步失败都返回 null，让 WebView 走原始请求——改写是加分项，不能变成新的故障点。
  */
