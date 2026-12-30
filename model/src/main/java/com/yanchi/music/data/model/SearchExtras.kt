@@ -1,11 +1,8 @@
 package com.yanchi.music.data.model
 
 /**
- * 综合搜索里的「歌手」「专辑」命中项。
- *
- * 以前综合页等于歌曲列表，歌手/专辑只是把歌曲结果按字段聚合——名字对，但没头像、
- * 没专辑数，点进去还是搜歌。这里直接吃网易云 cloudsearch 的 type=100 / type=10，
- * 拿真实艺人卡与专辑卡。
+ * 综合搜索里的「歌手」「专辑」命中项：吃网易云 cloudsearch 的 type=100 / type=10，
+ * 拿真艺人卡与专辑卡，而不是把歌曲结果按字段聚合。
  */
 data class ArtistHit(
     val id: String,
@@ -16,11 +13,8 @@ data class ArtistHit(
     val songCount: Long = 0,
     val albumCount: Long = 0,
     /**
-     * 这个歌手 id 属于哪个源。
-     *
-     * 必须有：各站的歌手 id 都是裸数字或短串，**跨站会撞**——酷狗 3520 是周杰伦，
-     * 网易云 3520 是不是同一个人没有任何保证。少了这个字段，「点歌手卡」就只能靠猜
-     * 哪个源认得这个 id，猜错会打开一个同名/完全不同的人。
+     * 这个歌手 id 属于哪个源。必须有：各站 id 都是裸数字，跨站会撞，
+     * 少了它就不知道「点歌手卡」该找哪个源解析。
      */
     val sourceId: String = "",
 )

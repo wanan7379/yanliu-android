@@ -3,9 +3,8 @@ package com.yanchi.music.data.model
 /**
  * MV / 视频条目。
  *
- * 音乐源里只有 B 站能免登录拿到「完整带画面的视频流」，所以 MV 只走 B 站一条线：
- * 搜索用 search/type?search_type=video，播放用 player/playurl&fnval=1（返回音视频合一的 mp4 durl），
- * 而不是 fnval=16 的 dash（那是音、视频分离，得在播放器里合流）。
+ * 音乐源里只有 B 站能免登录拿到带画面的视频流，所以 MV 只有 B 站一条线：
+ * 搜索走 search/type?search_type=video，播放走 player/playurl。
  */
 data class MvItem(
     val id: String,
@@ -21,10 +20,7 @@ data class MvItem(
     val playCount: Long = 0L,
     /**
      * 点赞量（B 站 `stat.like` / 抖音 `statistics.digg_count`）。
-     *
-     * 为什么必须单列一个字段：抖音 web feed 的 `statistics.play_count` **恒为 0**（2026-12-28
-     * 真机日志：字段在、值是 0，`video.play_count` 直接没有），所以抖音那条永远画不出播放量。
-     * 卡片不能因此一片空白 —— 播放量拿不到就画点赞，两个都拿到就都画。
+     * 单列一个字段是因为抖音 web feed 的 `play_count` 恒为 0，播放量拿不到时卡片改画点赞；
      * 不许拿点赞冒充播放（那是编数字），只允许「这个位置改显示点赞」。
      */
     val likeCount: Long = 0L,

@@ -1,21 +1,13 @@
 package com.yanchi.music.data.model
 
-/*
- * 直播「播什么、能不能发、此刻什么状态」这几个纯数据契约。
- *
- * 从 `data/source/LiveSource.kt` 搬到这里（第三刀）：它们原先和 `LiveSource` 接口写在一个文件，
- * 但界面的直播页、弹幕层、控制器全都只用到这几个数据类，并不需要认识「源接口」这件事。
- * 搬进 :model 之后，UI 引用直播播放结果不再跨到 data.source 包，
- * 依赖方向也就只剩「界面 → 模型」这一条。
- */
+/** 直播的纯数据契约：播什么、能不能发、此刻什么状态。 */
 
 /**
- * 分区房间的排序键。只收有站点接口实测支撑的：
- * - [HOT] 人气（默认）：B 站 `room/v3/area/getRoomList?sort_type=online`
- * - [LATEST] 最新开播：B 站同一接口 `sort_type=live_time`（2026-12-28 真打：一级/二级分区都 `code=0`，
- *   返回 30 条且顺序与 online 完全不同，逐房 `getRoomBaseInfo` 核对 `live_time` 严格递减）
+ * 分区房间的排序键。只收站点接口实测支持的：
+ * - [HOT] 人气（默认）：B 站 `sort_type=online`
+ * - [LATEST] 最新开播：B 站 `sort_type=live_time`（返回顺序与 online 完全不同）
  *
- * 没探到排序参数的源不要覆盖 `LiveSource.areaSorts`：保持站点默认，不硬造排序。
+ * 没探到排序参数的源别覆盖 `LiveSource.areaSorts`，不硬造排序。
  */
 object LiveSort {
     const val HOT = "hot"
@@ -53,25 +45,13 @@ data class LivePlay(
     val line: String = "",
     /**
      * 播放这条地址必须带的请求头（Referer / User-Agent / Cookie）。
-     *
-     * 以前源层只用 OkHttp 探测「这条 m3u8 通不通」，而播放器那边是
-     * `ExoPlayer.Builder(ctx).build()` 裸建的：同一个 CDN，探测带着 Cookie 和 UA 拿到 200，
-     * 播放器裸请求就 403 → 界面上「播放失败 ERROR_CODE_IO_BAD_HTTP_STATUS」（0.24.5 真机反复出现）。
-     * 头必须在源层给出来（各站要什么头只有各站知道），播放器只负责照带。
+     * 源层探测带 Cookie 能 200，播放器裸请求就 403，所以头必须由源给出、播放器照带。
      */
     val headers: Map<String, String> = emptyMap(),
 ) {
     /**
-     * 能不能交给 media3 播。
-     *
-     * **flv 从 0.23.2 起算能播**：原来这里写死 `format == "hls"`，依据是「media3 没有 FLV 支持」——
-     * 那条是 0.22.4 的旧判断，错在只看了 `FlvExtractor` 解音频的老印象。实测 media3 **1.11.1**
-     * 的 `androidx.media3.extractor.flv` 里已经有 `VideoTagPayloadReader`，
-     * 常量池里是 `AVC_PACKET_TYPE_SEQUENCE_HEADER` / `AVC_PACKET_TYPE_AVC_NALU`，
-     * 并且它真的做 AVCC→AnnexB（`nalLength` + `nalStartCode`）—— H.264 的 FLV 能解。
-     * `DefaultExtractorsFactory` 默认也带 `FlvExtractor`，不用额外加依赖。
-     *
-     * 仍然不认的格式（mp4/dash 这类）一律 false，别在外面重复判格式串。
+     * 能不能交给 media3 播。hls 与 flv 都行（media3 1.11.1 的 FlvExtractor 能解 H.264 FLV）；
+     * mp4/dash 一律 false，别在外面重复判格式串。
      */
     val playable: Boolean get() = (format == "hls" || format == "flv") && url.isNotBlank()
 }
