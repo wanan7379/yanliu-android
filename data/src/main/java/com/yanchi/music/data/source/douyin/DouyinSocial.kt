@@ -1,5 +1,6 @@
 package com.yanchi.music.data.source.douyin
 
+import android.net.Uri
 import com.yanchi.music.core.bridge.HiddenShell
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
@@ -293,31 +294,55 @@ object DouyinSocial {
     }
 
     /**
-     * 抖音搜索（视频）。**签名不可复用**：搜索的 a_bogus 跟 keyword 绑死，换一个词就废，
-     * 所以只能开搜索页让页面自己搜（`DouyinWeb.searchJson`），读它自己的响应体再解析。
-     * 结构不认识就老老实实返回空 + 把开头一段打进日志，不猜字段。
+     * 抖音搜索（视频）。**签名不可复用**：搜索的 a_bogus 跟 keyword 绑死，换一个词就废。
+     *
+     * 2026-12-30 实测：`/search/` 下的任何路径一律撞验证码（8542 字节中间页、可见文字 4 字），
+     * 所以改走「借页面现签」——在 `www.douyin.com/jingxuan` 里用页面自己的 XHR 发
+     * `/aweme/v1/web/general/search/single/`，由 sdk-glue 现补 a_bogus / msToken。
+     * 宿主实测：200、960,820 字节、`status_code:0`、真实视频条目。
+     *
+     * 抽取在页面侧做（`__dxExtractVideo`），只回界面画得出来的字段。
      */
     suspend fun searchVideos(keyword: String, page: Int = 1, size: Int = 12): List<MvItem> {
-        val raw = DouyinWeb.searchJson(keyword, "video") ?: return emptyList()
-        val root = runCatching { AppJson.parseToJsonElement(raw).jsonObject }.getOrNull()
-        if (root == null) {
-            YLog.w("douyin", "搜索「$keyword」响应不是 JSON：${raw.take(120)}")
+        if (keyword.isBlank()) return emptyList()
+        val offset = ((page - 1).coerceAtLeast(0)) * size
+        val req = "https://www.douyin.com/aweme/v1/web/general/search/single/?" +
+            "device_platform=webapp&aid=6383&channel=channel_pc_web" +
+            "&search_channel=aweme_general&keyword=" + Uri.encode(keyword) +
+            "&search_source=normal_search&query_correct_type=1&is_filter_search=0" +
+            "&offset=$offset&count=$size" +
+            "&pc_client_type=1&version_code=170400&version_name=17.4.0&cookie_enabled=true" +
+            "&platform=PC&browser_language=zh-CN&browser_platform=Win32&browser_name=Chrome" +
+            "&browser_version=138.0.0.0&browser_online=true"
+        val raw = DyXhr.fetch(
+            pageUrl = "https://www.douyin.com/jingxuan",
+            reqUrl = req,
+            host = "www.douyin.com",
+            video = true,
+        ) ?: return emptyList()
+        val arr = runCatching { AppJson.parseToJsonElement(raw).jsonArray }.getOrNull()
+        if (arr == null) {
+            YLog.w("douyin", "搜索「$keyword」页面侧没回数组：${raw.take(160)}")
             return emptyList()
         }
-        val data = root["data"] as? JsonArray
-        if (data == null) {
-            YLog.w(
-                "douyin",
-                "搜索「$keyword」结构不认识（没有 data 数组）：${raw.take(200)}",
-            )
-            return emptyList()
-        }
-        val out = data.mapNotNull { el ->
+        val out = arr.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
-            val info = (o["aweme_info"] as? JsonObject) ?: o
-            mapAweme(info, null)
+            val id = o["aweme_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            MvItem(
+                id = id,
+                title = o["desc"]?.jsonPrimitive?.contentOrNull?.trim()?.ifBlank { "抖音视频" }
+                    ?: "抖音视频",
+                author = o["nickname"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                coverUrl = o["cover"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                durationMs = o["duration"]?.jsonPrimitive?.longOrNull ?: 0L,
+                playCount = o["play_count"]?.jsonPrimitive?.longOrNull ?: 0L,
+                sourceId = DouyinSource.ID,
+                authorSecUid = o["sec_uid"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                directUrl = o["play"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+            )
         }
-        YLog.i("douyin", "搜索「$keyword」-> ${out.size} 条（data ${data.size} 项）")
+        YLog.i("douyin", "搜索「$keyword」p$page -> ${out.size} 条（数组 ${arr.size} 项）")
         return out.take(size)
     }
 

@@ -54,7 +54,9 @@ internal object DyXhr {
         body: String? = null,
         host: String = "live.douyin.com",
         waitMs: Long = 30_000,
-    ): String? = DySignPool.gate.withLock { inner(pageUrl, reqUrl, method, body, host, waitMs) }
+        /** true = 按视频条目抽（唤醒 `__dxExtractVideo`），false = 按直播间条目抽 */
+        video: Boolean = false,
+    ): String? = DySignPool.gate.withLock { inner(pageUrl, reqUrl, method, body, host, waitMs, video) }
 
     private suspend fun inner(
         pageUrl: String,
@@ -63,6 +65,7 @@ internal object DyXhr {
         body: String?,
         host: String,
         waitMs: Long,
+        video: Boolean,
     ): String? = withContext(Dispatchers.Main) {
         val box = HiddenShell.host()
         val ctx = box.context.applicationContext
@@ -116,7 +119,7 @@ internal object DyXhr {
                         // secsdk 是异步起来的，太早发请求不会被签名 → 等 2.5s 再注入
                         HiddenShell.main.postDelayed({
                             if (done) return@postDelayed
-                            val script = buildScript(reqUrl, method, body)
+                            val script = buildScript(reqUrl, method, body, video)
                             view.evaluateJavascript(script) { r ->
                                 YLog.i("douyin", "XHR 注入 -> ${(r ?: "").take(30)}")
                             }
@@ -146,10 +149,12 @@ internal object DyXhr {
      * 抽取器只取 [LiveRoom] 画得出来的字段；抖音搜索的条目 `lives` / `aweme_info` 都兼容，
      * 一个字段拿不到就留空，不猜。
      */
-    private fun buildScript(reqUrl: String, method: String, body: String?): String {
+    private fun buildScript(reqUrl: String, method: String, body: String?, video: Boolean): String {
         val b = body ?: ""
-        return """
+        val videoMode = if (video) "true" else "false"
+    return """
 (function(){
+  var videoMode=${videoMode};
   var q=function(o,p,d){try{var a=p.split('.'),v=o;for(var i=0;i<a.length;i++){v=v[a[i]];if(v==null)return d}return v}catch(e){return d}};
   var arr0=function(v){return (v&&v.url_list&&v.url_list[0])||'';};
   window.__dxExtract=function(j){
@@ -173,6 +178,29 @@ internal object DyXhr {
     }
     return JSON.stringify(out);
   };
+  window.__dxExtractVideo=function(j){
+    var arr=(j&&(j.data||j.aweme_list))||[];
+    var out=[];
+    for(var i=0;i<arr.length;i++){
+      var it=arr[i]||{};
+      var L=it.aweme_info||it;
+      var a=L.author||{};
+      var v=L.video||{};
+      var c=(v.cover&&v.cover.url_list&&v.cover.url_list[0])||(v.origin_cover&&v.origin_cover.url_list&&v.origin_cover.url_list[0])||'';
+      var p=(v.play_addr_h264&&v.play_addr_h264.url_list&&v.play_addr_h264.url_list[0])||(v.play_addr&&v.play_addr.url_list&&v.play_addr.url_list[0])||'';
+      out.push({
+        aweme_id:String(L.aweme_id||''),
+        desc:L.desc||'',
+        duration:Number(L.duration||0),
+        cover:c,
+        play:p,
+        play_count:Number((L.statistics&&L.statistics.play_count)||0),
+        nickname:a.nickname||'',
+        sec_uid:a.sec_uid||''
+      });
+    }
+    return JSON.stringify(out);
+  };
   var x=new XMLHttpRequest();
   x.open('${method}', '${reqUrl.replace("'", "\\'")}', true);
   x.withCredentials=true;
@@ -184,7 +212,7 @@ internal object DyXhr {
   x.onload=function(){
     var s=x.responseText||'';
     var out='';
-    try{ out=window.__dxExtract(JSON.parse(s)); }
+    try{ out=(videoMode?window.__dxExtractVideo:window.__dxExtract)(JSON.parse(s)); }
     catch(e){ out='RAW:'+s.slice(0,3000); }
     emit(out);
   };
