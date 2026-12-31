@@ -172,6 +172,36 @@ jobs:
           } > notes.md
           head -5 notes.md
 
+      # 国内备用源：把包与一份 latest.json 强推到 Gitee 镜像仓库的 `apk` 分支。
+      # 每次都是全新的单提交（-f），所以 4 MB 的包不会在历史里累积。
+      # App 侧 `/raw/apk/latest.json` 匿名可读，GitHub 拿不到时走这条。
+      - name: 同步安装包到 Gitee（国内备用）
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER }}
+          GITEE_REPO: ${{ vars.GITEE_REPO }}
+          APK: ${{ steps.pack.outputs.apk }}
+          TAG: ${{ steps.pack.outputs.tag }}
+          VC: ${{ steps.ver.outputs.vc }}
+        run: |
+          if [ -z "$GITEE_TOKEN" ] || [ -z "$GITEE_OWNER" ] || [ -z "$GITEE_REPO" ]; then
+            echo "::warning::未配置 Gitee 变量，跳过国内备用"
+            exit 0
+          fi
+          VN="${TAG#v}"; VN="${VN%-*}"
+          MD5=$(md5sum "$APK" | cut -d' ' -f1)
+          SIZE=$(stat -c%s "$APK")
+          mkdir -p /tmp/gitee-apk && cd /tmp/gitee-apk
+          cp "$GITHUB_WORKSPACE/$APK" .
+          cat > latest.json <<EOF
+          {"tag":"$TAG","versionCode":${VC:-0},"versionName":"$VN","apk":"$APK","size":$SIZE,"md5":"$MD5"}
+          EOF
+          cat latest.json
+          git init -q -b apk
+          git add .
+          git -c user.name=yanliu-ci -c user.email=ci@local commit -qm "release $TAG"
+          git push -f "https://${GITEE_OWNER}:${GITEE_TOKEN}@gitee.com/${GITEE_OWNER}/${GITEE_REPO}.git" apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: release-apk

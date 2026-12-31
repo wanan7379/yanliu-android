@@ -1,0 +1,46 @@
+name: 镜像到 Gitee
+
+# 把本仓库同步到 Gitee 做国内镜像：推 master 与所有 tag。
+# 需要的仓库变量/密钥（Settings -> Secrets and variables -> Actions）：
+#   vars.GITEE_OWNER    Gitee 用户名（也是仓库所属空间名）
+#   vars.GITEE_REPO     Gitee 仓库名，例如 yanliu-android
+#   secrets.GITEE_TOKEN Gitee 私人令牌（勾 projects 权限即可）
+# 缺任意一项就跳过并留一条 warning，不影响 GitHub 这边的主流程。
+
+on:
+  push:
+    branches: [master, main]
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: gitee-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 推送到 Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER }}
+          GITEE_REPO: ${{ vars.GITEE_REPO }}
+        run: |
+          if [ -z "$GITEE_TOKEN" ] || [ -z "$GITEE_OWNER" ] || [ -z "$GITEE_REPO" ]; then
+            echo "::warning::未配置 GITEE_TOKEN / GITEE_OWNER / GITEE_REPO，跳过镜像"
+            exit 0
+          fi
+          URL="https://${GITEE_OWNER}:${GITEE_TOKEN}@gitee.com/${GITEE_OWNER}/${GITEE_REPO}.git"
+          # tag 触发时 HEAD 是游离的，只推那一个 tag；分支触发才推 master
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            git push "$URL" "refs/tags/${GITHUB_REF_NAME}"
+          else
+            git push "$URL" "HEAD:refs/heads/master"
+            git push "$URL" --tags
+          fi

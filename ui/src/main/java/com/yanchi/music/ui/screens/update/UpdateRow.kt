@@ -158,8 +158,17 @@ fun UpdateRow() {
                     state = UpdateState.Downloading(0)
                     scope.launch {
                         try {
-                            val file = downloadApk(context, target) { pct ->
-                                state = UpdateState.Downloading(pct)
+                            val file = try {
+                                downloadApk(context, target, target.apkUrl) { pct ->
+                                    state = UpdateState.Downloading(pct)
+                                }
+                            } catch (e: Exception) {
+                                // GitHub 的 objects.githubusercontent.com 在国内常被掐，换镜像直链重下一次
+                                YLog.w("update", "GitHub 下载失败（${e.message}），改走 Gitee 镜像")
+                                state = UpdateState.Downloading(0)
+                                downloadApk(context, target, UpdateChecker.mirrorApkUrl(target.tag)) { pct ->
+                                    state = UpdateState.Downloading(pct)
+                                }
                             }
                             state = UpdateState.Ready(file)
                             installApk(context, file)
@@ -216,12 +225,13 @@ private fun packageInfo(context: Context): LocalVersion = runCatching {
 private suspend fun downloadApk(
     context: Context,
     info: UpdateInfo,
+    url: String,
     onProgress: (Int) -> Unit,
 ): File = withContext(Dispatchers.IO) {
     val dir = File(context.cacheDir, "update").apply { mkdirs() }
     dir.listFiles()?.forEach { if (it.name != "yanliu-${info.versionCode}.apk") it.delete() }
     val out = File(dir, "yanliu-${info.versionCode}.apk")
-    com.yanchi.music.core.network.Http.call(info.apkUrl) { resp ->
+    com.yanchi.music.core.network.Http.call(url) { resp ->
         if (!resp.isSuccessful) throw IllegalStateException("下载失败：HTTP ${resp.code}")
         val total = resp.body.contentLength().takeIf { it > 0 } ?: info.sizeBytes
         resp.body.byteStream().use { input ->
