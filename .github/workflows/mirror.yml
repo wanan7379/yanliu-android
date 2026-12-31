@@ -37,10 +37,18 @@ jobs:
             exit 0
           fi
           URL="https://${GITEE_OWNER}:${GITEE_TOKEN}@gitee.com/${GITEE_OWNER}/${GITEE_REPO}.git"
-          # 一律 --force：本仓库是权威源，镜像只需跟它一致；
-          # 不加的话，同一 tag 会被「master 推送顺带推了 tag」与「tag 触发的这一次」重复推而失败。
+          # 一律 --force：本仓库是权威源，镜像只需跟它一致。
+          # tag 分支还要先比一次远端：push master 时带的 `--tags` 往往已经把这个 tag 推过去了，
+          # 再显式推同名 tag 会被 Gitee 判成 `already exists` 直接失败。
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            git push --force "$URL" "refs/tags/${GITHUB_REF_NAME}"
+            REF="refs/tags/${GITHUB_REF_NAME}"
+            LOCAL=$(git rev-parse "$REF")
+            REMOTE=$(git ls-remote --tags "$URL" "$REF" | head -1 | cut -f1)
+            if [ "$LOCAL" = "$REMOTE" ]; then
+              echo "Gitee 上已有同名 tag 且指向同一对象，跳过：$REF"
+            else
+              git push --force "$URL" "$REF"
+            fi
           else
             git push --force "$URL" "HEAD:refs/heads/master"
             git push --force "$URL" --tags
