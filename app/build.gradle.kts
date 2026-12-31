@@ -15,9 +15,9 @@ plugins {
  * tag 形如 `v0.27.14-330` → versionName 前缀 0.27.14、versionCode 330。
  * 不传则用下面的默认值，本机手动出包照旧。
  */
-val appVersionName = providers.gradleProperty("vn").getOrElse("0.27.15") +
+val appVersionName = providers.gradleProperty("vn").getOrElse("0.27.16") +
     "-" + SimpleDateFormat("MMddHHmm").format(Date())
-val appVersionCode = providers.gradleProperty("vc").map(String::toInt).getOrElse(331)
+val appVersionCode = providers.gradleProperty("vc").map(String::toInt).getOrElse(332)
 
 val keystoreProps = Properties().apply {
     val file = rootProject.file("keystore.properties")
