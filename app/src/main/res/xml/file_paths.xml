@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider 只放出更新用的那一个目录：cacheDir/update/ -->
+<paths>
+    <cache-path name="update" path="update/" />
+</paths>

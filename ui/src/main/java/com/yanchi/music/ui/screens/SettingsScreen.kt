@@ -71,6 +71,7 @@ import com.yanchi.music.core.bridge.WebViewInfo
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.data.source.SourceRegistry
 import com.yanchi.music.ui.libSourceNames
+import com.yanchi.music.ui.screens.update.UpdateRow
 import com.yanchi.music.ui.theme.Palette
 import kotlinx.coroutines.launch
 
@@ -497,6 +498,8 @@ fun SettingsScreen(
                 SettingRow(Icons.Rounded.DeleteSweep, "清空播放历史") { confirmClear = true }
                 SettingDivider()
                 SettingRow(Icons.Rounded.Info, "关于砚流") { showAbout = true }
+                SettingDivider()
+                UpdateRow()
             }
 
             Spacer(Modifier.height(20.dp))
