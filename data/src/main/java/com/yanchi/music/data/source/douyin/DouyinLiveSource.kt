@@ -4,11 +4,15 @@ import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.core.log.YLog
 import com.yanchi.music.core.network.Http
 import com.yanchi.music.data.model.LiveArea
+import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LivePlay
 import com.yanchi.music.data.model.LiveQuality
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.model.LiveState
 import com.yanchi.music.data.source.LiveSource
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -36,8 +40,10 @@ import kotlinx.serialization.json.longOrNull
  *    `webcast/web/partition/detail/header/`（页面自己也回 10011），见 [DouyinCategory]。
  * 5. 搜索（[search]）：`/aweme/v1/web/live/search/` **只能由页面自己的 XHR 发**（页面外裸放只回
  *    543 字节 `verify_check`），走 [DyXhr] 借 `live.douyin.com/category/4_101` 现签。
+ * 6. 弹幕（[danmakuFlow]）：ws 认的是**内部 room id**（`data.data[0].id_str`），不是 `web_rid`；
+ *    签名与帧格式见 [DouyinDanmaku] / [DouyinProto]。
  *
- * 不做：关注、弹幕收发（弹幕是 WSS + protobuf，没有真机证据，保持父接口默认，不硬造按钮）。
+ * 不做：关注（站点侧接口要走现签，暂用本地关注表）、发弹幕（要登录 + 签名 + 风控，收益低）。
  */
 class DouyinLiveSource : LiveSource {
 
@@ -289,8 +295,21 @@ class DouyinLiveSource : LiveSource {
         emptyList()
     }
 
-    override suspend fun recommend(page: Int, size: Int): List<LiveRoom> {
-        val want = size.coerceIn(1, 40)
+    /**
+     * 直播弹幕。先 `enter` 一次拿内部 room id —— ws 只认 `id_str`，拿 `web_rid` 连上去是空房。
+     * 进房失败（未登录/被风控回空字节）就没有弹幕：不硬造一条假的「暂无弹幕」。
+     */
+    override fun danmakuFlow(roomId: String): Flow<LiveDanmaku>? = flow {
+        val room = enterRoom(roomId)
+        val internal = (room?.get("id_str") as? JsonPrimitive)?.contentOrNull.orEmpty()
+        if (internal.isBlank()) {
+            YLog.w(id, "弹幕 room=$roomId 拿不到内部 id（进房失败），本次不开弹幕")
+            return@flow
+        }
+        emitAll(DouyinDanmaku.flow(roomId, internal))
+    }
+
+    override suspend fun recommend(page: Int, size: Int): List<LiveRoom> {        val want = size.coerceIn(1, 40)
         repeat(feedTries) { attempt ->
             val batch = fetchFeed(want)
             if (batch.isEmpty()) return emptyList()
