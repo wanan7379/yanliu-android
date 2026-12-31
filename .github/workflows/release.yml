@@ -137,6 +137,41 @@ jobs:
           ls -lh "$OUT"
           md5sum "$OUT"
 
+      # Release 正文不用 generate_release_notes：它只汇总 PR，而这个仓库是直接推到 master，
+      # 拿到的永远只有一行 Full Changelog。改成「上一个 tag 到本 tag 的非合并提交」。
+      - name: 生成更新说明
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+        env:
+          TAG: ${{ steps.pack.outputs.tag }}
+          APK: ${{ steps.pack.outputs.apk }}
+          VC: ${{ steps.ver.outputs.vc }}
+        run: |
+          PREV=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+          if [ -n "$PREV" ]; then
+            RANGE="$PREV..$TAG"
+            HEADLINE="自 ${PREV} 以来的改动："
+          else
+            RANGE="$TAG"
+            HEADLINE="首个版本，包含以下改动："
+          fi
+          SIZE=$(du -h "$APK" | cut -f1)
+          MD5=$(md5sum "$APK" | cut -d' ' -f1)
+          {
+            echo "$HEADLINE"
+            echo
+            git log --no-merges --pretty=format:'- %s' "$RANGE" | head -80
+            echo
+            echo
+            echo "| 项 | 值 |"
+            echo "|---|---|"
+            echo "| versionCode | ${VC:-默认值} |"
+            echo "| 文件 | $(basename "$APK") |"
+            echo "| 大小 | $SIZE |"
+            echo "| MD5 | \`$MD5\` |"
+            echo "| 架构 | arm64-v8a |"
+          } > notes.md
+          head -5 notes.md
+
       - uses: actions/upload-artifact@v4
         with:
           name: release-apk
@@ -149,5 +184,5 @@ jobs:
         with:
           tag_name: ${{ steps.pack.outputs.tag }}
           files: ${{ steps.pack.outputs.apk }}
-          generate_release_notes: true
+          body_path: notes.md
           fail_on_unmatched_files: true
