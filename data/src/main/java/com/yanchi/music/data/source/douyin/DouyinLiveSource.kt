@@ -105,6 +105,9 @@ class DouyinLiveSource : LiveSource {
         /** 分区树 / 分区首屏的缓存时长。分区结构一天也变不了一次，6 小时够保守 */
         const val AREA_TTL = 6 * 3600_000L
 
+        /** 一次批量查状态最多问几个房间（进房接口逐个问，太多就是自找风控） */
+        const val MAX_STATES = 40
+
         /**
          * 搜索撑签名的宿主页。
          *
@@ -447,10 +450,43 @@ class DouyinLiveSource : LiveSource {
     /** `status`：2=在播、4=已下播/回放。样本里没有区分轮播的证据，所以 4 一律 OFF、其余留空 */
     internal fun stateOf(room: JsonObject): LiveState = LiveState(
         liveStatus = statusOf(room["status"]?.jsonPrimitive?.intOrNull),
-        // enter 样本没有可靠的 create_time/开播时间字段，先留 0，不拿 user_count 之类的猜
-        startedAt = 0L,
+        startedAt = startedAtOf(room),
         online = onlineOf(room),
     )
+
+    /**
+     * 开播时间：`create_time` 是 unix 秒（个别回包给毫秒），换算成毫秒交给界面；
+     * 拿不到或明显不是时间戳就回 0 —— 卡片宁可不画「已播时长」，也不拿错误时间凑一个。
+     */
+    internal fun startedAtOf(room: JsonObject): Long {
+        val v = room["create_time"]?.jsonPrimitive?.longOrNull ?: return 0L
+        return when {
+            v > 1_000_000_000_000L -> v
+            v > 1_000_000_000L -> v * 1000L
+            else -> 0L
+        }
+    }
+
+    /**
+     * 批量问开播状态。
+     *
+     * 抖音没有「一次问多个房间」的 web 接口，只能逐个 `enter`；所以**串行**问、一次最多
+     * [MAX_STATES] 个 —— 并发打只会把进房接口打到风控，慢一点但问得到。
+     * 查不到的房间不塞进返回值（契约：塞 false 等于报「他下播了」）。
+     */
+    override suspend fun states(roomIds: List<String>): Map<String, LiveState> {
+        val ids = roomIds.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return emptyMap()
+        if (ids.size > MAX_STATES) {
+            YLog.w(id, "批量查状态被截断：来 ${ids.size} 个，只问前 $MAX_STATES 个")
+        }
+        val out = LinkedHashMap<String, LiveState>()
+        for (rid in ids.take(MAX_STATES)) {
+            val st = runCatching { state(rid) }.getOrNull() ?: continue
+            out[rid] = st
+        }
+        return out
+    }
 
     internal fun statusOf(status: Int?): String = when (status) {
         2 -> LiveRoom.STATUS_ON

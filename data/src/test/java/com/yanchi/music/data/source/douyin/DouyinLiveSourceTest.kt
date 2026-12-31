@@ -173,8 +173,15 @@ class DouyinLiveSourceTest {
     }
 
     @Test
-    fun `numberIn 处理带加号与万`() {
-        assertEquals(3000L, src.numberIn("3000+"))
+    fun `开播时间秒与毫秒都归一成毫秒`() {
+        assertEquals(1_700_000_000_000L, src.startedAtOf(obj("""{"create_time":1700000000}""")))
+        assertEquals(1_700_000_000_000L, src.startedAtOf(obj("""{"create_time":1700000000000}""")))
+        assertEquals(0L, src.startedAtOf(obj("""{"create_time":0}""")))
+        assertEquals(0L, src.startedAtOf(obj("""{}""")))
+    }
+
+    @Test
+    fun `numberIn 处理带加号与万`() {        assertEquals(3000L, src.numberIn("3000+"))
         assertEquals(70000L, src.numberIn("7万+"))
         assertEquals(0L, src.numberIn(null))
         assertEquals(0L, src.numberIn("很多"))
