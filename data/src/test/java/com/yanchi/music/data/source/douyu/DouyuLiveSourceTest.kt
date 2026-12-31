@@ -3,6 +3,7 @@ package com.yanchi.music.data.source.douyu
 import com.yanchi.music.core.json.AppJson
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.model.LiveSort
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -47,6 +48,14 @@ class DouyuLiveSourceTest {
         val sorts = DouyuLiveSource().areaSorts
         assertTrue(sorts.isNotEmpty())
         assertTrue(sorts.contains(LiveSort.HOT))
+    }
+
+    @Test
+    fun `批量状态没有房间可问时不打网络`() = runBlocking {
+        // 空 / 全空白直接回空：这一条不联网也能断言（真有房间时是逐条 betard，见 states 的注释）
+        val src = DouyuLiveSource()
+        assertTrue(src.states(emptyList()).isEmpty())
+        assertTrue(src.states(listOf("", "  ")).isEmpty())
     }
 
     @Test

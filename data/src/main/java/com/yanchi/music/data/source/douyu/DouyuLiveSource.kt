@@ -39,6 +39,8 @@ import kotlinx.serialization.json.longOrNull
  * 4. 搜索 `www.douyu.com/japi/search/api/searchShow?kw=&page=&pageSize=`：裸 curl 连发两次稳定
  *    `error=9 搜索过于频繁`（按 IP 限频），**带站方 Referer 请求就 200**；结果在 `data.relateShow`，
  *    `hot` 同为「426.4万」字符串。`getSearchRec` 只回联想词，不用。
+ * 5. 批量状态（[states]）：没有批量接口（`rooms/getRoomsStatus` / `room/status` 全 404），
+ *    只能逐条 `betard`；一条 ~23 KB，所以上限压到 12 条，见 [MAX_STATES]。
  */
 class DouyuLiveSource : LiveSource {
 
@@ -99,6 +101,12 @@ class DouyuLiveSource : LiveSource {
         const val CATE_TTL_MS = 6 * 3600_000L
         /** 点一级分区时最多并几个二级（斗鱼没有「按一级拉全部」的接口） */
         const val CATE_MERGE = 3
+
+        /**
+         * 一次批量查状态最多问几个房间：`betard` 一条回包 ~23 KB（108 个字段，`video_url` 还是 null），
+         * 关注轮询 2 分钟一轮，12 条 ≈ 280 KB 还能接受；再多就是替用户烧流量。
+         */
+        const val MAX_STATES = 12
 
         /** 斗鱼一级分区 -> B 站/虎牙的叫法。没列的留空，界面就按它自己的名字自成一组 */
         val GROUP_OF = mapOf(
@@ -192,6 +200,27 @@ class DouyuLiveSource : LiveSource {
         val room = root["room"] as? JsonObject ?: return null
         val st = parseBetardState(room)
         return if (st.liveStatus.isBlank() && st.online <= 0L) null else st
+    }
+
+    /**
+     * 批量问开播状态。斗鱼没有「一次问多个房间」的 web 接口（`wgapi/.../rooms/getRoomsStatus`、
+     * `wgapi/.../room/status` 都回 404，`japi/room/status` 回的是 HTML 兜底页），只能逐条 `betard`；
+     * 它一条 ~23 KB，所以上限只给 [MAX_STATES] 条 —— 关注轮询 2 分钟一轮，串行问得完。
+     * 并发打只会把 betard 打到限流（它本来就会对陌生 UA 回「提示信息」HTML）。
+     * 查不到的房间不塞进返回值（契约：塞 false 等于报「他下播了」）。
+     */
+    override suspend fun states(roomIds: List<String>): Map<String, LiveState> {
+        val ids = roomIds.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return emptyMap()
+        if (ids.size > MAX_STATES) {
+            YLog.w(id, "批量查状态被截断：来 ${ids.size} 个，只问前 $MAX_STATES 个")
+        }
+        val out = LinkedHashMap<String, LiveState>()
+        for (rid in ids.take(MAX_STATES)) {
+            val st = runCatching { state(rid) }.getOrNull() ?: continue
+            out[rid] = st
+        }
+        return out
     }
 
     /**
