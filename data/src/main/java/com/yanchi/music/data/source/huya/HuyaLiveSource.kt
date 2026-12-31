@@ -40,6 +40,11 @@ import kotlinx.serialization.json.longOrNull
  * 4. 搜索 `search.cdn.huya.com/?m=Search&do=getSearchContent&plt=m&uid=0&app=11&v=1&typ=-5&q=<kw>&rows=100&start=0`：
  *    裸 GET + Referer `https://m.huya.com/` 就回 JSON。`www.huya.com/cache.php?m=Search&do=searchResult`
  *    只回 23 KB 的 HTML 壳 —— **搜索走 search.cdn.huya.com，不是 www 那个 cache.php**。
+ * 5. 关注（[followed] / [setFollow]）：虎牙的「订阅」是**我 → 主播 uid** 的关系，不是房间号，
+ *    所以关注时先用 [presenterUid] 把房间号换成 `liveData.uid`，再打 `api.huya.com` 上的订阅接口。
+ *    接口形状与未验证到哪一步，见 [HuyaFollow] 的类注释。
+ * 6. 批量状态（[states]）：虎牙 web 没有一次问多个房间的接口，只能逐条 `profileRoom`
+ *    —— 它一调约 2 KB，比抖音的进房轻得多，串行 40 条也就 80 KB。
  */
 class HuyaLiveSource : LiveSource {
 
@@ -56,6 +61,39 @@ class HuyaLiveSource : LiveSource {
         if (roomId.isBlank()) null else HuyaDanmaku.flow(roomId)
 
     override fun webUrl(roomId: String): String = "https://www.huya.com/$roomId"
+
+    /**
+     * 关注列表 / 关注·取关。接口、验证到哪一步见 [HuyaFollow]。
+     *
+     * 登录态靠 App 内 WebView 那份 cookie；没登录时 [HuyaFollow.list] 回空、[setFollow] 回 false，
+     * 界面按「未登录」提示，不假装成功。
+     */
+    override suspend fun followed(): List<LiveRoom> = HuyaFollow.list()
+
+    override suspend fun setFollow(roomId: String, on: Boolean): Boolean {
+        val uid = presenterUid(roomId)
+        if (uid.isNullOrBlank()) {
+            YLog.w(id, "关注跳过 room=$roomId：拿不到主播 uid（房间不存在 / 进房被风控）")
+            return false
+        }
+        return HuyaFollow.setSubscribe(uid, on)
+    }
+
+    /**
+     * 房间号 → 主播 uid。虎牙的订阅只认 uid，拿房间号打过去回「该主播不存在」。
+     * `liveData.uid` 实测有值（`11342412` → `1394575534`）。
+     */
+    internal suspend fun presenterUid(roomId: String): String? {
+        if (roomId.isBlank()) return null
+        val url = "https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid=$roomId"
+        val root = runCatching { getJson(url, "https://www.huya.com/$roomId") }.getOrElse { e ->
+            YLog.w(id, "换 uid 失败 room=$roomId ${e.javaClass.simpleName} ${e.message}")
+            return null
+        }
+        val data = root["data"] as? JsonObject ?: return null
+        val uid = (data["liveData"] as? JsonObject)?.get("uid")?.jsonPrimitive?.contentOrNull.orEmpty()
+        return uid.takeIf { it.isNotBlank() && it != "0" }
+    }
 
     /**
      * 发弹幕：**页面代发**（自己拼 Tars 包要重写 JCE 编码器，见 [HuyaChat] 类注释）。
@@ -75,6 +113,9 @@ class HuyaLiveSource : LiveSource {
     private companion object {
         const val PER_PAGE = 120
         const val MEMO_MS = 120_000L
+
+        /** 一次批量查状态最多问几个房间：`profileRoom` 一调约 2 KB，串行 40 条 ≈ 80 KB */
+        const val MAX_STATES = 40
 
         /** 虎牙一级分类页：路径尾 / 界面名 / 跨源归并组 */
         val TOP_PAGES = listOf(
@@ -342,6 +383,26 @@ class HuyaLiveSource : LiveSource {
             ?: o["totalCount"]?.jsonPrimitive?.longOrNull
             ?: o["userCount"]?.jsonPrimitive?.longOrNull ?: 0L
         return LiveState(liveStatus = status, startedAt = started, online = online)
+    }
+
+    /**
+     * 批量问开播状态。虎牙 web 没有「一次问多个房间」的接口（`multiProfileRoom` 这类服务名
+     * 在 `fw.huya.com/dispatch` 上回 1004 没注册），只能逐条 `profileRoom`；好在它一调约 2 KB，
+     * 串行问 [MAX_STATES] 条也就 80 KB —— 并发打只会把 mp.huya.com 打到限流，慢一点但问得到。
+     * 查不到的房间不塞进返回值（契约：塞 false 等于报「他下播了」）。
+     */
+    override suspend fun states(roomIds: List<String>): Map<String, LiveState> {
+        val ids = roomIds.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) return emptyMap()
+        if (ids.size > MAX_STATES) {
+            YLog.w(id, "批量查状态被截断：来 ${ids.size} 个，只问前 $MAX_STATES 个")
+        }
+        val out = LinkedHashMap<String, LiveState>()
+        for (rid in ids.take(MAX_STATES)) {
+            val st = runCatching { state(rid) }.getOrNull() ?: continue
+            out[rid] = st
+        }
+        return out
     }
 
     /**
