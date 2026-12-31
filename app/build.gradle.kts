@@ -8,8 +8,16 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-/** 版本号规则：小功能 x.x.x 自增；新功能 x.x.0；大版本 x.0.0。后缀拼接构建时间。 */
-val appVersionName = "0.27.13-" + SimpleDateFormat("MMddHHmm").format(Date())
+/**
+ * 版本号规则：小功能 x.x.x 自增；新功能 x.x.0；大版本 x.0.0。后缀拼接构建时间。
+ *
+ * `-Pvn` / `-Pvc` 由 CI 从 tag 传进来（见 .github/workflows/release.yml）：
+ * tag 形如 `v0.27.14-330` → versionName 前缀 0.27.14、versionCode 330。
+ * 不传则用下面的默认值，本机手动出包照旧。
+ */
+val appVersionName = providers.gradleProperty("vn").getOrElse("0.27.14") +
+    "-" + SimpleDateFormat("MMddHHmm").format(Date())
+val appVersionCode = providers.gradleProperty("vc").map(String::toInt).getOrElse(330)
 
 val keystoreProps = Properties().apply {
     val file = rootProject.file("keystore.properties")
@@ -37,7 +45,7 @@ android {
         applicationId = "com.yanchi.music"
         minSdk = 26
         targetSdk = 37
-        versionCode = 329
+        versionCode = appVersionCode
         // 方法数超 64K 时自动拆成 classes.dex / classes2.dex…（现在 R8 后 34.5k，还没触发拆分）
         multiDexEnabled = true
         versionName = appVersionName

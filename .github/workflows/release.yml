@@ -1,0 +1,153 @@
+name: 砚流 发布包
+
+# 打 tag 即出包并发布：push refs/tags/v* -> 编译 release -> 签名 -> 上传到 GitHub Releases。
+# 也可在 Actions 页手动触发（填 tag 名同样会发 Release，留空则只产出 artifact）。
+#
+# 签名文件走 Secrets（仓库 Settings -> Secrets and variables -> Actions）：
+#   KEYSTORE_BASE64     keystore 的 base64（`base64 -w0 release.jks`）
+#   KEYSTORE_PASSWORD   storePassword
+#   KEY_ALIAS           keyAlias
+#   KEY_PASSWORD        keyPassword
+# 四个缺任何一个都会在装配阶段停住，不会用空签名编出一个装不上的包。
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的 tag（例如 v0.27.13）；留空只出 artifact，不发 Release'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: 取代码（要 tag 与历史来生成更新说明）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 与 ci.yml 同一组包：cmdline-tools 16.0 起不再发布 `tools`，
+      # 不显式列包会 "Failed to find package 'tools'"。
+      - name: 装 Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-37.2 build-tools;37.0.0'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: 检查签名 Secrets 是否齐全
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PW: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KS_KEY_PW: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$KS_B64" ] && missing="$missing KEYSTORE_BASE64"
+          [ -z "$KS_PW" ] && missing="$missing KEYSTORE_PASSWORD"
+          [ -z "$KS_ALIAS" ] && missing="$missing KEY_ALIAS"
+          [ -z "$KS_KEY_PW" ] && missing="$missing KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::缺少签名 Secrets:$missing（仓库 Settings -> Secrets -> Actions）"
+            exit 1
+          fi
+
+      # keystore.properties 里的 storeFile 是相对仓库根目录的路径，
+      # 这里落成 release.jks，与下面写入的属性一致。
+      - name: 还原签名文件
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PW: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KS_KEY_PW: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KS_B64" | base64 -d > release.jks
+          cat > keystore.properties <<EOF
+          storeFile=release.jks
+          storePassword=$KS_PW
+          keyAlias=$KS_ALIAS
+          keyPassword=$KS_KEY_PW
+          EOF
+          ls -l release.jks
+
+      # tag 就是版本号的唯一来源：v0.27.14-330 -> versionName 0.27.14、versionCode 330。
+      # 手动触发且没填 tag 时留空，走 build.gradle.kts 里的默认值（只出 artifact，不发 Release）。
+      - name: 从 tag 解析版本号
+        id: ver
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          if [ -z "$TAG" ] || [ "$TAG" = "master" ] || [ "$TAG" = "main" ]; then
+            echo "::warning::没有 tag，按仓库默认版本号出包"
+            exit 0
+          fi
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-([0-9]+)$ ]]; then
+            echo "::error::tag 必须是 vX.Y.Z-code 形式（例：v0.27.14-330），当前：$TAG"
+            exit 1
+          fi
+          echo "vn=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          echo "vc=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+          echo "版本：${BASH_REMATCH[1]} (${BASH_REMATCH[2]})"
+
+      # runner 有 16 GB，不必沿用本机那套省内存的值（见 ci.yml 同名步骤的说明）。
+      - name: 编译发布包
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m
+          VN: ${{ steps.ver.outputs.vn }}
+          VC: ${{ steps.ver.outputs.vc }}
+        run: |
+          ARGS=""
+          [ -n "$VN" ] && ARGS="$ARGS -Pvn=$VN"
+          [ -n "$VC" ] && ARGS="$ARGS -Pvc=$VC"
+          ./gradlew :app:assembleRelease --no-daemon \
+            -x lint -x lintVitalRelease -x lintReportRelease $ARGS
+
+      - name: 校验签名
+        run: |
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          echo "产物: $APK"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$APK" \
+            | head -4
+
+      - name: 归档为带 tag 的文件名
+        id: pack
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          OUT="yanliu-${TAG}.apk"
+          cp "$APK" "$OUT"
+          echo "apk=$OUT" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT"
+          md5sum "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-apk
+          path: ${{ steps.pack.outputs.apk }}
+          retention-days: 14
+
+      - name: 发布 Release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pack.outputs.tag }}
+          files: ${{ steps.pack.outputs.apk }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true

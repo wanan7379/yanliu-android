@@ -16,6 +16,9 @@ keystore/
 
 keystore.properties
 keystore/
+# 签名文件与口令一律不进版本库：CI 从 Secrets 还原（见 .github/workflows/release.yml）
+*.jks
+*.keystore
 
 # 各模块编译产物（原来只忽略了根目录与 app）
 build/
