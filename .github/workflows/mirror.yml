@@ -37,10 +37,11 @@ jobs:
             exit 0
           fi
           URL="https://${GITEE_OWNER}:${GITEE_TOKEN}@gitee.com/${GITEE_OWNER}/${GITEE_REPO}.git"
-          # tag 触发时 HEAD 是游离的，只推那一个 tag；分支触发才推 master
+          # 一律 --force：本仓库是权威源，镜像只需跟它一致；
+          # 不加的话，同一 tag 会被「master 推送顺带推了 tag」与「tag 触发的这一次」重复推而失败。
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            git push "$URL" "refs/tags/${GITHUB_REF_NAME}"
+            git push --force "$URL" "refs/tags/${GITHUB_REF_NAME}"
           else
-            git push "$URL" "HEAD:refs/heads/master"
-            git push "$URL" --tags
+            git push --force "$URL" "HEAD:refs/heads/master"
+            git push --force "$URL" --tags
           fi
