@@ -216,3 +216,61 @@ jobs:
           files: ${{ steps.pack.outputs.apk }}
           body_path: notes.md
           fail_on_unmatched_files: true
+
+      # 国内镜像的发行版：GitHub 那边发完，再在 Gitee 建一份同样正文的 Release 并挂上同一个包。
+      # 「镜像到 Gitee」是另一个 workflow，可能还没推完 tag，所以这里自己确认一次 tag 在不在。
+      - name: 同步 Release 到 Gitee
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER }}
+          GITEE_REPO: ${{ vars.GITEE_REPO }}
+          TAG: ${{ steps.pack.outputs.tag }}
+          APK: ${{ steps.pack.outputs.apk }}
+        run: |
+          if [ -z "$GITEE_TOKEN" ] || [ -z "$GITEE_OWNER" ] || [ -z "$GITEE_REPO" ]; then
+            echo "::warning::未配置 Gitee 变量，跳过发行版同步"
+            exit 0
+          fi
+          URL="https://${GITEE_OWNER}:${GITEE_TOKEN}@gitee.com/${GITEE_OWNER}/${GITEE_REPO}.git"
+          REF="refs/tags/$TAG"
+          LOCAL=$(git rev-parse "$REF")
+          REMOTE=$(git ls-remote --tags "$URL" "$REF" | head -1 | cut -f1)
+          if [ "$LOCAL" != "$REMOTE" ]; then
+            git push --force "$URL" "$REF"
+          fi
+          API="https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}"
+          AUTH="access_token=${GITEE_TOKEN}"
+          # 正文用 GitHub 那份 notes.md，两边发行说明保持一致；
+          # target_commitish 填 tag 本身，这样发行版落在 tag 的提交上而不是 master 当时的尖端。
+          python3 -c 'import json,sys;t=sys.argv[1];print(json.dumps({"tag_name":t,"target_commitish":t,"name":t,"body":open(sys.argv[2]).read(),"prerelease":False},ensure_ascii=False))' \
+            "$TAG" notes.md > /tmp/gitee-release.json
+          REL=$(curl -sS --fail-with-body --retry 3 --retry-delay 2 -m 60 -A "Mozilla/5.0" "$API/releases/tags/${TAG}?${AUTH}")
+          RID=$(echo "$REL" | python3 -c 'import sys,json;raw=sys.stdin.read().strip();print("" if raw in ("","null") else json.loads(raw)["id"])')
+          if [ -z "$RID" ]; then
+            echo "Gitee 上还没有这个发行版，新建"
+            REL=$(curl -sS --fail-with-body -m 60 -A "Mozilla/5.0" -X POST \
+              -H "Content-Type: application/json;charset=UTF-8" \
+              --data-binary @/tmp/gitee-release.json "$API/releases?${AUTH}")
+          else
+            echo "Gitee 上已有发行版 id=$RID，更新正文"
+            REL=$(curl -sS --fail-with-body -m 60 -A "Mozilla/5.0" -X PATCH \
+              -H "Content-Type: application/json;charset=UTF-8" \
+              --data-binary @/tmp/gitee-release.json "$API/releases/${RID}?${AUTH}")
+          fi
+          RID=$(echo "$REL" | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+          if [ -z "$RID" ]; then
+            echo "::error::拿不到 Gitee 发行版 id，接口返回：$REL"
+            exit 1
+          fi
+          echo "Gitee 发行版 id=$RID"
+          # 同一个包已经挂过就不再传一遍（重跑流水线时）
+          HAVE=$(curl -sS --fail-with-body --retry 3 --retry-delay 2 -m 60 -A "Mozilla/5.0" "$API/releases/${RID}/attach_files?${AUTH}" \
+            | python3 -c "import sys,json;print(any(a['name']=='$APK' for a in json.load(sys.stdin)))")
+          if [ "$HAVE" = "True" ]; then
+            echo "附件已存在，跳过上传：$APK"
+          else
+            curl -sS --fail-with-body -m 300 -A "Mozilla/5.0" -X POST \
+              -F "file=@$APK" "$API/releases/${RID}/attach_files?${AUTH}" > /tmp/gitee-attach.json
+            cat /tmp/gitee-attach.json
+          fi
