@@ -157,6 +157,22 @@ class DouyinLiveSourceTest {
     }
 
     @Test
+    fun `flvMap 取同档位的 flv 线路`() {
+        val room = obj(
+            """
+            {"stream_url":{
+              "hls_pull_url_map":{"FULL_HD1":"https://a/1.m3u8","SD2":"https://a/4.m3u8"},
+              "flv_pull_url":{"FULL_HD1":"http://b/1.flv","SD2":"http://b/4.flv","HD1":""}
+            }}
+            """.trimIndent(),
+        )
+        assertEquals(setOf("FULL_HD1", "SD2"), src.flvMap(room).keys)
+        // hls 与 flv 各算各的，缺 flv 的档位不影响 hls
+        assertEquals(setOf("FULL_HD1", "SD2"), src.hlsMap(room).keys)
+        assertEquals(0, src.flvMap(obj("""{"stream_url":{}}""")).size)
+    }
+
+    @Test
     fun `numberIn 处理带加号与万`() {
         assertEquals(3000L, src.numberIn("3000+"))
         assertEquals(70000L, src.numberIn("7万+"))
@@ -192,7 +208,8 @@ class DouyinLiveSourceTest {
         assertEquals("抖音直播", src.liveName)
         assertEquals("https://live.douyin.com/123", src.webUrl("123"))
         assertTrue(src.nativePlay)
-        assertNull("弹幕交接口径是保持 null", src.danmakuFlow("123"))
+        // 弹幕已经接了（WSS），但发弹幕仍然不做：没有登录态 + 现签，按钮不画
+        assertNotNull("弹幕应该给出 Flow", src.danmakuFlow("123"))
         assertEquals(false, src.danmakuSendable)
         assertNotNull(src)
     }

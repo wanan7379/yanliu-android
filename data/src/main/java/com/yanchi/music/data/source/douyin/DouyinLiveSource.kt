@@ -33,8 +33,9 @@ import kotlinx.serialization.json.longOrNull
  * 2. 进房 `GET live.douyin.com/webcast/room/web/enter/`：`web_rid` 单参数能进，但
  *    **不带登录 Cookie 会回 200 空字节**；`a_bogus` 不是必需，带了反而空。
  *    登录态失效也是 200 空字节 —— 别归因成「房间不存在」。
- * 3. 取流：`data.data[0].stream_url.hls_pull_url_map` 有 `FULL_HD1/HD1/SD1/SD2` 四档，m3u8 直接可达。
- *    **探测 m3u8 时不能带整条登录 Cookie**（10 KB 的 Cookie 会被 CDN 回
+ * 3. 取流：`data.data[0].stream_url` 里 `hls_pull_url_map` 有 `FULL_HD1/HD1/SD1/SD2` 四档，
+ *    `flv_pull_url` 是同一批档位的 FLV 线路。先按档位探 HLS，不通再探 FLV —— 某条 CDN 挂了
+ *    不该整条房间都播不了。**探测 m3u8 时不能带整条登录 Cookie**（10 KB 的 Cookie 会被 CDN 回
  *    `400 Request Header Or Cookie Too Large`），[LivePlay.headers] 只放 UA + Referer。
  * 4. 分区（[areas] / [areaRooms]）：走 `categorynew` 分区页的 SSR，不碰进不去的
  *    `webcast/web/partition/detail/header/`（页面自己也回 10011），见 [DouyinCategory]。
@@ -477,49 +478,66 @@ class DouyinLiveSource : LiveSource {
             YLog.i(id, "取流跳过 room=$roomId status=$status（未开播/回放，界面走网页兜底）")
             return null
         }
-        val map = hlsMap(room)
-        if (map.isEmpty()) {
-            YLog.w(id, "取流无档位 room=$roomId（hls_pull_url_map 为空）")
+        val hls = hlsMap(room)
+        val flv = flvMap(room)
+        val avail = QUALITY_ORDER.filter {
+            hls[it.first]?.isNotBlank() == true || flv[it.first]?.isNotBlank() == true
+        }
+        if (avail.isEmpty()) {
+            YLog.w(id, "取流无档位 room=$roomId（hls/flv 两条 map 都空）")
             return null
         }
-        val avail = QUALITY_ORDER.filter { map[it.first]?.isNotBlank() == true }
         // 只有 UA + Referer，**不带 Cookie**：CDN 上那条 10 KB 登录 Cookie 会被回 400
         val playHeaders = mapOf("User-Agent" to UA, "Referer" to "https://live.douyin.com/$roomId")
-        // 选中档探测失败就按 QUALITY_ORDER 往下换：某一档 CDN 挂了不该整条房间都播不了
-        val first = pickQuality(map, quality) ?: return null
-        val order = listOf(first) + avail.filter { it.first != first.key }.mapNotNull { pickQuality(map, it.first) }
-        var picked = first
-        var ok = probe(first.url, playHeaders)
-        if (!ok) {
-            YLog.w(id, "取流探测失败 room=$roomId 档位=${first.label}（m3u8 不是 #EXTM3U），往下换档")
-            for (next in order.drop(1)) {
-                if (probe(next.url, playHeaders)) {
-                    picked = next
-                    ok = true
-                    YLog.i(id, "取流换档成功 room=$roomId -> ${next.label}")
-                    break
-                }
-                YLog.w(id, "取流探测失败 room=$roomId 档位=${next.label}")
-            }
+        // 候选顺序：先按请求的档位，再按 QUALITY_ORDER 往下；同一档 HLS 在前、FLV 在后。
+        // 抖音的 hls 地址偶发只给部分档位，flv 那条往往还在，多一条线就多一次救活的机会。
+        val wantKey = pickQuality(hls, quality)?.key ?: pickQuality(flv, quality)?.key ?: return null
+        val ordered = listOf(wantKey) + avail.map { it.first }.filter { it != wantKey }
+        val candidates = ordered.flatMap { key ->
+            listOfNotNull(
+                hm(hls, key)?.let { Pick(key, labelOf(key), it, "hls") },
+                hm(flv, key)?.let { Pick(key, labelOf(key), it, "flv") },
+            )
         }
-        if (!ok) {
-            YLog.w(id, "取流失败 room=$roomId：${order.size} 档全不通")
+        var picked: Pick? = null
+        for (c in candidates) {
+            if (probe(c.url, playHeaders)) {
+                picked = c
+                break
+            }
+            YLog.w(id, "取流探测失败 room=$roomId 档位=${c.label}/${c.format}")
+        }
+        val win = picked ?: run {
+            YLog.w(id, "取流失败 room=$roomId：${candidates.size} 条线路全不通")
             return null
         }
-        val url = picked.url
-        YLog.i(id, "取流 room=$roomId -> ${picked.label}（${avail.size} 档可选）")
+        YLog.i(id, "取流 room=$roomId -> ${win.label}/${win.format}（${avail.size} 档可选）")
         return LivePlay(
-            url = url,
-            format = "hls",
-            quality = picked.label,
+            url = win.url,
+            format = win.format,
+            quality = win.label,
             qualities = avail.map { LiveQuality(it.first, it.second) },
             line = "douyincdn",
             headers = playHeaders,
         )
     }
 
-    /** 选中的档位。`key` 是站点原值（进日志），`label` 是界面文案 */
-    internal data class Pick(val key: String, val label: String, val url: String)
+    /** map 里这一档的地址（`http://` 换 `https://`，免得 cleartext 被拦）；没有回 null */
+    private fun hm(map: Map<String, String>, key: String): String? {
+        val raw = map[key]?.takeIf { it.isNotBlank() } ?: return null
+        return if (raw.startsWith("http://")) "https://" + raw.removePrefix("http://") else raw
+    }
+
+    private fun labelOf(key: String): String =
+        QUALITY_ORDER.firstOrNull { it.first == key }?.second ?: key
+
+    /** 选中的档位。`key` 是站点原值（进日志），`label` 是界面文案，`format` 是 hls / flv */
+    internal data class Pick(
+        val key: String,
+        val label: String,
+        val url: String,
+        val format: String = "hls",
+    )
 
     /**
      * 选档：请求的那档存在就用它，否则按 [QUALITY_ORDER] 取第一个存在的；`http://` 换成 `https://`
@@ -533,16 +551,24 @@ class DouyinLiveSource : LiveSource {
         return Pick(hit.first, hit.second, url)
     }
 
-    /** 探测一条 m3u8：只要正文以 `#EXTM3U` 开头。失败回 false，不抛 */
+    /** 探测一条地址：HLS 看正文是不是 `#EXTM3U`，FLV 看文件头 `FLV`。失败回 false，不抛 */
     private suspend fun probe(url: String, headers: Map<String, String>): Boolean = runCatching {
-        val head = Http.call(url, headers, raw = true) { it.body.string().orEmpty().take(16) }
-        head.startsWith("#EXTM3U")
+        Http.call(url, headers, raw = true) { resp ->
+            val b = resp.body.bytes()
+            val head = String(b.copyOf(minOf(b.size, 7)), Charsets.ISO_8859_1)
+            head.startsWith("#EXTM3U") || head.startsWith("FLV")
+        }
     }.getOrDefault(false)
 
     /** `stream_url.hls_pull_url_map` → (档位 key, url)。空 map / 缺字段都回空 */
-    internal fun hlsMap(room: JsonObject): Map<String, String> {
+    internal fun hlsMap(room: JsonObject): Map<String, String> = pullMap(room, "hls_pull_url_map")
+
+    /** FLV 那条：HLS 某档挂了时它常常还在，格式上 media3 的 FlvExtractor 能直接吃 */
+    internal fun flvMap(room: JsonObject): Map<String, String> = pullMap(room, "flv_pull_url")
+
+    private fun pullMap(room: JsonObject, field: String): Map<String, String> {
         val su = room["stream_url"] as? JsonObject ?: return emptyMap()
-        val map = su["hls_pull_url_map"] as? JsonObject ?: return emptyMap()
+        val map = su[field] as? JsonObject ?: return emptyMap()
         val out = LinkedHashMap<String, String>(4)
         for ((k, v) in map) {
             val url = (v as? JsonPrimitive)?.contentOrNull.orEmpty()
