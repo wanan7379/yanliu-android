@@ -38,6 +38,17 @@ internal object DyXhr {
     private const val PIECE = 1200
 
     /**
+     * 页面侧按哪种条目抽。回包结构不一样，抽取器也不一样：
+     * [SEARCH] 抽 `data[] / aweme_list[]` 里直播间的 `lives`，[VIDEO] 抽短视频，
+     * [PARTITION] 抽分区翻页的 `data.room[]`。
+     */
+    enum class Mode(val code: Int) {
+        SEARCH(0),
+        VIDEO(1),
+        PARTITION(2),
+    }
+
+    /**
      * 在 [pageUrl] 里用页面自己的 XHR 发 [reqUrl]，拿精简后的响应。
      *
      * @param pageUrl 撑签名的页面。`live.douyin.com/category/4_101` 与 `www.douyin.com/jingxuan`
@@ -45,7 +56,8 @@ internal object DyXhr {
      * @param host 注入 cookie 的域，要和 pageUrl 同站。
      * @param method GET / POST；POST 按 form 编码。
      * @param waitMs 整体预算。页面要等 secsdk 起来才包 XHR，注入后至少 2.5s 再发。
-     * @return 页面侧 `__dxExtract` 抽出来的 JSON 数组字符串；失败 null。
+     * @param mode 抽哪种条目，见 [Mode]。
+     * @return 页面侧抽取器吐出的 JSON 数组字符串；失败 null。
      */
     suspend fun fetch(
         pageUrl: String,
@@ -54,9 +66,8 @@ internal object DyXhr {
         body: String? = null,
         host: String = "live.douyin.com",
         waitMs: Long = 30_000,
-        /** true = 按视频条目抽（唤醒 `__dxExtractVideo`），false = 按直播间条目抽 */
-        video: Boolean = false,
-    ): String? = DySignPool.gate.withLock { inner(pageUrl, reqUrl, method, body, host, waitMs, video) }
+        mode: Mode = Mode.SEARCH,
+    ): String? = DySignPool.gate.withLock { inner(pageUrl, reqUrl, method, body, host, waitMs, mode) }
 
     private suspend fun inner(
         pageUrl: String,
@@ -65,7 +76,7 @@ internal object DyXhr {
         body: String?,
         host: String,
         waitMs: Long,
-        video: Boolean,
+        mode: Mode,
     ): String? = withContext(Dispatchers.Main) {
         val box = HiddenShell.host()
         val ctx = box.context.applicationContext
@@ -119,7 +130,7 @@ internal object DyXhr {
                         // secsdk 是异步起来的，太早发请求不会被签名 → 等 2.5s 再注入
                         HiddenShell.main.postDelayed({
                             if (done) return@postDelayed
-                            val script = buildScript(reqUrl, method, body, video)
+                            val script = buildScript(reqUrl, method, body, mode)
                             view.evaluateJavascript(script) { r ->
                                 YLog.i("douyin", "XHR 注入 -> ${(r ?: "").take(30)}")
                             }
@@ -147,14 +158,14 @@ internal object DyXhr {
      * 页面侧脚本：先装抽取器，再发 XHR，响应回来分片 console。
      *
      * 抽取器只取 [LiveRoom] 画得出来的字段；抖音搜索的条目 `lives` / `aweme_info` 都兼容，
-     * 一个字段拿不到就留空，不猜。
+     * 分区翻页的 `data.room[]` 由 `__dxExtractPartition` 单独抽。一个字段拿不到就留空，不猜。
      */
-    private fun buildScript(reqUrl: String, method: String, body: String?, video: Boolean): String {
+    private fun buildScript(reqUrl: String, method: String, body: String?, mode: Mode): String {
         val b = body ?: ""
-        val videoMode = if (video) "true" else "false"
+        val modeCode = mode.code
     return """
 (function(){
-  var videoMode=${videoMode};
+  var mode=${modeCode};
   var q=function(o,p,d){try{var a=p.split('.'),v=o;for(var i=0;i<a.length;i++){v=v[a[i]];if(v==null)return d}return v}catch(e){return d}};
   var arr0=function(v){return (v&&v.url_list&&v.url_list[0])||'';};
   window.__dxExtract=function(j){
@@ -174,6 +185,27 @@ internal object DyXhr {
         cover:arr0(L.cover)||arr0(q(L,'room.cover',null)),
         online:online,
         area:String(it.cate_name||q(L,'cate_name','')||'')
+      });
+    }
+    return JSON.stringify(out);
+  };
+  // 分区翻页：`data.room[]`，条目可能直接是 room，也可能套一层 {room:{…}}，两种都认
+  window.__dxExtractPartition=function(j){
+    var d=(j&&j.data)||{};
+    var arr=d.room||d.rooms||[];
+    var out=[];
+    for(var i=0;i<arr.length;i++){
+      var it=arr[i]||{};
+      var R=it.room||it;
+      var a=R.owner||{};
+      out.push({
+        id:String(R.web_rid||''),
+        uid:String(a.id_str||''),
+        title:String(R.title||''),
+        anchor:String(a.nickname||''),
+        avatar:arr0(a.avatar_thumb)||arr0(a.avatar_larger),
+        cover:arr0(R.cover),
+        online:Number(q(R,'room_view_stats.display_value',0)||0)||0
       });
     }
     return JSON.stringify(out);
@@ -212,7 +244,8 @@ internal object DyXhr {
   x.onload=function(){
     var s=x.responseText||'';
     var out='';
-    try{ out=(videoMode?window.__dxExtractVideo:window.__dxExtract)(JSON.parse(s)); }
+    var ex=mode===1?window.__dxExtractVideo:(mode===2?window.__dxExtractPartition:window.__dxExtract);
+    try{ out=ex(JSON.parse(s)); }
     catch(e){ out='RAW:'+s.slice(0,3000); }
     emit(out);
   };

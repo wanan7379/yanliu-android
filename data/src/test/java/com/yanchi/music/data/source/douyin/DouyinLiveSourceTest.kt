@@ -188,6 +188,53 @@ class DouyinLiveSourceTest {
     }
 
     @Test
+    fun `分区翻页 URL 带指纹 变体参数 与 offset`() {
+        val v = src.partitionVariants("4_103")
+        assertTrue("变体应该有多种写法", v.size >= 4)
+        // 第一个变体：`partition=4_103` + `partition_type=4`
+        assertEquals(listOf("partition" to "4_103", "partition_type" to "4"), v[0])
+        // 裸 id 的变体也要有（web 端老写法就是纯数字）
+        assertTrue(v.any { it.contains("partition" to "103") })
+        val url = src.partitionApi("4_103", 2, 15, v[0])
+        assertTrue(url, url.startsWith("https://live.douyin.com/webcast/web/partition/detail/room/?"))
+        for (p in listOf("aid=6383", "app_name=douyin_web", "partition=4_103", "partition_type=4", "count=15", "offset=30")) {
+            assertTrue("分区翻页 URL 少了 $p：$url", url.contains(p))
+        }
+    }
+
+    @Test
+    fun `分区翻页回包摊成 LiveRoom 空 id 丢掉 状态留空`() {
+        val json = """
+            [
+              {"id":"637140269106","uid":"93111009904","title":"分区房","anchor":"斌子",
+               "avatar":"https://a/av.jpeg","cover":"https://a/c.jpeg","online":321},
+              {"id":"","title":"没有房间号","anchor":"x"},
+              {"id":"888","title":"","anchor":"y"}
+            ]
+        """.trimIndent()
+        val rooms = src.parseApiRooms(json)
+        // 中间那条没有 web_rid，丢掉；没有标题的照样收（封面可能也有）
+        assertEquals(listOf("637140269106", "888"), rooms.map { it.id })
+        val first = rooms[0]
+        assertEquals(93111009904L, first.uid)
+        assertEquals("分区房", first.title)
+        assertEquals("斌子", first.anchor)
+        assertEquals("https://a/c.jpeg", first.cover)
+        assertEquals("https://a/av.jpeg", first.avatar)
+        assertEquals(321L, first.online)
+        assertEquals("", first.liveStatus)
+        assertEquals("", first.area)
+        assertEquals(src.id, first.sourceId)
+    }
+
+    @Test
+    fun `分区翻页回包是 RAW 或空数组都回空 不抛`() {
+        assertTrue(src.parseApiRooms("RAW:<html>verify_check</html>").isEmpty())
+        assertTrue(src.parseApiRooms("[]").isEmpty())
+        assertTrue(src.parseApiRooms("").isEmpty())
+    }
+
+    @Test
     fun `feed 时间窗去重：见过的房不再推回 过期后重新可推`() {
         // 2026-12-29 实测：连着三批 feed 的 web_rid 交集 0、并集 60，所以翻页靠「每次要一批新的」；
         // 源层做第二道去重（第一道在 LiveController.loadMore，按 sourceId:id）。

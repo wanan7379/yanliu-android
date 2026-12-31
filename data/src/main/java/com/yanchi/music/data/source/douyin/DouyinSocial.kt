@@ -301,7 +301,7 @@ object DouyinSocial {
             pageUrl = "https://www.douyin.com/jingxuan",
             reqUrl = req,
             host = "www.douyin.com",
-            video = true,
+            mode = DyXhr.Mode.VIDEO,
         ) ?: return emptyList()
         val arr = runCatching { AppJson.parseToJsonElement(raw).jsonArray }.getOrNull()
         if (arr == null) {

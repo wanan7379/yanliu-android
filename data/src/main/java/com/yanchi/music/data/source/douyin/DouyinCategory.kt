@@ -67,9 +67,8 @@ internal object DouyinCategory {
     }
 
     /**
-     * 分区首屏房间（页面只给这一页，15 条）。`page > 0` 由调用方拦掉 ——
-     * 翻页接口 `more_live` 的参数还没摸对（带 `partition/partition_type/offset/count` 回
-     * `{"data":{"room":[]},"status_code":0}`：签名没问题，是参数不对）。
+     * 分区首屏房间（页面只给这一页，15 条）。第 1 页起不走这里，走
+     * `DouyinLiveSource.areaRooms` 里的分区房间接口。
      */
     fun rooms(html: String, sourceId: String): List<LiveRoom> {
         val all = decode(html)

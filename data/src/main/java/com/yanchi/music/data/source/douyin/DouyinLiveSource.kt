@@ -37,8 +37,9 @@ import kotlinx.serialization.json.longOrNull
  *    `flv_pull_url` 是同一批档位的 FLV 线路。先按档位探 HLS，不通再探 FLV —— 某条 CDN 挂了
  *    不该整条房间都播不了。**探测 m3u8 时不能带整条登录 Cookie**（10 KB 的 Cookie 会被 CDN 回
  *    `400 Request Header Or Cookie Too Large`），[LivePlay.headers] 只放 UA + Referer。
- * 4. 分区（[areas] / [areaRooms]）：走 `categorynew` 分区页的 SSR，不碰进不去的
- *    `webcast/web/partition/detail/header/`（页面自己也回 10011），见 [DouyinCategory]。
+ * 4. 分区（[areas] / [areaRooms]）：首屏走 `categorynew` 分区页的 SSR，不碰进不去的
+ *    `webcast/web/partition/detail/header/`（页面自己也回 10011），见 [DouyinCategory]；
+ *    第 1 页起走 `/webcast/web/partition/detail/room/`，借页面现签、参数变体见 [partitionVariants]。
  * 5. 搜索（[search]）：`/aweme/v1/web/live/search/` **只能由页面自己的 XHR 发**（页面外裸放只回
  *    543 字节 `verify_check`），走 [DyXhr] 借 `live.douyin.com/category/4_101` 现签。
  * 6. 弹幕（[danmakuFlow]）：ws 认的是**内部 room id**（`data.data[0].id_str`），不是 `web_rid`；
@@ -146,9 +147,13 @@ class DouyinLiveSource : LiveSource {
     }
 
     /**
-     * 分区首屏。**只支持第 0 页**：分区页 SSR 固定给 15 条，`more_live` 的翻页参数还没摸对
-     * （带 `partition/partition_type/offset/count` 回 `status_code:0` + `data.room:[]`：
-     * 签名没问题、是参数不对）。`page > 0` 直接回空，中间层当「到底」。
+     * 分区房间。
+     *
+     * - 第 0 页走分区页 SSR（固定 15 条），见 [DouyinCategory]；
+     * - 第 1 页起走页面「查看更多」那个接口 `/webcast/web/partition/detail/room/`，借 [DyXhr] 现签。
+     *   页面外裸打回 `status_code:0` + `data.room:[]`（签名没问题、是参数不对），而 web 端这套参数
+     *   有三四种历史写法，**没有一份真机样本能定稿** —— 所以按 [partitionVariants] 顺序试，谁先回
+     *   房间就记住谁。全试都不回就回空，中间层当「到底」，不拿假房间凑页。
      */
     override suspend fun areaRooms(
         parentId: String,
@@ -157,12 +162,10 @@ class DouyinLiveSource : LiveSource {
         size: Int,
         sort: String,
     ): List<LiveRoom> {
-        if (page > 0) {
-            YLog.i(id, "分区 $parentId 第 $page 页跳过：抖音分区页只给首屏 15 条，翻页参数未解")
-            return emptyList()
-        }
-        val key = DouyinCategory.pathOf(parentId.ifBlank { areaId })
-        if (key.isBlank()) return emptyList()
+        val raw = parentId.ifBlank { areaId }
+        if (raw.isBlank()) return emptyList()
+        val key = DouyinCategory.pathOf(raw)
+        if (page > 0) return pagedRooms(key, page, size)
         areaCache[key]?.let { (at, list) ->
             if (System.currentTimeMillis() - at < AREA_TTL) return list
         }
@@ -179,6 +182,94 @@ class DouyinLiveSource : LiveSource {
         areaCache[key] = System.currentTimeMillis() to rooms
         YLog.i(id, "分区 $key -> ${rooms.size} 条（${rooms.take(2).joinToString("、") { it.anchor }}…）")
         return rooms
+    }
+
+    /** 命中的翻页参数变体下标（-1 = 还没命中，按 [partitionVariants] 顺序全试一遍） */
+    private var partitionHit = -1
+
+    /** 分区第 1 页起：借页面现签打分区房间接口，见 [areaRooms] 的注释 */
+    private suspend fun pagedRooms(key: String, page: Int, size: Int): List<LiveRoom> {
+        val variants = partitionVariants(key)
+        val tries = if (partitionHit in variants.indices) listOf(partitionHit) else variants.indices.toList()
+        for (i in tries) {
+            val json = DyXhr.fetch(
+                // 只用宿主页面装 sdk-glue；接口本身与它同源（live.douyin.com），不必另开分区页
+                pageUrl = SEARCH_PAGE,
+                reqUrl = partitionApi(key, page, size.coerceIn(1, 30), variants[i]),
+                host = "live.douyin.com",
+                mode = DyXhr.Mode.PARTITION,
+            )
+            val rooms = if (json == null) emptyList() else parseApiRooms(json)
+            if (rooms.isEmpty()) {
+                YLog.i(id, "分区翻页 $key p$page 变体 $i 没房间")
+                continue
+            }
+            if (partitionHit != i) {
+                partitionHit = i
+                YLog.i(id, "分区翻页 $key 命中参数变体 $i，之后都用它")
+            }
+            YLog.i(id, "分区翻页 $key p$page -> ${rooms.size} 条（变体 $i）")
+            return rooms
+        }
+        YLog.w(id, "分区翻页 $key p$page：${tries.size} 个参数变体都没回房间（这组参数没真机实测过）")
+        return emptyList()
+    }
+
+    /**
+     * 分区翻页接口的参数变体。`partition` 有 `4_103` 与 `103` 两种写法、`partition_type` 有带与不带，
+     * 老版本还用过 `partition_id` / `type`，按「最常见 → 最老」的顺序排，命中后由 [partitionHit] 记住。
+     */
+    internal fun partitionVariants(key: String): List<List<Pair<String, String>>> {
+        val num = key.removePrefix("4_")
+        return listOf(
+            listOf("partition" to key, "partition_type" to "4"),
+            listOf("partition" to key, "partition_type" to "4", "sub_partition" to "0"),
+            listOf("partition" to num, "partition_type" to "4"),
+            listOf("partition" to num, "partition_type" to "4", "sub_partition" to "0"),
+            listOf("partition_id" to num, "partition_type" to "4"),
+            listOf("partition" to key, "type" to "4"),
+        )
+    }
+
+    /** 分区房间接口的 URL：指纹 + 变体参数 + `offset/count`。单测点：断言三块都在 */
+    internal fun partitionApi(
+        key: String,
+        page: Int,
+        size: Int,
+        variant: List<Pair<String, String>>,
+    ): String {
+        val q = buildList {
+            addAll(FINGERPRINT)
+            addAll(variant)
+            add("count" to size.toString())
+            add("offset" to (page * size).toString())
+        }
+        return "https://live.douyin.com/webcast/web/partition/detail/room/?" +
+            q.joinToString("&") { "${it.first}=${enc(it.second)}" }
+    }
+
+    /** 分区翻页接口的精简回包 → [LiveRoom]。接口只列在播房，但状态仍按「源没给」留空 */
+    internal fun parseApiRooms(json: String): List<LiveRoom> = runCatching {
+        AppJson.parseToJsonElement(json).jsonArray.mapNotNull { el ->
+            val o = el.jsonObject
+            val rid = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (rid.isBlank()) return@mapNotNull null
+            LiveRoom(
+                id = rid,
+                uid = o["uid"]?.jsonPrimitive?.longOrNull ?: 0L,
+                title = o["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                anchor = o["anchor"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                avatar = o["avatar"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                cover = o["cover"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                online = o["online"]?.jsonPrimitive?.longOrNull ?: 0L,
+                area = "",
+                sourceId = id,
+                liveStatus = "",
+            )
+        }
+    }.getOrElse {
+        YLog.w(id, "分区翻页回包解析失败：${json.take(80)}")
+        emptyList()
     }
 
     /** 拉一页分区 HTML。空 = 失败（不比页面大小，正常 1.6 MB，壳页只有几十 KB，交给解析判空） */
