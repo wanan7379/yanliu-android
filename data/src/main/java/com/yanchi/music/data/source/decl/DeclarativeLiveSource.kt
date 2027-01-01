@@ -23,8 +23,9 @@ import kotlinx.coroutines.withContext
  * 一份只写了列表的配置就会把虎牙的取流、斗鱼的弹幕一起顶掉，直播间变成只能开网页。
  *
  * 和手写直播源的关系与音乐源一致：`SourceList` 里**先注册手写的、后注册配置的**，
- * 同 id 时配置接管列表、其余照旧；`base` 为 null（没有同 id 手写源）时，
- * 没覆盖的能力就走 [LiveSource] 的默认空实现，界面走它本来就要走的兜底路径。
+ * 同 id 时配置接管它写了的那几段，**没写的段也转给手写源**（不是清空）——
+ * 所以配置是「覆盖层」，不是「整份替换」。`base` 为 null（没有同 id 手写源）时，
+ * 没写的段才走 [LiveSource] 的默认空实现，界面走它本来就要走的兜底路径。
  */
 class DeclarativeLiveSource(
     private val cfg: LiveConfig,
@@ -34,8 +35,10 @@ class DeclarativeLiveSource(
     override val id = cfg.id
     override val liveName = cfg.liveName
     override val nativePlay: Boolean = base?.nativePlay ?: cfg.nativePlay
-    override val searchable = cfg.searchable && cfg.search != null
-    override val hasAreas = cfg.hasAreas && cfg.areas.isNotEmpty()
+    override val searchable: Boolean =
+        if (cfg.search != null) cfg.searchable else base?.searchable == true
+    override val hasAreas: Boolean =
+        if (cfg.areas.isNotEmpty()) cfg.hasAreas else base?.hasAreas == true
     override val areaSorts: List<String> =
         cfg.areaSorts.takeIf { it.isNotEmpty() } ?: base?.areaSorts.orEmpty()
 
@@ -130,14 +133,14 @@ class DeclarativeLiveSource(
     // ---------------- LiveSource ----------------
 
     override suspend fun recommend(page: Int, size: Int): List<LiveRoom> {
-        val q = cfg.recommend ?: return emptyList()
+        val q = cfg.recommend ?: return base?.recommend(page, size).orEmpty()
         val got = roomsOf(q, rows(q, ctx(page = page, size = size)))
         YLog.i(log, "$id 推荐 p=${page + 1} -> ${got.size} 个直播间（配置）")
         return take(got, size)
     }
 
     override suspend fun search(keyword: String, page: Int, size: Int): List<LiveRoom> {
-        val q = cfg.search ?: return emptyList()
+        val q = cfg.search ?: return base?.search(keyword, page, size).orEmpty()
         val kw = keyword.trim()
         if (kw.isEmpty()) return emptyList()
         val got = roomsOf(q, rows(q, ctx(keyword = kw, page = page, size = size)))
@@ -152,6 +155,7 @@ class DeclarativeLiveSource(
      * 页面上根本读不出一级叫什么。
      */
     override suspend fun areas(): List<LiveArea> {
+        if (cfg.areas.isEmpty()) return base?.areas().orEmpty()
         if (!hasAreas) return emptyList()
         val out = ArrayList<LiveArea>()
         for (p in cfg.areas) {
@@ -188,7 +192,8 @@ class DeclarativeLiveSource(
         size: Int,
         sort: String,
     ): List<LiveRoom> {
-        val q = cfg.areaRooms ?: return emptyList()
+        val q = cfg.areaRooms
+            ?: return base?.areaRooms(parentId, areaId, page, size, sort).orEmpty()
         val got = roomsOf(
             q,
             rows(q, ctx(page = page, size = size, parentId = parentId, areaId = areaId, sort = sort)),

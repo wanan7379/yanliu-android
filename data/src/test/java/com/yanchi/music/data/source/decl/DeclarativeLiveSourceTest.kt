@@ -1,6 +1,7 @@
 package com.yanchi.music.data.source.decl
 
 import com.yanchi.music.data.model.DanmakuSendResult
+import com.yanchi.music.data.model.LiveArea
 import com.yanchi.music.data.model.LiveDanmaku
 import com.yanchi.music.data.model.LiveEmoticon
 import com.yanchi.music.data.model.LivePlay
@@ -46,6 +47,8 @@ class DeclarativeLiveSourceTest {
         override val id = "huya"
         override val liveName = "虎牙直播"
         override val nativePlay = true
+        override val searchable = true
+        override val hasAreas = true
         override val areaSorts = listOf(LiveSort.HOT)
         override val danmakuSendable = true
         override val danmakuMaxLen = 30
@@ -56,6 +59,17 @@ class DeclarativeLiveSourceTest {
             played = "$roomId/$quality"
             return LivePlay(url = "https://cdn/x.m3u8", format = "hls", qualities = emptyList())
         }
+
+        override suspend fun recommend(page: Int, size: Int) = listOf(room("手写推荐"))
+        override suspend fun search(keyword: String, page: Int, size: Int) = listOf(room("手写搜索"))
+        override suspend fun areas() = listOf(LiveArea(id = "1", name = "网游", sourceId = "huya"))
+        override suspend fun areaRooms(
+            parentId: String,
+            areaId: String,
+            page: Int,
+            size: Int,
+            sort: String,
+        ) = listOf(room("手写分区"))
 
         override fun danmakuFlow(roomId: String): Flow<LiveDanmaku> = emptyFlow()
 
@@ -120,6 +134,10 @@ class DeclarativeLiveSourceTest {
         assertNull(src.state("9"))
         assertTrue(src.states(listOf("9")).isEmpty())
         assertTrue(src.emoticons("9").isEmpty())
+        assertFalse("没有手写源，也没写 search，就不该说能搜", src.searchable)
+        assertFalse("没有手写源，也没写 areas，就不画分区 chip", src.hasAreas)
+        assertTrue(src.areas().isEmpty())
+        assertTrue(src.areaRooms("1").isEmpty())
         assertEquals(
             "网页兜底用配置里的模板",
             "https://www.huya.com/9",
@@ -129,11 +147,19 @@ class DeclarativeLiveSourceTest {
     }
 
     @Test
-    fun 列表能力由配置接管() {
+    fun 配置只写了推荐时其余三段仍归手写源() = runBlocking {
+        val src = DeclarativeLiveSource(cfg, FakeBase())
+        assertTrue("配置没写 search，手写源能搜就照样能搜", src.searchable)
+        assertTrue("分区同理，不该因为配置没写就把 chip 去掉", src.hasAreas)
+        assertEquals("房手写搜索", src.search("kw").single().title)
+        assertEquals(listOf("1"), src.areas().map { it.id })
+        assertEquals("房手写分区", src.areaRooms("1").single().title)
+    }
+
+    @Test
+    fun 源名与id以配置为准() {
         val src = DeclarativeLiveSource(cfg, FakeBase())
         assertEquals("huya", src.id)
         assertEquals("虎牙直播（配置）", src.liveName)
-        assertFalse("配置里没有 search，就不该说能搜", src.searchable)
-        assertFalse("配置里没有 areas，就不画分区 chip", src.hasAreas)
     }
 }
