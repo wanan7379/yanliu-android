@@ -30,6 +30,19 @@ import kotlinx.serialization.json.jsonPrimitive
  *   **这个列表的回包形状没样本**（要登录才给数据），所以 [parseList] 只能按字段别名兜：
  *   认不出房间号就回空，并把原文前 200 字打进日志，方便拿真登录态的人补一次字段。
  *
+ * ## 2027-01-01 补测：**带 App 内导出的真登录 Cookie 也没过**
+ * 从 App 导出 44 个 `www.huya.com` cookie（含 `yyuid` / `udb_biztoken` / `udb_passdata`）后重打：
+ * - `getSubscribeStatus` 照旧 `result:0`（这条本来就不看登录态）；
+ * - `subscribeList` 变成 `{"status":1401,"message":"登录用户不正确！"}`（比匿名的「未登录」更进一步：
+ *   它读到了 uid，只是认不出这份凭证）；
+ * - `subscribe` / `unsubscribe` 仍是 `{"result":904}`，GET 与 POST 表单都试过；
+ * - `dispatch?do=subscribe&uid=<我的uid>` 回 `{"status":1000,"result":{"total":0,"list":[]}}`，
+ *   `uid` 换成别人就退化回 `9999 Subsrcibe error` —— 这条只认「自己」。
+ *
+ * 结论：这三个「写 / 列表」端点**不只看 Cookie**，还要站点 JS 现算的凭证（就是斗鱼 `acf_ccn` 那种东西）。
+ * 本次没改成页面驱动：页面路径在这里同样验证不了（要真 WebView 的登录态），而关注轮询每 2 分钟
+ * 会开一次隐藏页，代价明显。所以它仍然是「尽力而为」：拿不到就回空 / false，不假装成功。
+ *
  * ## 为什么查/改都走 OkHttp
  * 这两条是纯 GET + JSONP，站点不校验签名，带上登录 cookie 就能用，起 WebView 太重。
  * （对比 [com.yanchi.music.data.source.douyu.DouyuFollow]：斗鱼的「改」必须现种 `acf_ccn`，只能走页面。）
@@ -140,7 +153,9 @@ internal object HuyaFollow {
             )
             return emptyList()
         }
-        val items = pickArray(root["data"]) ?: run {
+        // 实测 `do=subscribe` 的壳是 `{"status":1000,"result":{"total":0,"list":[]}}`，
+        // 所以 `data` 与 `result` 两个位置都找一遍，谁有数组用谁
+        val items = pickArray(root["data"] ?: root["result"]) ?: run {
             YLog.w("huya", "订阅列表形状没认出来，原文：${body.take(200)}")
             return emptyList()
         }
