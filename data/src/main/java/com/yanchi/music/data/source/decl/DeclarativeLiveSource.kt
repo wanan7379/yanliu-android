@@ -1,31 +1,43 @@
 package com.yanchi.music.data.source.decl
 
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.model.DanmakuSendResult
 import com.yanchi.music.data.model.LiveArea
+import com.yanchi.music.data.model.LiveDanmaku
+import com.yanchi.music.data.model.LiveEmoticon
+import com.yanchi.music.data.model.LivePlay
 import com.yanchi.music.data.model.LiveRoom
 import com.yanchi.music.data.model.LiveSecond
+import com.yanchi.music.data.model.LiveState
 import com.yanchi.music.data.source.LiveSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 
 /**
  * 用一份 [LiveConfig] 跑起来的直播源。
  *
  * 覆盖范围就是 [LiveConfig] 说的那四段：推荐流、搜索、分区树、分区房间。
- * 其余能力（取流 / 弹幕 / 关注 / 批量状态）一律留空——那些是各站自己的协议，
- * 不写在这里等于界面会走它本来就要走的兜底路径，不会出现「看起来支持但点了没反应」。
+ * 其余能力（取流 / 弹幕 / 关注 / 批量状态）**原样转给同 id 的手写源** [base] ——
+ * 注册表是按 id 整份替换的（`SourceRegistry.liveSources[id] = source`），没有这层转发，
+ * 一份只写了列表的配置就会把虎牙的取流、斗鱼的弹幕一起顶掉，直播间变成只能开网页。
  *
  * 和手写直播源的关系与音乐源一致：`SourceList` 里**先注册手写的、后注册配置的**，
- * 同 id 时配置生效；配置读不到时注册表里躺着的还是手写那份，源不会消失。
+ * 同 id 时配置接管列表、其余照旧；`base` 为 null（没有同 id 手写源）时，
+ * 没覆盖的能力就走 [LiveSource] 的默认空实现，界面走它本来就要走的兜底路径。
  */
-class DeclarativeLiveSource(private val cfg: LiveConfig) : LiveSource {
+class DeclarativeLiveSource(
+    private val cfg: LiveConfig,
+    private val base: LiveSource? = null,
+) : LiveSource {
 
     override val id = cfg.id
     override val liveName = cfg.liveName
-    override val nativePlay = cfg.nativePlay
+    override val nativePlay: Boolean = base?.nativePlay ?: cfg.nativePlay
     override val searchable = cfg.searchable && cfg.search != null
     override val hasAreas = cfg.hasAreas && cfg.areas.isNotEmpty()
-    override val areaSorts = cfg.areaSorts
+    override val areaSorts: List<String> =
+        cfg.areaSorts.takeIf { it.isNotEmpty() } ?: base?.areaSorts.orEmpty()
 
     private val log: String get() = "decl/$id"
 
@@ -36,10 +48,12 @@ class DeclarativeLiveSource(private val cfg: LiveConfig) : LiveSource {
     private val secondKind: LiveSecond = runCatching { LiveSecond.valueOf(cfg.secondKind) }
         .getOrDefault(LiveSecond.NONE)
 
-    override fun webUrl(roomId: String): String =
-        cfg.webUrl.takeIf { it.isNotBlank() }
+    override fun webUrl(roomId: String): String {
+        base?.webUrl(roomId)?.takeIf { it.isNotBlank() }?.let { return it }
+        return cfg.webUrl.takeIf { it.isNotBlank() }
             ?.let { DeclText.fill(it, mapOf("roomId" to roomId, "id" to roomId), id) }
             ?: ""
+    }
 
     // ---------------- 取数 ----------------
 
@@ -182,4 +196,35 @@ class DeclarativeLiveSource(private val cfg: LiveConfig) : LiveSource {
         YLog.i(log, "$id 分区 $parentId/$areaId p=${page + 1} -> ${got.size} 个直播间（配置）")
         return take(got, size)
     }
+
+    // ---------------- 配置管不着的那几项：原样转给同 id 的手写源 ----------------
+    //
+    // 转发的意义在注册表：`SourceRegistry.registerLive` 是按 id **整份替换**，
+    // 配置只写了列表时，这些能力若不转发就等于被删掉了。
+
+    override suspend fun play(roomId: String, quality: String): LivePlay? =
+        base?.play(roomId, quality)
+
+    override fun danmakuFlow(roomId: String): Flow<LiveDanmaku>? = base?.danmakuFlow(roomId)
+
+    override val danmakuSendable: Boolean get() = base?.danmakuSendable ?: false
+
+    override val danmakuMaxLen: Int get() = base?.danmakuMaxLen ?: 100
+
+    override suspend fun sendDanmaku(roomId: String, text: String): DanmakuSendResult =
+        base?.sendDanmaku(roomId, text) ?: DanmakuSendResult.Unsupported
+
+    override suspend fun emoticons(roomId: String): List<LiveEmoticon> = base?.emoticons(roomId).orEmpty()
+
+    override suspend fun followed(): List<LiveRoom> = base?.followed().orEmpty()
+
+    override suspend fun setFollow(roomId: String, on: Boolean): Boolean =
+        base?.setFollow(roomId, on) ?: false
+
+    override suspend fun state(roomId: String): LiveState? = base?.state(roomId)
+
+    override suspend fun isLive(roomId: String): Boolean? = base?.isLive(roomId)
+
+    override suspend fun states(roomIds: List<String>): Map<String, LiveState> =
+        base?.states(roomIds).orEmpty()
 }

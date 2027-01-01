@@ -65,14 +65,20 @@ object SourceList {
             val decl = SourceRegistry.all().filterIsInstance<DeclarativeSource>().map { it.id }
             YLog.i("registry", "声明式源生效 ${decl.size} 个：${if (decl.isEmpty()) "无" else decl.joinToString(",")}")
 
-            // 直播配置：同样「先手写、后配置」，同 id 时配置生效。
-            // 只覆盖列表类能力（推荐/搜索/分区），取流与弹幕仍走手写那份。
+            // 直播配置：同样「先手写、后配置」，同 id 时配置接管列表能力。
+            // base 传的就是此刻注册表里那份手写实现 —— 取流/弹幕/关注/批量状态由它继续提供，
+            // 否则「按 id 整份替换」会把配置管不着的能力一起顶掉。
             val liveCfgs = runCatching { SourcePack.loadLive(ctx) }
                 .onFailure { YLog.w("registry", "直播配置装载失败，全部走内置：${it.message}") }
                 .getOrDefault(emptyList())
             for (cfg in liveCfgs) {
-                runCatching { SourceRegistry.registerLive(DeclarativeLiveSource(cfg)) }
-                    .onFailure { YLog.w("registry", "直播配置 ${cfg.id} 装配失败，保留内置实现：${it.message}") }
+                runCatching {
+                    SourceRegistry.registerLive(
+                        DeclarativeLiveSource(cfg, base = SourceRegistry.live(cfg.id)),
+                    )
+                }.onFailure {
+                    YLog.w("registry", "直播配置 ${cfg.id} 装配失败，保留内置实现：${it.message}")
+                }
             }
         }
 
