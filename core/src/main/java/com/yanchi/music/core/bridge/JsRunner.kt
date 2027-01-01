@@ -8,10 +8,16 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.core.network.Http
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import kotlin.coroutines.resume
 
 /**
@@ -28,6 +34,9 @@ import kotlin.coroutines.resume
 object JsRunner {
 
     private const val LOG = "js"
+
+    /** 回给脚本的正文上限：4 MB。够装任何列表 JSON，又不至于把桥拖死 */
+    private const val MAX_BODY = 4 * 1024 * 1024
 
     /** `JSB|总片数`，整条必须只有这个形状——页面自己的 console.log 不能冒充协议头 */
     private val JSB = Regex("""^JSB\|(\d{1,4})$""")
@@ -53,6 +62,45 @@ object JsRunner {
         for(var i=0;i<n;i++){console.log('JS|'+i+'|'+n+'|'+s.slice(i*CH,(i+1)*CH));}};
         window.__vgDone=function(r){try{__vgSend(JSON.stringify(r===undefined?null:r))}catch(e){__vgSend(JSON.stringify({__error:'结果无法序列化: '+e}))}};
         window.__vgFail=function(e){var m=(e&&e.message)?e.message:String(e);__vgSend(JSON.stringify({__error:m}))};
+    """.trimIndent()
+
+    /**
+     * 脚本侧的原生 HTTP 出口：`await __vgFetch(url, {method, headers, body, timeoutMs})` → 响应正文。
+     *
+     * 为什么要它：脚本跑在站点 origin 里，`window.fetch` 受同源策略管。实测斗鱼
+     * `m.douyu.com/api/cate/list`、`www.douyu.com/japi/...` 都不回 `Access-Control-Allow-Origin`，
+     * 而这些站要的接口分布在好几个 host 上 —— 光靠页面里的 fetch 拼不出一份完整的源。
+     * 走原生出口不吃 CORS，还能带 Referer/UA 与 POST body；Cookie 由 `Http` 的
+     * `CookieInjector` 按域名自动补，脚本不用管登录态。
+     *
+     * 失败约定：非 2xx 与网络异常都 reject，脚本自己 `try/catch` 决定退路。
+     */
+    private val HTTP_JS = """
+        window.__vgHttpSeq=0;
+        window.__vgHttpWait={};
+        window.__vgFetch=function(url,opts){
+          opts=opts||{};
+          return new Promise(function(ok,no){
+            var br=window.__vgNative;
+            if(!br||!br.http){no(new Error('宿主机没有 http 桥'));return;}
+            var id=++window.__vgHttpSeq;
+            window.__vgHttpWait[id]={ok:ok,no:no};
+            try{
+              br.http(id,String(url),JSON.stringify({
+                method:opts.method||'GET',
+                headers:opts.headers||{},
+                body:opts.body||'',
+                timeoutMs:opts.timeoutMs||20000
+              }));
+            }catch(e){delete window.__vgHttpWait[id];no(e);}
+          });
+        };
+        window.__vgHttpDone=function(id,ok,status,body){
+          var w=window.__vgHttpWait[id];if(!w)return;delete window.__vgHttpWait[id];
+          if(!ok){w.no(new Error('原生请求失败 '+(body||'')));return;}
+          if(status<200||status>=300){w.no(new Error('HTTP '+status+' '+(body||'').slice(0,200)));return;}
+          w.ok(body);
+        };
     """.trimIndent()
 
     /**
@@ -84,6 +132,18 @@ object JsRunner {
                 var done = false
                 val t0 = System.currentTimeMillis()
 
+                // 脚本的原生 HTTP 请求挂在这个 scope 上：一次 run 结束就全取消，
+                // 不能让上一轮脚本的慢请求在下一轮里回写给页面。
+                val httpScope = kotlinx.coroutines.CoroutineScope(
+                    kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
+                )
+                fun pushHttpJs(js: String) {
+                    HiddenShell.main.post { if (!done) runCatching { web.evaluateJavascript(js, null) } }
+                }
+                val httpBridge: (Int, String, String?) -> Unit = { id, url, reqJson ->
+                    httpScope.launch { pushHttpJs(httpResultJs(id, performHttp(url, reqJson))) }
+                }
+
                 // 桥回调在 WebView 的 JavaBridge 线程，console 回调在主线程——统一 post 回主线程再收尾。
                 // deliver 与 finish 互相引用，所以先把「谁负责收尾」抽成变量。
                 var deliver: ((String?, String) -> Unit)? = null
@@ -94,6 +154,7 @@ object JsRunner {
                 fun finish(v: String?, why: String) {
                     if (done) return
                     done = true
+                    httpScope.cancel()
                     YLog.i(LOG, "js 结束（$why）：${v?.length ?: 0} 字节，${System.currentTimeMillis() - t0}ms")
                     // 空回传单看「0 字节」分不清是脚本返回了空串、还是分片协议对不上，把协议状态一起打出来
                     if (v.isNullOrEmpty()) {
@@ -151,6 +212,7 @@ object JsRunner {
                         sink.reset()
                         val js = buildString {
                             append(SEND_JS).append('\n')
+                            append(HTTP_JS).append('\n')
                             append(script).append('\n')
                             append("(function(){try{Promise.resolve(")
                             append(call)
@@ -172,9 +234,9 @@ object JsRunner {
                     }
                 }
 
-                // 桥以 `window.__vgNative` 出现在页面里，只收分片、不带任何能力。
+                // 桥以 `window.__vgNative` 出现在页面里：分片通道 + 原生 HTTP 出口。
                 @SuppressLint("JavascriptInterface")
-                web.addJavascriptInterface(NativeBridge(sink), "__vgNative")
+                web.addJavascriptInterface(NativeBridge(sink, httpBridge), "__vgNative")
 
                 cont.invokeOnCancellation { HiddenShell.cleanup(web) }
                 cookieHost?.let { HiddenShell.injectCookies(it) }
@@ -189,6 +251,37 @@ object JsRunner {
     }
 
     /**
+     * 原生发一次脚本请求。失败一律回 `ok=false` + 异常消息，由页面侧 reject。
+     *
+     * 返回值只截前 [MAX_BODY] 字节：脚本要的是 JSON，不是文件；不截的话一份 20 MB 的
+     * HTML 兜底页会把 JS 字符串和桥一起拖死。
+     */
+    private suspend fun performHttp(
+        url: String,
+        reqJson: String?,
+    ): Triple<Boolean, Int, String> = withContext(Dispatchers.IO) {
+        val req = runCatching { JsHttpReq.of(url, reqJson) }.getOrElse { e ->
+            return@withContext Triple(false, 0, e.message.orEmpty())
+        }
+        runCatching {
+            val body = if (req.isPost) {
+                req.body.toRequestBody("application/x-www-form-urlencoded".toMediaType())
+            } else {
+                null
+            }
+            Http.newCall(req.url, req.headers, body).execute().use { resp ->
+                Triple(true, resp.code, resp.body?.string().orEmpty().take(MAX_BODY))
+            }
+        }.getOrElse { e ->
+            Triple(false, 0, "${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+
+    /** 把原生结果写回页面：`__vgHttpDone(id, ok, status, body)`，body 按 JSON 字符串转义 */
+    private fun httpResultJs(id: Int, r: Triple<Boolean, Int, String>): String =
+        "window.__vgHttpDone&&window.__vgHttpDone($id,${r.first},${r.second},${JsonPrimitive(r.third)})"
+
+    /**
      * 页面自己去探测宿主机端口（127.0.0.1:35000 / adspower 这些是代理和指纹浏览器的服务端口），
      * WebView 继承系统代理于是打一串 ERR_CONNECTION_REFUSED。与取数无关，记下来只会淹没真错误。
      */
@@ -201,7 +294,10 @@ object JsRunner {
      * 页面侧的回传入口：`declare(n)` + `chunk(i, n, 片段)`，只往 [ChunkSink] 里塞数据。
      * 回调不在主线程（JavaBridge 线程），所以统一 post 回 [HiddenShell.main]。
      */
-    private class NativeBridge(private val sink: ChunkSink) {
+    private class NativeBridge(
+        private val sink: ChunkSink,
+        private val http: (Int, String, String?) -> Unit,
+    ) {
 
         @android.webkit.JavascriptInterface
         fun declare(total: Int) {
@@ -212,6 +308,13 @@ object JsRunner {
         fun chunk(seq: Int, total: Int, payload: String?) {
             val body = payload ?: ""
             HiddenShell.main.post { sink.accept(seq, total, body) }
+        }
+
+        /** 脚本侧 `__vgFetch` 的落点。**不能在 JavaBridge 线程上发请求**，所以只转交出去 */
+        @android.webkit.JavascriptInterface
+        fun http(id: Int, url: String?, reqJson: String?) {
+            val u = url ?: return
+            http.invoke(id, u, reqJson)
         }
     }
 }
