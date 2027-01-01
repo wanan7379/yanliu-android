@@ -124,6 +124,68 @@ object SourcePack {
         return out
     }
 
+    /**
+     * 直播**脚本**源：`assets/sources/js/live/<id>.json` + `<id>.js`。
+     *
+     * 单独一个子目录，和音乐脚本源（`assets/sources/js/<id>.json`）分开：两者的 `VG` 出口不是
+     * 同一套（那边是 search/stream/album*，这边是 live*），混在一个目录里装载器就得靠猜。
+     * 判据、能力边界见 [JsLiveSource]。
+     */
+    fun loadJsLive(
+        ctx: Context,
+        /** 取同 id 的手写直播源当兜底（取流/弹幕/关注由它提供），null = 没有 */
+        baseOf: (String) -> com.yanchi.music.data.source.LiveSource? = { null },
+    ): List<JsLiveSource> {
+        val names = runCatching {
+            ctx.assets.list("$DIR/js/live")?.filter { it.endsWith(".json", ignoreCase = true) }.orEmpty()
+        }.getOrDefault(emptyList())
+        if (names.isEmpty()) return emptyList()
+        val out = mutableListOf<JsLiveSource>()
+        for (name in names) {
+            runCatching {
+                val meta = ctx.assets.open("$DIR/js/live/$name").use { input ->
+                    com.yanchi.music.core.json.AppJson.parseToJsonElement(
+                        input.bufferedReader().readText(),
+                    ).jsonObject
+                }
+                fun str(k: String) = meta[k]?.jsonPrimitive?.contentOrNull
+                val id = str("id") ?: error("缺 id")
+                val page = str("page") ?: error("缺 page")
+                val scriptFile = str("script") ?: "$id.js"
+                val script = ctx.assets.open("$DIR/js/live/$scriptFile").use {
+                    it.bufferedReader().readText()
+                }
+                if (!script.contains("VG")) error("$scriptFile 里没有 VG 对象")
+                val sorts = (meta["areaSorts"] as? kotlinx.serialization.json.JsonArray)
+                    ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                    ?.filter { it.isNotBlank() }
+                    .orEmpty()
+                val src = JsLiveSource(
+                    id = id,
+                    liveName = str("liveName") ?: id,
+                    pageUrl = page,
+                    script = script,
+                    cookieHost = str("cookieHost"),
+                    timeoutMs = str("timeoutMs")?.toLongOrNull() ?: 30_000,
+                    searchable = str("searchable")?.toBooleanStrictOrNull() ?: true,
+                    hasAreas = str("hasAreas")?.toBooleanStrictOrNull() ?: true,
+                    areaSorts = sorts,
+                    secondKind = str("secondKind")?.uppercase()
+                        ?.let { k -> runCatching { com.yanchi.music.data.model.LiveSecond.valueOf(k) }.getOrNull() }
+                        ?: com.yanchi.music.data.model.LiveSecond.NONE,
+                    base = baseOf(id),
+                )
+                out += src
+                src
+            }.onSuccess {
+                YLog.i(LOG, "直播脚本源 ${it.id}（${it.liveName}）已装载")
+            }.onFailure {
+                YLog.w(LOG, "直播脚本源 $name 装载失败，跳过：${it.message}")
+            }
+        }
+        return out
+    }
+
     /** 启动时把外置目录建出来，adb push 的时候不用自己 mkdir */
     @Suppress("unused")
     fun ensureDir(ctx: Context): File =

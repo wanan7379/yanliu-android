@@ -80,6 +80,19 @@ object SourceList {
                     YLog.w("registry", "直播配置 ${cfg.id} 装配失败，保留内置实现：${it.message}")
                 }
             }
+
+            // 直播脚本源：`assets/sources/js/live/<id>.js`。配置表达不了的那几家
+            // （分区两级嵌套、id 换 shortName、字符串人气、跨 host 取数）走这里，
+            // 同样把同 id 手写源当 base，取流/弹幕/关注/批量状态由它继续提供。
+            val jsLive = runCatching { SourcePack.loadJsLive(ctx) { id -> SourceRegistry.live(id) } }
+                .onFailure { YLog.w("registry", "直播脚本源装载失败，全部走内置：${it.message}") }
+                .getOrDefault(emptyList())
+            for (src in jsLive) {
+                runCatching { SourceRegistry.registerLive(src) }
+                    .onFailure {
+                        YLog.w("registry", "直播脚本源 ${src.id} 装配失败，保留内置实现：${it.message}")
+                    }
+            }
         }
 
         // 本地源只解析本地曲目，不参与在线搜索，也不出现在「内容源」里
