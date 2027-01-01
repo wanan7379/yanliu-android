@@ -1,0 +1,256 @@
+{
+  "schema": 1,
+  "id": "huya",
+  "liveName": "虎牙直播",
+  "note": "推荐/搜索/分区三段走配置；取流（m3u8 要逐条探线路）、弹幕（ws 长连接）、关注仍由手写实现负责",
+  "nativePlay": true,
+  "searchable": true,
+  "hasAreas": true,
+  "areaSorts": [],
+  "secondKind": "NONE",
+  "webUrl": "https://www.huya.com/${roomId}",
+  "recommend": {
+    "url": "https://www.huya.com/cache.php",
+    "method": "GET",
+    "params": {
+      "m": "LiveList",
+      "do": "getLiveListByPage",
+      "tagAll": "0",
+      "page": "${page1}"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://www.huya.com/",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "raw": true,
+    "listPath": "data.datas",
+    "fields": {
+      "id": {
+        "path": "profileRoom"
+      },
+      "uid": {
+        "path": "uid"
+      },
+      "title": {
+        "path": "roomName|introduction|gameFullName"
+      },
+      "anchor": {
+        "path": "nick"
+      },
+      "avatar": {
+        "path": "avatar180"
+      },
+      "cover": {
+        "path": "screenshot"
+      },
+      "online": {
+        "path": "totalCount"
+      },
+      "area": {
+        "path": "gameFullName"
+      },
+      "liveStatus": {
+        "fixed": "ON"
+      }
+    },
+    "limit": "${size}"
+  },
+  "search": {
+    "url": "https://search.cdn.huya.com/",
+    "method": "GET",
+    "params": {
+      "m": "Search",
+      "do": "getSearchContent",
+      "plt": "m",
+      "uid": "0",
+      "app": "11",
+      "v": "1",
+      "typ": "-5",
+      "q": "${keyword}",
+      "rows": "100",
+      "start": "0"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://m.huya.com/",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "raw": true,
+    "listPath": "response.3.docs",
+    "fields": {
+      "id": {
+        "path": "room_id"
+      },
+      "uid": {
+        "path": "uid"
+      },
+      "title": {
+        "path": "game_roomName|game_introduction"
+      },
+      "anchor": {
+        "path": "game_nick"
+      },
+      "cover": {
+        "path": "game_imgUrl"
+      },
+      "avatar": {
+        "path": "game_imgUrl"
+      },
+      "online": {
+        "path": "game_total_count"
+      },
+      "area": {
+        "path": "gameName"
+      },
+      "liveStatus": {
+        "fixed": "ON"
+      }
+    },
+    "limit": "${size}"
+  },
+  "areas": [
+    {
+      "id": "g_ol",
+      "name": "网游竞技",
+      "group": "网游",
+      "url": "https://www.huya.com/g_ol",
+      "method": "GET",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://www.huya.com/"
+      },
+      "raw": true,
+      "dom": {
+        "items": "li.g-gameCard-item"
+      },
+      "fields": {
+        "id": {
+          "attr": "data-gid"
+        },
+        "title": {
+          "attr": "title"
+        }
+      }
+    },
+    {
+      "id": "g_sy",
+      "name": "手游休闲",
+      "group": "手游",
+      "url": "https://www.huya.com/g_sy",
+      "method": "GET",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://www.huya.com/"
+      },
+      "raw": true,
+      "dom": {
+        "items": "li.g-gameCard-item"
+      },
+      "fields": {
+        "id": {
+          "attr": "data-gid"
+        },
+        "title": {
+          "attr": "title"
+        }
+      }
+    },
+    {
+      "id": "g_pc",
+      "name": "单机热游",
+      "group": "单机游戏",
+      "url": "https://www.huya.com/g_pc",
+      "method": "GET",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://www.huya.com/"
+      },
+      "raw": true,
+      "dom": {
+        "items": "li.g-gameCard-item"
+      },
+      "fields": {
+        "id": {
+          "attr": "data-gid"
+        },
+        "title": {
+          "attr": "title"
+        }
+      }
+    },
+    {
+      "id": "g_yl",
+      "name": "娱乐天地",
+      "group": "娱乐",
+      "url": "https://www.huya.com/g_yl",
+      "method": "GET",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        "Referer": "https://www.huya.com/"
+      },
+      "raw": true,
+      "dom": {
+        "items": "li.g-gameCard-item"
+      },
+      "fields": {
+        "id": {
+          "attr": "data-gid"
+        },
+        "title": {
+          "attr": "title"
+        }
+      }
+    }
+  ],
+  "areaRooms": {
+    "url": "https://www.huya.com/cache.php",
+    "method": "GET",
+    "params": {
+      "m": "LiveList",
+      "do": "getLiveListByPage",
+      "gameId": "${areaId}",
+      "page": "${page1}"
+    },
+    "requireParams": [
+      "areaId"
+    ],
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+      "Referer": "https://www.huya.com/",
+      "Accept": "application/json, text/plain, */*"
+    },
+    "raw": true,
+    "listPath": "data.datas",
+    "fields": {
+      "id": {
+        "path": "profileRoom"
+      },
+      "uid": {
+        "path": "uid"
+      },
+      "title": {
+        "path": "roomName|introduction|gameFullName"
+      },
+      "anchor": {
+        "path": "nick"
+      },
+      "avatar": {
+        "path": "avatar180"
+      },
+      "cover": {
+        "path": "screenshot"
+      },
+      "online": {
+        "path": "totalCount"
+      },
+      "area": {
+        "path": "gameFullName"
+      },
+      "liveStatus": {
+        "fixed": "ON"
+      }
+    },
+    "limit": "${size}"
+  }
+}
