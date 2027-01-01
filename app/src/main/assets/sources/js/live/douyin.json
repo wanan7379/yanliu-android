@@ -1,0 +1,13 @@
+{
+  "id": "douyin",
+  "liveName": "抖音直播",
+  "page": "https://live.douyin.com/category/4_101",
+  "script": "douyin.js",
+  "cookieHost": "www.douyin.com",
+  "note": "推荐/搜索/分区/分区房间走脚本（feed 要成套指纹参数、分区只能读 SSR 反转义切块、搜索与翻页必须借页面 XHR 现签）；取流/弹幕/关注/批量状态仍归手写 DouyinLiveSource",
+  "searchable": true,
+  "hasAreas": true,
+  "areaSorts": [],
+  "secondKind": "NONE",
+  "timeoutMs": 40000
+}
