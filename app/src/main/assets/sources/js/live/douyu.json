@@ -1,0 +1,13 @@
+{
+  "id": "douyu",
+  "liveName": "斗鱼直播",
+  "page": "https://www.douyu.com/",
+  "script": "douyu.js",
+  "cookieHost": "www.douyu.com",
+  "note": "推荐/搜索/分区/分区房间走脚本（分区两级嵌套、cate2Id→shortName、人气字符串、页内偏移都靠 JS）；取流/弹幕/关注/批量状态仍归手写 DouyuLiveSource",
+  "searchable": true,
+  "hasAreas": true,
+  "areaSorts": ["hot"],
+  "secondKind": "NONE",
+  "timeoutMs": 30000
+}
