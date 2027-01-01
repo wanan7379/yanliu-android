@@ -144,11 +144,21 @@ fun UpdateRow() {
                         fontSize = 13.sp,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        target.notes.take(1200).ifBlank { "本次发布没有写更新说明。" },
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (target.notes.isBlank()) {
+                        Text(
+                            "本次发布没有写更新说明。",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        // 是 Markdown（`release.yml` 按提交生成），按块渲染：以前直接贴进 Text，
+                        // 用户看到的是一排 `| 项 | 值 |` 和 `---`。
+                        ReleaseNotesText(
+                            notes = target.notes.take(4000),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Text("安装包 ${formatSize(target.sizeBytes)}", fontSize = 12.sp)
                 }
