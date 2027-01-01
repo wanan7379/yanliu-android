@@ -31,7 +31,9 @@ import kotlinx.serialization.json.longOrNull
  *    回包里没有 `maxtime`，是纯随机推荐、没有游标（连打三次 `web_rid` 交集 0），
  *    所以每页都能要新的一批，只在本地按 [recommend] 的 `seen` 时间窗去重。
  * 2. 进房 `GET live.douyin.com/webcast/room/web/enter/`：`web_rid` 单参数能进，但
- *    **不带登录 Cookie 会回 200 空字节**；`a_bogus` 不是必需，带了反而空。
+ *    **2027-01-01 复测带真登录 Cookie 也回 200 空字节**（68 个 douyin cookie、UA 与 Cookie 一致、
+ *    换三间房都一样）—— 这条接口现在要 `a_bogus`/`msToken`。所以 [enterRoom] 改成
+ *    「先试接口、空了读房间页 SSR」，页面那份房间对象与接口同构，见 [DouyinRoomPage]。
  *    登录态失效也是 200 空字节 —— 别归因成「房间不存在」。
  * 3. 取流：`data.data[0].stream_url` 里 `hls_pull_url_map` 有 `FULL_HD1/HD1/SD1/SD2` 四档，
  *    `flv_pull_url` 是同一批档位的 FLV 线路。先按档位探 HLS，不通再探 FLV —— 某条 CDN 挂了
@@ -489,8 +491,7 @@ class DouyinLiveSource : LiveSource {
      */
     internal suspend fun enterRoom(roomId: String): JsonObject? {
         if (roomId.isBlank()) return null
-        // 空字节/超时都重试一次：进房偶发「200 空字节」多半是风控瞬时抖动，隔 600ms 再打一次能过；
-        // 重试还空才认「未登录或被风控」，界面走网页兜底。
+        // 空字节/超时都重试一次：进房偶发「200 空字节」多半是风控瞬时抖动，隔 600ms 再打一次能过。
         var lastErr = ""
         repeat(2) { attempt ->
             val body = runCatching {
@@ -506,10 +507,41 @@ class DouyinLiveSource : LiveSource {
                 kotlinx.coroutines.delay(600)
                 return@repeat
             }
-            return parseEnterBody(body, roomId)
+            val room = parseEnterBody(body, roomId)
+            if (room != null) return room
         }
-        YLog.w(id, "进房两次都空 room=$roomId（未登录或被风控，界面走网页兜底）")
+        // 接口不通（2027-01-01 起带真登录 Cookie 也回空字节，见 [DouyinRoomPage]）→ 读房间页 SSR。
+        // 页面免登录、不需要签名，房间对象与接口同构，下游的 state/play/弹幕解析一行都不用改。
+        val room = roomPageRoom(roomId)
+        if (room != null) return room
+        YLog.w(id, "进房两次都空、房间页也没数据 room=$roomId（界面走网页兜底）")
         return null
+    }
+
+    /** 房间页 SSR → 房间对象。页面没拿到 / 没解析到都回 null，不抛 */
+    private suspend fun roomPageRoom(roomId: String): JsonObject? {
+        val html = runCatching {
+            Http.call(
+                webUrl(roomId),
+                mapOf(
+                    "User-Agent" to PAGE_UA,
+                    "Referer" to "https://live.douyin.com/",
+                    "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language" to "zh-CN,zh;q=0.9",
+                ),
+                raw = true,
+            ) { it.body.string().orEmpty() }
+        }.getOrElse { e ->
+            YLog.w(id, "房间页请求失败 room=$roomId ${e.javaClass.simpleName} ${e.message}")
+            return null
+        }
+        val room = DouyinRoomPage.roomOf(html)
+        if (room == null) {
+            YLog.w(id, "房间页没解析到 roomStore.roomInfo.room room=$roomId（HTML ${html.length} 字节）")
+        } else {
+            YLog.i(id, "房间数据改走页面 SSR room=$roomId（HTML ${html.length} 字节）")
+        }
+        return room
     }
 
     private fun parseEnterBody(body: String, roomId: String): JsonObject? {
