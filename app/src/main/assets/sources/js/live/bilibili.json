@@ -1,0 +1,13 @@
+{
+  "id": "bilibili",
+  "liveName": "B站直播",
+  "page": "https://live.bilibili.com/",
+  "script": "bilibili.js",
+  "cookieHost": "www.bilibili.com",
+  "note": "推荐/搜索/分区/分区房间走脚本（分区两级嵌套 + 一级归组、搜索要真 buvid3、标题要剥 <em>、推荐是换一批）；取流/弹幕/关注/批量状态仍归手写 BilibiliLiveSource",
+  "searchable": true,
+  "hasAreas": true,
+  "areaSorts": ["hot", "latest"],
+  "secondKind": "WATCHED",
+  "timeoutMs": 30000
+}
