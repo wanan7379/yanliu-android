@@ -1,0 +1,189 @@
+{
+  "schema": 1,
+  "id": "lrts",
+  "displayName": "懒人听书",
+  "group": "聚合",
+  "note": "有声书。搜索/目录走 m.lrts.me 的 ajax，取流问 getListenPath 要现签的腾讯长音频直链（ttl 24 小时）——全程 HTTP，不用再开 WebView 点集",
+  "login": true,
+  "kinds": [
+    "AUDIOBOOK"
+  ],
+  "qualities": [
+    "STANDARD"
+  ],
+  "search": {
+    "url": "https://m.lrts.me/ajax/search",
+    "method": "GET",
+    "params": {
+      "keyWord": "${keyword}",
+      "page": "${page1}",
+      "type": "0"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+      "Referer": "https://m.lrts.me/",
+      "X-Requested-With": "XMLHttpRequest",
+      "Accept": "application/json, text/javascript, */*; q=0.01"
+    },
+    "raw": true,
+    "listPaths": [
+      "data.bookResult.list",
+      "data.albumResult.list",
+      "data.readResult.list"
+    ],
+    "fields": {
+      "id": {
+        "path": "id"
+      },
+      "title": {
+        "path": "name"
+      },
+      "artist": {
+        "path": "announcer|nickName|author"
+      },
+      "cover": {
+        "path": "cover"
+      },
+      "extra": {
+        "fixed": "book"
+      }
+    },
+    "limit": "${size}"
+  },
+  "albums": {
+    "AUDIOBOOK": {
+      "kind": "audiobook",
+      "card": {
+        "url": "https://m.lrts.me/ajax/search",
+        "method": "GET",
+        "params": {
+          "keyWord": "${keyword}",
+          "page": "${page1}",
+          "type": "0"
+        },
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+          "Referer": "https://m.lrts.me/",
+          "X-Requested-With": "XMLHttpRequest",
+          "Accept": "application/json, text/javascript, */*; q=0.01"
+        },
+        "raw": true,
+        "listPaths": [
+          "data.bookResult.list",
+          "data.albumResult.list"
+        ],
+        "fields": {
+          "id": {
+            "path": "id"
+          },
+          "title": {
+            "path": "name"
+          },
+          "artist": {
+            "path": "announcer|nickName"
+          },
+          "cover": {
+            "path": "cover"
+          },
+          "size": {
+            "path": "sections"
+          }
+        },
+        "limit": "${size}"
+      },
+      "detail": {
+        "info": {
+          "url": "https://m.lrts.me/ajax/getBookDetail",
+          "method": "GET",
+          "params": {
+            "bookId": "${albumId}"
+          },
+          "headers": {
+            "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+            "Referer": "https://m.lrts.me/",
+            "X-Requested-With": "XMLHttpRequest"
+          },
+          "raw": true
+        },
+        "meta": {
+          "name": "data.detail.name",
+          "cover": "data.detail.cover",
+          "artist": "data.detail.announcer",
+          "description": "data.detail.desc",
+          "total": "data.detail.sections"
+        },
+        "url": "https://m.lrts.me/ajax/getBookMenu",
+        "method": "GET",
+        "params": {
+          "bookId": "${albumId}"
+        },
+        "headers": {
+          "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+          "Referer": "https://m.lrts.me/",
+          "X-Requested-With": "XMLHttpRequest"
+        },
+        "raw": true,
+        "listPath": "list",
+        "fields": {
+          "id": {
+            "path": "sectionId"
+          },
+          "title": {
+            "path": "name"
+          },
+          "artist": {
+            "fixed": "${info.artist}"
+          },
+          "album": {
+            "fixed": "${info.name}"
+          },
+          "cover": {
+            "fixed": "${info.cover}"
+          },
+          "duration": {
+            "path": "length",
+            "unit": "s"
+          }
+        },
+        "extraFields": {
+          "book": {
+            "fixed": "${albumId}"
+          },
+          "sid": {
+            "path": "sectionId"
+          },
+          "sec": {
+            "path": "section"
+          }
+        }
+      }
+    }
+  },
+  "stream": {
+    "url": "https://m.lrts.me/ajax/getListenPath",
+    "method": "GET",
+    "params": {
+      "entityId": "${extra.book}",
+      "entityType": "1",
+      "resId": "${extra.sid}",
+      "section": "${extra.sec}",
+      "opType": "0",
+      "quality": "1"
+    },
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+      "Referer": "https://m.lrts.me/",
+      "X-Requested-With": "XMLHttpRequest",
+      "Accept": "application/json, text/javascript, */*; q=0.01"
+    },
+    "raw": true,
+    "urlPath": "data.path",
+    "quality": "STANDARD",
+    "format": "m4a",
+    "formatFromUrl": true,
+    "playHeaders": {
+      "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36",
+      "Referer": "https://m.lrts.me/"
+    }
+  }
+}

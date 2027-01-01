@@ -33,11 +33,18 @@ import com.yanchi.music.data.source.SourceSpec
  *  - 搜索 `ajax/search?keyWord=&page=&type=0` → data.bookResult.list[]（id/name/cover/announcer），
  *    参数名是 **keyWord**（大写 W），写成 keyword 会被当成没登录。
  *  - 章节 `ajax/getBookMenu?bookId=` → 97 集，每集 sectionId / name / length / tmeId。
- *  - **取流没有 HTTP 接口**：book 页 200KB 的 SSR HTML 里 tencentmusic/.m4a/vkey 出现 0 次，
- *    getSectionUrl / getPlayUrl / getListenUrl / getSectionInfo 全是 404。
- *    音频托管在腾讯音乐长音频 CDN，URL 由页面现场签。所以取流走 [LrtsWeb]：
+ *  - 当时判成「取流没有 HTTP 接口」：book 页 200KB 的 SSR HTML 里 tencentmusic/.m4a/vkey 出现 0 次，
+ *    getSectionUrl / getPlayUrl / getListenUrl / getSectionInfo 全是 404。所以取流走 [LrtsWeb]：
  *    在 WebView 里打开书页 → 点第 N 集 → 劫 `vb.stream.tencentmusic.com/long/...m4a?ttl=86400000`。
- *    抓到的 URL 24 小时有效，缓存起来复用（见 urls map）。
+ *
+ * **那个判断是错的（2027-01-01 复测）**：页面自己用的接口是 `ajax/getListenPath`，
+ * 参数 `entityId`（书 id）/ `entityType=1` / `resId`（=sectionId）/ `section`（集序号）/
+ * `opType=0` / `quality=1`，回 `data.path` = 同一条现签 m4a（`ttl=86400000`）。
+ * 于是整个源都能用配置文件表达，见 `app/src/main/assets/sources/lrts.json`——那份会在
+ * [com.yanchi.music.data.source.SourceList.registerAll] 里按同 id 覆盖掉这个类。
+ *
+ * 这个类**保留为兜底**：外置配置读不到/解析失败时注册表里躺着的还是它，源不会直接消失。
+ * 两条路并存期间改搜索字段请两边一起改，否则「删掉配置」时会退回到行为不一样的实现。
  */
 class LrtsSource : HttpSource() {
     override val id = "lrts"
