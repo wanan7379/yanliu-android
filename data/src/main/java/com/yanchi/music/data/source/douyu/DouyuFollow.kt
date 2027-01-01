@@ -45,6 +45,12 @@ import kotlin.coroutines.resume
  * `rm` 与 `query` 都真跑成功（单个与逗号批量都通）；`add` 用不存在的房号 `rid=999999999`
  * 打通到业务层（`error:100101`），说明 csrf 与参数形状都对，**唯独没对真实房间实跑过关注**
  * （那会真给主播加一个粉丝）。
+ *
+ * 2027-01-01 用 App 内导出的真登录 cookie（29 个 `www.douyu.com`）复测：
+ * `follow/list` 回 `{"error":0,"data":{"allColumn":[],"list":[],"limit":0,"pageCount":0,
+ * "nowPage":1,"total":0,...},"msg":"ok"}`（该账号本身 0 关注，壳与 [parseList] 完全一致）；
+ * `follow/query?rids=9263298,9999` 回 `{"error":0,"msg":"ok","data":{"9263298":0,"9999":0}}`。
+ * 也就是说**纯 HTTP + Cookie 这条路斗鱼是通的**，不需要 WebView（只有「改」要 csrf）。
  */
 internal object DouyuFollow {
 
