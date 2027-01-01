@@ -129,6 +129,34 @@ object SourcePack {
     fun ensureDir(ctx: Context): File =
         File(ctx.filesDir, DIR).apply { if (!exists()) mkdirs() }
 
+    /**
+     * 直播源的目录：`assets/sources/live/`。
+     *
+     * 单独一个子目录而不是混在 `assets/sources/` 里：两者同 id 但**不是同一个源**
+     * （音乐源那份是「搜歌/取流」的形状，直播这份是分区/推荐列表），放一起
+     * 装载器就得靠猜。读不到就跳过，手写那份还在。
+     */
+    fun loadLive(ctx: Context): List<LiveConfig> {
+        val names = runCatching {
+            ctx.assets.list("$DIR/live")?.filter { it.endsWith(".json", ignoreCase = true) }.orEmpty()
+        }.getOrDefault(emptyList())
+        if (names.isEmpty()) return emptyList()
+        val out = mutableListOf<LiveConfig>()
+        for (name in names) {
+            runCatching {
+                ctx.assets.open("$DIR/live/$name").use { input ->
+                    LiveConfigParser.parse(input.bufferedReader().readText())
+                }
+            }.onSuccess {
+                out += it
+                YLog.i(LOG, "直播配置 ${it.id}（${it.liveName}）已装载")
+            }.onFailure {
+                YLog.w(LOG, "直播配置 $name 装载失败，跳过：${it.message}")
+            }
+        }
+        return out
+    }
+
     /** 导入结果：装到哪一份、叫什么、有没有盖掉同名源 */
     data class Imported(val id: String, val displayName: String, val replaced: Boolean, val cfg: SourceConfig)
 

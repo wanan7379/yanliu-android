@@ -136,6 +136,23 @@ object SourceConfigParser {
         return cfg
     }
 
+    /**
+     * 单段取数的解析入口，给**直播配置**（[LiveConfig]）用。
+     *
+     * 直播的推荐流 / 搜索 / 分区页和音乐源的 `search` 是同一种东西——一条请求 + 一份字段规则，
+     * 所以这里不再造一套 DSL，直接借 `search` 的解析；只是不要求产出 `Song`（不强制 id/title）。
+     */
+    internal fun queryOf(o: JsonObject): SearchConfig {
+        val mode = when {
+            o.obj("regex") != null -> "regex"
+            o.obj("dom") != null -> "dom"
+            o.str("listPath") != null -> "json"
+            o.strList("listPaths").isNotEmpty() -> "json"
+            else -> "json"
+        }
+        return parseSearch(o, mode, needSongFields = false)
+    }
+
     private fun parseSearch(o: JsonObject, mode: String, needSongFields: Boolean = true): SearchConfig {
         // `albumDetail.info` 这类只取容器信息的请求没有 fields（它不产 Song），放行
         val fieldsObj = o.obj("fields")

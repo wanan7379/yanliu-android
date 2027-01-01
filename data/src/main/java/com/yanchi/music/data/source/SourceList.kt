@@ -2,6 +2,7 @@ package com.yanchi.music.data.source
 
 import android.content.Context
 import com.yanchi.music.core.log.YLog
+import com.yanchi.music.data.source.decl.DeclarativeLiveSource
 import com.yanchi.music.data.source.decl.DeclarativeSource
 import com.yanchi.music.data.source.decl.SourcePack
 
@@ -63,6 +64,16 @@ object SourceList {
             // 把「哪些源现在是配置驱动的」写进日志：出问题第一眼看这行就知道该改 JSON 还是改 Kotlin
             val decl = SourceRegistry.all().filterIsInstance<DeclarativeSource>().map { it.id }
             YLog.i("registry", "声明式源生效 ${decl.size} 个：${if (decl.isEmpty()) "无" else decl.joinToString(",")}")
+
+            // 直播配置：同样「先手写、后配置」，同 id 时配置生效。
+            // 只覆盖列表类能力（推荐/搜索/分区），取流与弹幕仍走手写那份。
+            val liveCfgs = runCatching { SourcePack.loadLive(ctx) }
+                .onFailure { YLog.w("registry", "直播配置装载失败，全部走内置：${it.message}") }
+                .getOrDefault(emptyList())
+            for (cfg in liveCfgs) {
+                runCatching { SourceRegistry.registerLive(DeclarativeLiveSource(cfg)) }
+                    .onFailure { YLog.w("registry", "直播配置 ${cfg.id} 装配失败，保留内置实现：${it.message}") }
+            }
         }
 
         // 本地源只解析本地曲目，不参与在线搜索，也不出现在「内容源」里
