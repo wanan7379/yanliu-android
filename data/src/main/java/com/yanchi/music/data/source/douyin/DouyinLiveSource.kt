@@ -593,8 +593,10 @@ class DouyinLiveSource : LiveSource {
     /**
      * 批量问开播状态。
      *
-     * 抖音没有「一次问多个房间」的 web 接口，只能逐个 `enter`；所以**串行**问、一次最多
-     * [MAX_STATES] 个 —— 并发打只会把进房接口打到风控，慢一点但问得到。
+     * 抖音没有「一次问多个房间」的 web 接口，只能逐个进房；所以**串行**问、一次最多
+     * [MAX_STATES] 个 —— 并发打只会把进房打到风控，慢一点但问得到。
+     * 代价要心里有数：进房接口现在回空字节，真正的数据来自房间页（gzip 后约 91 KB／间，
+     * 登录态下 87 KB），40 间 ≈ 3.6 MB／轮；关注轮询是 2 分钟一轮。
      * 查不到的房间不塞进返回值（契约：塞 false 等于报「他下播了」）。
      */
     override suspend fun states(roomIds: List<String>): Map<String, LiveState> {
