@@ -241,6 +241,12 @@ jobs:
           fi
           API="https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}"
           AUTH="access_token=${GITEE_TOKEN}"
+          # 正文尾部附一条**不需要登录**的直链（就是上一步强推到 `apk` 分支的那个包）。
+          # 有这个兜底，下面「挂附件」失败也不影响国内用户下载 —— 2027-01-02 实测
+          # GitHub 出口往 Gitee `attach_files` 传 3.9 MB 会 300s 超时（0 字节），
+          # 那一轮整个 job 因此变红，但包早就推到 apk 分支了。
+          RAW="https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/raw/apk/${APK}"
+          printf '\n\n---\n\n国内备用直链（不用登录）：%s\n' "$RAW" >> notes.md
           # 正文用 GitHub 那份 notes.md，两边发行说明保持一致；
           # target_commitish 填 tag 本身，这样发行版落在 tag 的提交上而不是 master 当时的尖端。
           python3 -c 'import json,sys;t=sys.argv[1];print(json.dumps({"tag_name":t,"target_commitish":t,"name":t,"body":open(sys.argv[2]).read(),"prerelease":False},ensure_ascii=False))' \
@@ -269,8 +275,11 @@ jobs:
             | python3 -c "import sys,json;print(any(a['name']=='$APK' for a in json.load(sys.stdin)))")
           if [ "$HAVE" = "True" ]; then
             echo "附件已存在，跳过上传：$APK"
+          elif timeout 260 curl -sS -A "Mozilla/5.0" -X POST \
+            -F "file=@$APK" "$API/releases/${RID}/attach_files?${AUTH}" -o /tmp/gitee-attach.json; then
+            echo "附件已挂到 Gitee 发行版"
+            head -c 200 /tmp/gitee-attach.json; echo
           else
-            curl -sS --fail-with-body -m 300 -A "Mozilla/5.0" -X POST \
-              -F "file=@$APK" "$API/releases/${RID}/attach_files?${AUTH}" > /tmp/gitee-attach.json
-            cat /tmp/gitee-attach.json
+            # 不加重试：POST 重试会挂出重复附件；正文里已有 raw/apk 直链，够用
+            echo "::warning::Gitee 附件上传超时/失败（上面已给 raw/apk 直链），主发布不受影响"
           fi
