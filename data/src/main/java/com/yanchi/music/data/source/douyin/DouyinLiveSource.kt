@@ -47,7 +47,14 @@ import kotlinx.serialization.json.longOrNull
  * 6. 弹幕（[danmakuFlow]）：ws 认的是**内部 room id**（`data.data[0].id_str`），不是 `web_rid`；
  *    签名与帧格式见 [DouyinDanmaku] / [DouyinProto]。
  *
- * 不做：关注（站点侧接口要走现签，暂用本地关注表）、发弹幕（要登录 + 签名 + 风控，收益低）。
+ * 不做：关注、发弹幕。
+ *
+ * 关注（`followed` / `setFollow`）留空，用本地关注表。2027-01-02 用导出的 App 登录态
+ * （68 个 `www.douyin.com` cookie，含 `sessionid`，不含 `msToken`/`a_bogus`）复测
+ * `GET /webcast/web/feed/follow/`：回 `200 / 142 B / status_code:10011`
+ * （`{"data":{"message":"Request params error"}}`）。**带不带登录态都是这个码**，所以卡的是
+ * 签名而不是登录；纯 OkHttp 无解，只剩 [DyXhr] 借页面现签一条路，而那条路要一份真机回包
+ * 才能定抽取器（关注流的条目形状没有样本，猜不得）。发弹幕同理：要登录 + 签名 + 风控，收益低。
  */
 class DouyinLiveSource : LiveSource {
 
