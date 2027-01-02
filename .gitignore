@@ -1,0 +1,63 @@
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+.packages
+
+# Build outputs
+build/
+**/build/
+.gradle/
+apk/
+dist/
+*.apk
+*.aab
+*.ipa
+*.hap
+*.app
+*.hprof
+
+# Android local config and signing
+android/local.properties
+android/key.properties
+keystore/
+keystore.properties
+*.jks
+*.keystore
+*.p12
+
+# Apple local config
+ios/Pods/
+ios/.symlinks/
+ios/Flutter/ephemeral/
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+macos/Pods/
+macos/Flutter/ephemeral/
+
+# OpenHarmony / OHOS local config
+ohos/oh_modules/
+ohos/build/
+ohos/.hvigor/
+ohos/local.properties
+
+# Other desktop platform generated files
+windows/flutter/ephemeral/
+linux/flutter/ephemeral/
+
+# Local configuration
+local.properties
+
+# Logs, probes and temporary workspace
+buildlogs/
+*.log
+.probe/
+
+# IDE and OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
