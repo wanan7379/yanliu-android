@@ -1,16 +1,16 @@
-# Flutter 迁移进度（暂停快照）
+# Flutter 迁移进度（M1 收尾快照）
 
 > 记录日期：2027-01-02
 > 分支：`flutter`（orphan，跟踪 `origin/flutter` → `https://github.com/wanan7379/yanliu-android.git`，未修改 `master`）
-> 当前代码 HEAD：`8bec734 feat(sources): add declarative source engine minimal loop`（本进度文档随后单独提交）
-> 状态：**已暂停开发**（不进入 M2；工作区干净、本地与 `origin/flutter` 同步）
+> 基准：M1 原暂停快照为 `8bec734` + `ae9a683`；本次在 `29a0087` 之后逐项补齐 M1 剩余尾巴
+> 状态：**M1 代码侧已完成**（未进入 M2；真机 / 工具链 Spike 与 OHOS 壳因环境缺失列为待办）
 
 ## 1. 当前结论
 
-- M1 已完成：错误模型、脱敏日志、设置存储、RequestGateway（限流 / 冷却 / Cookie 隔离 / 重试）、声明式源引擎最小闭环（搜索 / 取流 / 歌词 / 补时长，夹具单测）。
-- M1 未完成：播放领域模型与状态机、`platforms/*` 原生平台壳、三端真机 / 工具链 Spike 验证、真实音乐源接入与源注册表、Gitee 镜像同步。
-- 质量门禁：`flutter analyze` → **No issues found**；`flutter test` → **187 项全部通过**（其中声明式引擎 7 个文件 162 项）。
-- 开发已按用户要求暂停，不新增功能、不开 M2。
+- M1 已完成：错误模型、脱敏日志、设置存储、RequestGateway、声明式源引擎最小闭环、**播放领域模型与状态机**、**源配置注册表与首个真实音乐源（酷我，离线夹具验证）**、**Android / iOS 原生平台壳与根目录适配脚本**、**Gitee 镜像同步**、**Spike 报告**。
+- M1 环境受限项：OHOS 原生壳源码（需 CPF-Flutter SDK / DevEco）、三端真机构建与运行验证、原生播放 / WebView / 后台 / 安全存储 / SQLite / PiP 的插件接入与实机 Spike。
+- 质量门禁：`flutter analyze` → **No issues found**；`flutter test` → **207 项全部通过**（原 187 项 + 播放 15 项 + 注册表与酷我离线夹具 5 项）。
+- 未进入 M2；未验证能力按能力位默认关闭，详见 [docs/Spike报告.md](Spike报告.md)。
 
 ## 2. 已完成项与 commit
 
@@ -56,30 +56,36 @@
 - [x] 声明式源引擎最小闭环与夹具单测（`lib/data/sources/engine/`、`test/data/sources/engine/`）
 - [x] 官方 Flutter 3.47.9（Dart 3.13.7）在 Linux 上 `pub get` / `analyze` / `test` 跑通
 
-### 未完成（后续待办）
+### 已完成（本次补齐）
 
-- [ ] 播放领域模型与状态机：`lib/domain/playback/`（`PlaybackQueue` / `PlaybackSession` / `PlaybackBackend` 纯 Dart 接口与单测，覆盖播放 / 暂停 / seek / 切歌 / 循环 / 随机 / 队列增删与错误分支）
-- [ ] 原生平台壳 `platforms/{android,ios,ohos}` 最小可用工程源码 + Flutter 默认根目录结构适配脚本 / 说明 + `.gitignore` 调整（当前尚未创建 `platforms/`）
-- [ ] 三端 Spike 真机 / 工具链验证与正式 Spike 报告（当前仅完成架构方案 §2 的源码级调研；未执行真机 Spike）
-- [ ] 源配置加载 / 注册表与首个真实音乐源接入验证（引擎目前仅以合成夹具验证，不含真实站点配置 / 凭据）
-- [ ] Gitee 镜像同步（见第 5 节，缺地址 / 凭据，未推送）
+- [x] 播放领域模型与状态机：`lib/domain/playback/`（`PlaybackQueue` / `PlaybackSession` / `PlaybackBackend` / `PlaybackController`，15 项单测）
+- [x] 源配置加载 / 注册表与首个真实音乐源：`lib/data/sources/registry/`、`assets/sources/kuwo.json`（酷我，离线合成夹具走通搜索与取流，5 项单测）
+- [x] Android / iOS 原生平台壳与适配脚本：`platforms/{android,ios}/`、`scripts/activate_platforms.sh`、`.gitignore` 调整
+- [x] 正式 Spike 报告：`docs/Spike报告.md`（逐项记录已实测 / 源码级调研 / 未验证）
+- [x] Gitee 镜像同步：见第 5 节，已补 `flutter-mirror.yml` 并实测同步成功
 
-## 4. 下一步计划（恢复开发后）
+### 仍待外部环境（不阻塞纯 Dart 开发）
 
-1. 按新增要求补齐 `platforms/*` 原生壳：先更新 `docs/架构方案.md` / `docs/Flutter迁移基线清单.md` 的目录布局与适配说明，再逐端提交最小壳源码；同步更新 `.gitignore`（确保壳源码入库、产物 / 本地配置 / 签名仍忽略）。
-2. 实现 `lib/domain/playback/` 播放领域层与单测，并更新 `docs/M1进展与Spike记录.md` §3。
-3. 补源配置加载 / 注册表与首个真实音乐源（先离线夹具，再做可选在线验证，不提交凭据与真实大样本）。
-4. 具备环境后执行 Spike：Android 构建 / 真机、CPF-Flutter OHOS 工程与真机、macOS 上 iOS 构建；逐项验证播放 / 后台 / WebView / 安全存储 / SQLite / JS 运行时并产出 Spike 报告。
-5. 取得 Gitee 仓库地址与安全注入的令牌后，同步 `flutter` 分支（或由维护者调整镜像 workflow 支持 `flutter`）。
-6. M1 收尾（更新架构方案里程碑状态与 Spike 报告）后再按计划进入 M2（当前不开 M2）。
+- [ ] OHOS 原生壳源码生成：需 CPF-Flutter `3.47.9+ohos-1.0.0` 与 DevEco / OHOS SDK，步骤见 `platforms/ohos/README.md`
+- [ ] Android 构建与真机 Spike：需 Android SDK（`ANDROID_HOME`）；当前 `flutter build apk --debug` 报 `No Android SDK found`
+- [ ] iOS 构建与真机 Spike：需 macOS + Xcode
+- [ ] 三端播放 / 后台 / WebView / 安全存储 / SQLite / PiP 插件接入与实机验证，以及插件版本矩阵锁定
+
+## 4. 下一步计划（具备真机环境后）
+
+1. 安装 Android SDK 并执行 `scripts/activate_platforms.sh && flutter build apk --debug`，随后在真机逐项验证播放 / 后台 / WebView / 安全存储 / SQLite / PiP。
+2. 获取 CPF-Flutter 3.47.9+ohos-1.0.0 与 DevEco Studio，按 `platforms/ohos/README.md` 生成并补齐 `platforms/ohos/`，执行 OHOS 构建与真机 Spike。
+3. 在 macOS 上激活 `platforms/ios/`，验证后台音频、锁屏控制与 WKWebView JS 注入方案。
+4. 接入原生播放后端（`just_audio` / `video_player` / `audio_service` / `audio_session`）与 `PlaybackBackend` 实现，锁定三端插件版本矩阵；按需接入 `PlaybackHub` 与源注册表。
+5. 真机 Spike 结论回填 [docs/Spike报告.md](Spike报告.md)、[docs/M1进展与Spike记录.md](M1进展与Spike记录.md) 与 [docs/架构方案.md](架构方案.md) §8 / §10，再进入 M2。
 
 ## 5. 平台壳与 Gitee 状态
 
-### 平台壳（未完成）
+### 平台壳（Android / iOS 已完成，OHOS 待工具链）
 
-- 仓库尚未创建 `platforms/android`、`platforms/ios`、`platforms/ohos`，也没有 Flutter 根目录适配脚本 / 说明。
-- 现有 `.gitignore` 仅覆盖根级 `android/`、`ios/`、`ohos/` 的本地配置与产物路径；新增 `platforms/*` 壳后需要把本地配置忽略规则同步扩展到 `platforms/android/local.properties`、`platforms/android/key.properties`、`platforms/ios/Pods/`、`platforms/ios/Flutter/ephemeral/`、`platforms/ohos/oh_modules/`、`platforms/ohos/build/` 等，同时保证壳源码不被忽略。
-- 现有工具链线索：`/data/shared/yanliu-toolchain/{android-sdk,jdk17,gradle-9.9.3}` 存在，但未创建平台工程，未执行 Android / iOS / OHOS 构建或真机验证；Linux 环境无 iOS 工具链，无 DevEco Studio / OHOS SDK 及设备。
+- `platforms/android/` 与 `platforms/ios/` 已由官方 Flutter 3.47.9 模板生成并入库；`scripts/activate_platforms.sh` 负责复制到 Flutter 默认根目录，`scripts/README.md` 说明工作流；根目录激活副本被 `.gitignore` 忽略。
+- `.gitignore` 已扩展覆盖 `platforms/android/local.properties`、`key.properties`、`.gradle/`、`captures/`、`.cxx/`、`platforms/ios/Pods/`、`.symlinks/`、`Flutter/ephemeral/`、`Generated.xcconfig`、`flutter_export_environment.sh`、`GeneratedPluginRegistrant.*`、`platforms/ohos/oh_modules/`、`build/`、`.hvigor/`、`local.properties`。
+- OHOS 壳未生成（无 CPF-Flutter / DevEco / OHOS SDK），见 `platforms/ohos/README.md`；Android 构建因缺少 Android SDK 阻塞；Linux 无 iOS 工具链。
 
 ### Gitee 同步（已补，0.28.1 后）
 
@@ -94,13 +100,14 @@
 
 ## 6. 已知限制与未验证项
 
-- 声明式源引擎仅通过合成夹具与 `FakeTransport` 验证，未访问真实站点；未实现边界见 `docs/M1进展与Spike记录.md` §2.3（`via` 仅解析、`decode: migu` 未实现、`stream.flow` / `Step.poll` 等仅解析报 `unsupported`、`albums` / `feeds` / `albumDetail` 未建模等）。
+- 声明式源引擎与酷我真实源配置均仅通过合成夹具与 `FakeTransport` 验证，未访问真实站点；未实现边界见 `docs/M1进展与Spike记录.md` §2.3（`via` 仅解析、`decode: migu` 未实现、`stream.flow` / `Step.poll` 等仅解析报 `unsupported`、`albums` / `feeds` / `albumDetail` 未建模等）。
 - 引擎约定：`params` 由网关统一编码，模板中应使用 `${keyword}`（`:q` 仅用于自行拼接 URL query）；`thenPath` 仅对抓取到的 JSON 字符串生效。
-- 当前客户端可运行形态仍为 M0 最小骨架（主题切换 + go_router 五栏占位页），尚无播放器、真实源、播放 UI 与平台通道实现。
-- 运行环境：Linux x86_64 root；无 macOS / iOS 工具链，无 DevEco Studio / OHOS SDK 与真机 / 模拟器，无 Android 设备；未打包、未发 Release；未修改 `master`。
-- Gitee 镜像已补（本分支 `flutter-mirror.yml`，见第 5 节）；平台壳未创建（原因：按用户最新指示暂停开发，未开始项不硬提交）。
+- 当前客户端可运行形态仍为 M0 最小骨架（主题切换 + go_router 五栏占位页）；播放领域状态机、源注册表与酷我源配置已就绪，但尚无原生播放后端、播放 UI、平台通道与在线源验证。
+- 运行环境：Linux x86_64 root，官方 Flutter 3.47.9 / Dart 3.13.7 可用；无 Android SDK、macOS / iOS 工具链、DevEco Studio / OHOS SDK 与真机 / 模拟器；未打包、未发 Release；未修改 `master`。
+- Gitee 镜像已补（本分支 `flutter-mirror.yml`，见第 5 节）；Android / iOS 壳已入库，OHOS 壳待 CPF-Flutter 环境生成。
 
-## 7. 暂停确认
+## 7. M1 收尾确认
 
-- 已停止新增功能开发，不进入 M2。
-- 本进度文档提交后，工作区保持干净，本地 `flutter` 与 `origin/flutter` 同步。
+- M1 代码侧与文档侧已完成，不进入 M2；真机 / 工具链 Spike 与 OHOS 壳按第 3、4 节待办在具备环境后补齐。
+- 本轮逐项提交：`5797b41`（播放领域层）、`00f4958`（源注册表 + 酷我真实源）、`fe6edc3`（Android/iOS 壳与适配脚本）、以及本报告 / 进度文档收尾提交。
+- 工作区保持干净，本地 `flutter` 与 `origin/flutter` 同步（待推送）。

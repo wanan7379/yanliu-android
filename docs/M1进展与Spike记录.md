@@ -88,10 +88,34 @@
 
 - commit：`feat(sources): add declarative source engine minimal loop`。
 
-## 3. 播放领域模型与状态机
+## 3. 播放领域模型与状态机（已完成）
 
-（待开始；开发已暂停，未完成清单与下一步见 [Flutter迁移进度](Flutter迁移进度.md)）
+- 纯 Dart，不依赖 Flutter UI 或平台插件，位于 `lib/domain/playback/`：
+  - `media_request.dart`：`MediaKind`、`MediaRequest`（地址 / 请求头 / 音质 / 格式 / 媒体类型）、`BackendCapabilities`、`PlaybackBackendEvent`（位置 / 缓冲 / 时长 / 播放 / 暂停 / 缓冲中 / 播完 / 失败）与 `PlaybackBackend` 接口。
+  - `playback_queue.dart`：`PlaybackQueueItem`、四种播放模式 `PlaybackMode`（`sequential` / `loopAll` / `loopOne` / `shuffle`）、不可变 `PlaybackQueue`（增删 / 插入 / 移动 / 清空 / 确定性乱序路径 / 下一项与上一项索引）。
+  - `playback_session.dart`：`PlaybackStatus`（idle / loading / playing / paused / buffering / ended / error）与不可变会话快照 `PlaybackSession`（进度、缓冲、倍速、音量、音质、线路、定时关闭、`SourceIssue` 错误）。
+  - `playback_controller.dart`：`PlaybackController` 状态机，所有操作以意图方法暴露（play / pause / seek / next / previous / playAt / setMode / addToQueue / removeAt / moveInQueue / clearQueue / setSpeed / setVolume / setQuality / setRoute / setSleepTimer / checkSleepTimer），通过 `stream` 广播状态；使用代际计数避免异步加载竞态；后端异常统一映射为 `SourceIssue`；定时关闭与上一首 3 秒重播阈值均可注入时钟测试。
+- 单测：`test/domain/playback/playback_queue_test.dart`（5 项）、`test/domain/playback/playback_controller_test.dart`（10 项），覆盖播放 / 暂停 / seek 边界 / 切歌 / 四种模式 / 队列增删移动 / 倍速音量归一化 / 定时关闭 / 后端事件与失败分支 / dispose 幂等。
+- commit：`5797b41 feat(playback): add pure-Dart playback domain model and state machine`。
 
-## 4. 三端 Spike 结论与未验证项
+## 4. 源配置注册表与首个真实音乐源（已完成）
 
-（未执行真机 / 工具链 Spike；当前环境、未验证项与平台壳 / Gitee 状态见 [Flutter迁移进度](Flutter迁移进度.md)，源码级调研结论见 [架构方案](架构方案.md) §2）
+- `lib/data/sources/registry/source_registry.dart`：`SourceEntry`、`SourceHealth`（失败计数 / 降级 / 冷却）、`SourceRegistry`（单份或批量导入、全量校验、导入导出 JSON、优先级与启用控制、按内容类型取主力源与回退源、失败 / 成功健康度更新）。风控 / 登录失败冷却 60s，连续 3 次网络失败冷却 15s。
+- `lib/data/sources/registry/asset_source_loader.dart`：从可注入 `AssetBundle` 装载 `bundledSourceAssets`；符合核心业务层零平台依赖的约束。
+- `assets/sources/kuwo.json`：从 `master` 引入的首个真实声明式源配置（酷我，匿名可用、无凭据、无真实站点响应），`pubspec.yaml` 已声明 assets。
+- 单测：`test/data/sources/registry/source_registry_test.dart`（5 项），含酷我配置经 `AssetSourceLoader` 装载后，用合成 JSON 夹具 + `FakeTransport` 走通搜索与 `LOSSLESS` 取流（`br=2000kflac`、`rid=12345`），**不访问真实站点**。
+- commit：`00f4958 feat(sources): add source registry with bundled kuwo config and offline fixture`。
+
+## 5. 原生平台壳与根目录适配（Android/iOS 已完成，OHOS 待工具链）
+
+- `platforms/android/`、`platforms/ios/`：由官方 Flutter 3.47.9 模板生成的最小可用壳源码，applicationId / bundle id `com.yanliu.yanting`，展示名「砚流」；保留 Gradle Wrapper 源码，忽略本地配置与自动生成文件。
+- `scripts/activate_platforms.sh` + `scripts/README.md`：将 `platforms/*` 复制到 Flutter 默认根目录并忽略根目录副本，避免本地配置 / 产物入库。
+- `platforms/ohos/README.md`：记录 OHOS 壳生成步骤；当前无 CPF-Flutter SDK / DevEco，未提交未经构建验证的伪壳。
+- 根 `.gitignore` 与 `analysis_options.yaml` 同步扩展平台目录规则。
+- commit：`fe6edc3 feat(platforms): add Android/iOS native shells and root adaptation script`。
+
+## 6. 三端 Spike 结论与未验证项
+
+- 正式报告见 [docs/Spike报告.md](Spike报告.md)。
+- 已实测：官方 Flutter 3.47.9 / Dart 3.13.7 在 Linux 上 `pub get` / `analyze` / `test` 全通（**207 项**）；`flutter build apk --debug` 因缺少 Android SDK 阻塞（`No Android SDK found`）。
+- 未验证：Android / iOS / OHOS 真机构建与运行、原生播放与后台 / 通知、WebView 现签与安全存储、SQLite、PiP、脚本源运行时、OHOS 插件版本矩阵；上述能力按能力位默认关闭，不标「已支持」。

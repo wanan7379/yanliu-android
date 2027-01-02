@@ -33,8 +33,8 @@
 
 - 已建立 orphan `flutter` 分支，完成 PRD、迁移基线清单与架构方案文档。
 - 已建立 Flutter 最小可分析骨架（`lib/`、`pubspec.yaml`、`analysis_options.yaml`、`test/`）：主题切换、go_router 底部五栏壳与占位页；已用 Flutter 3.47.9 验证 `flutter analyze` 无问题、`flutter test` 通过。
-- M1 已完成错误模型、脱敏日志、设置存储、RequestGateway 与声明式源引擎最小闭环（夹具单测）；`flutter analyze` No issues found、`flutter test` 187 项通过。
-- 开发已暂停（不进入 M2）；未完成项、平台壳与 Gitee 同步状态见 [docs/Flutter迁移进度.md](docs/Flutter迁移进度.md)。
+- M1 已完成错误模型、脱敏日志、设置存储、RequestGateway、声明式源引擎最小闭环、播放领域模型与状态机、源注册表与首个真实源配置（酷我，离线夹具验证）、Android / iOS 原生壳与根目录适配脚本；`flutter analyze` No issues found、`flutter test` 207 项通过。
+- 真机 / 工具链 Spike 报告见 [docs/Spike报告.md](docs/Spike报告.md)；OHOS 壳、Android / iOS 真机验证与原生插件接入待具备外部工具链后补齐（详见 [docs/Flutter迁移进度.md](docs/Flutter迁移进度.md) 与 [scripts/README.md](scripts/README.md)）。暂不进入 M2。
 - 旧版功能对照、接口验证记录与迁移决策以本分支文档为准；`master` 的 `docs/` 只作历史参考。
 
 ## 许可与免责声明
