@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "id": "kuwo",
+  "displayName": "酷我",
+  "group": "平台",
+  "note": "酷我：bd-api 搜索 + mobi 取流，匿名可用",
+  "login": true,
+  "kinds": ["AUDIO"],
+  "qualities": ["LOSSLESS", "EXHIGH", "STANDARD"],
+
+  "vars": {
+    "devid": "md5uuid",
+    "user": "rand:1000000-10000000"
+  },
+
+  "search": {
+    "url": "https://bd-api.kuwo.cn/api/search/music/list",
+    "method": "GET",
+    "params": {
+      "pn": "${page}",
+      "rn": "${size}",
+      "keyword": "${keyword}",
+      "correct": "1",
+      "uid": "-1",
+      "token": ""
+    },
+    "headers": {
+      "user-agent": "Dart/3.3 (dart:io)",
+      "plat": "win",
+      "api-ver": "application/json",
+      "channel": "W1",
+      "brand": "Windows 11 Pro for Workstations",
+      "net": "wifi",
+      "content-type": "application/json",
+      "ver": "1.1.5",
+      "svrver": "13",
+      "devid": "${devid}",
+      "qimei36": "${devid}"
+    },
+    "raw": true,
+    "listPath": "data.resultList",
+    "fields": {
+      "id": "id",
+      "title": "name|songName",
+      "artist": "artist",
+      "album": "album",
+      "cover": "albumPic|albumPic120",
+      "duration": "duration"
+    }
+  },
+
+  "stream": {
+    "url": "https://mobi.kuwo.cn/mobi.s",
+    "method": "GET",
+    "params": {
+      "f": "web",
+      "user": "${user}",
+      "source": "kwplayerhd_ar_4.3.0.8_tianbao_T1A_qirui.apk",
+      "type": "convert_url_with_sign",
+      "br": "${br}",
+      "rid": "${songId}"
+    },
+    "headers": {
+      "User-Agent": "Dart/2.19 (dart:io)",
+      "plat": "ar",
+      "channel": "aliopen"
+    },
+    "raw": true,
+    "urlPath": "data.url",
+    "tiers": [
+      { "params": { "br": "2000kflac" }, "quality": "LOSSLESS", "format": "flac" },
+      { "params": { "br": "320kmp3" }, "quality": "EXHIGH", "format": "mp3" },
+      { "params": { "br": "128kmp3" }, "quality": "STANDARD", "format": "mp3" }
+    ]
+  }
+}
