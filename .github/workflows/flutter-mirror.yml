@@ -1,0 +1,51 @@
+name: 镜像 flutter 到 Gitee
+
+# 把本分支（Flutter 重写，orphan）同步到 Gitee 做国内镜像。
+#
+# 为什么单独一份：GitHub Actions 用的是「触发推送的那个分支上的 workflow 文件」，
+# master 的 `mirror.yml` 只监听 master/main 与 v* tag 且只推 `HEAD:master`，
+# 所以推 flutter 分支从来不会触发它 —— 这份是 flutter 分支自己的镜像入口。
+#
+# 需要的仓库变量/密钥与 master 那份同一组（Settings -> Secrets and variables -> Actions）：
+#   vars.GITEE_OWNER / vars.GITEE_REPO / secrets.GITEE_TOKEN
+# 缺任意一项就跳过并留一条 warning，不影响 GitHub 这边。
+#
+# 只推 `flutter` 这一个 ref，**不推 tag**：tag 是 master 那套发布流程的产物，
+# 两份 workflow 都推 tag 会在 Gitee 上撞 `already exists`。
+
+on:
+  push:
+    branches: [flutter]
+  workflow_dispatch:
+
+# 与 master 那份同一个组名：两份都能写 Gitee，同组串行，避免并发 push 打架
+concurrency:
+  group: gitee-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 推送到 Gitee
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER }}
+          GITEE_REPO: ${{ vars.GITEE_REPO }}
+        run: |
+          if [ -z "$GITEE_TOKEN" ] || [ -z "$GITEE_OWNER" ] || [ -z "$GITEE_REPO" ]; then
+            echo "::warning::未配置 GITEE_TOKEN / GITEE_OWNER / GITEE_REPO，跳过镜像"
+            exit 0
+          fi
+          URL="https://${GITEE_OWNER}:${GITEE_TOKEN}@gitee.com/${GITEE_OWNER}/${GITEE_REPO}.git"
+          # 本仓库是权威源，镜像只需跟它一致，所以一律 --force
+          git push --force "$URL" "HEAD:refs/heads/flutter"
+          # 把推完的远端分支列一遍：以后排查「到底同步没同步」直接看这一步的日志，
+          # 不用再拿令牌去 ls-remote
+          echo "---- Gitee 现有分支 ----"
+          git ls-remote --heads "$URL" | sed -E 's#\trefs/heads/#  #'
