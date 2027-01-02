@@ -14,15 +14,19 @@
 
 - 客户端：Flutter（Dart），按功能域分层，界面不感知具体内容源。
 - 数据源：统一源接口 + 中间层聚合；可配置化源优先，站点特异签名 / 协议走注册表或受控脚本通道，不把站点逻辑泄漏到界面。
-- 目标能力：音乐、视频、MV、有声书、电台、直播六类内容的浏览、搜索、播放与本地偏好管理；具体范围与优先级见 PRD 与功能对照清单。
+- 目标能力：音乐、视频、MV、有声书、电台、直播六类内容的浏览、搜索、播放与本地偏好管理；具体范围与优先级见 PRD 与迁移基线清单。
 
 ## 文档
 
-文档统一使用 Markdown，放在 `docs/`：
+文档统一使用 Markdown，放在 `docs/`；由 skill 产出的文档以 `docs/*-<skill名称>.md` 命名：
 
-- [docs/PRD.md](docs/PRD.md) — Flutter 重写版产品需求文档（PRD）
-- [docs/功能对照清单.md](docs/功能对照清单.md) — `master` 0.28.1 → Flutter 功能对照与优先级
+- [docs/PRD-prd-generator.md](docs/PRD-prd-generator.md) — Flutter 重写版产品需求文档（PRD，`prd-generator` 产出）
+- [docs/Flutter迁移基线清单.md](docs/Flutter迁移基线清单.md) — `master` 0.28.1 → Flutter 迁移基线（功能对照、优先级与跨端差异）
 - [docs/架构方案.md](docs/架构方案.md) — 跨端可行性、技术选型、目录结构与里程碑
+
+协作技能保存在 `skills/`：
+- [skills/prd-generator/](skills/prd-generator/) — PRD 生成技能及模板 / 参考
+- [skills/executing-plans/](skills/executing-plans/) — 计划执行技能及脚本
 
 ## 当前状态
 
