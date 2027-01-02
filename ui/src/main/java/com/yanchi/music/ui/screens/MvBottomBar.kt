@@ -1,8 +1,8 @@
 package com.yanchi.music.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Forum
@@ -41,16 +42,23 @@ import com.yanchi.music.data.model.MvVariant
 import com.yanchi.music.data.model.VideoScale
 import com.yanchi.music.data.source.VideoPart
 import com.yanchi.music.ui.components.PlayerSeekBar
+import com.yanchi.music.ui.format.formatPlayTime
 import com.yanchi.music.ui.theme.Palette
 
 /**
- * MV 播放页底栏：一排入口 + 进度条 + 播放/画质/分P/倍速/视窗。
+ * MV 播放页底栏：B 站播放页那一套摆法。
  *
- * 从 `MvPlayerScreen` 那个大 Composable 里搬出来的第二段。跟顶栏一样只搬画法：
- * 播放状态、进度、当前档位全在页面上，这里只有三个下拉的展开与否（那是纯展示状态）。
+ * 0.28.0 重排（对齐 B 站真机截图）：原来第一行是「评论 / 弹幕开 / 设置」三个胶囊，
+ * 第二行才是播放与档位；现在按 B 站的读法收成两行 ——
  *
- * 各入口的排列有讲究，别随手挪：画质/分P/倍速贴着播放键，视窗在最右——
- * 顶栏留的是标题、节点、旋转、沉浸，两栏不重复功能。
+ * ```
+ *   进度条
+ *   ▶/⏸   弹   00:15 / 07:09                倍速   自动
+ * ```
+ *
+ * 主行只放 B 站底部那几件事（暂停、弹幕开关、时间、倍速、自动），
+ * 本站特有的档位与入口（画质 / 分P / 视窗 / 评论 / 设置）走进度条上方那一行。
+ * **没有的控件不放**：B 站的「字幕」要字幕轨、我们只取弹幕，没有字幕数据就不摆。
  */
 @Composable
 internal fun MvBottomBar(
@@ -70,12 +78,15 @@ internal fun MvBottomBar(
     effectiveScale: VideoScale,
     commentCount: Int,
     danmakuOn: Boolean,
+    /** 连播下一支（B 站底栏那个「自动」）；来源是播放设置里的同一份状态 */
+    autoNext: Boolean,
     onTogglePlay: () -> Unit,
     onSeek: (Long) -> Unit,
     onPickQuality: (MvVariant) -> Unit,
     onPickPage: (VideoPart) -> Unit,
     onSpeed: (Float) -> Unit,
     onCycleScale: () -> Unit,
+    onToggleAutoNext: () -> Unit,
     onOpenComments: () -> Unit,
     onToggleDanmaku: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -97,78 +108,18 @@ internal fun MvBottomBar(
             .navigationBarsPadding()
             .padding(start = 14.dp, end = 14.dp, top = 30.dp, bottom = 6.dp),
     ) {
+        // 进度条上方一行：本站特有的档位与入口，右对齐（B 站没有这几项，所以不占主行）
         Row(
             Modifier.fillMaxWidth().padding(bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ActionChip(
-                icon = Icons.Rounded.Forum,
-                label = if (commentCount > 0) "$commentCount 条评论" else "评论",
-                onClick = {
-                    onOpenComments()
-                    onInteract()
-                },
-            )
-            Spacer(Modifier.width(8.dp))
-            ActionChip(
-                icon = Icons.Rounded.Forum,
-                label = if (danmakuOn) "弹幕 开" else "弹幕 关",
-                active = danmakuOn,
-                onClick = {
-                    onToggleDanmaku()
-                    onInteract()
-                },
-            )
             Spacer(Modifier.weight(1f))
-            ActionChip(
-                icon = Icons.Rounded.Settings,
-                label = "设置",
-                onClick = {
-                    onOpenSettings()
-                    onInteract()
-                },
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        PlayerSeekBar(
-            // 横向拖动时进度条跟着手指走（以前只有中间那个时间气泡在动）
-            positionMs = scrubMs ?: positionMs,
-            durationMs = durationMs,
-            onSeek = onSeek,
-            // 拖的过程中就一直在刷新计时，否则拖到一半控件自己收起来
-            onInteract = onInteract,
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(
-                onClick = onTogglePlay,
-                modifier = Modifier.size(34.dp),
-            ) {
-                Icon(
-                    if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (playing) "暂停" else "播放",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(Modifier.width(6.dp))
             if (variants.size > 1) {
                 Box {
-                    Text(
+                    Chip(
                         text = quality.ifBlank { "画质" },
-                        fontSize = 11.sp,
-                        color = Color.White,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0x66000000))
-                            .clickable {
-                                qualitySheet = true
-                                onInteract()
-                            }
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        active = quality.isNotBlank(),
+                        onClick = { qualitySheet = true; onInteract() },
                     )
                     DropdownMenu(
                         expanded = qualitySheet,
@@ -191,18 +142,10 @@ internal fun MvBottomBar(
             }
             if (pages.size > 1) {
                 Box {
-                    Text(
+                    Chip(
                         text = "P$pageIndex/${pages.size}",
-                        fontSize = 11.sp,
-                        color = if (pageIndex > 1) Palette.Amber else Color.White,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0x66000000))
-                            .clickable {
-                                pageSheet = true
-                                onInteract()
-                            }
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        active = pageIndex > 1,
+                        onClick = { pageSheet = true; onInteract() },
                     )
                     DropdownMenu(
                         expanded = pageSheet,
@@ -229,19 +172,95 @@ internal fun MvBottomBar(
                 }
                 Spacer(Modifier.width(6.dp))
             }
-            Box {
+            // 视窗：铺满 / 适应 / 拉伸 可调，点一下换下一档
+            Chip(
+                text = if (scaleMode == VideoScale.AUTO) {
+                    "视窗 自动·" + effectiveScale.label
+                } else {
+                    "视窗 " + scaleMode.label
+                },
+                active = scaleMode != VideoScale.AUTO,
+                onClick = { onCycleScale(); onInteract() },
+            )
+            Spacer(Modifier.width(6.dp))
+            // 评论与设置原来占主行的两个胶囊，这里收成图标（B 站主行没有它们）
+            Icon(
+                Icons.Rounded.Forum,
+                contentDescription = "评论",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        onOpenComments()
+                        onInteract()
+                    }
+                    .padding(6.dp),
+            )
+            if (commentCount > 0) {
                 Text(
-                    text = if (playbackSpeed == 1f) "倍速" else trimSpeed(playbackSpeed) + "x",
+                    text = if (commentCount > 9_999) "9999+" else commentCount.toString(),
+                    fontSize = 10.sp,
+                    color = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.padding(start = 1.dp),
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                Icons.Rounded.Settings,
+                contentDescription = "设置",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        onOpenSettings()
+                        onInteract()
+                    }
+                    .padding(6.dp),
+            )
+        }
+        PlayerSeekBar(
+            // 横向拖动时进度条跟着手指走（以前只有中间那个时间气泡在动）
+            positionMs = scrubMs ?: positionMs,
+            durationMs = durationMs,
+            onSeek = onSeek,
+            // 拖的过程中就一直在刷新计时，否则拖到一半控件自己收起来
+            onInteract = onInteract,
+        )
+        Spacer(Modifier.height(8.dp))
+        // 主行（B 站摆法）：播放键 → 弹幕开关 → 时间 …… 倍速 → 自动
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = onTogglePlay,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (playing) "暂停" else "播放",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            DanmakuBox(on = danmakuOn, onClick = { onToggleDanmaku(); onInteract() })
+            if (durationMs > 0L) {
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = formatPlayTime(scrubMs ?: positionMs) + " / " + formatPlayTime(durationMs),
                     fontSize = 11.sp,
-                    color = if (playbackSpeed == 1f) Color.White else Palette.Amber,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0x66000000))
-                        .clickable {
-                            speedSheet = true
-                            onInteract()
-                        }
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    color = Color.White.copy(alpha = 0.9f),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Box {
+                Chip(
+                    text = if (playbackSpeed == 1f) "倍速" else trimSpeed(playbackSpeed) + "x",
+                    active = playbackSpeed != 1f,
+                    onClick = { speedSheet = true; onInteract() },
                 )
                 DropdownMenu(
                     expanded = speedSheet,
@@ -260,25 +279,35 @@ internal fun MvBottomBar(
                     }
                 }
             }
-            Spacer(Modifier.weight(1f))
-            // 视窗：铺满 / 适应 / 拉伸 可调，点一下换下一档（挪到最右，和后台播放换了位）
-            Text(
-                text = if (scaleMode == VideoScale.AUTO) {
-                    "视窗 自动·" + effectiveScale.label
-                } else {
-                    "视窗 " + scaleMode.label
-                },
-                fontSize = 11.sp,
-                color = if (scaleMode == VideoScale.AUTO) Color.White else Palette.Amber,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0x66000000))
-                    .clickable {
-                        onCycleScale()
-                        onInteract()
-                    }
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
+            Spacer(Modifier.width(8.dp))
+            // 「自动」＝ 连播下一支（B 站底栏同位置的同名开关）；到最后一支时由页面收尾
+            Chip(
+                text = "自动",
+                active = autoNext,
+                onClick = { onToggleAutoNext(); onInteract() },
             )
         }
     }
+}
+
+/** 底栏上的小胶囊：统一高度与描边，跟弹幕开关一个视觉语言 */
+@Composable
+private fun Chip(text: String, active: Boolean, onClick: () -> Unit) {
+    Text(
+        text = text,
+        fontSize = 11.sp,
+        color = if (active) Color.Black else Color.White,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (active) Palette.Amber else Color(0x66000000))
+            .then(
+                if (active) Modifier else Modifier.border(
+                    1.dp,
+                    Color.White.copy(alpha = 0.28f),
+                    RoundedCornerShape(50),
+                ),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+    )
 }

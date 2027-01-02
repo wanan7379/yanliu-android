@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -733,52 +732,6 @@ internal fun VideoPagerList(
                             .padding(6.dp),
                     )
                 }
-                // 左上角是「头像 + 作者名」：有 mid 才算可点入口，没有（非 B 站来源）不给点击，不做假入口
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .statusBarsPadding()
-                        .padding(14.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        // 抖音没有 mid，只有 sec_uid —— 只判 mid 的话抖音这条永远点不动
-                        .clickable(enabled = item.authorMid > 0L || item.authorSecUid.isNotBlank()) {
-                            onOpenAuthor(item)
-                        }
-                        .padding(horizontal = 5.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AsyncImage(
-                        // 抖音填的是 authorAvatar（avatar_thumb），B 站填 authorFace
-                        model = item.authorAvatar ?: item.authorFace,
-                        contentDescription = item.author.ifBlank { "UP 主" },
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f)),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = item.author.ifBlank {
-                            com.yanchi.music.ui.sourceLabel(item.sourceId)
-                        },
-                        fontSize = 11.sp,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 150.dp),
-                    )
-                    if (item.authorMid > 0L || item.authorSecUid.isNotBlank()) {
-                        Spacer(Modifier.width(2.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.7f),
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
                 if (item.paid) {
                     PaidBadge(
                         modifier = Modifier
@@ -788,13 +741,59 @@ internal fun VideoPagerList(
                     )
                 }
                 Column(
-                    // 左右留白要「看起来一致」：左边 16dp、右边 74dp（那 74 是给右下的评论胶囊让位），
-                    // 左边贴死屏幕边缘的话，和下面的细进度条一比就歪
+                    // 左右留白要「看起来一致」：左边 16dp、右边 62dp（那 62 是给右侧评论/分享竖排让位，
+                    // 让位量从原来的 74 收窄，因为竖排只占 40dp 宽），左边贴死屏幕边缘的话，
+                    // 和下面的细进度条一比就歪
                     Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 16.dp, end = 74.dp, bottom = bottomPad)
+                        .padding(start = 16.dp, end = 62.dp, bottom = bottomPad + 46.dp)
                         .fillMaxWidth(),
                 ) {
+                    // 主播行（B 站竖屏是「头像 + 昵称 + 关注」压在标题上面）：有 mid / sec_uid
+                    // 才算可点入口，没有就不给点击，不做假入口
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            // 抖音没有 mid，只有 sec_uid —— 只判 mid 的话抖音这条永远点不动
+                            .clickable(enabled = item.authorMid > 0L || item.authorSecUid.isNotBlank()) {
+                                onOpenAuthor(item)
+                            }
+                            .padding(vertical = 2.dp),
+                    ) {
+                        AsyncImage(
+                            // 抖音填的是 authorAvatar（avatar_thumb），B 站填 authorFace
+                            model = item.authorAvatar ?: item.authorFace,
+                            contentDescription = item.author.ifBlank { "UP 主" },
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f)),
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = item.author.ifBlank {
+                                com.yanchi.music.ui.sourceLabel(item.sourceId)
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 170.dp),
+                        )
+                        if (item.authorMid > 0L || item.authorSecUid.isNotBlank()) {
+                            Spacer(Modifier.width(1.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
                     // 长标题：默认两行省略，溢出时给一个「展开」，展开后整条显示、再点「收起」
                     var titleOpen by remember(item.id) { mutableStateOf(false) }
                     var titleOverflow by remember(item.id) { mutableStateOf(false) }
@@ -846,27 +845,6 @@ internal fun VideoPagerList(
                         )
                     }
                 }
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = bottomPad + 58.dp)
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(Palette.Amber)
-                        .clickable {
-                            val ms = if (isCurrent) PlaybackHub.position() else startPosOf(item.id)
-                            onSavePos(item.id, ms)
-                            onOpen(item, ms)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Fullscreen,
-                        contentDescription = "全屏播放",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
             }
         }
 
@@ -888,6 +866,8 @@ internal fun VideoPagerList(
         )
 
         VideoFeedOverlays(
+            item = current,
+            playing = playing,
             social = social,
             socialActions = socialActions,
             bottomPad = bottomPad,
@@ -895,6 +875,16 @@ internal fun VideoPagerList(
             durMs = durMs,
             scrubMs = scrubMs,
             speedHint = speedHint,
+            onTogglePlay = {
+                if (PlaybackHub.isPlaying()) PlaybackHub.pause() else PlaybackHub.play()
+            },
+            onOpenPlayer = {
+                current?.let { it0 ->
+                    val ms = PlaybackHub.position().coerceAtLeast(0L)
+                    onSavePos(it0.id, ms)
+                    onOpen(it0, ms)
+                }
+            },
             onSeek = { target ->
                 PlaybackHub.seekTo(target)
                 posMs = target

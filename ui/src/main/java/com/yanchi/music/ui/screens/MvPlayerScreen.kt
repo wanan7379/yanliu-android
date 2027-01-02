@@ -806,6 +806,7 @@ fun MvPlayerScreen(
                 effectiveScale = effectiveScale,
                 commentCount = social.commentCount,
                 danmakuOn = social.danmakuOn,
+                autoNext = social.autoNext,
                 onTogglePlay = {
                     player?.let {
                         playWhenReady = !playWhenReady
@@ -829,6 +830,10 @@ fun MvPlayerScreen(
                     val next = scaleMode.next()
                     scaleMode = next
                     com.yanchi.music.data.local.VideoViewPrefs.setScale(next)
+                },
+                // 「自动」跟播放设置里的「播完自动下一支」是同一份状态，不在底栏另存一个
+                onToggleAutoNext = {
+                    socialActions.onEndAction(!social.autoNext, social.repeat, social.pauseAtEnd)
                 },
                 onOpenComments = { socialActions.onOpenComments() },
                 onToggleDanmaku = { socialActions.onToggleDanmaku() },
@@ -857,6 +862,7 @@ fun MvPlayerScreen(
                     val q = quality.removePrefix("抖音 ").trim()
                     if (q.isNotBlank()) append(" · ").append(q)
                 },
+                authorAvatar = mv.authorAvatar ?: mv.authorFace,
                 nodes = nodes,
                 currentUrl = url,
                 isLandscape = isLandscape,

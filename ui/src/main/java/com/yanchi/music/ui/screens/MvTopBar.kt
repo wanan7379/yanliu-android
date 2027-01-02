@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.sp
 internal fun MvTopBar(
     title: String,
     subtitle: String,
+    /** UP 主头像：B 站顶栏是「返回 · 标题 · 头像 + 昵称」，这里就补这一颗 */
+    authorAvatar: String? = null,
     nodes: List<String>,
     currentUrl: String?,
     isLandscape: Boolean,
@@ -74,6 +76,19 @@ internal fun MvTopBar(
     ) {
         IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Rounded.ArrowBack, contentDescription = "关闭", tint = Color.White)
+        }
+        // 头像（B 站那一颗）：拿不到就在标题前留空，不画默认灰头像
+        if (!authorAvatar.isNullOrBlank()) {
+            coil3.compose.AsyncImage(
+                model = authorAvatar,
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f)),
+            )
+            Spacer(Modifier.width(6.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
