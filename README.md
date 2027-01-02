@@ -24,6 +24,8 @@
 - [docs/Flutter迁移基线清单.md](docs/Flutter迁移基线清单.md) — `master` 0.28.1 → Flutter 迁移基线（功能对照、优先级与跨端差异）
 - [docs/架构方案.md](docs/架构方案.md) — 跨端可行性、技术选型、目录结构与里程碑
 - [docs/Flutter迁移进度.md](docs/Flutter迁移进度.md) — 当前迁移进度快照（已完成 / 未完成 / 下一步 / 平台壳与 Gitee 状态）
+- [docs/Spike报告.md](docs/Spike报告.md) — 三端工具链 / 真机 Spike 正式报告
+- [docs/签名管理.md](docs/签名管理.md) — Android 正式发布签名、证书指纹、覆盖升级门槛与其他签名自主生成策略
 
 协作技能保存在 `skills/`：
 - [skills/prd-generator/](skills/prd-generator/) — PRD 生成技能及模板 / 参考
@@ -35,6 +37,7 @@
 - 已建立 Flutter 最小可分析骨架（`lib/`、`pubspec.yaml`、`analysis_options.yaml`、`test/`）：主题切换、go_router 底部五栏壳与占位页；已用 Flutter 3.47.9 验证 `flutter analyze` 无问题、`flutter test` 通过。
 - M1 已完成错误模型、脱敏日志、设置存储、RequestGateway、声明式源引擎最小闭环、播放领域模型与状态机、源注册表与首个真实源配置（酷我，离线夹具验证）、Android / iOS 原生壳与根目录适配脚本；`flutter analyze` No issues found、`flutter test` 207 项通过。
 - 真机 / 工具链 Spike 报告见 [docs/Spike报告.md](docs/Spike报告.md)；OHOS 壳、Android / iOS 真机验证与原生插件接入待具备外部工具链后补齐（详见 [docs/Flutter迁移进度.md](docs/Flutter迁移进度.md) 与 [scripts/README.md](scripts/README.md)）。暂不进入 M2。
+- Android 发布签名已沿用原生版正式 key（`com.yanchi.music`，证书指纹见 [docs/签名管理.md](docs/签名管理.md)）；私钥与口令仅本地存放、不入库，出包用 `scripts/build-android-release.sh`。
 - 旧版功能对照、接口验证记录与迁移决策以本分支文档为准；`master` 的 `docs/` 只作历史参考。
 
 ## 许可与免责声明

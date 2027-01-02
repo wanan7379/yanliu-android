@@ -3,8 +3,7 @@ name: 砚流 Flutter CI
 # flutter 分支（Flutter 重写，orphan 分支）的门禁：只做「分析 + 单测」。
 # 质量门禁口径取自 docs/Flutter迁移进度.md §1：`flutter analyze` 干净、`flutter test` 187 项全过。
 #
-# 不做出包：本分支还没有 `platforms/{android,ios,ohos}` 原生壳与 `android/` 工程目录，
-# 跑 `flutter build apk` 只会因为没有平台工程直接失败。等壳目录入库后再加 build 作业。
+# 默认只做门禁不出包；需要出 Android 发布包时，配置签名 Secrets 后手动触发 android-release 作业。
 #
 # 不设格式化门禁（`dart format --set-exit-if-changed`）：格式不属于本轮要守的东西，
 # 且它会把「改了一个注释」也变成红灯；真要收口再加，别和业务改动混在一起。
@@ -51,3 +50,61 @@ jobs:
 
       - name: 单测
         run: flutter test --reporter expanded
+
+  # 可选发布构建：仅在手动触发且配置签名 Secrets 时运行；缺 Secrets 自动跳过，不影响主门禁。
+  android-release:
+    name: Android 发布构建（可选）
+    needs: verify
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KEYSTORE_B64: ${{ secrets.YANTING_KEYSTORE_BASE64 }}
+      STORE_PASSWORD: ${{ secrets.YANTING_STORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.YANTING_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.YANTING_KEY_PASSWORD }}
+      BUILD_NUMBER: ${{ secrets.YANTING_BUILD_NUMBER || '12310635' }}
+    steps:
+      - name: 检查签名 Secrets
+        id: check
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "未配置 YANTING_* 签名 Secrets，跳过发布构建。"
+          fi
+
+      - name: 取代码
+        if: steps.check.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      - name: 装 Flutter
+        if: steps.check.outputs.configured == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+
+      - name: 注入签名并构建发布包
+        if: steps.check.outputs.configured == 'true'
+        env:
+          YANTING_STORE_PASSWORD: ${{ secrets.YANTING_STORE_PASSWORD }}
+          YANTING_KEY_ALIAS: ${{ secrets.YANTING_KEY_ALIAS }}
+          YANTING_KEY_PASSWORD: ${{ secrets.YANTING_KEY_PASSWORD }}
+        run: |
+          mkdir -p keystore
+          echo "$KEYSTORE_B64" | base64 -d > keystore/yanting-release.jks
+          chmod 600 keystore/yanting-release.jks
+          printf 'storeFile=keystore/yanting-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+          chmod 600 keystore.properties
+          scripts/build-android-release.sh --build-number "$BUILD_NUMBER"
+
+      - name: 上传产物
+        if: steps.check.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: yanting-android-release
+          path: build/app/outputs/flutter-apk/app-release.apk

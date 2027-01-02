@@ -10,6 +10,7 @@
 - M1 已完成：错误模型、脱敏日志、设置存储、RequestGateway、声明式源引擎最小闭环、**播放领域模型与状态机**、**源配置注册表与首个真实音乐源（酷我，离线夹具验证）**、**Android / iOS 原生平台壳与根目录适配脚本**、**Gitee 镜像同步**、**Spike 报告**。
 - M1 环境受限项：OHOS 原生壳源码（需 CPF-Flutter SDK / DevEco）、三端真机构建与运行验证、原生播放 / WebView / 后台 / 安全存储 / SQLite / PiP 的插件接入与实机 Spike。
 - 质量门禁：`flutter analyze` → **No issues found**；`flutter test` → **207 项全部通过**（原 187 项 + 播放 15 项 + 注册表与酷我离线夹具 5 项）。
+- Android 发布签名已接入：`applicationId` 对齐正式包的 `com.yanchi.music`，沿用原生版正式 keystore（公开证书见 `docs/signing/yanting-release-cert.pem`，私钥与口令仅本地存放、不入库）；出包与验签见 [docs/签名管理.md](签名管理.md)。
 - 未进入 M2；未验证能力按能力位默认关闭，详见 [docs/Spike报告.md](Spike报告.md)。
 
 ## 2. 已完成项与 commit
@@ -63,6 +64,7 @@
 - [x] Android / iOS 原生平台壳与适配脚本：`platforms/{android,ios}/`、`scripts/activate_platforms.sh`、`.gitignore` 调整
 - [x] 正式 Spike 报告：`docs/Spike报告.md`（逐项记录已实测 / 源码级调研 / 未验证）
 - [x] Gitee 镜像同步：见第 5 节，已补 `flutter-mirror.yml` 并实测同步成功
+- [x] Android 正式发布签名接入：`applicationId = com.yanchi.music`、`platforms/android/app/build.gradle.kts` release 签名读取被忽略的本地凭据 / 环境变量、`scripts/build-android-release.sh`（指纹与 versionCode 门槛校验）、`scripts/generate-signing.sh`（其他测试签名自主生成）、CI 可选发布作业
 
 ### 仍待外部环境（不阻塞纯 Dart 开发）
 
