@@ -439,14 +439,23 @@ class BilibiliSource : HttpSource(), com.yanchi.music.data.source.VideoSource {
         }.getOrNull()
 
         var root = fetchOnce()
-        // -352 / -412 / -799 / -509 是频控/风控，多数是瞬时的：隔 700ms 再打一次通常就过
-        if (root != null) {
+        // -352 / -412 / -799 / -509 是频控/风控，多数是瞬时的：隔一会儿再打一次通常就过。
+        // **重试前先换一份身份**：412 的主因是 buvid3/4 被站方判成可疑（见 [Buvid] 的注释），
+        // 同一份 Cookie 原地重打大概率还是 412；丢掉 TTL 让下一次 spi 重新下发一份新的才是对的顺序。
+        // 两次重试用 700ms / 1400ms：第一次躲瞬时频控，第二次给 spi 与 CDN 一点余量。
+        var riskRetry = 0
+        while (root != null && riskRetry < 2) {
             val code = root["code"]?.jsonPrimitive?.intOrNull ?: 0
-            if (code == -352 || code == -412 || code == -799 || code == -509) {
-                com.yanchi.music.core.log.YLog.w(id, "MV playurl 风控 code=$code ${root["message"]}，700ms 后重试")
-                kotlinx.coroutines.delay(700)
-                root = fetchOnce()
-            }
+            if (code != -352 && code != -412 && code != -799 && code != -509) break
+            riskRetry++
+            com.yanchi.music.core.log.YLog.w(
+                id,
+                "MV playurl 风控 code=$code ${root["message"]}，换一份 buvid 后第 $riskRetry 次重试",
+            )
+            Buvid.onRisk()
+            warmIdentity()
+            kotlinx.coroutines.delay(if (riskRetry == 1) 700L else 1_400L)
+            root = fetchOnce()
         }
         if (root == null) return@io fail("playurl 返回不是 JSON（多半是登录墙/验证页）")
         run {

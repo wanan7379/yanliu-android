@@ -31,6 +31,9 @@ class VideoController(
 
     /** 视频流列表里当前屏的直链缓存（id -> 直链），滑回来不用重解析 */
     private val videoStreamPending = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** 同时在飞的直链解析上限：2 条（见 [requestVideoStream] 里「为什么不是 3」的注释） */
+    private val MV_RESOLVE_MAX = 2
     /** 每条取流是什么时候开始要的：用来揪出卡死不放的 pending（见 [pruneStalePending]） */
     private val videoStreamSince = java.util.Collections.synchronizedMap(HashMap<String, Long>())
     /** 这条用户点了几次重试：界面文案要据此说「重试 N 次仍取不到」，不能点了跟没点一样 */
@@ -143,7 +146,11 @@ class VideoController(
 
     /**
      * 视频流里当前屏准备直链：只看这一条，不阻塞列表。
-     * 同一条已有直链 / 30 秒内失败过 / 并发超过 3 条，都不再发请求。
+     * 同一条已有直链 / 30 秒内失败过 / 并发超过 [MV_RESOLVE_MAX] 条，都不再发请求。
+     *
+     * 并发从 3 收到 2（0.28.1）：一次备 4 条时 3 条 playurl 同时打出去，B 站那边很容易回
+     * `-412/-352`，而 412 一旦踩上，后面几条也跟着失败、界面就是一片「这条取不到可播地址」。
+     * 少一条并发的代价是预取慢 1–2 秒，比整屏报错划算。
      */
     fun requestVideoStream(mv: MvItem) {
         val st = read()
@@ -159,9 +166,16 @@ class VideoController(
             return
         }
         pruneStalePending()
-        if (videoStreamPending.size >= 3) {
-            YLog.w("video", "取流跳过：同时在飞已满 3 条 ${videoStreamPending}，${mv.title} 这轮不要了")
-            write { it.copy(notice = Notice(NoticeKind.Info, "同时在取 3 条，等一条回来再点")) }
+        if (videoStreamPending.size >= MV_RESOLVE_MAX) {
+            YLog.w(
+                "video",
+                "取流跳过：同时在飞已满 $MV_RESOLVE_MAX 条 ${videoStreamPending}，${mv.title} 这轮不要了",
+            )
+            write {
+                it.copy(
+                    notice = Notice(NoticeKind.Info, "同时在取 $MV_RESOLVE_MAX 条，等一条回来再点"),
+                )
+            }
             return
         }
         pausePlayer()
