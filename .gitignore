@@ -47,6 +47,28 @@ ohos/local.properties
 windows/flutter/ephemeral/
 linux/flutter/ephemeral/
 
+# Activated root platform shells (copied from platforms/* by scripts/activate_platforms.sh)
+/android/
+/ios/
+/ohos/
+
+# platforms/* local config and generated artifacts (shell source stays tracked)
+platforms/android/local.properties
+platforms/android/key.properties
+platforms/android/.gradle/
+platforms/android/captures/
+platforms/android/.cxx/
+platforms/ios/Pods/
+platforms/ios/.symlinks/
+platforms/ios/Flutter/ephemeral/
+platforms/ios/Flutter/Generated.xcconfig
+platforms/ios/Flutter/flutter_export_environment.sh
+platforms/ios/Runner/GeneratedPluginRegistrant.*
+platforms/ohos/oh_modules/
+platforms/ohos/build/
+platforms/ohos/.hvigor/
+platforms/ohos/local.properties
+
 # Local configuration
 local.properties
 
