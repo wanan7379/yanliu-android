@@ -56,9 +56,37 @@
 - 说明：`connectTimeout` 使用 Dio 默认 15s；单请求 `timeout` 控制 send/receive 超时。WebView 现签通道（native-first）不在网关内实现，留待 WebViewBridge（M1 Spike 项）。
 - commit：`feat(core): add request gateway with pacing and cookie isolation`。
 
-## 2. 声明式源引擎最小闭环
+## 2. 声明式源引擎最小闭环（已完成）
 
-（进行中）
+### 2.1 实现内容
+
+- 领域实体：`lib/domain/entities/song.dart`、`quality.dart`、`stream_info.dart`。
+- 引擎文件（`lib/data/sources/engine/`）：
+  - `source_config.dart` / `source_config_parser.dart`：源配置模型与校验（`id`、`displayName`、`group`、`note`、`login`、`kinds`、`qualities`、`vars`、`cookieVars`、`boot`、`search`、`stream`、`lyric` 等）；非法 `kinds` / `qualities` 回退默认值；`search` 仅支持 `regex` / `dom` / `json` 的 `listPath`；`stream.flow` 解析后抛出 `unsupported`。
+  - `template.dart`：`fillTemplate` / `fillTemplatedMap`、`SourceVariables`（搜索 / 歌曲 / boot 变量、`${name}`、`${name:path}`、`${name:q}`、自定义 `vars`：uuid / md5uuid / rand、cookieVars 提取与默认值）。
+  - `json_path.dart`：JSON 路径解析（嵌套、下标、数组通配、`|` 候选）。
+  - `field_processor.dart`：字段清洗管道（固定值、正则捕获、`stripTags`、HTML 实体、`before`、`replace`、`decode: base64`、`thenPattern`、`trim`、`prefix`/`suffix`、默认值/必填）、`thenPath`、coverBase、时长（ms / sec / mmss）、付费标记、体积（字节 / KB / MB / GB / TB）。
+  - `extractor.dart`：`RowExtractor`（JSON `listPath` / regex / DOM `items`）、`filter`（`startsWith` / `contains` / `notContains` / `equals`）、`extractRaw`、空 body / 非法 JSON → `parse`。
+  - `signer.dart`：`md5` / `sha1` / `sha256` 签名（含 `selfTest` 校验 `SignSpec` 必填）、`wbi` 签名（`WbiSigner` + `NavWbiKeyProvider` 缓存）与 `Signs.apply`。
+  - `declarative_source.dart`：`DeclarativeSource.search` / `resolveStream` / `lyric` / `enrichDuration`：
+    - 搜索：模板化 URL / params / headers / body，boot 引导（扁平与 step 形式、失败不缓存、重试），签名与 rawQuery，列表提取与字段映射、`coverBase`、`extraFields`、`limit`、取消与重试、日志。
+    - 取流：`direct` / `tiers`（声明顺序、`tryAllTiers`、`preferredQuality` 同档/低档、失败回落、参数为空跳档）、`prepare`、`follow`（Range 头与 302 末端）、`playHeaders` / `playHeadersOff`、`qualityBy` / `format` / `sizeFrom`、`probe`、`fallbacks`、`boot` cookie / header、`cookieVars`、缓存与错误分类。
+    - 歌词：单步 / 两步（`prepare` / 下载）、`listPath` 候选、`idPath` / `keyPath`、base64、selector / `mustContain`、缺失 id/key / 无歌词 / HTTP 失败返回 null；`enrichDuration` 时长回填。
+
+### 2.2 单测与结果
+
+- `test/data/sources/engine/`：7 个测试文件、**162 项通过**（`source_config_parser_test`、`field_processor_test`、`template_signer_test`、`extractor_test`、`declarative_source_search_test`、`declarative_source_stream_test`、`declarative_source_lyric_test`）。
+- 全部使用本地合成夹具与 `FakeTransport`，不访问真实网络、不提交真实站点响应 / 凭据。
+- `flutter analyze`：No issues found。
+
+### 2.3 未实现 / 边界（后续里程碑）
+
+- `via` WebView 字段仅解析保留，不执行现签；`decode: migu` 仅识别不实现；`stream.flow` 的 `alt` / `altBodies` / `poll` / `quality` / `urlPath` 等仅解析并报 `unsupported`；`Step` 的 `poll` / `alt` 等未执行。
+- `albums` / `feeds` / `albumDetail` / `artist` 等列表与详情语义尚未建模（M2+ 按需补齐）；`enrich` 请求暂不带独立 headers；`raw` / UA 无平台差异分支。
+- `thenPath` 只对抓取到的 JSON 字符串生效；`params` 由网关统一编码，模板内应写 `${keyword}`（`:q` 仅用于自行拼接 URL query）。
+- 生产源配置加载 / 导入与健康度管理、源注册表不在本节范围（后续 M1 收尾 / M2）。
+
+- commit：`feat(sources): add declarative source engine minimal loop`。
 
 ## 3. 播放领域模型与状态机
 
