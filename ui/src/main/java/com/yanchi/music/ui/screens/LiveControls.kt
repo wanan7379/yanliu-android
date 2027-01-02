@@ -73,6 +73,11 @@ internal fun LiveTopBar(
     onToggleFollow: () -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * 横屏（全屏）态压成一行更薄的一版：头像 30→24、标题降到 10sp、刷新收进右侧竖排。
+     * 横屏的可视高度本来就少，顶栏按竖屏那套排会把画面压掉一条。
+     */
+    compact: Boolean = false,
 ) {
     Column(
         modifier
@@ -85,36 +90,49 @@ internal fun LiveTopBar(
             .statusBarsPadding(),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 4.dp,
+                    end = 8.dp,
+                    top = if (compact) 2.dp else 6.dp,
+                    bottom = if (compact) 2.dp else 6.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onClose),
+                Modifier.size(if (compact) 30.dp else 36.dp).clip(CircleShape).clickable(onClick = onClose),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowBack, "返回",
-                    tint = Color.White, modifier = Modifier.size(21.dp),
+                    tint = Color.White, modifier = Modifier.size(if (compact) 19.dp else 21.dp),
                 )
             }
             if (room.avatar.isNotBlank()) {
                 AsyncImage(
                     model = room.avatar,
                     contentDescription = null,
-                    modifier = Modifier.size(30.dp).clip(CircleShape),
+                    modifier = Modifier.size(if (compact) 24.dp else 30.dp).clip(CircleShape),
                 )
             } else {
-                Box(Modifier.size(30.dp).clip(CircleShape).background(Color(0x33FFFFFF)))
+                Box(
+                    Modifier.size(if (compact) 24.dp else 30.dp).clip(CircleShape)
+                        .background(Color(0x33FFFFFF)),
+                )
             }
             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                 Text(
                     room.anchor.ifBlank { "直播间" },
-                    color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                    fontSize = if (compact) 12.sp else 13.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     room.title.ifBlank { "—" },
-                    color = Color(0x99FFFFFF), fontSize = 11.sp,
+                    color = Color(0x99FFFFFF),
+                    fontSize = if (compact) 10.sp else 11.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -140,19 +158,22 @@ internal fun LiveTopBar(
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (followed) Color(0x33FFFFFF) else Palette.Amber)
                     .clickable { onToggleFollow() }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 4.dp),
             )
-            Box(
-                Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onRefresh),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.Refresh, "刷新", tint = Color.White, modifier = Modifier.size(19.dp))
+            // 横屏时这颗收进右侧竖排（见 [LiveActionRail] 的 onRefresh），这里不画
+            if (!compact) {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onRefresh),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Refresh, "刷新", tint = Color.White, modifier = Modifier.size(19.dp))
+                }
             }
         }
         if (hint.isNotBlank()) {
             Text(
                 hint, color = Color(0xFFFF9A5A), fontSize = 11.sp,
-                modifier = Modifier.padding(start = 50.dp, end = 14.dp, bottom = 8.dp),
+                modifier = Modifier.padding(start = 50.dp, end = 14.dp, bottom = if (compact) 4.dp else 8.dp),
             )
         }
     }
@@ -181,6 +202,11 @@ internal fun LiveActionRail(
     onTogglePip: (() -> Unit)? = null,
     /** 当前小窗开关状态；关着时按钮置灰，按 Home 也不会进小窗（直播仍然后台出声） */
     pipOn: Boolean = false,
+    /**
+     * 刷新（重取流）：横屏顶栏不放它，改在这里；null = 不摆（竖屏仍在顶栏）。
+     * 直播断流是常态，这颗要在「手够得着」的地方，而不是顶栏最右角。
+     */
+    onRefresh: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -229,6 +255,14 @@ internal fun LiveActionRail(
                 label = if (fullscreen) "退出全屏" else "全屏",
                 dim = false,
                 onClick = onToggleFullscreen,
+            )
+        }
+        if (onRefresh != null) {
+            RailButton(
+                icon = { Icon(Icons.Rounded.Refresh, null, tint = Color.White, modifier = Modifier.size(20.dp)) },
+                label = "刷新",
+                dim = false,
+                onClick = onRefresh,
             )
         }
     }

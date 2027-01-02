@@ -365,6 +365,8 @@ fun LiveRoomScreen(
                         lastAction = System.currentTimeMillis()
                     },
                     modifier = Modifier.align(Alignment.TopCenter),
+                    // 横屏顶栏压薄（刷新已挪到右侧竖排）
+                    compact = fullscreen,
                 )
                 LiveActionRail(
                     danmakuAvailable = native && danmakuFeed != null,
@@ -403,7 +405,20 @@ fun LiveRoomScreen(
                         }
                         lastAction = System.currentTimeMillis()
                     },
-                    modifier = Modifier.align(Alignment.CenterEnd).statusBarsPadding(),
+                    // 横屏顶栏不放刷新，改到竖排最下：全屏时顶栏要薄，而断流是常态
+                    onRefresh = if (fullscreen) {
+                        {
+                            autoRelink = 0
+                            reloadTick += 1
+                            lastAction = System.currentTimeMillis()
+                        }
+                    } else null,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .statusBarsPadding()
+                        // 竖排贴右下（B 站 / 抖音同位置）；底部有弹幕输入条时整个让开，
+                        // 否则「全屏」那颗会压在输入框右上角
+                        .padding(bottom = if (canSend) 84.dp else 18.dp),
                 )
             }
         }
