@@ -81,13 +81,16 @@
 - 现有 `.gitignore` 仅覆盖根级 `android/`、`ios/`、`ohos/` 的本地配置与产物路径；新增 `platforms/*` 壳后需要把本地配置忽略规则同步扩展到 `platforms/android/local.properties`、`platforms/android/key.properties`、`platforms/ios/Pods/`、`platforms/ios/Flutter/ephemeral/`、`platforms/ohos/oh_modules/`、`platforms/ohos/build/` 等，同时保证壳源码不被忽略。
 - 现有工具链线索：`/data/shared/yanliu-toolchain/{android-sdk,jdk17,gradle-9.9.3}` 存在，但未创建平台工程，未执行 Android / iOS / OHOS 构建或真机验证；Linux 环境无 iOS 工具链，无 DevEco Studio / OHOS SDK 及设备。
 
-### Gitee 同步（未完成，缺地址 / 凭据）
+### Gitee 同步（已补，0.28.1 后）
 
-- 仓库内线索（仅存在于 `master` 分支，`flutter` 分支当前无对应 workflow）：
-  - `.github/workflows/mirror.yml`：注释写明需要 `vars.GITEE_OWNER`、`vars.GITEE_REPO`（示例 `yanliu-android`）、`secrets.GITEE_TOKEN`，拼出 `https://<owner>:<token>@gitee.com/<owner>/<repo>.git`；仅监听 `master` / `main` 与 `v*` tag，且只推 `master` 与 tags，**不包含 `flutter` 分支**。
-  - `.github/workflows/release.yml`：安装包同步也使用同一组 `GITEE_*` 变量 / 密钥。
-- 本地检查结果：`git remote -v` 仅有 GitHub `origin`（`https://github.com/wanan7379/yanliu-android.git`）；无 Gitee remote，无本地 Gitee 令牌 / 凭据（`git credential fill` 对 `gitee.com` 无输出）；对推测地址 `https://gitee.com/wanan7379/yanliu-android.git` 执行匿名 `git ls-remote` 要求认证失败。
-- 结论：**没有可用的 Gitee 仓库地址与凭据，未向 Gitee 推送**。需维护者提供实际 Gitee 地址与令牌（通过环境变量 / 本地凭据安全提供，不入库）并确认是否同步 `flutter` 分支及是否调整镜像 workflow。
+- 原先只有 master 被镜像：`master` 的 `mirror.yml` 只监听 `master/main` 与 `v*` tag，且只推 `HEAD:refs/heads/master`；
+  而 Actions 用的是「被推分支上的 workflow 文件」，所以推 `flutter` 从不会触发它。
+- 已在本分支补 `.github/workflows/flutter-mirror.yml`：push 到 `flutter` 时推 `HEAD:refs/heads/flutter`（不推 tag，
+  tag 属 master 发布流程，两边都推会撞 `already exists`），与 master 那份共用 `GITEE_OWNER / GITEE_REPO / GITEE_TOKEN`
+  和同一个并发组 `gitee-mirror`。
+- 实测（run 53298079075）：`ae9a683..5c6e081 HEAD -> flutter`，推完 Gitee 上可见 `flutter` 与 `master` 两条分支。
+- 仓库地址：`https://gitee.com/wananonline/yanliu-android.git`（owner 是 `wananonline`）。
+
 
 ## 6. 已知限制与未验证项
 
@@ -95,7 +98,7 @@
 - 引擎约定：`params` 由网关统一编码，模板中应使用 `${keyword}`（`:q` 仅用于自行拼接 URL query）；`thenPath` 仅对抓取到的 JSON 字符串生效。
 - 当前客户端可运行形态仍为 M0 最小骨架（主题切换 + go_router 五栏占位页），尚无播放器、真实源、播放 UI 与平台通道实现。
 - 运行环境：Linux x86_64 root；无 macOS / iOS 工具链，无 DevEco Studio / OHOS SDK 与真机 / 模拟器，无 Android 设备；未打包、未发 Release；未修改 `master`。
-- Gitee 镜像未同步（原因见第 5 节）；平台壳未创建（原因：按用户最新指示暂停开发，未开始项不硬提交）。
+- Gitee 镜像已补（本分支 `flutter-mirror.yml`，见第 5 节）；平台壳未创建（原因：按用户最新指示暂停开发，未开始项不硬提交）。
 
 ## 7. 暂停确认
 
