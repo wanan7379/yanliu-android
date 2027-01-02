@@ -23,6 +23,7 @@
 - [docs/PRD-prd-generator.md](docs/PRD-prd-generator.md) — Flutter 重写版产品需求文档（PRD，`prd-generator` 产出）
 - [docs/Flutter迁移基线清单.md](docs/Flutter迁移基线清单.md) — `master` 0.28.1 → Flutter 迁移基线（功能对照、优先级与跨端差异）
 - [docs/架构方案.md](docs/架构方案.md) — 跨端可行性、技术选型、目录结构与里程碑
+- [docs/Flutter迁移进度.md](docs/Flutter迁移进度.md) — 当前迁移进度快照（已完成 / 未完成 / 下一步 / 平台壳与 Gitee 状态）
 
 协作技能保存在 `skills/`：
 - [skills/prd-generator/](skills/prd-generator/) — PRD 生成技能及模板 / 参考
@@ -32,6 +33,8 @@
 
 - 已建立 orphan `flutter` 分支，完成 PRD、迁移基线清单与架构方案文档。
 - 已建立 Flutter 最小可分析骨架（`lib/`、`pubspec.yaml`、`analysis_options.yaml`、`test/`）：主题切换、go_router 底部五栏壳与占位页；已用 Flutter 3.47.9 验证 `flutter analyze` 无问题、`flutter test` 通过。
+- M1 已完成错误模型、脱敏日志、设置存储、RequestGateway 与声明式源引擎最小闭环（夹具单测）；`flutter analyze` No issues found、`flutter test` 187 项通过。
+- 开发已暂停（不进入 M2）；未完成项、平台壳与 Gitee 同步状态见 [docs/Flutter迁移进度.md](docs/Flutter迁移进度.md)。
 - 旧版功能对照、接口验证记录与迁移决策以本分支文档为准；`master` 的 `docs/` 只作历史参考。
 
 ## 许可与免责声明
