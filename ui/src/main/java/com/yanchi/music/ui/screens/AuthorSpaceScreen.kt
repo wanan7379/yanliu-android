@@ -241,10 +241,15 @@ fun AuthorSpaceScreen(
                 Text(
                     // 这里是**总数**（B 站 data.page.count），不是「已加载几条」：
                     // 抖音接口不给总数，才回退成「已加载 N+」。
-                    text = if (dy != null) {
-                        "抖音 ${dy.take(14)}… · 投稿 ${total ?: "${videos.size}+"}"
-                    } else {
-                        "mid $mid · 投稿 ${total ?: "${videos.size}+"}"
+                    // 读到资料后副标题换成「粉丝 · 投稿」（B 站主页也是这两个数），
+                    // mid / sec_uid 只在没资料时当身份标识露出来，不再常驻标题下面。
+                    text = when {
+                        user != null -> buildString {
+                            append("粉丝 ").append(fmt(user!!.follower))
+                            append(" · 投稿 ").append(total ?: "${videos.size}+")
+                        }
+                        dy != null -> "抖音 ${dy.take(14)}… · 投稿 ${total ?: "${videos.size}+"}"
+                        else -> "mid $mid · 投稿 ${total ?: "${videos.size}+"}"
                     },
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -273,7 +278,7 @@ fun AuthorSpaceScreen(
         Box(Modifier.fillMaxSize()) {
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 item {
-                    Header(user, mid, name, dy != null)
+                    Header(user, mid, name, dy != null, videos.size, total)
                 }
                 if (loading) {
                     item {
@@ -298,7 +303,39 @@ fun AuthorSpaceScreen(
                 val showIssue = issues.isNotEmpty() || coolLeft > 0
                 if (showIssue) {
                     item {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp)) {
+                        // 卡片而不是干巴巴几行字：风控是这个页面最常见的失败，得让人一眼看懂
+                        // 「是被站方限流了、等多久、还能做什么」，而不是一屏灰字
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            if (coolLeft > 0) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "B 站风控中",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "${coolLeft} 秒后自动重试",
+                                        fontSize = 12.sp,
+                                        color = Palette.Amber,
+                                    )
+                                }
+                                Text(
+                                    "风控是按身份算的：这段时间别连续点重试，越点越久",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 3.dp),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            }
                             issues.forEach { issue ->
                                 Text(
                                     "${issue.displayName} · ${issue.label}",
@@ -313,24 +350,16 @@ fun AuthorSpaceScreen(
                                 )
                                 Spacer(Modifier.height(6.dp))
                             }
-                            if (coolLeft > 0) {
-                                Text(
-                                    "B 站风控中，${coolLeft} 秒后自动重试",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Palette.Amber,
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
                             Text(
-                                "重试",
+                                if (coolLeft > 0) "立即重试（会延长冷却）" else "重试",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Palette.Amber,
+                                color = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
+                                    .background(Palette.Amber.copy(alpha = 0.22f))
                                     .clickable { autoRetried = false; reloadTick++ }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
                             )
                         }
                     }
@@ -379,49 +408,93 @@ fun AuthorSpaceScreen(
     }
 }
 
+/**
+ * 作者资料头（B 站主页那一块）：大头像 + 昵称 + 三个数字（粉丝 / 关注 / 投稿）+ 签名。
+ *
+ * 0.28.1 重排：头像 54→64、昵称提到 16sp；粉丝/关注原来是「粉丝 X · 关注 Y」一行挤在昵称下，
+ * 现在和投稿数一起排成三个数字 —— 主页第一眼要回答「这是谁、多大规模」，一行字读不出来。
+ */
 @Composable
-private fun Header(user: SpaceUser?, mid: Long, fallbackName: String, isDouyin: Boolean = false) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+private fun Header(
+    user: SpaceUser?,
+    mid: Long,
+    fallbackName: String,
+    isDouyin: Boolean = false,
+    posts: Int = 0,
+    postsTotal: Long? = null,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
         AsyncImage(
             model = user?.face,
             contentDescription = null,
-            modifier = Modifier.size(54.dp).clip(RoundedCornerShape(27.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(32.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
             error = null,
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = (user?.name ?: fallbackName).ifBlank { "UP 主" },
-                fontSize = 15.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (user != null) {
-                Text(
-                    text = "粉丝 ${fmt(user.follower)} · 关注 ${fmt(user.following)}",
-                    fontSize = 11.sp,
-                    color = Palette.Amber,
-                )
+                Row(
+                    Modifier.padding(top = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    StatCell("粉丝", fmt(user.follower))
+                    StatCell("关注", fmt(user.following))
+                    StatCell("投稿", postsTotal?.let { fmt(it) } ?: "${posts}+")
+                }
             }
-            if (!user?.sign.isNullOrBlank()) {
+            val sign = user?.sign
+            if (!sign.isNullOrBlank()) {
                 Text(
-                    text = user!!.sign,
+                    text = sign,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 3.dp),
+                    modifier = Modifier.padding(top = 6.dp),
                 )
             } else if (user == null) {
                 Text(
                     if (isDouyin) "账号信息没读到" else "账号信息没读到（mid $mid）",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }
+    }
+}
+
+/** 主页头里的一格数字：数字在上、标签在下（B 站同款，比「粉丝 X · 关注 Y」好读） */
+@Composable
+private fun StatCell(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.Start) {
+        Text(
+            text = value,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
