@@ -1,0 +1,53 @@
+name: 砚流 Flutter CI
+
+# flutter 分支（Flutter 重写，orphan 分支）的门禁：只做「分析 + 单测」。
+# 质量门禁口径取自 docs/Flutter迁移进度.md §1：`flutter analyze` 干净、`flutter test` 187 项全过。
+#
+# 不做出包：本分支还没有 `platforms/{android,ios,ohos}` 原生壳与 `android/` 工程目录，
+# 跑 `flutter build apk` 只会因为没有平台工程直接失败。等壳目录入库后再加 build 作业。
+#
+# 不设格式化门禁（`dart format --set-exit-if-changed`）：格式不属于本轮要守的东西，
+# 且它会把「改了一个注释」也变成红灯；真要收口再加，别和业务改动混在一起。
+
+on:
+  push:
+    branches: [flutter]
+  pull_request:
+    branches: [flutter]
+  workflow_dispatch:
+
+concurrency:
+  group: flutter-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: 分析 + 单测
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 取代码
+        uses: actions/checkout@v4
+
+      # 版本跟着文档里的验证环境走（Flutter 3.47.9 / Dart 3.13.7）：
+      # pubspec.lock 的约束是 dart >=3.13.0 <4.0.0、flutter >=3.47.0，锁死小版本才好复现
+      - name: 装 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+
+      - name: 环境自检
+        run: flutter --version && dart --version
+
+      - name: 拉依赖
+        run: flutter pub get
+
+      # analyze 会把 info 级 lint 也算失败（flutter_lints + analysis_options 里那些
+      # avoid_dynamic_calls / unawaited_futures 等），正是要守的那条线
+      - name: 静态分析
+        run: flutter analyze
+
+      - name: 单测
+        run: flutter test --reporter expanded
