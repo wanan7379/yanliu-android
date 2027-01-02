@@ -30,7 +30,8 @@
 
 ## 当前状态
 
-- 已建立 orphan 分支与 Flutter 工程骨架（以 `docs/` 与 `lib/` 为准）。
+- 已建立 orphan `flutter` 分支，完成 PRD、迁移基线清单与架构方案文档。
+- 已建立 Flutter 最小可分析骨架（`lib/`、`pubspec.yaml`、`analysis_options.yaml`、`test/`）：主题切换、go_router 底部五栏壳与占位页；已用 Flutter 3.47.9 验证 `flutter analyze` 无问题、`flutter test` 通过。
 - 旧版功能对照、接口验证记录与迁移决策以本分支文档为准；`master` 的 `docs/` 只作历史参考。
 
 ## 许可与免责声明
